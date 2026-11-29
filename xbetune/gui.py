@@ -1024,7 +1024,12 @@ class MainWindow(W.QMainWindow):
             self.planner.bb.setEditText(f"{target[0]}x{target[1]}" if target else "(keep)")
             self.planner.vp.setEditText("(same as back buffer)")
             self.planner.inner.setEditText("(same as back buffer)")
-            if target == (720, 480):
+            if target is None:
+                # Switching back to "no change" must not leave a hidden Hor+
+                # or widescreen flag from a previously selected SD preset.
+                self.planner.fovm.setCurrentIndex(0)
+                self.planner.wsflag.setChecked(False)
+            elif target == (720, 480):
                 # SD widescreen is a *framing* goal, not just a 720px viewport.
                 self.planner.fovm.setCurrentIndex(2)  # Hor+ 4:3 -> 16:9
                 self.planner.wsflag.setChecked(True)
