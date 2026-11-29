@@ -7,6 +7,7 @@ import subprocess
 from PySide6 import QtCore, QtGui, QtWidgets as W
 
 from .test_lab import experiments, community_clues, preflight, save_experiment, record_test
+from . import video_goal
 from .patch import PatchError
 from .bridge_xemu import diff_images, build_test_xiso, discover_packers
 from .disc_lab import build_test_xiso_from_image
@@ -153,7 +154,7 @@ class TestLabTab(W.QWidget):
         layout.setSpacing(14)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
-        header = W.QLabel("720p Test Lab")
+        header = W.QLabel("Graphics Test Lab")
         header.setObjectName("heroTitle")
         layout.addWidget(header)
         sub = W.QLabel("Find graphics settings, try a safe sequence of changes, and learn what really works. "
@@ -166,20 +167,32 @@ class TestLabTab(W.QWidget):
         form = W.QGridLayout(choices)
         form.setContentsMargins(18, 16, 18, 16)
         form.setHorizontalSpacing(16)
+        self.cable = W.QComboBox()
+        for code, label in video_goal.CABLES:
+            self.cable.addItem(label, code)
         self.target = W.QComboBox()
-        self.target.addItem("720p · 1280 × 720", (1280, 720))
-        self.target.addItem("Widescreen · 720 × 480", (720, 480))
         self.hardware = W.QComboBox()
         self.hardware.addItem("Stock 64 MB", 64)
         self.hardware.addItem("Upgraded 128 MB", 128)
         self.mode = W.QComboBox()
-        self.mode.addItem("480p setup path", "480p")
-        self.mode.addItem("720p setup path", "720p")
-        self.mode.addItem("Widescreen SD path", "sd_wide")
-        self.mode.addItem("All paths (advanced)", "any")
-        for col, (label, widget) in enumerate((("TARGET", self.target), ("XBOX HARDWARE", self.hardware), ("CURRENT VIDEO PATH", self.mode))):
+        self.mode.addItem("Automatic · detect old game code", "auto")
+        self.mode.addItem("480p source branch", "480p")
+        self.mode.addItem("720p source branch", "720p")
+        self.mode.addItem("SD widescreen source branch", "sd_wide")
+        self.mode.addItem("All branches (advanced)", "any")
+        for col, (label, widget) in enumerate((("AV CABLE", self.cable), ("DESIRED RESULT", self.target), ("CONSOLE RAM", self.hardware))):
             form.addWidget(W.QLabel(label), 0, col)
             form.addWidget(widget, 1, col)
+        self.existing_mode_box = W.QWidget()
+        mode_row = W.QHBoxLayout(self.existing_mode_box)
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_row.addWidget(W.QLabel("Existing game code branch (advanced)"))
+        mode_row.addWidget(self.mode, 1)
+        self.existing_mode_box.hide()
+        self.branch_toggle = W.QCheckBox("Advanced: choose an existing code branch manually")
+        self.branch_toggle.toggled.connect(self.existing_mode_box.setVisible)
+        form.addWidget(self.branch_toggle, 2, 0, 1, 3)
+        form.addWidget(self.existing_mode_box, 3, 0, 1, 3)
         layout.addWidget(choices)
         self.hint = W.QLabel("Open an XBE from Home to discover its video settings.")
         self.hint.setObjectName("mutedText")
@@ -198,7 +211,7 @@ class TestLabTab(W.QWidget):
         actions = W.QGridLayout()
         actions.setHorizontalSpacing(12)
         actions.setVerticalSpacing(10)
-        self.create_btn = W.QPushButton("Review & create test XBE")
+        self.create_btn = W.QPushButton("Review && create test XBE")
         self.create_btn.setObjectName("primaryButton")
         self.create_btn.setMinimumHeight(44)
         self.create_btn.setEnabled(False)
@@ -218,7 +231,7 @@ class TestLabTab(W.QWidget):
         actions.addWidget(self.xemu_btn, 1, 1)
         self.compare_btn = W.QPushButton("Compare screenshots")
         self.compare_btn.clicked.connect(self.compare_screenshots)
-        self.coverage_btn = W.QPushButton("Game coverage & unattended checks…")
+        self.coverage_btn = W.QPushButton("Game coverage && unattended checks…")
         self.coverage_btn.setToolTip("Find every XBE in the whole game, including launcher references and missing files.\n"
                                     "Create independent xemu smoke checks with NV2A surface observations.")
         self.coverage_btn.clicked.connect(self.open_game_coverage)
@@ -237,6 +250,19 @@ class TestLabTab(W.QWidget):
         outer.addWidget(self.status)
         for widget in (self.target, self.hardware, self.mode):
             widget.currentIndexChanged.connect(self.refresh)
+        self.cable.currentIndexChanged.connect(self._cable_changed)
+        self._cable_changed()
+
+    def _cable_changed(self, *_):
+        previous = self.target.currentData()
+        self.target.blockSignals(True)
+        self.target.clear()
+        for label, goal in video_goal.available_targets(self.cable.currentData(), lab=True):
+            self.target.addItem(label, goal)
+        index = self.target.findData(previous)
+        self.target.setCurrentIndex(index if index >= 0 else 0)
+        self.target.blockSignals(False)
+        self.refresh()
 
     def set_analysis(self, xbe, result):
         self.xbe, self.analysis = xbe, result
@@ -277,7 +303,8 @@ class TestLabTab(W.QWidget):
         ram = self.hardware.currentData()
         mode = self.mode.currentData()
         try:
-            self.candidates = experiments(self.analysis, target=target, ram_mb=ram, active_mode=mode)
+            self.candidates = experiments(self.analysis, target=target, ram_mb=ram, active_mode=mode,
+                                          cable=self.cable.currentData())
         except Exception as exc:
             self.status.setText("Unable to prepare test stages: " + str(exc))
             self.list.blockSignals(False)
@@ -291,7 +318,7 @@ class TestLabTab(W.QWidget):
         self.list.blockSignals(False)
         self.list.setCurrentRow(0)
         self.hint.setText(f"{self.xbe.identity().get('title_name') or 'Game'} · {ram} MB console · "
-                          "Experiments are hypotheses, not guaranteed HD fixes.")
+                          + video_goal.advice(self.cable.currentData(), target) + " Tests are unverified.")
 
     def _selected(self, index):
         if index < 0 or index >= len(self.candidates):
@@ -332,7 +359,9 @@ class TestLabTab(W.QWidget):
         from .gui import PatchReviewDialog
         preview = [f"Original: {self.xbe.path}", f"New test: {output}",
                    f"Stage: {c.title}", f"Hardware: {self.hardware.currentData()} MB",
-                   f"Selected source path: {self.mode.currentText()}",
+                   f"AV connection: {self.cable.currentText()}",
+                   f"Requested result: {self.target.currentText()}",
+                   f"Source game branch: {self.mode.currentText()} (heuristic)",
                    f"Changes ({len(c.recipes)}):"]
         preview += [f"  0x{r.va:08X}: {r.description}  [{r.confidence}]" for r in c.recipes]
         dialog = PatchReviewDialog(preview, warnings, self)
@@ -340,7 +369,8 @@ class TestLabTab(W.QWidget):
             return
         try:
             output_info = save_experiment(self.xbe, self.analysis, c, output,
-                                          ram_mb=self.hardware.currentData(), active_mode=self.mode.currentData())
+                                          ram_mb=self.hardware.currentData(), active_mode=self.mode.currentData(),
+                                          cable=self.cable.currentData())
         except (OSError, ValueError, RuntimeError, PatchError) as exc:
             W.QMessageBox.warning(self, "Test copy not created", str(exc))
             return
