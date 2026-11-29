@@ -27,7 +27,9 @@ MONO = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
 
 # ------------------------------------------------------------------ theme
 def apply_theme(app, dark: bool):
+    from .style import stylesheet
     app.setStyle("Fusion")
+    app.setStyleSheet(stylesheet(dark))
     if not dark:
         app.setPalette(app.style().standardPalette())
         return
@@ -658,6 +660,9 @@ class MainWindow(W.QMainWindow):
         self._last_kb_stats = None
         self._advanced_pending = set()
         self._build_ui()
+        # Apply the selected theme even when callers construct MainWindow
+        # directly (tests, embedded launchers), rather than through main().
+        apply_theme(W.QApplication.instance(), self.dark_chk.isChecked())
         self._set_status()
 
     def closeEvent(self, event):
@@ -677,32 +682,53 @@ class MainWindow(W.QMainWindow):
     # ---------------- UI ----------------
     def _build_ui(self):
         tb = self.addToolBar("main")
-        for text, fn in (("Open XBE…", self.open_dialog), ("Scan folder…", self.pick_folder), ("Re-analyse", self.analyse), ("Open KB…", self.open_kb)):
-            a = tb.addAction(text); a.triggered.connect(fn)
+        tb.setMovable(False)
+        style = self.style()
+        for caption, icon, fn in (("Open game", W.QStyle.SP_DialogOpenButton, self.open_dialog),
+                                  ("Scan folder", W.QStyle.SP_DirOpenIcon, self.pick_folder),
+                                  ("Scan again", W.QStyle.SP_BrowserReload, self.analyse)):
+            action = tb.addAction(style.standardIcon(icon), caption)
+            action.triggered.connect(fn)
         tb.addSeparator()
-        self.low_chk = W.QCheckBox("Use experimental KB matches"); tb.addWidget(self.low_chk)
-        self.low_chk.setToolTip("Include speculative patterns from other games. These can produce false positives; off by default.")
-        tb.addSeparator()
-        self.dark_chk = W.QCheckBox("Dark mode"); tb.addWidget(self.dark_chk)
-        self.dark_chk.setChecked(bool(QtCore.QSettings("xbetune", "xbetune").value("dark", False, type=bool)))
+        self.low_chk = W.QCheckBox("Include speculative KB matches")
+        self.low_chk.setToolTip("Experimental patterns may be false positives. Leave this off for normal scans.")
+        self.dark_chk = W.QCheckBox("Dark appearance")
+        self.dark_chk.setChecked(bool(QtCore.QSettings("xbetune", "xbetune").value("dark", True, type=bool)))
         self.dark_chk.toggled.connect(self.set_dark)
+        settings_menu = W.QMenu(self)
+        settings_menu.addAction("Open knowledge base…", self.open_kb)
+        settings_menu.addSeparator()
+        for widget in (self.low_chk, self.dark_chk):
+            item = W.QWidgetAction(settings_menu)
+            item.setDefaultWidget(widget)
+            settings_menu.addAction(item)
+        settings = W.QToolButton(self)
+        settings.setText("Settings")
+        settings.setIcon(style.standardIcon(W.QStyle.SP_FileDialogDetailedView))
+        settings.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        settings.setPopupMode(W.QToolButton.InstantPopup)
+        settings.setMenu(settings_menu)
+        tb.addWidget(settings)
         self.tabs = W.QTabWidget(); self.setCentralWidget(self.tabs)
         self.tabs.currentChanged.connect(self._on_workspace_tab)
 
         # ---- Guided home. The complex patch planner is deliberately NOT the start screen.
         sm = W.QWidget(); sv = W.QVBoxLayout(sm)
         sv.setContentsMargins(24, 20, 24, 20); sv.setSpacing(14)
-        title = W.QLabel("Original Xbox video workbench")
-        title.setStyleSheet("font-size:25px;font-weight:700")
+        title = W.QLabel("Make your Xbox games look better")
+        title.setObjectName("heroTitle")
         sv.addWidget(title)
-        intro = W.QLabel("Open a game, understand its graphics settings, then review any proposed patch before saving a new XBE.")
+        intro = W.QLabel("Open a game, find genuinely useful 720p candidates, and test them without changing your original files.")
+        intro.setObjectName("mutedText")
         intro.setWordWrap(True); sv.addWidget(intro)
         actions = W.QHBoxLayout()
-        for caption, handler in (("Open game XBE…", self.open_dialog),
-                                 ("Scan a game folder…", self.pick_folder),
-                                 ("Study an existing JMP patch…", self.open_reference)):
+        for caption, handler in (("Open an Xbox game…", self.open_dialog),
+                                 ("Scan a folder…", self.pick_folder),
+                                 ("Explore JMP patches…", self.open_reference)):
             b = W.QPushButton(caption)
             b.setMinimumHeight(44); b.clicked.connect(handler)
+            if caption.startswith("Open an Xbox"):
+                b.setObjectName("primaryButton")
             actions.addWidget(b)
         sv.addLayout(actions)
         self.sum_title = W.QLabel("No game loaded")
@@ -724,9 +750,10 @@ class MainWindow(W.QMainWindow):
         sv.addWidget(self.guided_findings, 1)
         self.guided_findings.addItem("No scan yet. Findings will appear here.")
         bottom = W.QHBoxLayout()
-        self.review_btn = W.QPushButton("Review possible changes →")
+        self.review_btn = W.QPushButton("Explore 720p solutions →")
+        self.review_btn.setObjectName("primaryButton")
         self.review_btn.setEnabled(False); self.review_btn.setMinimumHeight(42)
-        self.review_btn.clicked.connect(lambda: self.tabs.setCurrentWidget(self.patch_page))
+        self.review_btn.clicked.connect(lambda: self.tabs.setCurrentWidget(self.test_lab))
         bottom.addWidget(self.review_btn)
         raw_btn = W.QPushButton("Technical findings…")
         raw_btn.clicked.connect(lambda: self.open_advanced(0))
@@ -738,7 +765,11 @@ class MainWindow(W.QMainWindow):
         # without touching the opened XBE or automatically promoting findings.
         from .reference_ui import ReferenceTab
         self.reference_tab = ReferenceTab(self)
-        # Keep ordinary tasks first, with the detailed recipe editor one click away.
+        # Read-only candidates and isolated tests are the default path. Manual
+        # patch planning remains available for experienced researchers.
+        from .test_lab_ui import TestLabTab
+        self.test_lab = TestLabTab(self)
+        self.tabs.addTab(self.test_lab, "720p Lab")
         self.patch_page = W.QWidget(); pv = W.QVBoxLayout(self.patch_page)
         pv.setContentsMargins(14, 12, 14, 12)
         step = W.QLabel("Step 2 of 3  ·  Set up a test patch")
@@ -808,7 +839,7 @@ class MainWindow(W.QMainWindow):
         sp.hide()
         pv.addLayout(row)
         pv.addWidget(self.q_msg)
-        self.tabs.addTab(self.patch_page, "Patch setup")
+        self.tabs.addTab(self.patch_page, "Manual tools")
 
         # ---- Batch
         bt = W.QWidget(); self.batch_page = bt; bl = W.QVBoxLayout(bt)
@@ -827,13 +858,13 @@ class MainWindow(W.QMainWindow):
         bl.addWidget(self.batch)
         self.batch_lbl = W.QLabel("Double-click a row to open it in the other tabs."); bl.addWidget(self.batch_lbl)
         self.tabs.addTab(bt, "Batch scan")
-        self.tabs.addTab(self.reference_tab, "Reference patches")
+        self.tabs.addTab(self.reference_tab, "Study a JMP")
         from .patch_catalog_ui import CommunityPatchesTab
         self.community_patches = CommunityPatchesTab(self)
-        self.tabs.addTab(self.community_patches, "Community patches")
+        self.tabs.addTab(self.community_patches, "Patch library")
         self.advanced = W.QTabWidget()
         self.advanced.currentChanged.connect(self._on_workspace_tab)
-        self.tabs.addTab(self.advanced, "Advanced research")
+        self.tabs.addTab(self.advanced, "Research")
 
         # ---- Findings: grouped by confidence, then category
         fw = W.QWidget(); fv = W.QVBoxLayout(fw)
@@ -1052,6 +1083,7 @@ class MainWindow(W.QMainWindow):
         self._graph_needs_refresh = True
         self.reference_tab.set_xbe(self.xbe)
         self.community_patches.set_xbe(self.xbe)
+        self.test_lab.set_analysis(None, None)
         i = self.xbe.identity(); known = self.kb.known_xbe(i["sha256"])
         msg = f"{i['title_name']} ({i['build_type']})"
         if known:
@@ -1117,9 +1149,10 @@ class MainWindow(W.QMainWindow):
             self._refresh_graph()
         self.planner.extra_rows = []
         self.planner.set_analysis(self.xbe, res)
+        self.test_lab.set_analysis(self.xbe, res)
         self.q_btn.setEnabled(True)
         self.review_btn.setEnabled(True)
-        self.scan_state.setText("Step 2 of 3 complete · Review findings; then choose Patch setup to prepare a test copy.")
+        self.scan_state.setText("Scan complete · Choose Explore 720p solutions to build a reversible test.")
         self.show_summary()
         self.refresh_performance()
         perf = res.stats.get("timings_seconds", {})
@@ -1459,6 +1492,9 @@ class MainWindow(W.QMainWindow):
                 self.advanced.currentWidget() is getattr(self, "graph", None))
 
     def _on_workspace_tab(self, _index):
+        if getattr(self, "test_lab", None) and self.tabs.currentWidget() is self.test_lab:
+            self.test_lab.set_catalog(getattr(self.community_patches, "_catalog", ()))
+            self.test_lab.activate()
         self._refresh_advanced_panel()
         if self._graph_visible():
             self._refresh_graph()
@@ -1552,7 +1588,7 @@ class MainWindow(W.QMainWindow):
 
 def main(kb_path=None, xbe_path=None):
     app = W.QApplication.instance() or W.QApplication(sys.argv)
-    apply_theme(app, bool(QtCore.QSettings("xbetune", "xbetune").value("dark", False, type=bool)))
+    apply_theme(app, bool(QtCore.QSettings("xbetune", "xbetune").value("dark", True, type=bool)))
     w = MainWindow(kb_path); w.show()
     if xbe_path:
         w.load(xbe_path)
