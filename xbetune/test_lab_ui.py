@@ -7,6 +7,7 @@ import subprocess
 from PySide6 import QtCore, QtGui, QtWidgets as W
 
 from .test_lab import experiments, community_clues, preflight, save_experiment, record_test
+from .patch import PatchError
 from .bridge_xemu import diff_images
 
 
@@ -266,7 +267,7 @@ class TestLabTab(W.QWidget):
         try:
             output_info = save_experiment(self.xbe, self.analysis, c, output,
                                           ram_mb=self.hardware.currentData(), active_mode=self.mode.currentData())
-        except (OSError, ValueError, RuntimeError) as exc:
+        except (OSError, ValueError, RuntimeError, PatchError) as exc:
             W.QMessageBox.warning(self, "Test copy not created", str(exc))
             return
         self.last_manifest = output_info["manifest"]
