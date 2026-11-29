@@ -1,48 +1,273 @@
-# XBETune — Original Xbox Graphics Workbench
+# XBETune v0.6.2 — Guided usability preview
 
-Native Python/PySide6 workbench for analyzing video/rendering code in Original Xbox XBE files, inspecting reference patches, and preparing evidence-based test patches.
+**For ordinary users:** On Windows, extract the archive, then double-click **Start XBETune.bat**. On first launch it will run **Setup XBETune.bat** to create a local Python environment and install the requirements. This is a *source edition*, **not** a prebuilt Windows executable. The GitHub Actions workflow is prepared to build a portable Windows x64 debug EXE **once the source is pushed to the repository**. Python 3.11 and internet access are necessary for first-time source setup.
 
-## Guided UX update: v0.6.2
+## Everyday workflow
 
-The updated source package adds a simpler user flow:
+1. **Home → Open game XBE.** The scan runs without changing the original. Use **Stop scan** at any time.
+2. **Read the summary.** The short findings list shows graphics-related candidates in readable language. Double-click any finding for technical evidence.
+3. **Patch setup → Choose a display target and RAM configuration.** Try 720×480, 1280×720 or experimental 1920×1080. The app explains memory risks; it cannot guarantee a patch is viable.
+4. **Review & save a patched copy.** The preview lists source, destination, expected bytes and evidence ratings. The GUI refuses to overwrite the original XBE or an existing destination. A rollback journal is written beside the new file.
+5. **Test on xemu or hardware.** Only mark Works/Broken after actually running the patched file. Report whether it ran on the Xbox or in xemu.
 
-1. **Home:** open an XBE; see progress and plain-language results, including the strongest findings.
-2. **Patch setup:** choose 720×480, 1280×720, or experimental 1920×1080, and select stock 64 MB or upgraded 128 MB hardware.
-3. **Review & save:** inspect proposed byte-level changes, evidence ratings, dependencies and a memory warning. The GUI refuses to overwrite the original or an existing destination.
-4. **Test:** report Works/Broken only after running on original Xbox hardware or xemu.
-5. **Advanced research:** opt in to the detailed patch planner, function explorer, hex, textures, graphs, knowledge history and scan timings.
+**Advanced tools:** The full patch planner, raw findings, hex viewer, texture browser, code caves, evidence graph, KB history and per-stage performance diagnostics remain available. Large research views load only when opened.
 
-Static analysis does not establish that an in-game patch works, and 720p is not guaranteed on 64 MB hardware.
+**Important limits:** Graphics values identified in code do not prove a patch boots or renders correctly. The stock Xbox has 64 MB shared RAM. A 720p patch often requires coordinated render-target, viewport, depth-buffer and heap changes. The Halo 2 reference demonstrates these dependencies; it is **not** a generic 720p solution.
 
-## Current repository state
+## Tests and debug builds
 
-The repository includes the debug-build workflow and source-import helper, but **the application source tree has not yet been imported here**. The complete v0.6.2 source package is provided separately in ChatGPT. A standalone Windows debug executable has **not** been built or released.
+- This source archive has passed the available knowledge-base, reference-patch, parsing and presentation tests; tests requiring Capstone/PySide6 could not be fully exercised in the current isolated environment.
+- GitHub Actions: ".github/workflows/debug-build.yml" builds Windows x64 portable artifacts after the application source is pushed and Linux/Windows tests pass.
+- First debug tag recommendation: `v0.6.2-debug.1` (workflow_dispatch; blank tag produces an artifact only).
+- Local build for Windows developers: `powershell -ExecutionPolicy Bypass -File scripts/build-debug.ps1`.
 
-To import an extracted v0.6.2 package from Windows with Git credentials configured:
+## Import the source to the GitHub repository
+
+The GitHub repository currently has a debug workflow and a source-import helper, but not the entire application tree. On Windows with Git authentication configured, run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\import-source.ps1
 ```
 
-The helper clones the current branch, allowlists application files, and pushes a normal commit. It does not force-push or import XBE game dumps, private JMP patches, or user knowledge bases.
+The helper clones the current `main` history before importing the allowlisted application source; it does not force-push or upload game XBEs, patches or user knowledge bases.
 
-Once source is imported, pushing a code change triggers `.github/workflows/debug-build.yml` to run Linux and Windows tests before generating a portable Windows x64 debug artifact. Optional debug tags must match e.g. `v0.6.2-debug.1`. The build has not yet been verified.
+---
 
-## Running the source edition
 
-Windows: double-click **Start XBETune.bat** (runs first-time **Setup XBETune.bat** when needed). Requires Python 3.11+ and internet for the first install.
+### Import this source update into GitHub
 
-Or install manually:
+The GitHub repository currently contains the debug workflow and documentation, not
+the entire source tree. After extracting the archive on Windows with Git for Windows
+installed and GitHub authentication configured, run:
 
 ```powershell
-python -m pip install -r requirements.txt
-python -m xbetune
+powershell -ExecutionPolicy Bypass -File scripts\import-source.ps1
 ```
 
-## Principles
+The script clones the existing `main` branch, stages only allowlisted application
+source and tools, commits the changes, then pushes normally (never force-pushes).
+Use `-CommitOnly` to review the prepared repository before pushing. **Never** add
+commercial game XBEs, your personal knowledge base, or private patch collections
+to version control. On a successful push, the debug workflow runs automatically.
 
-- Never patch an original XBE in place in the guided GUI.
-- Separate observed binary structure, heuristic inference and real in-game confirmation.
-- Maintain original hashes, rollback journals, KB event history and patch dependencies.
-- Use stock 64 MB RAM as the safe hardware default.
-- Do not include commercial XBE or asset files in code or release artifacts.
+# Previous update: XBETune v0.6.1 — responsive UI and indexed KB matching
+
+**Open an XBE** in the Summary tab for safe, non-destructive analysis. Use the Patch archaeology tab to inspect an existing JMP/INI, or **Scan folder** to compare a library of XBEs. The advanced Functions view starts with only 250 rows; search by function name/address/fingerprint and raise the limit if needed. Select Evidence graph when you need the graph; it is built on demand.
+
+For launchers and multi-XBE games, run `python -m xbetune game "C:\XboxGames\MyGame"` to see relationships and possible patch targets. This restores the CLI game-folder interpretation from v0.5.0; the native multi-XBE tabbed editor itself is not yet restored to the simplified GUI.
+
+## Debug builds
+
+GitHub Actions workflow: [Windows debug build](.github/workflows/debug-build.yml). On pushes/PRs, Linux and Windows test suites run before a portable Windows x64 build. Download the ZIP under the workflow run's **Artifacts** section. To publish an explicitly requested **prerelease**, run the workflow manually with `debug_tag=v0.6.1-debug.1`. Leaving it blank creates an artifact, not a release. These are debug builds, not verified hardware-compatible 720p patches.
+
+To build locally on Windows, run `powershell -ExecutionPolicy Bypass -File scripts/build-debug.ps1` with Python 3.11 installed.
+
+## Performance changes
+
+- Function view is capped by default rather than building thousands of QTableWidgetItems; filtering and expanding the cap are available.
+- Each completed batch item is appended in place; sorting resumes at the end.
+- Evidence graph is generated only when opened; graph construction indexes relevant findings by function.
+- A Stop scan control cooperatively cancels disassembly and batch work; completed batch results remain visible.
+- SQLite LSH candidate matching uses a batched cross-game prefilter, so same-game-only knowledge doesn't trigger a similarity SQL query for each discovered function.
+- Detailed per-analysis timings are included under `stats.timings_seconds` in JSON reports, making bottlenecks observable.
+- Batch workers default to at most four processes, reducing memory contention; the limit is adjustable.
+
+**Note:** Source version v0.5.0 is in the user-supplied archive; the v0.6.0 case-study modules are retained here. The included Halo 2 case-study describes structural evidence, not a general-purpose 720p patch nor a confirmed game test. This is a debug build and does not automatically patch unknown titles.
+
+---
+
+# xbetune v0.6.0
+
+Find and safely change video behaviour (resolution, viewport, v-sync, buffers, aspect) in original Xbox XBEs.
+
+## The short version
+    pip install -r requirements.txt
+    python -m xbetune                                  # opens the GUI (drag an XBE or a folder onto it)
+    python -m xbetune scan  D:\xbox\games --csv r.csv  # bulk: folders searched recursively, parallel, one table
+    python -m xbetune scan  game.xbe                   # one game: plain-English verdict, then details (-v for evidence)
+    python -m xbetune fix   game.xbe                   # analyse + 720p patch in one step -> game.1280x720.xbe (+journal)
+    python -m xbetune fix   D:\xbox\games --out-dir out --dry-run
+    python -m xbetune rollback game.1280x720.xbe       # byte-exact undo
+    python -m xbetune outcome  game.1280x720.xbe all works|broken   # teaches the KB (patched != working)
+
+The knowledge base manifest (`$XBETUNE_KB`, else `./xbetune-kb.json` if present, else `~/.xbetune/xbetune-kb.json`) is loaded at every start. Since 0.5.0, it is paired with an indexed SQLite store in the same folder. The KB path is always printed.
+
+## 0.6.0 — Halo 2 DLC 1.5 guided reverse-engineering, evidence graph and patch archaeology
+
+This release studies the user-supplied Halo 2 DLC 1.5 XBE, Grimdoomer HD 1.1
+JMP and external INI without applying a patch to disk. A **portable, static
+case study** is included under `case-studies/` (no original or patched game
+binary). The detailed research report is in
+[`case-studies/Halo2-DLC1.5-RESEARCH.md`](case-studies/Halo2-DLC1.5-RESEARCH.md).
+
+New commands (work without Capstone, unlike disassembly-based scanning):
+
+```powershell
+python -m xbetune case-study default.xbe patch.JMP --ini hd_config.ini --report report.json --graph evidence.dot
+python -m xbetune case-study default.xbe patch.JMP --ini hd_config.ini --learn
+python -m xbetune reference-import case-studies/Halo2-DLC1.5.study.json
+python -m xbetune reference-cases another-game.xbe
+```
+
+The GUI adds a **Patch archaeology** tab. Open the original XBE, select a
+reference JMP and optional INI, click **Study patch (read-only)**, then examine
+three views: original/modified byte sites, INI key ↔ binary CRC table, and an
+evidence/dependency relationship table. You can export a Graphviz `.dot` graph,
+export a portable report or explicitly teach the KB. Learning retains unverified
+structural evidence only — **never claims the game works or 720p is safe**.
+
+Technical capabilities: guarded JMP parsing and in-memory reconstruction;
+XBE header, image size, section and init flag diffs; `push imm32; ret` and
+relative detour recognition; INI parser + four CRC32 variants plus typed
+12-byte option table matching; embedded INI path detection; suspicious float
+default detection; SHA-256/first-30 differences; provenance-labelled evidence
+graph; KB history and same-title/shared-library lookups. The case includes a
+12 KiB `.hacks` injection and 14 INI→CRC matches. The upstream Halo 2 HD design
+requires 128 MB for 720p/1080i: **this patch is not a validated 64 MB 720p
+solution.**
+
+This release does **not** ship Halo 2 content, does not patch the game
+without explicit use of other tools, and does not perform runtime xemu or
+hardware verification. Directly transplanting known source addresses from
+other Halo 2 builds is unsafe. New static analysis features are general-purpose
+and do not hardcode a 720p mode or overwrite existing KB discoveries.
+
+## 0.5.0 - Scalable, crash-recoverable knowledge base (continuing the interrupted v2 migration)
+
+- The required `xbetune-kb.json` is now a **small schema-2 manifest**. An indexed
+  SQLite file alongside it stores function signatures, cross-title observations,
+  XBE identities, and the *entire append-only evidence history*. The Python
+  standard library includes `sqlite3`; no new pip dependencies are needed.
+- On opening an old schema-1 JSON, XBETune **automatically migrates** it to a
+  new sidecar. The original bytes are preserved as `xbetune-kb.json.legacy-v1`.
+  Migration writes the database first, verifies SQLite integrity, then publishes
+  the JSON manifest. A power failure between those steps is recoverable.
+  Migration reads one record at a time to avoid loading the giant legacy JSON
+  into memory at once. **Keep the original backup until you've verified your
+  entire game library and historical records.**
+- Fresh or migrated KBs use a manifest plus `.sqlite3` **as a pair**. Copy both
+  files when moving your knowledge base; do not delete the sidecar or rename its
+  filename without updating the manifest. The old single-file schema-1 format
+  can still be read/migrated automatically.
+- Function comparisons use indexed MinHash bands on disk rather than building
+  a giant in-memory index on every launch. The GUI's analysis and batch threads
+  open their *own* database connections, then the main window refreshes metadata
+  when workers finish; SQLite connections are not passed across Qt threads.
+- New integrity / backup utilities:
+
+      python -m xbetune kb --verify
+      python -m xbetune kb --backup D:\xbetune-backups\2026-11-17.json
+
+  The backup command snapshots the live SQLite database consistently into a new
+  manifest+sidecar pair, refusing to overwrite existing backups. A successful
+  binary patch is **still not** evidence that a game boots or renders correctly;
+  use `outcome` after real hardware/xemu testing.
+- This version deliberately does **not** change the video heuristics, XBE patch
+  recipes, texture codecs, or game compatibility. Existing 0.4.1 behaviour is
+  preserved while the learning/storage architecture is upgraded.
+
+## What changed in 0.2
+- **Bulk scanning**: `scan` takes any mix of files/folders, runs a process pool, prints one table, writes CSV/JSON.
+  Workers read a KB snapshot; the parent is the only KB writer. Bad XBEs are reported, not fatal. `--skip-known`.
+- **XbSymbolDatabase** (via the `xbsym` helper, optional): names D3D/XAPI functions by signature. Call sites are then
+  argument-labelled from `xbox.h` signatures (`xbetune/d3d_sigs.json`, 223 functions, regenerate with
+  `tools/gen_sigs.py xbox.h`), and the `D3DPRESENT_PARAMETERS*` / `D3DVIEWPORT8*` passed to
+  `Direct3D_CreateDevice*`, `D3DDevice_Reset`, `D3DDevice_SetViewport` is **traced back to the stores that filled it**
+  (stack-pointer-aware). A linked present-parameters struct is "confirmed structure"; a linked viewport becomes its own
+  finding, and all linked width/height sites are patched as ONE all-or-nothing `display-mode` group (patch dependency
+  tracking). Without the helper everything still works, with weaker evidence.
+- `xbox.h` also verified my recalled constants: `D3DFMT_*` values and the `D3DPRESENT_PARAMETERS` layout are correct;
+  `AvSetDisplayMode`'s six argument names are now used to label traced kernel-call args.
+- **Simpler GUI**: opening a file analyses it automatically; the Summary tab says in plain English what was found and
+  offers one-click "Create patched XBE" plus "It works / It's broken". Batch tab with drag-and-drop, Export CSV and
+  "Patch all patchable". The old Analysis/Edit toggle is gone: analysis is always non-destructive, and only the
+  advanced Patch editor tab (and quick patch) ever write anything, always to a new file.
+
+
+
+
+## 0.4.1 - first real XBE (Celebrity Deathmatch `4875552C.xbe`, a language launcher)
+Running a real file immediately exposed gaps the synthetic tests could not:
+- **Import stubs.** Real code reaches many kernel imports through `jmp dword ptr [slot]` stubs and calls the *stub*, and caches imports in
+  registers (`mov esi,[slot]` ... `call esi`). Both are now recognised (kernel calls on this file: ~25 -> 141), with arguments traced.
+- **`ExQueryNonVolatileSetting` is classified by its ValueIndex.** Previously every caller was assumed to read the *video* setting. In this
+  file the three calls pass 7 (XC_LANGUAGE), 0x104 (XC_FACTORY_GAME_REGION) and 10 (XC_P_CONTROL_GAMES) - all matching the XDK values
+  (observed, not just recalled). Only XC_VIDEO (8) and XC_FACTORY_AV_REGION (0x103) count as video-setting reads; 8 and 0x103 are inferred
+  from the same XDK table, not observed. Pass-through wrappers are recognised and ignored.
+- **Launcher / no-graphics detection.** No D3D library + names of other XBEs (+ XLaunchNewImage) => "this is a launcher, scan the XBEs it
+  starts". Bulk results get a `kind` column (game / launcher / no_d3d).
+- XbSymbolDatabase worked on real code: 25 symbols named (XAPILIB functions / data), validating the helper plumbing on a real XBE
+  (no D3D symbols were available in this file to test D3D identification).
+
+## What changed in 0.4
+- **Mode dependence (cable / encoder / region / dashboard / anamorphic).** Resolution code on the Xbox is rarely unconditional: the size
+  comes from the video mode the AV pack, region (EEPROM) and dashboard settings land on. The scanner no longer just lists every
+  `640`/`480`/`1280`/`720` it finds:
+  - **Branch guards:** each resolution finding records the `test`/`cmp` + conditional jump that decides whether it runs, and its polarity
+    ("720p flag set", "720p flag clear", ...). Conditional code that writes the *same* fields in different branches is now detected
+    (previously only the first branch was kept). A pair under a named video-flag test is promoted to *probable*.
+  - **`mode_dependent_resolution`** findings list every branch of a function with its guard and the video setup it serves.
+  - **Resolution tables in data** (e.g. `{640,480, 720,480, 1280,720, 1920,1080}`) are detected as `resolution_table`; each slot is a separate row.
+  - **Video-setting awareness:** functions that call `ExQueryNonVolatileSetting`, `Av*` kernel calls, `XGetVideoFlags`/`XGetAVPack` (with
+    symbols) - and their direct callers - are marked, with a warning that the size used at run time varies with cable/region.
+  - **Widescreen/anamorphic:** `widescreen_path` finding when a game already switches 4:3/16:9 (both aspect constants, a widescreen-flag test,
+    or WIDESCREEN in the present flags). Aspect rows then warn that rewriting constants forces 16:9 for every setting and can double-correct.
+  - **Active setup** (Summary tab, `fix --scenario`): `SD 4:3`, `SD widescreen (anamorphic 720x480)`, `480p`, `720p`, `1080i`, `PAL`. Only the
+    branch / table slot serving that setup is ticked by default; "Any" ticks every branch and warns that forcing one size everywhere
+    ignores the console's cable/region logic.
+- **Dark mode** (toolbar checkbox, remembered between runs).
+- **Knowledge-base path** is shown in the window title / status tooltip, printed after a bulk scan, and by `xbetune kb`.
+
+### Honest limits of the mode analysis
+- `xbox.h` contains no AV-pack, video-flag or region constants, so those values are **not verified** (the flag bit values used are recalled from the XDK).
+  The video-mode list you supplied is the only verified source; guards are matched structurally (nearest `test`/`cmp` + jcc), not by decoding
+  the game's own tables, so deeply indirect selection (flags passed through several functions, computed table indices) will not be attributed to a branch.
+- Which branch your console actually takes depends on hardware and EEPROM state that no static scan can see. The scenario selector is a *user assertion*.
+
+## What changed in 0.3 (from your bug reports)
+- **Batch freeze fixed.** Workers are now one *spawned* process per file (forking from a threaded Qt app can deadlock), each with a
+  timeout (`--timeout`, default 900 s) and crash detection; a stuck/crashing XBE is killed and reported while the batch continues, and the
+  status bar shows what is being worked on. The KB no longer degrades as it grows (compact JSON, O(1) corroboration lookups, learning
+  capped per XBE, saved every 10 files instead of every file).
+- **Sorting works everywhere.** Root cause: Qt's default item flags include "user checkable", which hijacked my comparison so no cell ever
+  compared less-than. Columns now sort numerically/hex-aware (sizes, addresses, confidence rank, `WxH`).
+- **Findings grouped by confidence again** (Confirmed > Probable > Speculative, then by category).
+- **Textures rebuilt** (`textures.py` + new tab). XPR0 containers are found *inside XBEs* (title/save images etc.) and in standalone
+  `.xpr/.xbx` (open files or scan a folder), plus embedded D3DTexture headers. All formats in the supplied header, Morton-swizzled
+  (square and non-square), linear/pitched, DXT1/3/5, cubemaps, mip/face/channel/zoom controls, and a **manual decode** panel
+  (offset, size, format, layout, pitch) for anything undetected. The old scanner only looked for headers with data pointers,
+  so it could never find XPR containers - that is why 100 XBEs showed nothing.
+- **Real projection/FOV/frustum search** (`analysis.find_projection`): perspective-matrix construction (m00/m11/m22/m23=1.0/m32 stores,
+  `fptan`), the FOV/aspect/near/far constants read by that code (data constants *and* float immediates), calls that pass
+  (fov, aspect, near, far) as float immediates, `D3DDevice_SetTransform(D3DTS_PROJECTION, m)` linked to the matrix via symbols
+  (D3DTS_PROJECTION = 1, from xbox.h), and screen-space float constants (640.0, 1/480, 320, ...).
+- **Per-site patch plan** (`plan.py`): back buffer, viewport, *internal/render-target* size, each render target (screen-sized and
+  fractional ones scale; power-of-two shadow maps are left alone), buffers, v-sync, MSAA, present flags, FOV (scale or Hor+ 4:3->16:9),
+  aspect, near/far, screen-space floats - each an editable row. Linked display-mode rows are all-or-nothing.
+- **Video modes** from your AV_MODE list (`avmodes.py`): 640x480, 720x480, 640x576, 720x576, 1280x720, 1920x1080 and which outputs carry them.
+- **RAM model** (64 MB stock and 128 MB, green/yellow/red) with MSAA, buffer count, depth, render targets, XBE image, reserved memory.
+  It models the *configuration*; the game's own heap is unknowable from the XBE (assumptions are printed in the GUI).
+- Padding heuristic fixed: floats such as 0.1f (0x3DCCCCCD) contain `CC CC` and were splitting functions.
+
+### New CLI options for `fix`
+`--backbuffer WxH --viewport WxH --internal WxH --fov-scale F --hor-plus --far-scale F --near-scale F --msaa none|2x|4x|9x --scale-floats`
+`xbetune tex <xbe|xpr|folder> --extract out/` lists/extracts textures from anything.
+
+### Limits specific to the new parts
+- Projection detection recognises the **D3D left-handed x87 layout** (m23 = 1.0, m33 not 1.0). SSE-built matrices, matrices from
+  libraries/D3DX, and other layouts are not found; calls with non-immediate float args are not traced. Frustum *culling* (plane extraction,
+  distance culling) is not detected - only projection setup and its near/far constants.
+- Render-target sizes need symbol detection (XbSymbolDatabase) and immediate size arguments.
+- "Internal render size" maps to render targets and screen-space constants; the back buffer is what D3D actually creates, and the GPU scaler
+  maps it to the AV mode. XC_VIDEO flag bit values and D3DPRESENTFLAG values are still not in the supplied header (unverified).
+- All of this is validated on synthetic fixtures only (34 tests incl. headless GUI); retail behaviour is untested.
+
+## Honest limits
+- Still validated only on a synthetic XBE (18 tests), **not on retail games**. The symbol helper is verified to compile,
+  run and parse; whether XbSymbolDatabase finds your titles' symbols and what exact names it reports is unverified here
+  (names are normalised: build suffix / `__LTCG` stripped). LTCG register-convention functions are named but not arg-traced.
+- Kernel ordinals table is a small recalled subset. D3DPRESENTFLAG_WIDESCREEN etc. are not in the supplied header: still unverified.
+- Speculative-by-nature: aspect/FOV constants (shared constants affect every user), video-flag masks.
+- 720p is usually more than resolution numbers (UI math, tiling, RAM). The RAM budget is a rough estimate.
+- Ghidra export and xemu launch/capture remain untested; Ghidra import and screenshot diff are tested.
+- Speed ~90k insn/s per file (~12 s per 3 MB of code); bulk scans parallelise across files.

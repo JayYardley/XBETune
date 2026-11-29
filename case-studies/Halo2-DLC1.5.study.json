@@ -1,0 +1,1563 @@
+{
+  "format": "xbetune-reference-study-v1",
+  "analysis_level": "static_reconstruction_only",
+  "verified_in_game": false,
+  "patch_applied_to_disk": false,
+  "source": {
+    "sha256": "21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd",
+    "bytes": 4919296,
+    "title_id": 1297285220,
+    "title": "Halo 2",
+    "version": 2051,
+    "first30": "58424548c1ae89f9566dc8110dc0bb9971f7d9e96d82adcd04cd28c67f82",
+    "libraries": [
+      "XAPILIB 1.0.5849",
+      "XBOXKRNL 1.0.5849",
+      "LIBCPMT 1.0.5849",
+      "LIBCMT 1.0.5849",
+      "DSOUND 1.0.5849",
+      "XVOICE 1.0.5849",
+      "VOICMAIL 1.0.5849",
+      "XONLINES 1.0.5849",
+      "D3D8LTCG 1.0.5849",
+      "XGRAPHCL 1.0.5849"
+    ]
+  },
+  "jmp": {
+    "metadata": {
+      "system": "Xbox",
+      "game-title": "Halo 2 - DLC 1.5",
+      "region": "GLOBAL",
+      "version": "4D530064 (MS-100) [ENG Version 05 DLC] {A5B0B715}",
+      "author": "grimdoomer",
+      "notes": "Grimdoomer Halo 2 HD patch 1.1 - for DLC 1.5 xbe<br>Download config file and place in Halo 2 game dir:<br>https://jayxbox.com/All-Patches/titles/Halo%202/grim1.1/hd_config.ini<br><br>More info here: https://github.com/grimdoomer/Halo-2-HD"
+    },
+    "sha256": "547f7f5c0ebdd4fabfcb4644b5ebbbb6d2a9a27baeac014ab0b07ab0e623facc",
+    "enabled_records": 40,
+    "disabled_records": 1,
+    "offset_records": 38,
+    "search_pairs": 1,
+    "append_records": 1
+  },
+  "ini": {
+    "sha256": "32c8ac177e8200e77862b5933665340f60acd3440da3be0bb0ac9c2b08795ce2",
+    "options": [
+      {
+        "key": "Enable1080iSupport",
+        "value": false,
+        "description": " Set to true to enable 1080i support or false to disable. Setting this to false will let you keep 1080i enabled on the console but ignore it in-game (defaults to next highest resolution enabled).",
+        "line": 6,
+        "semantic_group": "video_mode",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x4B51A48C",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928128,
+          "va": 5866112,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "Enable720pSupport",
+        "value": true,
+        "description": "Set to true to enable 720p support or false to disable. Setting this to false will let you keep 720p enabled on the console but ignore it in-game (defaults to next highest resolution enabled).",
+        "line": 11,
+        "semantic_group": "video_mode",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x3F060FF9",
+          "type": "bool",
+          "raw_default": "0x00000001",
+          "binary_default": true,
+          "file_offset": 4928140,
+          "va": 5866124,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "DisableAnamorphicScaling",
+        "value": true,
+        "description": "Set to true to disable anamorphic scaling or false to leave it enabled. Without this patch the game would always use anamorphic scaling when in wide screen mode. The patch disables it by default. If you're not sure what this is just leave it set to true.",
+        "line": 16,
+        "semantic_group": "aspect_and_screen",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0xC6F838A8",
+          "type": "bool",
+          "raw_default": "0x00000001",
+          "binary_default": true,
+          "file_offset": 4928152,
+          "va": 5866136,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "DisableAtmosphericFog",
+        "value": false,
+        "description": "Set to true to disable atmospheric fog or false to leave it enabled. Disabling atmospheric fog can provide a slight FPS increase but will cause things like water to have a loss of quality.",
+        "line": 20,
+        "semantic_group": "rendering",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0xF02AD616",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928164,
+          "va": 5866148,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "FieldOfView",
+        "value": 70,
+        "description": "Field of view adjustment, the normal field of view for Halo 2 is 70 degrees. Supports whole numbers or decimals ex: 70 and 70.125 are both valid.",
+        "line": 24,
+        "semantic_group": "camera",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x6AB10407",
+          "type": "float32",
+          "raw_default": "0x00000046",
+          "binary_default": 9.80908925027372e-44,
+          "file_offset": 4928176,
+          "va": 5866160,
+          "default_differs_from_ini": true,
+          "suspicious_float_encoding": true
+        }
+      },
+      {
+        "key": "SplitScreenFavor",
+        "value": 1,
+        "description": "Determines how the screen will be split when playing with 2 players, only used when widescreen is enabled: 1 = horizontal split 2 = vertical split (default)",
+        "line": 29,
+        "semantic_group": "aspect_and_screen",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0xC156D0A4",
+          "type": "int",
+          "raw_default": "0x00000002",
+          "binary_default": 2,
+          "file_offset": 4928188,
+          "va": 5866172,
+          "default_differs_from_ini": true,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "DisableHud",
+        "value": false,
+        "description": "Set to true to disable the HUD.",
+        "line": 32,
+        "semantic_group": "rendering",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x1B9786A1",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928200,
+          "va": 5866184,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "DebugMode",
+        "value": false,
+        "description": "Set to true to enable on screen performance counters including: FPS counter, GPU clock speed.",
+        "line": 35,
+        "semantic_group": "rendering",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x611DA1BE",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928212,
+          "va": 5866196,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "SetHddSpeed",
+        "value": false,
+        "description": "Set to true to change HDD transfer speed, false to leave at default speed set by BIOS. Increasing the HDD transfer speed can help read in data faster which decreases loading times and reduces pop-in.",
+        "line": 39,
+        "semantic_group": "hardware",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x65FC3CC5",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928224,
+          "va": 5866208,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "HddSpeed",
+        "value": 3,
+        "description": "UDMA transfer speed to set on the HDD, only used when SetHddSpeed is set to true. Possible values are 2 - 5, when using UDMA 4 or 5 you MUST have an 80-pin IDE cable or errors will occur when trying to read/write from the HDD. UDMA 3 is the fastest you can go when using the stock IDE cable or any other 40-pin IDE cable. If you set HddSpeed to a value that the HDD doesn't support the highest value the HDD supports will be used instead.",
+        "line": 45,
+        "semantic_group": "hardware",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x1E21DA0D",
+          "type": "int",
+          "raw_default": "0x00000003",
+          "binary_default": 3,
+          "file_offset": 4928236,
+          "va": 5866220,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "OverclockGPU",
+        "value": false,
+        "description": " 4. Overclocking will only help so much. There will be times when the GPU isn't maxed and further overclocking doesn't cause the FPS to increase. The GPU simply wasn't meant to handle this much load and even with overclocking it only has so much processing power considering how many pixels it needs to draw when running in 720p+.  WARNING WARNING WARNING WARNING WARNING WARNING WARNING WARNING WARNING WARNING WARNING Set to true to enable GPU overclocking, false to disable.",
+        "line": 114,
+        "semantic_group": "hardware",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0xB0F1B6E5",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928248,
+          "va": 5866232,
+          "default_differs_from_ini": false,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "GPUClockStep",
+        "value": 32,
+        "description": "we've seen a GPU clock and be considered stable is upwards of 400Mhz and that is considered a \"cream of the crop\" GPU. Others have failed to overclock passed 300Mhz and some will not even make it that hight at all.  If you increase this value it's recommended you only add +1 and then let the console run for upwards of 20-30 minutes before making additional changes.  The best test is one that will put the most stress on the GPU, increasing this value and then idling at the main menu doesn't mean it's stable.",
+        "line": 131,
+        "semantic_group": "hardware",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0xDC90CDDB",
+          "type": "int",
+          "raw_default": "0x0000001C",
+          "binary_default": 28,
+          "file_offset": 4928260,
+          "va": 5866244,
+          "default_differs_from_ini": true,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "EnableFanSpeedOverride",
+        "value": true,
+        "description": "If set to true the stock fan speed will be overridden using the fan speed value below. If you try to enable GPU overclocking and disable the fan speed override the fans will be forced to max to protect your xbox from yourself, who clearly didn't read the warnings above. Fan speed override will only take effect if GPU overclocking is enabled. If you don't want GPU overclocking but do want fan speed increased while playing you should change the settings in your dashboard/BIOS instead.",
+        "line": 138,
+        "semantic_group": "hardware",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0x40F0721B",
+          "type": "bool",
+          "raw_default": "0x00000000",
+          "binary_default": false,
+          "file_offset": 4928272,
+          "va": 5866256,
+          "default_differs_from_ini": true,
+          "suspicious_float_encoding": false
+        }
+      },
+      {
+        "key": "FanSpeedValue",
+        "value": 75,
+        "description": "Integer value from 10 to 100 that represents the speed the fans should be set to (in percent). Ex: 75 = 75% speed. The default fan speed the console runs with is 10%.",
+        "line": 142,
+        "semantic_group": "hardware",
+        "embedded_key_locations": [],
+        "crc_table_entry": {
+          "hash": "0xC6C92D4D",
+          "type": "int",
+          "raw_default": "0x00000064",
+          "binary_default": 100,
+          "file_offset": 4928284,
+          "va": 5866268,
+          "default_differs_from_ini": true,
+          "suspicious_float_encoding": false
+        }
+      }
+    ],
+    "linked_embedded_keys": 14,
+    "table": {
+      "hash_algorithm": "crc32-initial-ffffffff-final-ffffffff",
+      "hash_matches": 14,
+      "entry_bytes": 12,
+      "type_enum": {
+        "0": "int",
+        "1": "float32",
+        "2": "string_ptr",
+        "3": "bool"
+      },
+      "embedded_ini_paths": [
+        {
+          "path": "D:\\hd_config.ini",
+          "file_offset": 4927320,
+          "va": 5865304
+        }
+      ]
+    }
+  },
+  "reconstruction": {
+    "sha256": "543165e312e85fe43ab6cfb891c291ff98af1a2a5766196d0a0080b5408c5cc9",
+    "bytes": 4931584,
+    "appended_bytes": 12288,
+    "changed_offset_bytes": 1375,
+    "source_image_size": 5788096,
+    "new_image_size": 5800384,
+    "source_sections": 33,
+    "new_sections": 34,
+    "size_of_headers": {
+      "before": 8192,
+      "after": 8192
+    },
+    "init_flags": {
+      "before": 2147483653,
+      "after": 2147483649
+    },
+    "entry_point": {
+      "before": 2992606,
+      "after": 2992606
+    },
+    "original_first30_same": true
+  },
+  "section_changes": [
+    {
+      "index": 33,
+      "before": null,
+      "after": {
+        "name": ".hacks",
+        "va": 5857280,
+        "vsize": 12288,
+        "raw": 4919296,
+        "rawsize": 12288,
+        "flags": 7
+      },
+      "change": "added"
+    }
+  ],
+  "header_flag_changes": {
+    "set_bits": "0x00000000",
+    "cleared_bits": "0x00000004",
+    "xinit_limit_devkit_memory_cleared": true
+  },
+  "payload_profile": {
+    "trailing_zero_bytes": 3127,
+    "nonzero_bytes": 7345,
+    "note": "Do not allocate from trailing zeros without analysing code/data xrefs"
+  },
+  "record_counts_by_kind": {
+    "header": 2,
+    "certificate": 1,
+    "section_table": 34,
+    "code_detour": 1,
+    "appended_payload": 1
+  },
+  "records": [
+    {
+      "line": 12,
+      "offset": 269,
+      "va": 65805,
+      "kind": "header",
+      "length": 24,
+      "changed_bytes": 3,
+      "old_preview": "515800840100002ba6004684010100210000007003010005",
+      "new_preview": "815800840100002ba6004684010100220000007003010001",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 14,
+      "offset": 332,
+      "va": 65868,
+      "kind": "header",
+      "length": 55,
+      "changed_bytes": 16,
+      "old_preview": "a40c0100b60c0100880c0100b6f62c5b000000000a000000",
+      "new_preview": "f80c01000a0d0100dc0c0100b6f62c5b000000000a000000",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 16,
+      "offset": 412,
+      "va": 65948,
+      "kind": "certificate",
+      "length": 13,
+      "changed_bytes": 7,
+      "old_preview": "00000000000000000000000000",
+      "new_preview": "200048004400200031002e0035",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 18,
+      "offset": 900,
+      "va": 66436,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 4,
+      "old_preview": "da0a010000000000a80a0100aa",
+      "new_preview": "280b010000000000e00a0100e2",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 20,
+      "offset": 956,
+      "va": 66492,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 4,
+      "old_preview": "e00a010000000000aa0a0100ac",
+      "new_preview": "2e0b010000000000e20a0100e4",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 22,
+      "offset": 1012,
+      "va": 66548,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 4,
+      "old_preview": "e70a010000000000ac0a0100ae",
+      "new_preview": "350b010000000000e40a0100e6",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 24,
+      "offset": 1068,
+      "va": 66604,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 4,
+      "old_preview": "ee0a010000000000ae0a0100b0",
+      "new_preview": "3c0b010000000000e60a0100e8",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 26,
+      "offset": 1124,
+      "va": 66660,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 4,
+      "old_preview": "f60a010000000000b00a0100b2",
+      "new_preview": "440b010000000000e80a0100ea",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 28,
+      "offset": 1180,
+      "va": 66716,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 4,
+      "old_preview": "fb0a010000000000b20a0100b4",
+      "new_preview": "490b010000000000ea0a0100ec",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 30,
+      "offset": 1236,
+      "va": 66772,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "000b010000000000b40a0100b6",
+      "new_preview": "4e0b010000000000ec0a0100ee",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 32,
+      "offset": 1292,
+      "va": 66828,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "070b010000000000b60a0100b8",
+      "new_preview": "550b010000000000ee0a0100f0",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 34,
+      "offset": 1348,
+      "va": 66884,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "0f0b010000000000b80a0100ba",
+      "new_preview": "5d0b010000000000f00a0100f2",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 36,
+      "offset": 1404,
+      "va": 66940,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "160b010000000000ba0a0100bc",
+      "new_preview": "640b010000000000f20a0100f4",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 38,
+      "offset": 1460,
+      "va": 66996,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "1f0b010000000000bc0a0100be",
+      "new_preview": "6d0b010000000000f40a0100f6",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 40,
+      "offset": 1516,
+      "va": 67052,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "280b010000000000be0a0100be",
+      "new_preview": "760b010000000000f60a0100f8",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 42,
+      "offset": 1572,
+      "va": 67108,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "310b010000000000be0a0100c0",
+      "new_preview": "7f0b010000000000f80a0100fa",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 44,
+      "offset": 1628,
+      "va": 67164,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "3a0b010000000000c00a0100c0",
+      "new_preview": "880b010000000000fa0a0100fc",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 46,
+      "offset": 1684,
+      "va": 67220,
+      "kind": "section_table",
+      "length": 13,
+      "changed_bytes": 3,
+      "old_preview": "430b010000000000c00a0100c0",
+      "new_preview": "910b010000000000fc0a0100fe",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 48,
+      "offset": 1740,
+      "va": 67276,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 4,
+      "old_preview": "4c0b010000000000c00a0100c00a",
+      "new_preview": "9a0b010000000000fe0a0100000b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 50,
+      "offset": 1796,
+      "va": 67332,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "550b010000000000c00a0100c00a",
+      "new_preview": "a30b010000000000000b0100020b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 52,
+      "offset": 1852,
+      "va": 67388,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "5e0b010000000000c00a0100c00a",
+      "new_preview": "ac0b010000000000020b0100040b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 54,
+      "offset": 1908,
+      "va": 67444,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "660b010000000000c00a0100c00a",
+      "new_preview": "b40b010000000000040b0100060b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 56,
+      "offset": 1964,
+      "va": 67500,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "6f0b010000000000c00a0100c20a",
+      "new_preview": "bd0b010000000000060b0100080b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 58,
+      "offset": 2020,
+      "va": 67556,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "780b010000000000c20a0100c20a",
+      "new_preview": "c60b010000000000080b01000a0b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 60,
+      "offset": 2076,
+      "va": 67612,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "800b010000000000c20a0100c40a",
+      "new_preview": "ce0b0100000000000a0b01000c0b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 62,
+      "offset": 2132,
+      "va": 67668,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "840b010000000000c40a0100c60a",
+      "new_preview": "d20b0100000000000c0b01000e0b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 64,
+      "offset": 2188,
+      "va": 67724,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "880b010000000000c60a0100c80a",
+      "new_preview": "d60b0100000000000e0b0100100b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 66,
+      "offset": 2244,
+      "va": 67780,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "8f0b010000000000c80a0100ca0a",
+      "new_preview": "dd0b010000000000100b0100120b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 68,
+      "offset": 2300,
+      "va": 67836,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "950b010000000000ca0a0100cc0a",
+      "new_preview": "e30b010000000000120b0100140b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 70,
+      "offset": 2356,
+      "va": 67892,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "9b0b010000000000cc0a0100cc0a",
+      "new_preview": "e90b010000000000140b0100160b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 72,
+      "offset": 2412,
+      "va": 67948,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "a20b010000000000cc0a0100ce0a",
+      "new_preview": "f00b010000000000160b0100180b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 74,
+      "offset": 2468,
+      "va": 68004,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 5,
+      "old_preview": "a90b010000000000ce0a0100d00a",
+      "new_preview": "f70b010000000000180b01001a0b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 76,
+      "offset": 2524,
+      "va": 68060,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 6,
+      "old_preview": "b20b010000000000d00a0100d20a",
+      "new_preview": "000c0100000000001a0b01001c0b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 78,
+      "offset": 2580,
+      "va": 68116,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 6,
+      "old_preview": "bc0b010000000000d20a0100d40a",
+      "new_preview": "0a0c0100000000001c0b01001e0b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 80,
+      "offset": 2636,
+      "va": 68172,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 6,
+      "old_preview": "c60b010000000000d40a0100d60a",
+      "new_preview": "140c0100000000001e0b0100200b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 82,
+      "offset": 2692,
+      "va": 68228,
+      "kind": "section_table",
+      "length": 14,
+      "changed_bytes": 6,
+      "old_preview": "cf0b010000000000d60a0100d80a",
+      "new_preview": "1d0c010000000000200b0100220b",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 84,
+      "offset": 2728,
+      "va": 68264,
+      "kind": "section_table",
+      "length": 1314,
+      "changed_bytes": 1200,
+      "old_preview": "000000000000000000000000000000000000000000000000",
+      "new_preview": "07000000006059000030000000104b0000300000240c0100",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 86,
+      "offset": 2927040,
+      "va": 2992576,
+      "kind": "code_detour",
+      "length": 6,
+      "changed_bytes": 5,
+      "old_preview": "6a006a006a00",
+      "new_preview": "6800605900c3",
+      "note": "Halo 2 HD"
+    },
+    {
+      "line": 88,
+      "offset": 4919296,
+      "va": 5857280,
+      "kind": "appended_payload",
+      "length": 12288,
+      "changed_bytes": 12288,
+      "old_preview": "",
+      "new_preview": "558bec51e83702000068307f5900ff158c83590083c404e8",
+      "note": "Reconstructed in memory"
+    }
+  ],
+  "detours": [
+    {
+      "file_offset": 2927040,
+      "source_va": 2992576,
+      "target_va": 5857280,
+      "opcode": "push imm32; ret",
+      "target_section": ".hacks",
+      "mapped_target": true,
+      "executable_target": true
+    }
+  ],
+  "warnings": [
+    "JMP line 9: search/replacement bytes are identical; treated as a no-op sentinel",
+    "Reconstructed SizeOfImage is 3648 bytes below the last section end (source deficit 0 bytes); verify XBE loader semantics, do not assume invalidity",
+    "INI key FieldOfView: float-typed default is raw 0x00000046 (9.81e-44 as IEEE754), not a plausible FOV; the supplied INI may be necessary to override this value",
+    "New section .hacks is both executable and writable; do not classify as a safe code cave for unrelated games",
+    "The Halo 2 HD upstream implementation requires a 128 MB RAM upgrade for 720p/1080i; the setting does not override the hardware checks. On 64 MB consoles it supports 480p wide only.",
+    "Anamorphic scaling is an independent rendering concern: do not infer native widescreen projection solely from this switch.",
+    "GPU clock estimate (MHz) = step * 16.6667 / 2; the estimate is not a stability guarantee.",
+    "XBE init bit 0x4 (XINIT_LIMIT_DEVKIT_MEMORY) is cleared; this does not physically add RAM to a 64 MB console"
+  ],
+  "hypotheses": [
+    "Observe the branch from the original code detour into the appended section; this proves control-flow linkage, not that a particular feature activates.",
+    "Probe the external INI reads at runtime: key strings establish possible settings, not necessarily the effective rendering state.",
+    "Before adapting this patch to another engine, identify CreateDevice, render-target ownership, video-mode gating, texture and geometry caches, and runtime memory-allocation contracts.",
+    "Measure actual RAM use and tile/depth allocations on 64 MB hardware; an XBE image-size increase is not a complete framebuffer budget.",
+    "Preserve independent FOV, anamorphic aspect, split-screen layout, Bink playback and fog coordinate paths in any HD experiment."
+  ],
+  "evidence_graph": {
+    "schema": 1,
+    "nodes": [
+      {
+        "id": "original",
+        "label": "Halo 2 (original XBE)",
+        "kind": "xbe",
+        "sha256": "21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd"
+      },
+      {
+        "id": "derived",
+        "label": "In-memory reconstruction",
+        "kind": "candidate",
+        "verified_in_game": false
+      },
+      {
+        "id": "section:.hacks:33",
+        "label": ".hacks at 0x596000",
+        "kind": "added_section",
+        "executable": true,
+        "writable": true
+      },
+      {
+        "id": "detour:0",
+        "label": "push imm32; ret @ 0x2DA9C0",
+        "kind": "detour",
+        "source_va": 2992576,
+        "target_va": 5857280
+      },
+      {
+        "id": "path:0",
+        "label": "D:\\hd_config.ini",
+        "kind": "external_configuration_path",
+        "va": 5865304
+      },
+      {
+        "id": "option:Enable1080iSupport",
+        "label": "Enable1080iSupport",
+        "kind": "ini_option",
+        "group": "video_mode",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:Enable720pSupport",
+        "label": "Enable720pSupport",
+        "kind": "ini_option",
+        "group": "video_mode",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:DisableAnamorphicScaling",
+        "label": "DisableAnamorphicScaling",
+        "kind": "ini_option",
+        "group": "aspect_and_screen",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:DisableAtmosphericFog",
+        "label": "DisableAtmosphericFog",
+        "kind": "ini_option",
+        "group": "rendering",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:FieldOfView",
+        "label": "FieldOfView",
+        "kind": "ini_option",
+        "group": "camera",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:SplitScreenFavor",
+        "label": "SplitScreenFavor",
+        "kind": "ini_option",
+        "group": "aspect_and_screen",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:DisableHud",
+        "label": "DisableHud",
+        "kind": "ini_option",
+        "group": "rendering",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:DebugMode",
+        "label": "DebugMode",
+        "kind": "ini_option",
+        "group": "rendering",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:SetHddSpeed",
+        "label": "SetHddSpeed",
+        "kind": "ini_option",
+        "group": "hardware",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:HddSpeed",
+        "label": "HddSpeed",
+        "kind": "ini_option",
+        "group": "hardware",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:OverclockGPU",
+        "label": "OverclockGPU",
+        "kind": "ini_option",
+        "group": "hardware",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:GPUClockStep",
+        "label": "GPUClockStep",
+        "kind": "ini_option",
+        "group": "hardware",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:EnableFanSpeedOverride",
+        "label": "EnableFanSpeedOverride",
+        "kind": "ini_option",
+        "group": "hardware",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "option:FanSpeedValue",
+        "label": "FanSpeedValue",
+        "kind": "ini_option",
+        "group": "hardware",
+        "effective_runtime_value": "unverified"
+      },
+      {
+        "id": "upstream_source:0",
+        "label": "memory_gate",
+        "kind": "external_source_note",
+        "statement": "Source distinguishes 128 MB and 64 MB paths; HD 720p and 1080i require upgraded RAM; stock 64 MB supports 480p wide.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:1",
+        "label": "triple_buffering",
+        "kind": "external_source_note",
+        "statement": "On 128 MB path source enables triple buffering and alters D3DDevice8_Swap and render-target synchronization.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:2",
+        "label": "cache_relocation",
+        "kind": "external_source_note",
+        "statement": "Source has 128 MB geometry and texture cache relocation/expansion hooks; defines 25/30 MiB texture and 15/20 MiB geometry cache variants.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:3",
+        "label": "allocator",
+        "kind": "external_source_note",
+        "statement": "Source adjusts physical memory regions and patches max PFN on 128 MB systems; distinct 1 MiB low-memory adjustment.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:4",
+        "label": "video_gating",
+        "kind": "external_source_note",
+        "statement": "Video flag filtering, progressive/interlaced selection, wide 480p, screen-bound initialization and D3D device creation are separate modification concerns.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:5",
+        "label": "projection",
+        "kind": "external_source_note",
+        "statement": "Camera FOV, widescreen/anamorphic scaling and split-screen viewport divide are independent runtime paths.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:6",
+        "label": "effects_and_hud",
+        "kind": "external_source_note",
+        "statement": "Atmospheric fog, screen effects, HUD and split-screen bars require independent handling at HD.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:7",
+        "label": "configuration_runtime",
+        "kind": "external_source_note",
+        "statement": "External D:\\hd_config.ini is read by a CRC32-keyed table with float/int/bool types; defaults may differ from INI values.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/Config.asm"
+      },
+      {
+        "id": "upstream_source:8",
+        "label": "kernel_cleanup",
+        "kind": "external_source_note",
+        "statement": "Source hooks HalReturnToFirmware to cold reboot after running because kernel changes can make returning to dashboard unstable.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      },
+      {
+        "id": "upstream_source:9",
+        "label": "version_compatibility",
+        "kind": "external_source_note",
+        "statement": "The v1.1 release ships separate 1.0 and 1.5 update patches; file addresses are build-specific.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/releases/tag/v1.1"
+      },
+      {
+        "id": "upstream_source:10",
+        "label": "fmv",
+        "kind": "external_source_note",
+        "statement": "The v1.1 release fixes Bink videos rendering at a fixed 640x480 rather than game-selected resolution.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/releases/tag/v1.1"
+      },
+      {
+        "id": "upstream_source:11",
+        "label": "emulator_compatibility",
+        "kind": "external_source_note",
+        "statement": "Upstream author reports the mod was validated on real hardware, not PC Xbox emulators; xemu compatibility must be tested separately.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD#readme"
+      },
+      {
+        "id": "upstream_source:12",
+        "label": "known_issues",
+        "kind": "external_source_note",
+        "statement": "Known issues include small HD HUD, 640x480 menu/lobby screens, fog scrolling/bleed, checkpoint differences and 128MB xbdm screenshot limitations.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD#readme"
+      },
+      {
+        "id": "upstream_source:13",
+        "label": "source_address_mismatch",
+        "kind": "external_source_note",
+        "statement": "Public main source lists .hacks at 0x586000 while DLC1.5 JMP reconstructs .hacks at 0x596000. Do not treat main source VA map as DLC1.5-confirmed.",
+        "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm"
+      }
+    ],
+    "edges": [
+      {
+        "from": "original",
+        "to": "derived",
+        "relation": "transformed_by_JMP",
+        "evidence": "simulated_only"
+      },
+      {
+        "from": "derived",
+        "to": "section:.hacks:33",
+        "relation": "contains",
+        "evidence": "section_table_observed"
+      },
+      {
+        "from": "original",
+        "to": "detour:0",
+        "relation": "code_edit",
+        "evidence": "byte_observed"
+      },
+      {
+        "from": "detour:0",
+        "to": "section:.hacks:33",
+        "relation": "control_transfer",
+        "evidence": "instruction_decoded",
+        "target_va": 5857280
+      },
+      {
+        "from": "derived",
+        "to": "path:0",
+        "relation": "contains_path_literal",
+        "evidence": "bytes_observed"
+      },
+      {
+        "from": "derived",
+        "to": "option:Enable1080iSupport",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:Enable1080iSupport",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866112,
+        "crc32": "0x4B51A48C",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:Enable1080iSupport",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:Enable720pSupport",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:Enable720pSupport",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866124,
+        "crc32": "0x3F060FF9",
+        "binary_default": true
+      },
+      {
+        "from": "path:0",
+        "to": "option:Enable720pSupport",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:DisableAnamorphicScaling",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:DisableAnamorphicScaling",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866136,
+        "crc32": "0xC6F838A8",
+        "binary_default": true
+      },
+      {
+        "from": "path:0",
+        "to": "option:DisableAnamorphicScaling",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:DisableAtmosphericFog",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:DisableAtmosphericFog",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866148,
+        "crc32": "0xF02AD616",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:DisableAtmosphericFog",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:FieldOfView",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:FieldOfView",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866160,
+        "crc32": "0x6AB10407",
+        "binary_default": 9.80908925027372e-44
+      },
+      {
+        "from": "path:0",
+        "to": "option:FieldOfView",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:SplitScreenFavor",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:SplitScreenFavor",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866172,
+        "crc32": "0xC156D0A4",
+        "binary_default": 2
+      },
+      {
+        "from": "path:0",
+        "to": "option:SplitScreenFavor",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:DisableHud",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:DisableHud",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866184,
+        "crc32": "0x1B9786A1",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:DisableHud",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:DebugMode",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:DebugMode",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866196,
+        "crc32": "0x611DA1BE",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:DebugMode",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:SetHddSpeed",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:SetHddSpeed",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866208,
+        "crc32": "0x65FC3CC5",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:SetHddSpeed",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:HddSpeed",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:HddSpeed",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866220,
+        "crc32": "0x1E21DA0D",
+        "binary_default": 3
+      },
+      {
+        "from": "path:0",
+        "to": "option:HddSpeed",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:OverclockGPU",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:OverclockGPU",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866232,
+        "crc32": "0xB0F1B6E5",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:OverclockGPU",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:GPUClockStep",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:GPUClockStep",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866244,
+        "crc32": "0xDC90CDDB",
+        "binary_default": 28
+      },
+      {
+        "from": "path:0",
+        "to": "option:GPUClockStep",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:EnableFanSpeedOverride",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:EnableFanSpeedOverride",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866256,
+        "crc32": "0x40F0721B",
+        "binary_default": false
+      },
+      {
+        "from": "path:0",
+        "to": "option:EnableFanSpeedOverride",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "derived",
+        "to": "option:FanSpeedValue",
+        "relation": "candidate_external_setting",
+        "evidence": "supplied_ini_only"
+      },
+      {
+        "from": "derived",
+        "to": "option:FanSpeedValue",
+        "relation": "contains_typed_crc_record",
+        "evidence": "hash_and_type_matched",
+        "va": 5866268,
+        "crc32": "0xC6C92D4D",
+        "binary_default": 100
+      },
+      {
+        "from": "path:0",
+        "to": "option:FanSpeedValue",
+        "relation": "possible_configuration_input",
+        "evidence": "inferred_from_path_and_ini"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:0",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:1",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:2",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:3",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:4",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:5",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:6",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:7",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:8",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:9",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:10",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:11",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:12",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      },
+      {
+        "from": "original",
+        "to": "upstream_source:13",
+        "relation": "may_relate_to",
+        "evidence": "upstream_source_only_unverified_on_this_binary"
+      }
+    ],
+    "note": "Structural evidence graph: a path or hash is not proof that a setting was used at runtime. External source claims are distinct from binary evidence."
+  },
+  "source_annotations": [
+    {
+      "topic": "memory_gate",
+      "statement": "Source distinguishes 128 MB and 64 MB paths; HD 720p and 1080i require upgraded RAM; stock 64 MB supports 480p wide.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "triple_buffering",
+      "statement": "On 128 MB path source enables triple buffering and alters D3DDevice8_Swap and render-target synchronization.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "cache_relocation",
+      "statement": "Source has 128 MB geometry and texture cache relocation/expansion hooks; defines 25/30 MiB texture and 15/20 MiB geometry cache variants.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "allocator",
+      "statement": "Source adjusts physical memory regions and patches max PFN on 128 MB systems; distinct 1 MiB low-memory adjustment.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "video_gating",
+      "statement": "Video flag filtering, progressive/interlaced selection, wide 480p, screen-bound initialization and D3D device creation are separate modification concerns.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "projection",
+      "statement": "Camera FOV, widescreen/anamorphic scaling and split-screen viewport divide are independent runtime paths.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "effects_and_hud",
+      "statement": "Atmospheric fog, screen effects, HUD and split-screen bars require independent handling at HD.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "configuration_runtime",
+      "statement": "External D:\\hd_config.ini is read by a CRC32-keyed table with float/int/bool types; defaults may differ from INI values.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/Config.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "kernel_cleanup",
+      "statement": "Source hooks HalReturnToFirmware to cold reboot after running because kernel changes can make returning to dashboard unstable.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "version_compatibility",
+      "statement": "The v1.1 release ships separate 1.0 and 1.5 update patches; file addresses are build-specific.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/releases/tag/v1.1",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "fmv",
+      "statement": "The v1.1 release fixes Bink videos rendering at a fixed 640x480 rather than game-selected resolution.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/releases/tag/v1.1",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "emulator_compatibility",
+      "statement": "Upstream author reports the mod was validated on real hardware, not PC Xbox emulators; xemu compatibility must be tested separately.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD#readme",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "known_issues",
+      "statement": "Known issues include small HD HUD, 640x480 menu/lobby screens, fog scrolling/bleed, checkpoint differences and 128MB xbdm screenshot limitations.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD#readme",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    },
+    {
+      "topic": "source_address_mismatch",
+      "statement": "Public main source lists .hacks at 0x586000 while DLC1.5 JMP reconstructs .hacks at 0x596000. Do not treat main source VA map as DLC1.5-confirmed.",
+      "source_url": "https://github.com/grimdoomer/Halo-2-HD/blob/main/src/halo2_hd_patches.asm",
+      "evidence": "public upstream documentation or assembly; not separately runtime-verified on this DLC1.5 binary"
+    }
+  ]
+}

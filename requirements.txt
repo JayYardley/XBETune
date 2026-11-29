@@ -1,0 +1,6 @@
+capstone>=5.0
+numpy
+pillow
+PySide6          # GUI only; CLI works without it
+pytest           # tests only
+# optional: pyghidra (Ghidra export), mss (xemu screenshots)

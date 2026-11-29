@@ -1,0 +1,2561 @@
+{
+"D3DDevice_AddRef": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_ApplyStateBlock": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Token",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_Begin": {
+"conv": "stdcall",
+"params": [
+{
+"name": "PrimitiveType",
+"type": "D3DPRIMITIVETYPE"
+}
+]
+},
+"D3DDevice_BeginPush": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Count",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_BeginPush2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Count",
+"type": "DWORD"
+},
+{
+"name": "ppPush",
+"type": "DWORD **"
+}
+]
+},
+"D3DDevice_BeginPushBuffer": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPushBuffer",
+"type": "D3DPushBuffer *"
+}
+]
+},
+"D3DDevice_BeginStateBlock": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_BeginVisibilityTest": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_BlockOnFence": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Fence",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_BlockUntilVerticalBlank": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_CaptureStateBlock": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Token",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_Clear": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Count",
+"type": "DWORD"
+},
+{
+"name": "pRects",
+"type": "const D3DRECT *"
+},
+{
+"name": "Flags",
+"type": "DWORD"
+},
+{
+"name": "Color",
+"type": "D3DCOLOR"
+},
+{
+"name": "Z",
+"type": "float"
+},
+{
+"name": "Stencil",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_CopyRects": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pSourceSurface",
+"type": "D3DSurface *"
+},
+{
+"name": "pSourceRectsArray",
+"type": "const RECT *"
+},
+{
+"name": "cRects",
+"type": "UINT"
+},
+{
+"name": "pDestinationSurface",
+"type": "D3DSurface *"
+},
+{
+"name": "pDestPointsArray",
+"type": "const POINT *"
+}
+]
+},
+"D3DDevice_CreateCubeTexture": {
+"conv": "stdcall",
+"params": [
+{
+"name": "EdgeLength",
+"type": "UINT"
+},
+{
+"name": "Levels",
+"type": "UINT"
+},
+{
+"name": "Usage",
+"type": "DWORD"
+},
+{
+"name": "Format",
+"type": "D3DFORMAT"
+},
+{
+"name": "Pool",
+"type": "D3DPOOL"
+},
+{
+"name": "ppCubeTexture",
+"type": "D3DCubeTexture **"
+}
+]
+},
+"D3DDevice_CreateImageSurface": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Width",
+"type": "UINT"
+},
+{
+"name": "Height",
+"type": "UINT"
+},
+{
+"name": "Format",
+"type": "D3DFORMAT"
+},
+{
+"name": "ppBackBuffer",
+"type": "D3DSurface **"
+}
+]
+},
+"D3DDevice_CreateIndexBuffer": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Length",
+"type": "UINT"
+},
+{
+"name": "Usage",
+"type": "DWORD"
+},
+{
+"name": "Format",
+"type": "D3DFORMAT"
+},
+{
+"name": "Pool",
+"type": "D3DPOOL"
+},
+{
+"name": "ppIndexBuffer",
+"type": "D3DIndexBuffer **"
+}
+]
+},
+"D3DDevice_CreateIndexBuffer2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Length",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_CreatePalette": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Size",
+"type": "D3DPALETTESIZE"
+},
+{
+"name": "ppPalette",
+"type": "D3DPalette **"
+}
+]
+},
+"D3DDevice_CreatePalette2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Size",
+"type": "D3DPALETTESIZE"
+}
+]
+},
+"D3DDevice_CreatePixelShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPSDef",
+"type": "D3DPIXELSHADERDEF *"
+},
+{
+"name": "pHandle",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_CreateStateBlock": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Type",
+"type": "D3DSTATEBLOCKTYPE"
+},
+{
+"name": "pToken",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_CreateTexture": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Width",
+"type": "UINT"
+},
+{
+"name": "Height",
+"type": "UINT"
+},
+{
+"name": "Levels",
+"type": "UINT"
+},
+{
+"name": "Usage",
+"type": "DWORD"
+},
+{
+"name": "Format",
+"type": "D3DFORMAT"
+},
+{
+"name": "Pool",
+"type": "D3DPOOL"
+},
+{
+"name": "ppTexture",
+"type": "D3DTexture **"
+}
+]
+},
+"D3DDevice_CreateTexture2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Width",
+"type": "UINT"
+},
+{
+"name": "Height",
+"type": "UINT"
+},
+{
+"name": "Depth",
+"type": "UINT"
+},
+{
+"name": "Levels",
+"type": "UINT"
+},
+{
+"name": "Usage",
+"type": "DWORD"
+},
+{
+"name": "Format",
+"type": "D3DFORMAT"
+},
+{
+"name": "D3DResource",
+"type": "D3DRESOURCETYPE"
+}
+]
+},
+"D3DDevice_CreateVertexShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pDeclaration",
+"type": "const DWORD *"
+},
+{
+"name": "pFunction",
+"type": "const DWORD *"
+},
+{
+"name": "pHandle",
+"type": "DWORD *"
+},
+{
+"name": "Usage",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_CreateVolumeTexture": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Width",
+"type": "UINT"
+},
+{
+"name": "Height",
+"type": "UINT"
+},
+{
+"name": "Depth",
+"type": "UINT"
+},
+{
+"name": "Levels",
+"type": "UINT"
+},
+{
+"name": "Usage",
+"type": "DWORD"
+},
+{
+"name": "Format",
+"type": "D3DFORMAT"
+},
+{
+"name": "Pool",
+"type": "D3DPOOL"
+},
+{
+"name": "ppVolumeTexture",
+"type": "D3DVolumeTexture **"
+}
+]
+},
+"D3DDevice_DeletePixelShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_DeleteStateBlock": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Token",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_DeleteVertexShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_DeleteVertexShader_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_DrawIndexedVertices": {
+"conv": "stdcall",
+"params": [
+{
+"name": "PrimitiveType",
+"type": "D3DPRIMITIVETYPE"
+},
+{
+"name": "VertexCount",
+"type": "UINT"
+},
+{
+"name": "pIndexData",
+"type": "const PWORD"
+}
+]
+},
+"D3DDevice_DrawIndexedVerticesUP": {
+"conv": "stdcall",
+"params": [
+{
+"name": "PrimitiveType",
+"type": "D3DPRIMITIVETYPE"
+},
+{
+"name": "VertexCount",
+"type": "UINT"
+},
+{
+"name": "pIndexData",
+"type": "const PVOID"
+},
+{
+"name": "pVertexStreamZeroData",
+"type": "const PVOID"
+},
+{
+"name": "VertexStreamZeroStride",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_DrawRectPatch": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "UINT"
+},
+{
+"name": "pNumSegs",
+"type": "const FLOAT *"
+},
+{
+"name": "pRectPatchInfo",
+"type": "const D3DRECTPATCH_INFO *"
+}
+]
+},
+"D3DDevice_DrawTriPatch": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "UINT"
+},
+{
+"name": "pNumSegs",
+"type": "const FLOAT *"
+},
+{
+"name": "pTriPatchInfo",
+"type": "const D3DTRIPATCH_INFO*"
+}
+]
+},
+"D3DDevice_DrawVertices": {
+"conv": "stdcall",
+"params": [
+{
+"name": "PrimitiveType",
+"type": "D3DPRIMITIVETYPE"
+},
+{
+"name": "StartVertex",
+"type": "UINT"
+},
+{
+"name": "VertexCount",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_DrawVerticesUP": {
+"conv": "stdcall",
+"params": [
+{
+"name": "PrimitiveType",
+"type": "D3DPRIMITIVETYPE"
+},
+{
+"name": "VertexCount",
+"type": "UINT"
+},
+{
+"name": "pVertexStreamZeroData",
+"type": "const PVOID"
+},
+{
+"name": "VertexStreamZeroStride",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_DrawVertices_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "PrimitiveType",
+"type": "D3DPRIMITIVETYPE"
+}
+]
+},
+"D3DDevice_EnableOverlay": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Enable",
+"type": "BOOL"
+}
+]
+},
+"D3DDevice_End": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_EndPush": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPush",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_EndPushBuffer": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_EndStateBlock": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pToken",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_EndVisibilityTest": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_EndVisibilityTest_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_FlushVertexCache": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_GetBackBuffer": {
+"conv": "stdcall",
+"params": [
+{
+"name": "BackBuffer",
+"type": "INT"
+},
+{
+"name": "Type",
+"type": "D3DBACKBUFFER_TYPE"
+},
+{
+"name": "ppBackBuffer",
+"type": "D3DSurface **"
+}
+]
+},
+"D3DDevice_GetBackBuffer2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "BackBuffer",
+"type": "INT"
+}
+]
+},
+"D3DDevice_GetBackMaterial": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pMaterial",
+"type": "D3DMATERIAL8 *"
+}
+]
+},
+"D3DDevice_GetCreationParameters": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pParameters",
+"type": "D3DDEVICE_CREATION_PARAMETERS *"
+}
+]
+},
+"D3DDevice_GetDepthStencilSurface": {
+"conv": "stdcall",
+"params": [
+{
+"name": "ppZStencilSurface",
+"type": "D3DSurface **"
+}
+]
+},
+"D3DDevice_GetDepthStencilSurface2": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_GetDisplayFieldStatus": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pFieldStatus",
+"type": "D3DFIELD_STATUS *"
+}
+]
+},
+"D3DDevice_GetDisplayMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pModes",
+"type": "D3DDISPLAYMODE *"
+}
+]
+},
+"D3DDevice_GetGammaRamp": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pRamp",
+"type": "D3DGAMMARAMP *"
+}
+]
+},
+"D3DDevice_GetLight": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+},
+{
+"name": "pLight",
+"type": "D3DLIGHT8 *"
+}
+]
+},
+"D3DDevice_GetMaterial": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pMaterial",
+"type": "D3DMATERIAL8 *"
+}
+]
+},
+"D3DDevice_GetModelView": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pModelView",
+"type": "D3DMATRIX*"
+}
+]
+},
+"D3DDevice_GetOverlayUpdateStatus": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_GetPersistedSurface": {
+"conv": "stdcall",
+"params": [
+{
+"name": "ppSurface",
+"type": "D3DSurface **"
+}
+]
+},
+"D3DDevice_GetPersistedSurface2": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_GetPixelShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Name",
+"type": "DWORD"
+},
+{
+"name": "pHandle",
+"type": "DWORD*"
+}
+]
+},
+"D3DDevice_GetProjectionViewportMatrix": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pProjectionViewport",
+"type": "D3DMATRIX *"
+}
+]
+},
+"D3DDevice_GetPushBufferOffset": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pOffset",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_GetRenderTarget": {
+"conv": "stdcall",
+"params": [
+{
+"name": "ppRenderTarget",
+"type": "D3DSurface **"
+}
+]
+},
+"D3DDevice_GetRenderTarget2": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_GetScissors": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pCount",
+"type": "DWORD *"
+},
+{
+"name": "pExclusive",
+"type": "BOOL *"
+},
+{
+"name": "pRects",
+"type": "D3DRECT *"
+}
+]
+},
+"D3DDevice_GetShaderConstantMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pMode",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_GetStreamSource2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "StreamNumber",
+"type": "UINT"
+},
+{
+"name": "pStride",
+"type": "UINT *"
+}
+]
+},
+"D3DDevice_GetTexture": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "pTexture",
+"type": "D3DBaseTexture **"
+}
+]
+},
+"D3DDevice_GetTexture2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_GetTile": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+},
+{
+"name": "pTile",
+"type": "D3DTILE *"
+}
+]
+},
+"D3DDevice_GetTransform": {
+"conv": "stdcall",
+"params": [
+{
+"name": "State",
+"type": "D3DTRANSFORMSTATETYPE"
+},
+{
+"name": "pMatrix",
+"type": "D3DMATRIX *"
+}
+]
+},
+"D3DDevice_GetVertexShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pHandle",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_GetVertexShaderConstant": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "void *"
+},
+{
+"name": "ConstantCount",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_GetVertexShaderDeclaration": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "pData",
+"type": "PVOID"
+},
+{
+"name": "pSizeOfData",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_GetVertexShaderFunction": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "pData",
+"type": "PVOID *"
+},
+{
+"name": "pSizeOfData",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_GetVertexShaderInput": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pHandle",
+"type": "DWORD *"
+},
+{
+"name": "pStreamCount",
+"type": "UINT *"
+},
+{
+"name": "pStreamInputs",
+"type": "STREAMINPUT *"
+}
+]
+},
+"D3DDevice_GetVertexShaderSize": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "pSize",
+"type": "UINT*"
+}
+]
+},
+"D3DDevice_GetVertexShaderType": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "pType",
+"type": "DWORD *"
+}
+]
+},
+"D3DDevice_GetViewport": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pViewport",
+"type": "D3DVIEWPORT8 *"
+}
+]
+},
+"D3DDevice_GetViewportOffsetAndScale": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pOffset",
+"type": "D3DXVECTOR4 *"
+},
+{
+"name": "pScale",
+"type": "D3DXVECTOR4 *"
+}
+]
+},
+"D3DDevice_GetViewportOffsetAndScale_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_GetVisibilityTestResult": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+},
+{
+"name": "pResult",
+"type": "UINT *"
+},
+{
+"name": "pTimeStamp",
+"type": "ULONGLONG *"
+}
+]
+},
+"D3DDevice_InsertCallback": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Type",
+"type": "D3DCALLBACKTYPE"
+},
+{
+"name": "pCallback",
+"type": "D3DCALLBACK"
+},
+{
+"name": "Context",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_InsertFence": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_IsBusy": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_IsFencePending": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Fence",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_KickOff": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_KickPushBuffer": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_LightEnable": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+},
+{
+"name": "bEnable",
+"type": "BOOL"
+}
+]
+},
+"D3DDevice_LoadVertexShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "Address",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_LoadVertexShaderProgram": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pFunction",
+"type": "const DWORD *"
+},
+{
+"name": "Address",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_LoadVertexShader_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_LoadVertexShader_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Address",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_MakeSpace": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_MultiplyTransform": {
+"conv": "stdcall",
+"params": [
+{
+"name": "State",
+"type": "D3DTRANSFORMSTATETYPE"
+},
+{
+"name": "pMatrix",
+"type": "const D3DMATRIX *"
+}
+]
+},
+"D3DDevice_PersistDisplay": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_Present": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pSourceRect",
+"type": "const RECT*"
+},
+{
+"name": "pDestRect",
+"type": "const RECT*"
+},
+{
+"name": "pDummy1",
+"type": "PVOID"
+},
+{
+"name": "pDummy2",
+"type": "PVOID"
+}
+]
+},
+"D3DDevice_PrimeVertexCache": {
+"conv": "stdcall",
+"params": [
+{
+"name": "VertexCount",
+"type": "UINT"
+},
+{
+"name": "pIndexData",
+"type": "WORD *"
+}
+]
+},
+"D3DDevice_Release": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_Reset": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPresentationParameters",
+"type": "D3DPRESENT_PARAMETERS *"
+}
+]
+},
+"D3DDevice_RunPushBuffer": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPushBuffer",
+"type": "D3DPushBuffer *"
+},
+{
+"name": "pFixup",
+"type": "D3DFixup *"
+}
+]
+},
+"D3DDevice_RunVertexStateShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Address",
+"type": "DWORD"
+},
+{
+"name": "pData",
+"type": "const FLOAT *"
+}
+]
+},
+"D3DDevice_SelectVertexShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "Address",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SelectVertexShaderDirect": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pVAF",
+"type": "VERTEXATTRIBUTEFORMAT *"
+},
+{
+"name": "Address",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SelectVertexShader_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SelectVertexShader_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Address",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetBackBufferScale": {
+"conv": "stdcall",
+"params": [
+{
+"name": "x",
+"type": "FLOAT"
+},
+{
+"name": "y",
+"type": "FLOAT"
+}
+]
+},
+"D3DDevice_SetBackMaterial": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pMaterial",
+"type": "D3DMATERIAL8 *"
+}
+]
+},
+"D3DDevice_SetDepthClipPlanes": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Near",
+"type": "FLOAT"
+},
+{
+"name": "Far",
+"type": "FLOAT"
+},
+{
+"name": "Flags",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetFlickerFilter": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Filter",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetFlickerFilter_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetGammaRamp": {
+"conv": "stdcall",
+"params": [
+{
+"name": "dwFlags",
+"type": "DWORD"
+},
+{
+"name": "pRamp",
+"type": "const D3DGAMMARAMP *"
+}
+]
+},
+"D3DDevice_SetIndices": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pIndexData",
+"type": "D3DIndexBuffer *"
+},
+{
+"name": "BaseVertexIndex",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_SetIndices_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "BaseVertexIndex",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_SetLight": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+},
+{
+"name": "pLight",
+"type": "const D3DLIGHT8 *"
+}
+]
+},
+"D3DDevice_SetMaterial": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pMaterial",
+"type": "const D3DMATERIAL8 *"
+}
+]
+},
+"D3DDevice_SetModelView": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pModelView",
+"type": "const D3DMATRIX *"
+},
+{
+"name": "pInverseModelView",
+"type": "const D3DMATRIX *"
+},
+{
+"name": "pComposite",
+"type": "const D3DMATRIX *"
+}
+]
+},
+"D3DDevice_SetPalette": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "pPalette",
+"type": "D3DPalette *"
+}
+]
+},
+"D3DDevice_SetPalette_4": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetPixelShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetPixelShaderConstant": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "DWORD"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+},
+{
+"name": "ConstantCount",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetPixelShaderConstant_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pConstantData",
+"type": "const PVOID"
+}
+]
+},
+"D3DDevice_SetPixelShaderProgram": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPSDef",
+"type": "D3DPIXELSHADERDEF *"
+}
+]
+},
+"D3DDevice_SetPixelShader_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetRenderState_BackFillMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_CullMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_Deferred": {
+"conv": "fastcall",
+"params": [
+{
+"name": "State",
+"type": "DWORD"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_DoNotCullUncompressed": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_Dxt1NoiseEnable": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_EdgeAntiAlias": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_FillMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_FogColor": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_FrontFace": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_LineWidth": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_LogicOp": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_MultiSampleAntiAlias": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_MultiSampleMask": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_MultiSampleMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_MultiSampleRenderTargetMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_NormalizeNormals": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_OcclusionCullEnable": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_PSTextureModes": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_RopZCmpAlwaysRead": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_RopZRead": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_SampleAlpha": {
+"conv": "stdcall",
+"params": [
+{
+"name": "dwSampleAlpha",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_ShadowFunc": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_Simple": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Method",
+"type": "DWORD"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_StencilCullEnable": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_StencilEnable": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_StencilFail": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_TextureFactor": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_TwoSidedLighting": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_VertexBlend": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_ZBias": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderState_ZEnable": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetRenderTarget": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pRenderTarget",
+"type": "D3DSurface *"
+},
+{
+"name": "pNewZStencil",
+"type": "D3DSurface *"
+}
+]
+},
+"D3DDevice_SetRenderTargetFast": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pRenderTarget",
+"type": "D3DSurface *"
+},
+{
+"name": "pNewZStencil",
+"type": "D3DSurface *"
+},
+{
+"name": "Flags",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetScissors": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Count",
+"type": "DWORD"
+},
+{
+"name": "Exclusive",
+"type": "BOOL"
+},
+{
+"name": "pRects",
+"type": "const D3DRECT *"
+}
+]
+},
+"D3DDevice_SetScreenSpaceOffset": {
+"conv": "stdcall",
+"params": [
+{
+"name": "x",
+"type": "FLOAT"
+},
+{
+"name": "y",
+"type": "FLOAT"
+}
+]
+},
+"D3DDevice_SetShaderConstantMode": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Mode",
+"type": "VERTEXSHADERCONSTANTMODE"
+}
+]
+},
+"D3DDevice_SetShaderConstantMode_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetSoftDisplayFilter": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Enable",
+"type": "BOOL"
+}
+]
+},
+"D3DDevice_SetStateUP": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetStateVB": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Unknown1",
+"type": "ULONG"
+}
+]
+},
+"D3DDevice_SetStipple": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPattern",
+"type": "DWORD*"
+}
+]
+},
+"D3DDevice_SetStreamSource": {
+"conv": "stdcall",
+"params": [
+{
+"name": "StreamNumber",
+"type": "UINT"
+},
+{
+"name": "pStreamData",
+"type": "D3DVertexBuffer *"
+},
+{
+"name": "Stride",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_SetStreamSource_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stride",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_SetStreamSource_8": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pStreamData",
+"type": "D3DVertexBuffer *"
+},
+{
+"name": "Stride",
+"type": "UINT"
+}
+]
+},
+"D3DDevice_SetSwapCallback": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pCallback",
+"type": "D3DSWAPCALLBACK"
+}
+]
+},
+"D3DDevice_SetTexture": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "pTexture",
+"type": "D3DBaseTexture *"
+}
+]
+},
+"D3DDevice_SetTextureState_BorderColor": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_BorderColor_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_BumpEnv": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "Type",
+"type": "D3DTEXTURESTAGESTATETYPE"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_BumpEnv_8": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Type",
+"type": "D3DTEXTURESTAGESTATETYPE"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_ColorKeyColor": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_ColorKeyColor_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_TexCoordInde0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetTextureState_TexCoordInde4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTextureState_TexCoordIndex": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Stage",
+"type": "DWORD"
+},
+{
+"name": "Value",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetTexture_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pTexture",
+"type": "D3DBaseTexture *"
+}
+]
+},
+"D3DDevice_SetTile": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Index",
+"type": "DWORD"
+},
+{
+"name": "pTile",
+"type": "const D3DTILE *"
+}
+]
+},
+"D3DDevice_SetTransform": {
+"conv": "stdcall",
+"params": [
+{
+"name": "State",
+"type": "D3DTRANSFORMSTATETYPE"
+},
+{
+"name": "pMatrix",
+"type": "const D3DMATRIX *"
+}
+]
+},
+"D3DDevice_SetTransform_0": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetVertexData2f": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "int"
+},
+{
+"name": "a",
+"type": "FLOAT"
+},
+{
+"name": "b",
+"type": "FLOAT"
+}
+]
+},
+"D3DDevice_SetVertexData2s": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "int"
+},
+{
+"name": "a",
+"type": "SHORT"
+},
+{
+"name": "b",
+"type": "SHORT"
+}
+]
+},
+"D3DDevice_SetVertexData4f": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "int"
+},
+{
+"name": "a",
+"type": "FLOAT"
+},
+{
+"name": "b",
+"type": "FLOAT"
+},
+{
+"name": "c",
+"type": "FLOAT"
+},
+{
+"name": "d",
+"type": "FLOAT"
+}
+]
+},
+"D3DDevice_SetVertexData4f_16": {
+"conv": "stdcall",
+"params": [
+{
+"name": "a",
+"type": "FLOAT"
+},
+{
+"name": "b",
+"type": "FLOAT"
+},
+{
+"name": "c",
+"type": "FLOAT"
+},
+{
+"name": "d",
+"type": "FLOAT"
+}
+]
+},
+"D3DDevice_SetVertexData4s": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "a",
+"type": "SHORT"
+},
+{
+"name": "b",
+"type": "SHORT"
+},
+{
+"name": "c",
+"type": "SHORT"
+},
+{
+"name": "d",
+"type": "SHORT"
+}
+]
+},
+"D3DDevice_SetVertexData4ub": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "a",
+"type": "BYTE"
+},
+{
+"name": "b",
+"type": "BYTE"
+},
+{
+"name": "c",
+"type": "BYTE"
+},
+{
+"name": "d",
+"type": "BYTE"
+}
+]
+},
+"D3DDevice_SetVertexDataColor": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "int"
+},
+{
+"name": "Color",
+"type": "D3DCOLOR"
+}
+]
+},
+"D3DDevice_SetVertexShader": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstant": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+},
+{
+"name": "ConstantCount",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstant1": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstant1Fast": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstant4": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstantNotInline": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+},
+{
+"name": "ConstantCount",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstantNotInlineFast": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Register",
+"type": "INT"
+},
+{
+"name": "pConstantData",
+"type": "const PVOID"
+},
+{
+"name": "ConstantCount",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SetVertexShaderConstant_8": {
+"conv": "stdcall",
+"params": []
+},
+"D3DDevice_SetVertexShaderInput": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Handle",
+"type": "DWORD"
+},
+{
+"name": "StreamCount",
+"type": "UINT"
+},
+{
+"name": "pStreamInputs",
+"type": "STREAMINPUT *"
+}
+]
+},
+"D3DDevice_SetVertexShaderInputDirect": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pVAF",
+"type": "VERTEXATTRIBUTEFORMAT *"
+},
+{
+"name": "StreamCount",
+"type": "UINT"
+},
+{
+"name": "pStreamInputs",
+"type": "STREAMINPUT *"
+}
+]
+},
+"D3DDevice_SetVerticalBlankCallback": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pCallback",
+"type": "D3DVBLANKCALLBACK"
+}
+]
+},
+"D3DDevice_SetViewport": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pViewport",
+"type": "const D3DVIEWPORT8 *"
+}
+]
+},
+"D3DDevice_Swap": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Flags",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_SwitchTexture": {
+"conv": "fastcall",
+"params": [
+{
+"name": "Method",
+"type": "DWORD"
+},
+{
+"name": "Data",
+"type": "DWORD"
+},
+{
+"name": "Format",
+"type": "DWORD"
+}
+]
+},
+"D3DDevice_UpdateOverlay": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pSurface",
+"type": "D3DSurface *"
+},
+{
+"name": "SrcRect",
+"type": "const RECT *"
+},
+{
+"name": "DstRect",
+"type": "const RECT *"
+},
+{
+"name": "EnableColorKey",
+"type": "BOOL"
+},
+{
+"name": "ColorKey",
+"type": "D3DCOLOR"
+}
+]
+},
+"D3D_BlockOnResource": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pResource",
+"type": "D3DResource *"
+}
+]
+},
+"D3D_BlockOnTime": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Unknown1",
+"type": "DWORD"
+},
+{
+"name": "Unknown2",
+"type": "int"
+}
+]
+},
+"D3D_CMiniport_GetDisplayCapabilities": {
+"conv": "stdcall",
+"params": []
+},
+"D3D_DestroyResource": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pResource",
+"type": "D3DResource *"
+}
+]
+},
+"D3D_DestroyResource__LTCG": {
+"conv": "stdcall",
+"params": []
+},
+"D3D_KickOffAndWaitForIdle": {
+"conv": "stdcall",
+"params": []
+},
+"D3D_KickOffAndWaitForIdle2": {
+"conv": "stdcall",
+"params": [
+{
+"name": "dwDummy1",
+"type": "DWORD"
+},
+{
+"name": "dwDummy2",
+"type": "DWORD"
+}
+]
+},
+"D3D_LazySetPointParams": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Device",
+"type": "void*"
+}
+]
+},
+"D3D_MakeRequestedSpace": {
+"conv": "stdcall",
+"params": [
+{
+"name": "MinimumSpace",
+"type": "DWORD"
+},
+{
+"name": "RequestedSpace",
+"type": "DWORD"
+}
+]
+},
+"D3D_SetCommonDebugRegisters": {
+"conv": "stdcall",
+"params": []
+},
+"Direct3D_CreateDevice": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Adapter",
+"type": "UINT"
+},
+{
+"name": "DeviceType",
+"type": "D3DDEVTYPE"
+},
+{
+"name": "hFocusWindow",
+"type": "HWND"
+},
+{
+"name": "BehaviorFlags",
+"type": "DWORD"
+},
+{
+"name": "pPresentationParameters",
+"type": "D3DPRESENT_PARAMETERS *"
+},
+{
+"name": "ppReturnedDeviceInterface",
+"type": "IDirect3DDevice8 **"
+}
+]
+},
+"Direct3D_CreateDevice_16": {
+"conv": "stdcall",
+"params": [
+{
+"name": "Adapter",
+"type": "UINT"
+},
+{
+"name": "DeviceType",
+"type": "D3DDEVTYPE"
+},
+{
+"name": "hFocusWindow",
+"type": "HWND"
+},
+{
+"name": "pPresentationParameters",
+"type": "D3DPRESENT_PARAMETERS *"
+}
+]
+},
+"Direct3D_CreateDevice_4": {
+"conv": "stdcall",
+"params": [
+{
+"name": "pPresentationParameters",
+"type": "D3DPRESENT_PARAMETERS *"
+}
+]
+},
+"XGetDeviceChanges": {
+"conv": "stdcall",
+"params": [
+{
+"name": "DeviceType",
+"type": "PXPP_DEVICE_TYPE"
+},
+{
+"name": "pdwInsertions",
+"type": "PDWORD"
+},
+{
+"name": "pdwRemovals",
+"type": "PDWORD"
+}
+]
+},
+"XGetDeviceEnumerationStatus": {
+"conv": "stdcall",
+"params": []
+},
+"XGetDevices": {
+"conv": "stdcall",
+"params": [
+{
+"name": "DeviceType",
+"type": "XPP_DEVICE_TYPE *"
+}
+]
+},
+"XapiFiberStartup": {
+"conv": "stdcall",
+"params": [
+{
+"name": "dwDummy",
+"type": "DWORD"
+}
+]
+},
+"XapiThreadStartup": {
+"conv": "stdcall",
+"params": [
+{
+"name": "dwDummy1",
+"type": "DWORD"
+},
+{
+"name": "dwDummy2",
+"type": "DWORD"
+}
+]
+}
+}

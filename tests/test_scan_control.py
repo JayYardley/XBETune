@@ -1,0 +1,21 @@
+"""Analysis cancellation and bulk-progress regression tests."""
+from types import SimpleNamespace
+import pytest
+
+from xbetune.analysis import Analyzer, ScanCancelled
+from xbetune import bulk
+
+
+def test_cancel_before_analysis_is_non_destructive():
+    xbe = SimpleNamespace(kernel_imports={})
+    a = Analyzer(xbe, cancel=lambda: True)
+    with pytest.raises(ScanCancelled):
+        a.run()
+    assert a.res.findings == []
+
+
+def test_batch_cancel_before_first_file(monkeypatch):
+    monkeypatch.setattr(bulk, "find_xbes", lambda paths: ["one.xbe", "two.xbe"])
+    # No XBE is actually loaded; cancellation is checked before analysis.
+    monkeypatch.setattr(bulk, "analyse_path", lambda *args: pytest.fail("scan should not have started"))
+    assert bulk.scan_many(["anyfolder"], kb=None, jobs=1, cancelled=lambda: True) == []

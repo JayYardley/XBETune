@@ -1,0 +1,39 @@
+# XBETune v0.6.1 — performance, usability and debug-build status
+
+## Baseline / scope
+
+The user-supplied `xbetune_v0.5.0.zip` was reviewed for regressions and used to restore the missing `xbetune/game.py` module. The local v0.6.0 Halo 2 Patch Archaeology work was retained as the basis for this update. The standalone `game` CLI was restored; the older v0.5 multi-XBE tabbed GUI is not yet reinstated. No commercial XBE or user-provided JMP is bundled in the application.
+
+## Implemented
+
+- Summary, Batch scan, Patch archaeology and Advanced research navigation; no overwhelming row of ten peer tabs.
+- Prominent Open XBE / Scan folder actions, search-clearable function filter, a 250/1000/4000 row limit, and a visible match count.
+- Function table builds only the selected number of rows at once instead of thousands. Batch table appends results without rebuilding the entire table after each file.
+- Evidence graph rendering deferred until the graph tab is opened; findings grouped by function before layout.
+- SQLite LSH similarity prefilter checks cross-game band overlap in indexed query batches, avoiding pointless per-function match calls for functions seen only in the same title.
+- Disassembly/recognition/texture/KB stage timings available as `result.stats.timings_seconds` in reports.
+- Stop scan button with cooperative interruption of function sweeps and batch subprocesses; finished batch results are kept.
+- Multiple simultaneous long scan attempts blocked to avoid lost QThreads and KB writer collisions.
+- Default batch concurrency capped at 4 spawned workers (configurable in GUI).
+- GitHub Actions workflow and local `scripts/build-debug.ps1` recipe for Windows x64 portable debug builds.
+
+## Verification
+
+- `python -m compileall -q xbetune tools` succeeded in this environment.
+- `pytest -q tests/test_scan_control.py tests/test_kb_v2.py tests/test_reference_patch.py`: **30 passed, 1 skipped**.
+- CLI `info` on Halo 2 DLC XBE, `case-study` on its JMP + INI and `kb --verify` succeeded.
+- Full `tests/test_core.py` fails locally because the Capstone dependency could not be installed (offline execution environment).
+- PySide6 is unavailable in this container. No Windows GUI visual/interaction tests, PyInstaller build or GitHub Actions run were executed here.
+- Performance gains are based on algorithmic reductions and an isolated SQLite microbenchmark; they are **not yet** measured as end-to-end scan latency against a real XBE.
+
+## GitHub repository status
+
+Repository `TroJanVirus/XBETune` was found empty. First commits initialized README, GitHub Actions debug workflow, and `.gitignore`. The entire application source archive is provided separately; it is **not yet committed** into the GitHub repository. `scripts/import-source.ps1` clones the existing remote `main`, stages an explicit source allowlist, commits and pushes without force, so GitHub Actions can start once imported. The workflow deliberately does not run on its own initial commit and cannot build until the application files are imported. Do not mistake the workflow file's presence for a completed debug release.
+
+## Follow-on priorities
+
+1. Import the full source tree into GitHub without losing the Halo 2 research modules.
+2. Run the Windows workflow, capture failures from test/runtime/plugin discovery, and confirm portable EXE startup.
+3. Profile one real XBE on a Windows dev machine with Capstone and compare wall time and RAM before/after.
+4. Continue improving viewport/device dependency inference, especially the stock-64-MB constraints.
+5. Test UX with real desktop interaction, then tighten layout, accessibility and keyboard navigation.
