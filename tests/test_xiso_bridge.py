@@ -37,6 +37,10 @@ def _run_fake(monkeypatch, expect="xdvdfs", fail=False):
     calls = []
     def fake_run(argv, **kwargs):
         assert kwargs.get("shell") is False
+        if argv[1] == "copy-out":
+            assert len(argv) == 5 and expect == "xdvdfs"
+            Path(argv[4]).write_bytes(calls[0][2])
+            return SimpleNamespace(returncode=0, stderr="", stdout="")
         assert len(argv) == 4
         assert argv[1] == ("pack" if expect == "xdvdfs" else "-c")
         staged = Path(argv[2])
@@ -69,6 +73,9 @@ def test_packer_creates_isolated_output_and_report(tmp_path, monkeypatch):
     report = json.loads(Path(result["report"]).read_text())
     assert report["schema"] == "xbetune-xiso-v1"
     assert report["native_720p_verified"] is False
+    assert report["xbe_readback_verified"] is True
+    assert result["xbe_readback_verified"] is True
+    assert report["validation"] == "packed_xbe_readback_sha256_verified"
     assert report["test_xbe_sha256"] == sha256(patched.read_bytes()).hexdigest()
     with pytest.raises(xemu.DiscBuildError, match="already exists"):
         xemu.build_test_xiso(game, patched, output, sys.executable, backend="xdvdfs", manifest_path=manifest)

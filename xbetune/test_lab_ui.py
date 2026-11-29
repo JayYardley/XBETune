@@ -9,6 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 from .test_lab import experiments, community_clues, preflight, save_experiment, record_test
 from .patch import PatchError
 from .bridge_xemu import diff_images, build_test_xiso, discover_packers
+from .disc_lab import build_test_xiso_from_image
 
 
 class DiscPackWorker(QtCore.QThread):
@@ -17,16 +18,17 @@ class DiscPackWorker(QtCore.QThread):
     completed = QtCore.Signal(object)
     failed = QtCore.Signal(str)
 
-    def __init__(self, folder, patched_xbe, destination, packer, manifest, parent=None):
+    def __init__(self, source, patched_xbe, destination, packer, manifest, parent=None, *, is_image=False):
         super().__init__(parent)
-        self.folder, self.patched_xbe, self.destination = folder, patched_xbe, destination
-        self.packer, self.manifest = packer, manifest
+        self.source, self.patched_xbe, self.destination = source, patched_xbe, destination
+        self.packer, self.manifest, self.is_image = packer, manifest, is_image
 
     def run(self):
         try:
-            result = build_test_xiso(self.folder, self.patched_xbe, self.destination,
-                                     self.packer, manifest_path=self.manifest,
-                                     progress=self.progress.emit)
+            builder = build_test_xiso_from_image if self.is_image else build_test_xiso
+            result = builder(self.source, self.patched_xbe, self.destination,
+                             self.packer, manifest_path=self.manifest,
+                             progress=self.progress.emit)
             self.completed.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -38,7 +40,7 @@ class TestReportDialog(W.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("What happened when you tested it?")
-        self.resize(530, 410)
+        self.resize(600, 400)
         v = W.QVBoxLayout(self)
         v.setSpacing(12)
         title = W.QLabel("Record your observations")
@@ -60,9 +62,27 @@ class TestReportDialog(W.QDialog):
         self.internal.setToolTip("A 720p output signal or a sharper screenshot alone is insufficient.")
         for c in (self.boot, self.video, self.perspective, self.hud, self.internal):
             v.addWidget(c)
+        measured = W.QHBoxLayout()
+        self.internal_width = W.QSpinBox()
+        self.internal_width.setRange(1, 8192)
+        self.internal_width.setValue(1280)
+        self.internal_height = W.QSpinBox()
+        self.internal_height.setRange(1, 8192)
+        self.internal_height.setValue(720)
+        measured.addWidget(W.QLabel("Render target: "))
+        measured.addWidget(self.internal_width)
+        measured.addWidget(W.QLabel("×"))
+        measured.addWidget(self.internal_height)
+        self.measurement_method = W.QLineEdit()
+        self.measurement_method.setPlaceholderText("How measured? e.g. GPU trace")
+        measured.addWidget(self.measurement_method, 1)
+        v.addLayout(measured)
+        for field in (self.internal_width, self.internal_height, self.measurement_method):
+            field.setEnabled(False)
+            self.internal.toggled.connect(field.setEnabled)
         self.notes = W.QPlainTextEdit()
         self.notes.setPlaceholderText("What happened? Boot problems, flickering, black screens, FPS, image stretching, how you measured resolution…")
-        self.notes.setMaximumHeight(110)
+        self.notes.setMaximumHeight(80)
         v.addWidget(self.notes)
         bar = W.QDialogButtonBox(W.QDialogButtonBox.Save | W.QDialogButtonBox.Cancel)
         bar.accepted.connect(self.accept)
@@ -187,9 +207,10 @@ class TestLabTab(W.QWidget):
         self.report_btn = W.QPushButton("Record test result")
         self.report_btn.clicked.connect(self.record_result)
         actions.addWidget(self.report_btn, 2, 1)
-        self.disc_btn = W.QPushButton("Build test disc (XISO)…")
-        self.disc_btn.setToolTip("Choose an extracted game folder and an XDVDFS packing tool.\n"
-                                     "The original folder stays untouched. Packing runs in the background.")
+        self.disc_btn = W.QPushButton("Build test disc from ISO / folder…")
+        self.disc_btn.setToolTip("Choose an original XISO or an extracted game folder.\n"
+                                 "The source stays untouched; packing runs in the background.\n"
+                                 "Direct ISO import needs xdvdfs, and the finished XBE is verified.")
         self.disc_btn.clicked.connect(self.build_test_disc)
         actions.addWidget(self.disc_btn, 1, 0)
         self.xemu_btn = W.QPushButton("Launch test disc in xemu…")
@@ -337,9 +358,12 @@ class TestLabTab(W.QWidget):
         if dialog.exec() != W.QDialog.Accepted:
             return
         try:
+            measured = ((dialog.internal_width.value(), dialog.internal_height.value())
+                        if dialog.internal.isChecked() else None)
             record_test(path, environment=dialog.where.currentData(), boots=dialog.boot.isChecked(),
                         displayed=dialog.video.isChecked(), perspective_ok=dialog.perspective.isChecked(),
                         hud_ok=dialog.hud.isChecked(), internal_render_measured=dialog.internal.isChecked(),
+                        internal_size=measured, measurement_method=dialog.measurement_method.text(),
                         notes=dialog.notes.toPlainText())
         except (OSError, ValueError) as exc:
             W.QMessageBox.warning(self, "Couldn't save report", str(exc)); return
@@ -380,43 +404,77 @@ class TestLabTab(W.QWidget):
             W.QMessageBox.warning(self, "Cannot build disc", str(exc))
             return
         settings = QtCore.QSettings("xbetune", "xbetune")
-        initial_dir = str(settings.value("game_folder", "") or
-                          (Path(self.xbe.path).parent if self.xbe and self.xbe.path else Path.home()))
-        game_dir = W.QFileDialog.getExistingDirectory(self, "Select extracted ORIGINAL game folder (contains default.xbe)", initial_dir)
-        if not game_dir:
+        selector = W.QMessageBox(self)
+        selector.setWindowTitle("Where is your original game?")
+        selector.setText("Choose the original game source to build a separate test disc.")
+        selector.setInformativeText("A game ISO is simplest. An extracted game folder also works. "
+                                    "Your original files will not be modified.")
+        iso_choice = selector.addButton("Existing ISO / XISO", W.QMessageBox.AcceptRole)
+        folder_choice = selector.addButton("Extracted game folder", W.QMessageBox.ActionRole)
+        selector.addButton(W.QMessageBox.Cancel)
+        selector.exec()
+        if selector.clickedButton() not in (iso_choice, folder_choice):
             return
-        game_root = Path(game_dir)
-        default_iso = str(game_root.parent / f"{game_root.name}-{record.get('stage','test')}-720p-test.iso")
+        is_image = selector.clickedButton() == iso_choice
+        if is_image:
+            default_location = str(settings.value("original_iso", "") or Path.home())
+            source, _ = W.QFileDialog.getOpenFileName(
+                self, "Select your unmodified original game disc image", default_location,
+                "Xbox disc images (*.iso *.xiso)")
+        else:
+            default_location = str(settings.value("game_folder", "") or
+                                   (Path(self.xbe.path).parent if self.xbe and self.xbe.path else Path.home()))
+            source = W.QFileDialog.getExistingDirectory(
+                self, "Select the original extracted game folder", default_location)
+        if not source:
+            return
+        selected = Path(source)
+        default_iso = str(selected.parent / f"{selected.stem if is_image else selected.name}-"
+                          f"{record.get('stage','test')}-720p-test.iso")
         destination, _ = W.QFileDialog.getSaveFileName(self, "Create NEW test XISO outside the game folder", default_iso,
                                                        "Xbox disc image (*.iso)")
         if not destination:
             return
         existing_tool = str(settings.value("xiso_packer", ""))
         found = discover_packers()
-        best_tool = existing_tool if Path(existing_tool).is_file() else (found[0][0] if found else "")
+        candidates = ([p for p, backend in found if backend == "xdvdfs"] if is_image
+                      else [p for p, _ in found])
+        old_is_xdvdfs = Path(existing_tool).stem.lower() in ("xdvdfs", "xdvdfs-cli")
+        best_tool = (existing_tool if Path(existing_tool).is_file() and
+                     (not is_image or old_is_xdvdfs) else (candidates[0] if candidates else ""))
         if not best_tool:
-            best_tool, _ = W.QFileDialog.getOpenFileName(self, "Choose xdvdfs.exe or extract-xiso.exe", "",
-                                                        "XISO packing tools (*.exe *);;All files (*)")
+            best_tool, _ = W.QFileDialog.getOpenFileName(
+                self, "Choose xdvdfs.exe or xdvdfs-cli.exe" if is_image
+                else "Choose xdvdfs.exe or extract-xiso.exe", "",
+                "XISO packing tools (*.exe *);;All files (*)")
             if not best_tool:
                 return
+        step_description = (
+            "XBETune will temporarily unpack the ISO, check the original and patched XBE hashes, "
+            "repack it, then verify the test XBE inside the new ISO."
+            if is_image else
+            "XBETune will check both XBE hashes and repack the extracted game "
+            "using temporary copied files."
+        )
+        message = (f"Original game {'ISO' if is_image else 'folder'}:\n{source}\n\n"
+                   f"Patched XBE:\n{patched_xbe}\n\n"
+                   f"New test disc:\n{destination}\n\n"
+                   f"{step_description}\n\n"
+                   "Your originals stay untouched. The result is an experiment, "
+                   "not proof of native 720p rendering.")
         decision = W.QMessageBox.question(
-            self, "Build a separate Xbox test disc?",
-            f"Original game folder:\n{game_dir}\n\n"
-            f"Patched XBE:\n{patched_xbe}\n\n"
-            f"New test disc:\n{destination}\n\n"
-            "XBETune will check both XBE hashes, copy the game folder into temporary storage, "
-            "and pack it. The original files will not be edited.\n\n"
-            "This produces a test disc, not proof of native 720p rendering.",
+            self, "Build a separate Xbox test disc?", message,
             W.QMessageBox.Yes | W.QMessageBox.No, W.QMessageBox.No)
         if decision != W.QMessageBox.Yes:
             return
-        settings.setValue("game_folder", game_dir)
+        settings.setValue("original_iso" if is_image else "game_folder", source)
         settings.setValue("xiso_packer", best_tool)
         self.last_manifest = manifest_path
         self._last_iso = None
         self.disc_btn.setEnabled(False)
         self.status.setText("Preparing game files for a separate XISO…")
-        worker = DiscPackWorker(game_dir, str(patched_xbe), destination, best_tool, manifest_path, self)
+        worker = DiscPackWorker(source, str(patched_xbe), destination, best_tool, manifest_path,
+                                self, is_image=is_image)
         self._pack_worker = worker
         worker.progress.connect(self._pack_progress)
         worker.completed.connect(self._pack_completed)
@@ -433,9 +491,12 @@ class TestLabTab(W.QWidget):
     def _pack_completed(self, result):
         self._last_iso = result["iso"]
         self.status.setText("XISO created. Use 'Launch test disc in xemu' and report what happened.")
+        check = ("The test XBE inside this XISO passed SHA-256 readback verification. "
+                 if result.get("xbe_readback_verified") else
+                 "The packer completed, but the XBE inside was not independently read back. ")
         W.QMessageBox.information(self, "Test disc created",
-                                  f"New XISO: {result['iso']}\n\n"
-                                  "Only packer completion was verified; internal rendering is not confirmed.")
+                                  f"New XISO: {result['iso']}\n\n" + check +
+                                  "Native 720p rendering remains unverified.")
 
     def _pack_failed(self, message):
         self.status.setText("Disc creation failed. The original game folder was not changed.")
