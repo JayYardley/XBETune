@@ -1052,7 +1052,8 @@ class Analyzer:
         same_prefix = [r for r in kb.find_by_prefix(ident["first30"]) if r["sha256"] != ident["sha256"]]
         if same_prefix:
             res.stats["same_first30_other_files"] = [r.get("title_name") or r["sha256"][:12] for r in same_prefix]
-        kb.register_xbe(ident)
+        # Read-only analysis workers must not mutate shared KB evidence.
+        # apply_learn() registers the game in the single writer after analysis.
         # 1) re-rank findings from KB-derived confidence
         for f in res.findings:
             if f.fp_exact:

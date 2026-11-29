@@ -19,3 +19,20 @@ def test_batch_cancel_before_first_file(monkeypatch):
     # No XBE is actually loaded; cancellation is checked before analysis.
     monkeypatch.setattr(bulk, "analyse_path", lambda *args: pytest.fail("scan should not have started"))
     assert bulk.scan_many(["anyfolder"], kb=None, jobs=1, cancelled=lambda: True) == []
+
+
+def test_readonly_worker_never_advances_kb_version(tmp_path):
+    """A scan worker must return evidence rather than writing it to SQLite."""
+    pytest.importorskip("capstone")
+    from xbetune.kb import KnowledgeBase
+    from .synth import build
+    path = tmp_path / "sample.xbe"
+    path.write_bytes(build())
+    kb = KnowledgeBase(str(tmp_path / "kb.json"))
+    initial = kb.version
+    result = bulk.analyse_path(str(path), kb.path, use_symbols=False)
+    assert result["status"] == "ok"
+    kb.refresh()
+    assert kb.version == initial
+    assert kb.known_xbe(result["sha256"]) is None
+    kb.close()
