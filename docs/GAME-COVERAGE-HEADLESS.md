@@ -1,0 +1,115 @@
+# Whole-game coverage and unattended xemu observations
+
+## Purpose
+
+Original Xbox games often have multiple `.xbe` executables: `default.xbe`, menu
+executables, alternate players, bonus programs and executables launched from
+subfolders. A standalone XBE is **not** necessarily a self-contained game.
+
+**XBETune now records all XBEs in the game media** and attempts each parseable
+one when the user explicitly starts the game-wide xemu sweep. Nothing is
+silently skipped just because its name is not `default.xbe`.
+
+## Inputs
+
+| Source | Treatment | Prerequisites |
+| --- | --- | --- |
+| Extracted folder | Recursively enumerate all XBEs and assets | None for inventory; xdvdfs for emulator tests |
+| `.iso` / `.xiso` | Extract once into temporary storage, enumerate all XBEs | User-selected `xdvdfs` |
+| `.cci` (including split sets recognized by converter) | Convert to temp ISO, extract once, enumerate all XBEs | User-selected `xverter` CLI and `xdvdfs` |
+| Individual `.xbe` | Keep existing single-XBE analysis | It may require other XBEs/maps/assets, so boot testing needs more context |
+
+`xverter convert "Game.cci" -o game.iso` is the external converter interface.
+XBETune does not try to treat compressed CCI as raw ISO. Neither converter nor
+xemu is downloaded or bundled automatically.
+
+## Recognizing executable-to-executable relationships
+
+XBE filename/path literals are scanned in ASCII and UTF-16LE. If a filename is
+present in the game, the inventory connects the **possible** relationship;
+missing and ambiguous matches are flagged. If an executable references such a
+string address with a `push`/`mov` and a nearby `call`, the report records a
+**possible** code site. A literal or nearby call is not proof of a call to
+`XLaunchNewImage` and dynamic path construction may elude static inspection.
+
+Only a resolved launch API call with verified arguments, or a runtime guest
+trace, establishes actual executable launching. These future evidence levels
+must not be substituted by a filename string match.
+
+## How an unattended sweep works
+
+1. Read the full source and inventory all XBEs (including nested ones).
+2. Copy the complete extracted game into **one** temporary working directory.
+3. For each parseable XBE, build a separate temporary ISO. For secondary XBEs,
+   temporarily substitute that executable for root `default.xbe` in the staged
+   game only; preserve all other assets.
+4. Read the XBE back out of the packed ISO and verify SHA-256 before testing it.
+5. Start an independent `xemu` process with `-snapshot` and a bounded runtime.
+6. Opt-in `-display none` plus QEMU/NV2A tracing; observe render-target clip
+   rectangles and render-to-texture dimensions if this xemu build emits them.
+7. Report each attempt, launch context, missing references, trace observations,
+   errors, and cases without sufficient evidence.
+
+An alternate XBE substituted into root `default.xbe` might **not** reproduce its
+real launcher's arguments, initialization, save data or expected working path.
+That is an exploratory boot **attempt**, not proof that the game is broken.
+`xemu` running for N seconds doesn't prove the game reached gameplay.
+
+## Interpreting NV2A trace events
+
+Xemu's QEMU trace event list includes `nv2a_pgraph_surface_target` and
+`nv2a_pgraph_surface_render_to_texture`. These report surface *clip rectangles*
+and some texture sizes. Their presence does not establish that the **main 3D
+scene** was rasterized at that resolution, or that it displays sharper detail.
+
+A 1280×720 clip can be an offscreen pass, a scale target, or an upscaled 480p
+scene. Even a 1280×720 render-to-texture operation is not proof of a native 720p
+rendering path. Trace absence in a display-less run is **inconclusive**, not a
+rendering or boot failure. Not all xemu builds expose the same tracing features.
+
+Before promoting a candidate, corroborate main-scene render-target allocation,
+actual D3D/NV2A draw activity, projection and image quality, game boot and a
+repeatable gameplay scene, ideally on real hardware as well.
+
+## Usage
+
+The Home screen contains **Whole game / ISO / CCI…**, and the 720p Test Lab has
+**Game coverage & unattended checks…**. First inventory; then review missing
+executables before approving a separate sweep. Runs happen in a background
+worker with a stop-after-current-test option and a JSON report.
+
+CLI inventory:
+
+```console
+python -m xbetune game-coverage "C:\Games\Example"
+python -m xbetune game-coverage "C:\Games\Example.cci" --xdvdfs "C:\Tools\xdvdfs.exe" --cci-converter "C:\Tools\xverter.exe" --out coverage.json
+```
+
+CLI unattended whole-game sweep (may require many GiB and several minutes):
+
+```console
+python -m xbetune game-coverage "C:\Games\Example.iso" --xdvdfs "C:\Tools\xdvdfs.exe" --xemu "C:\Emulators\xemu.exe" --run-all --seconds 25 --out observations.json
+```
+
+Use `--windowed` if the installed xemu/graphics driver fails to produce GPU
+traces in `-display none` mode. Tests are capped at 300 seconds per XBE.
+
+## Outstanding limitations and research
+
+- Runtime XBE-to-XBE transition tracing and automatic game-menu navigation are
+  not implemented; static filename edges are not enough to prove launch order.
+- No ability to prove native-resolution quality from stock xemu trace alone;
+  an instrumented draw-call/scene-target observer or debug GDB probes would be
+  needed, together with a controlled baseline scene.
+- Some executables need DLC installed on the emulated hard disk, a save game,
+  precise launch parameters, a title update or another device/BIOS. These must
+  remain marked incomplete/inconclusive rather than scored as failed 720p.
+- Neither xemu, xdvdfs nor xverter is bundled. Their toolchain behavior needs
+  Windows and real-game validation.
+- This experimental runner launches a fresh xemu process per executable; it
+  does not automatically identify when gameplay becomes interactive.
+
+Sources: https://xemu.app/docs/cli/ ,
+https://xemu.app/docs/dev/debug/guest/ ,
+https://github.com/xemu-project/xemu/blob/master/hw/xbox/nv2a/trace-events ,
+https://github.com/blank-query/xverter

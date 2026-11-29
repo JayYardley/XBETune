@@ -218,12 +218,17 @@ class TestLabTab(W.QWidget):
         actions.addWidget(self.xemu_btn, 1, 1)
         self.compare_btn = W.QPushButton("Compare screenshots")
         self.compare_btn.clicked.connect(self.compare_screenshots)
+        self.coverage_btn = W.QPushButton("Game coverage & unattended checks…")
+        self.coverage_btn.setToolTip("Find every XBE in the whole game, including launcher references and missing files.\n"
+                                    "Create independent xemu smoke checks with NV2A surface observations.")
+        self.coverage_btn.clicked.connect(self.open_game_coverage)
         actions.addWidget(self.compare_btn, 2, 0)
         self.create_btn.setIcon(self.style().standardIcon(W.QStyle.SP_DialogSaveButton))
         self.disc_btn.setIcon(self.style().standardIcon(W.QStyle.SP_DriveDVDIcon))
         self.xemu_btn.setIcon(self.style().standardIcon(W.QStyle.SP_MediaPlay))
         self.compare_btn.setIcon(self.style().standardIcon(W.QStyle.SP_FileDialogDetailedView))
-        actions.addWidget(W.QLabel("Each step is optional. Saving a candidate does not claim it works."), 3, 0, 1, 2)
+        actions.addWidget(self.coverage_btn, 3, 0, 1, 2)
+        actions.addWidget(W.QLabel("Each step is optional. Saving a candidate does not claim it works."), 4, 0, 1, 2)
         layout.addLayout(actions)
         self.status = W.QLabel("Ready when you are. All analysis is read-only until you approve a new test XBE.")
         self.status.setObjectName("mutedText")
@@ -531,3 +536,10 @@ class TestLabTab(W.QWidget):
             self.status.setText("xemu launched with the selected test disc. Record the results after testing.")
         except OSError as exc:
             W.QMessageBox.warning(self, "Cannot launch xemu", str(exc))
+
+    def open_game_coverage(self):
+        """Whole-game inventory: do not assume standalone default.xbe is the entire title."""
+        from .game_coverage_ui import GameCoverageDialog
+        folder = (Path(self.xbe.path).parent if self.xbe and self.xbe.path else None)
+        dialog = GameCoverageDialog(self, default_folder=folder, last_iso=self._last_iso)
+        dialog.exec()
