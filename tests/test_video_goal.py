@@ -69,3 +69,12 @@ def test_qt_widget_labels_escape_literal_ampersand():
             if not call.args or not isinstance(call.args[0], ast.Constant) or not isinstance(call.args[0].value, str):
                 continue
             assert "&" not in call.args[0].value.replace("&&", ""), (file.name, call.lineno)
+
+def test_auto_does_not_hide_sd_branch_when_720p_branch_already_at_target():
+    sd = finding("480p")
+    hd = finding("720p")
+    hd.data.update(width=1280, height=720)
+    assert auto_source_mode([sd, hd], HD_720) == "480p"
+    rows = build_plan(SimpleNamespace(findings=[sd, hd]), PlanOptions(backbuffer=HD_720, scenario="auto"))
+    selected = [r for r in rows if r.include and r.kind == "backbuffer"]
+    assert len(selected) == 1 and selected[0].id == "480p:size"
