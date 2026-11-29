@@ -1,6 +1,6 @@
 capstone>=5.0
 numpy
 pillow
-PySide6          # GUI only; CLI works without it
+PySide6-Essentials>=6.8,<7  # QtWidgets/QtCore/QtGui only; avoids bundling WebEngine and unrelated Qt modules
 pytest           # tests only
 # optional: pyghidra (Ghidra export), mss (xemu screenshots)
