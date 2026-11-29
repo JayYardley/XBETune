@@ -1007,6 +1007,8 @@ class MainWindow(W.QMainWindow):
         for label, target in video_goal.available_targets(cable):
             self.easy_preset.addItem(label, target)
         index = self.easy_preset.findData(old_target)
+        if cable != "component" and (index < 0 or old_target is None):
+            index = self.easy_preset.findData(video_goal.SD_WIDE)
         self.easy_preset.setCurrentIndex(index if index >= 0 else 0)
         self.easy_preset.blockSignals(False)
         self.apply_easy_preset()
