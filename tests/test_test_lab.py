@@ -143,3 +143,28 @@ def test_bad_configuration_and_catalog_provenance(src):
     clues = lab.community_clues(definitions, src)
     assert clues and "wrong revision" in clues[0]
     assert "MAY ONLY SCALE" in clues[0]
+
+
+def test_measured_render_resolution_separates_native_claim_from_scaled(monkeypatch, src, tmp_path):
+    monkeypatch.setattr(lab, "build_plan", lambda res, opts: fake_rows(src))
+    out = lab.save_experiment(src, fake_analysis(), lab.experiments(fake_analysis())[0],
+                              tmp_path / "rendered.xbe", ram_mb=64, active_mode="480p")
+    manifest = out["manifest"]
+    low = lab.record_test(manifest, environment="xemu", boots=True, displayed=True,
+                          perspective_ok=True, hud_ok=True, internal_render_measured=True,
+                          internal_size=(640, 480), measurement_method="debugger frame trace")
+    assert low["rendering_evidence"] == "user_reported_subtarget_render_size"
+    high = lab.record_test(manifest, environment="xemu", boots=True, displayed=True,
+                           perspective_ok=True, hud_ok=True, internal_render_measured=True,
+                           internal_size=(1280, 720), measurement_method="GPU buffer capture")
+    assert high["rendering_evidence"] == "user_reported_internal_target_match"
+    assert high["evidence_status"] == "user_reported_unverified"
+    assert json.loads(Path(manifest).read_text())["quality"] == "UNVERIFIED"
+    with pytest.raises(ValueError, match="Describe how"):
+        lab.record_test(manifest, environment="xemu", boots=True, displayed=True,
+                        perspective_ok=True, hud_ok=True, internal_render_measured=True,
+                        internal_size=(1280, 720), measurement_method="")
+    with pytest.raises(ValueError, match="positive pixel"):
+        lab.record_test(manifest, environment="xemu", boots=True, displayed=True,
+                        perspective_ok=True, hud_ok=True, internal_render_measured=True,
+                        internal_size=(0, 720), measurement_method="GPU trace")
