@@ -243,7 +243,9 @@ def record_test(manifest_path: str | Path, *, environment: str,
     if manifest.get("schema") != "xbetune-lab-v1":
         raise ValueError("Not an XBETune Lab manifest")
     actual = path.with_name(manifest.get("output_filename", "")) if manifest.get("output_filename") else None
-    if actual and actual.is_file() and sha256(actual.read_bytes()).hexdigest() != manifest["patched_sha256"]:
+    if not actual or not actual.is_file():
+        raise ValueError("Test XBE is missing; cannot attach an outcome to a file that was not tested")
+    if sha256(actual.read_bytes()).hexdigest() != manifest["patched_sha256"]:
         raise ValueError("Test XBE has changed since the manifest was created; cannot attach an outcome")
     evidence = {
         "utc": datetime.now(timezone.utc).isoformat(), "environment": environment,

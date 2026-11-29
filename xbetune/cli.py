@@ -469,8 +469,11 @@ def cmd_xemu(a):
     from . import bridge_xemu as X
     if a.diff:
         print(json.dumps(X.diff_images(a.diff[0], a.diff[1], a.diff_out), indent=1)); return
-    iso = a.iso or X.build_iso(a.game_dir, a.xbe, a.xiso_cmd, os.path.join(os.path.dirname(a.out) or ".", "test.iso"))
-    print(X.run_and_capture(a.xemu, iso, a.seconds, a.out))
+    try:
+        iso = a.iso or X.build_iso(a.game_dir, a.xbe, a.xiso_cmd, os.path.join(os.path.dirname(a.out) or ".", "test.iso"))
+        print(X.run_and_capture(a.xemu, iso, a.seconds, a.out))
+    except (X.DiscBuildError, ValueError) as exc:
+        raise SystemExit(f"XISO/xemu setup failed: {exc}") from exc
 
 
 def cmd_gui(a):
@@ -555,7 +558,8 @@ def build_parser():
     s.add_argument("--backup", metavar="PATH.json", help="write a consistent, portable KB snapshot (manifest + SQLite)")
     s = add("ghidra", cmd_ghidra); s.add_argument("json"); s.add_argument("--export", action="store_true"); s.add_argument("--ghidra-dir")
     s = add("xemu", cmd_xemu, xbe=False); s.add_argument("--xemu"); s.add_argument("--iso"); s.add_argument("--game-dir"); s.add_argument("--xbe")
-    s.add_argument("--xiso-cmd", default="extract-xiso -c {dir} {iso}"); s.add_argument("--seconds", type=float, default=45)
+    s.add_argument("--xiso-cmd", default="xdvdfs pack {dir} {iso}",
+                   help="restricted safe packer command template (xdvdfs pack or extract-xiso -c)"); s.add_argument("--seconds", type=float, default=45)
     s.add_argument("--out", default="shot.png"); s.add_argument("--diff", nargs=2); s.add_argument("--diff-out")
     s = add("gui", cmd_gui, xbe=False); s.add_argument("xbe", nargs="?")
     return p
