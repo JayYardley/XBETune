@@ -947,7 +947,8 @@ class MainWindow(W.QMainWindow):
                      (self.target_ram, self.test_lab.hardware))
             for source, destination in pairs:
                 value = source.currentData()
-                index = destination.findData(value)
+                index = (video_goal.find_target_index(destination, value) if isinstance(value, (tuple, list))
+                         else destination.findData(value))
                 if value is not None and index >= 0 and destination.currentIndex() != index:
                     destination.setCurrentIndex(index)
         finally:
@@ -963,7 +964,8 @@ class MainWindow(W.QMainWindow):
                      (self.test_lab.hardware, self.target_ram))
             for source, destination in pairs:
                 value = source.currentData()
-                index = destination.findData(value)
+                index = (video_goal.find_target_index(destination, value) if isinstance(value, (tuple, list))
+                         else destination.findData(value))
                 if value is not None and index >= 0 and destination.currentIndex() != index:
                     destination.setCurrentIndex(index)
         finally:
@@ -1006,9 +1008,9 @@ class MainWindow(W.QMainWindow):
         self.easy_preset.addItem("Choose a result (no change)", None)
         for label, target in video_goal.available_targets(cable):
             self.easy_preset.addItem(label, target)
-        index = self.easy_preset.findData(old_target)
+        index = video_goal.find_target_index(self.easy_preset, old_target)
         if cable != "component" and (index < 0 or old_target is None):
-            index = self.easy_preset.findData(video_goal.SD_WIDE)
+            index = video_goal.find_target_index(self.easy_preset, video_goal.SD_WIDE)
         self.easy_preset.setCurrentIndex(index if index >= 0 else 0)
         self.easy_preset.blockSignals(False)
         self.apply_easy_preset()
