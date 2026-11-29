@@ -1,0 +1,34 @@
+name: Community JMP catalog audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build read-only patch definitions from upstream
+        run: |
+          python -m xbetune.patch_catalog --sync -o patch-definitions.json
+      - name: Verify full collection was examined
+        run: |
+          python - <<'PY'
+          import json
+          d=json.load(open('patch-definitions.json', encoding='utf-8'))
+          print('Definitions:', d['count'], 'Parse errors:', len(d['import_errors']))
+          assert d['count'] >= 500, 'Unexpectedly small collection; investigate upstream format'
+          assert all(p['verification'] == 'untested_by_xbetune' for p in d['definitions'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XBETune-community-JMP-definitions
+          path: patch-definitions.json
+          retention-days: 30

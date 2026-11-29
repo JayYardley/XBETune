@@ -824,6 +824,9 @@ class MainWindow(W.QMainWindow):
         self.batch_lbl = W.QLabel("Double-click a row to open it in the other tabs."); bl.addWidget(self.batch_lbl)
         self.tabs.addTab(bt, "Batch scan")
         self.tabs.addTab(self.reference_tab, "Reference patches")
+        from .patch_catalog_ui import CommunityPatchesTab
+        self.community_patches = CommunityPatchesTab(self)
+        self.tabs.addTab(self.community_patches, "Community patches")
         self.advanced = W.QTabWidget()
         self.advanced.currentChanged.connect(self._on_workspace_tab)
         self.tabs.addTab(self.advanced, "Advanced research")
@@ -1044,6 +1047,7 @@ class MainWindow(W.QMainWindow):
         self.scan_state.setText("Step 2 of 3 · Scanning game code. The original file is read-only.")
         self._graph_needs_refresh = True
         self.reference_tab.set_xbe(self.xbe)
+        self.community_patches.set_xbe(self.xbe)
         i = self.xbe.identity(); known = self.kb.known_xbe(i["sha256"])
         msg = f"{i['title_name']} ({i['build_type']})"
         if known:

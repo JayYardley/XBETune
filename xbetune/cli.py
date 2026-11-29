@@ -42,6 +42,42 @@ def _scan(args, learn=True):
     return xbe, kb, res
 
 
+
+def cmd_catalog(a):
+    """Build/search a read-only catalogue of unverified community JMP definitions."""
+    from pathlib import Path
+    import tempfile
+    import zlib
+    from .patch_catalog import SCHEMA, build_catalog, fetch_upstream_archive, match_xbe
+    if a.match:
+        with open(a.catalog, encoding="utf-8") as inp:
+            doc = json.load(inp)
+        if doc.get("schema") != SCHEMA:
+            raise SystemExit("Unrecognized catalog schema")
+        xbe = Xbe.load(a.match)
+        matches = match_xbe(doc.get("definitions", []), xbe.identity()["title_id"],
+                            zlib.crc32(bytes(xbe.data)) & 0xffffffff)
+        if not matches:
+            print("No patch definitions match this game's Title ID.")
+            return
+        for d in matches:
+            print(f"[{d['identity_match']}] {d['name']} · {d['category_claimed']} · {d['author']}")
+            print(f"  {d['assessment']} · RENDERING NOT VERIFIED · {d['source_url']}")
+        return
+    if a.sync:
+        with tempfile.TemporaryDirectory() as tmp:
+            location = fetch_upstream_archive(Path(tmp) / "magic.zip")
+            result = build_catalog(location)
+    elif a.source:
+        result = build_catalog(a.source)
+    else:
+        raise SystemExit("Supply --source <JMP-folder-or-ZIP> or --sync")
+    with open(a.out, "w", encoding="utf-8") as target:
+        json.dump(result, target, indent=2, ensure_ascii=False)
+    print(f"Indexed {result['count']} unverified community patch definitions; "
+          f"{len(result['import_errors'])} import issues -> {a.out}")
+
+
 def cmd_case_study(a):
     """Read-only JMP/XBE/INI comparison, with optional explicit KB ingestion."""
     from .reference_patch import study_paths, learn_reference
@@ -454,6 +490,13 @@ def build_parser():
         sp.set_defaults(fn=fn)
         return sp
 
+    s = sub.add_parser("catalog", help="build/search a read-only Magic Patches definition index")
+    s.add_argument("--source", help="local JMP directory or GitHub ZIP")
+    s.add_argument("--sync", action="store_true", help="download public Magic Patches repo on demand")
+    s.add_argument("--out", default="patch-definitions.json", help="output catalog JSON")
+    s.add_argument("--catalog", default="patch-definitions.json", help="definitions JSON for --match")
+    s.add_argument("--match", metavar="GAME.XBE", help="list matching patches without applying them")
+    s.set_defaults(fn=cmd_catalog)
     add("info", cmd_info)
     s = add("case-study", cmd_case_study, help="analyse a JMP against a clean XBE and optional INI (read-only)")
     s.add_argument("jmp"); s.add_argument("--ini", help="external patch configuration file")
