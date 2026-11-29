@@ -234,7 +234,9 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
 
 def record_test(manifest_path: str | Path, *, environment: str,
                 boots: bool, displayed: bool, perspective_ok: bool, hud_ok: bool,
-                internal_render_measured: bool = False, notes: str = "") -> dict:
+                internal_render_measured: bool = False, notes: str = "",
+                internal_size: tuple[int, int] | None = None,
+                measurement_method: str = "") -> dict:
     """Append an explicitly self-reported observation. Never upgrade to 'verified native'."""
     if environment not in ("xemu", "original_xbox"):
         raise ValueError("Test environment must be xemu or original Xbox")
@@ -247,11 +249,29 @@ def record_test(manifest_path: str | Path, *, environment: str,
         raise ValueError("Test XBE is missing; cannot attach an outcome to a file that was not tested")
     if sha256(actual.read_bytes()).hexdigest() != manifest["patched_sha256"]:
         raise ValueError("Test XBE has changed since the manifest was created; cannot attach an outcome")
+    if internal_size is not None:
+        if (not internal_render_measured or not isinstance(internal_size, (tuple, list)) or
+            len(internal_size) != 2 or any(type(n) is not int or n <= 0 or n > 8192 for n in internal_size)):
+            raise ValueError("Measured internal size must contain two positive pixel dimensions")
+        if not measurement_method.strip():
+            raise ValueError("Describe how the internal render-target dimensions were measured")
+    target = manifest.get("target_resolution", [])
+    if internal_size is None:
+        rendering_evidence = "internal_render_size_not_recorded"
+    elif list(internal_size) == target:
+        rendering_evidence = "user_reported_internal_target_match"
+    elif len(target) == 2 and internal_size[0] < target[0] and internal_size[1] < target[1]:
+        rendering_evidence = "user_reported_subtarget_render_size"
+    else:
+        rendering_evidence = "user_reported_other_render_size"
     evidence = {
         "utc": datetime.now(timezone.utc).isoformat(), "environment": environment,
         "boots": bool(boots), "video_displayed": bool(displayed),
         "perspective_ok": bool(perspective_ok), "hud_ok": bool(hud_ok),
         "internal_render_measured": bool(internal_render_measured),
+        "internal_render_size": list(internal_size) if internal_size else None,
+        "measurement_method": measurement_method.strip()[:300] if internal_size else "",
+        "rendering_evidence": rendering_evidence,
         "notes": str(notes)[:2000], "evidence_status": "user_reported_unverified",
     }
     manifest.setdefault("tests", []).append(evidence)
