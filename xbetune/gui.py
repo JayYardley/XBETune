@@ -727,7 +727,7 @@ class MainWindow(W.QMainWindow):
         intro.setWordWrap(True); sv.addWidget(intro)
         actions = W.QHBoxLayout()
         for caption, handler in (("Open an Xbox game…", self.open_dialog),
-                                 ("Scan a folder…", self.pick_folder),
+                                 ("Whole game / ISO / CCI…", self.open_whole_game),
                                  ("Explore JMP patches…", self.open_reference)):
             b = W.QPushButton(caption)
             b.setMinimumHeight(44); b.clicked.connect(handler)
@@ -1062,6 +1062,14 @@ class MainWindow(W.QMainWindow):
                    for name in ("worker", "bworker")):
             self.stop_btn.hide()
         self.stop_btn.setEnabled(True)
+
+    def open_whole_game(self):
+        """Inspect all XBEs in a complete game, including secondary launch targets."""
+        from .game_coverage_ui import GameCoverageDialog
+        folder = Path(self.xbe.path).parent if self.xbe and self.xbe.path else None
+        dialog = GameCoverageDialog(self,default_folder=folder,
+                                    last_iso=getattr(self.test_lab,'_last_iso',None))
+        dialog.exec()
 
     def open_dialog(self):
         p, _ = W.QFileDialog.getOpenFileName(self, "Open XBE", "", "XBE (*.xbe);;All (*)")

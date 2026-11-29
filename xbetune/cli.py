@@ -476,6 +476,30 @@ def cmd_xemu(a):
         raise SystemExit(f"XISO/xemu setup failed: {exc}") from exc
 
 
+
+def cmd_game_coverage(a):
+    """Read-only game-wide XBE inventory or an opt-in complete test sweep."""
+    from .game_coverage import GameSourceError, inventory_game, save_coverage
+    from .game_suite import run_game_suite
+    from .xemu_telemetry import XemuTraceError
+    try:
+        if a.run_all:
+            if not a.xemu or not a.xdvdfs:
+                raise GameSourceError('Full xemu tests require --xemu and --xdvdfs')
+            result=run_game_suite(a.source, xemu=a.xemu, xdvdfs=a.xdvdfs,
+                                  cci_converter=a.cci_converter, seconds=a.seconds,
+                                  headless=not a.windowed, output_report=a.out)
+        else:
+            coverage=inventory_game(a.source,xdvdfs=a.xdvdfs,
+                                    cci_converter=a.cci_converter)
+            result=coverage.to_json()
+            if a.out:
+                save_coverage(coverage,a.out)
+        print(json.dumps(result,indent=2))
+    except (GameSourceError, XemuTraceError, OSError) as exc:
+        raise SystemExit(f'Game coverage failed: {exc}') from exc
+
+
 def cmd_gui(a):
     from .gui import main
     main(a.kb or default_kb_path(), a.xbe)
@@ -519,6 +543,16 @@ def build_parser():
     s.add_argument("--timeout", type=float, default=900.0, help="seconds before a stuck file is killed and reported")
     s.add_argument("--no-learn", action="store_true"); s.add_argument("--no-kb", action="store_true")
     s.set_defaults(fn=cmd_scan)
+    s = sub.add_parser('game-coverage', help='inventory every XBE in a folder/ISO/CCI; optionally smoke-test all through xemu')
+    s.add_argument('source', help='game folder, ISO/XISO or CCI image')
+    s.add_argument('--xdvdfs', help='path to xdvdfs packer/extractor (required for disc images/tests)')
+    s.add_argument('--cci-converter', help='path to xverter CLI for CCI images')
+    s.add_argument('--out', help='save JSON report without overwriting an existing file')
+    s.add_argument('--run-all', action='store_true', help='attempt every parseable XBE in separate temporary discs')
+    s.add_argument('--xemu', help='path to installed xemu (for --run-all)')
+    s.add_argument('--seconds', type=int, default=25, help='run duration per XBE, 1..300 seconds')
+    s.add_argument('--windowed', action='store_true', help='run graphical xemu instead of experimental -display none')
+    s.set_defaults(fn=cmd_game_coverage)
     s = sub.add_parser("game", help="analyse all XBEs in one game folder, including launcher and menu relationships")
     s.add_argument("path", help="folder or XBE whose folder to inspect")
     s.add_argument("--no-kb", action="store_true"); s.add_argument("--no-symbols", action="store_true")
