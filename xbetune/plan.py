@@ -142,19 +142,32 @@ def auto_source_mode(findings, target: Optional[tuple]) -> Optional[str]:
     settings or title-specific logic. We never claim that the chosen branch ran.
     """
     modes = set()
+    sizes_by_mode = {}
     for finding in findings:
         data = finding.data or {}
         if data.get("branch_group") is not None and data.get("mode_key"):
-            modes.add(data["mode_key"])
+            key = data["mode_key"]
+            modes.add(key)
+            if "width" in data and "height" in data:
+                sizes_by_mode.setdefault(key, set()).add((data["width"], data["height"]))
         if finding.category == "resolution_table":
             for entry in data.get("entries", ()):
-                modes.add(branch_mode(entry["w"], entry["h"]))
+                key = branch_mode(entry["w"], entry["h"])
+                modes.add(key)
+                sizes_by_mode.setdefault(key, set()).add((entry["w"], entry["h"]))
     if target == (720, 480):
         preference = ("sd_wide", "480p", "sd4x3", "pal")
     elif target == (1920, 1080):
         preference = ("1080i", "720p", "480p", "sd4x3")
     else:
         preference = ("720p", "480p", "sd4x3", "sd_wide", "pal")
+    # An existing 720p branch may *already* contain 1280x720 while the game
+    # still selects its SD path. Don't make its no-op rows hide the SD/480p
+    # candidate that actually needs modification. Prefer real, different sizes.
+    if target:
+        for key in preference:
+            if key in modes and sizes_by_mode.get(key) and any(size != target for size in sizes_by_mode[key]):
+                return key
     return next((key for key in preference if key in modes), None)
 
 
