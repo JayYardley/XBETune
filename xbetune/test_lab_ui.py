@@ -259,7 +259,7 @@ class TestLabTab(W.QWidget):
         self.target.clear()
         for label, goal in video_goal.available_targets(self.cable.currentData(), lab=True):
             self.target.addItem(label, goal)
-        index = self.target.findData(previous)
+        index = video_goal.find_target_index(self.target, previous)
         self.target.setCurrentIndex(index if index >= 0 else 0)
         self.target.blockSignals(False)
         self.refresh()
