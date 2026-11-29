@@ -81,6 +81,9 @@ def _init_db(conn):
 def _connect(dbpath):
     conn = sqlite3.connect(str(dbpath), timeout=30)
     conn.execute("PRAGMA busy_timeout=30000")
+    # WAL allows long-running analysis readers and the single KB writer to coexist.
+    # Keep synchronous=FULL for durability of the append-only evidence history.
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=FULL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn

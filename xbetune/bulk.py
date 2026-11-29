@@ -33,6 +33,7 @@ def find_xbes(paths: Iterable[str]) -> list[str]:
 
 def analyse_path(path: str, kb_path: Optional[str], include_low: bool = False, use_symbols: bool = True) -> dict:
     t0 = time.time()
+    kb = None
     try:
         xbe = Xbe.load(path)
         kb = KnowledgeBase(kb_path) if kb_path else None
@@ -55,6 +56,9 @@ def analyse_path(path: str, kb_path: Optional[str], include_low: bool = False, u
         return {"status": "error", "path": path, "name": os.path.basename(path), "error": f"{type(e).__name__}: {e}",
                 "secs": round(time.time() - t0, 1)}
 
+    finally:
+        if kb is not None:
+            kb.close()
 
 def _sha(path):
     h = hashlib.sha256()

@@ -132,7 +132,7 @@ def test_quick_patch_writes_file(win, tmp_path, monkeypatch):
     from xbetune.gui import PatchReviewDialog
     monkeypatch.setattr(PatchReviewDialog, "exec", lambda self: W.QDialog.Accepted)
     win.quick_patch()
-    assert out.exists() and "Wrote" in win.q_msg.text()
+    assert out.exists() and "Saved test copy" in win.q_msg.text()
     from xbetune.analysis import Analyzer
     r = Analyzer(Xbe(out.read_bytes()), symbols=False).run()
     assert {(f.data["width"], f.data["height"]) for f in r.by_category("resolution_setup")} == {(1280, 720)}
@@ -156,7 +156,7 @@ def test_active_setup_and_dark_mode(app, tmp_path):
     assert branch() == {"1280x720": False, "720x480": True}             # only the branch serving the chosen setup
     assert [r.current for r in pl.rows if r.kind == "mode-table" and r.include] == ["720x480"]
     assert "per video mode" in w.sum_text.toPlainText()
-    assert str(tmp_path / "kb.json") in w.windowTitle()                 # KB path is visible
+    assert w.windowTitle() == "XBETune"    # beginner-friendly title; KB details live in Advanced Research
     w.dark_chk.setChecked(True)
     assert app.palette().color(QtGui.QPalette.Window).lightness() < 80
     w.dark_chk.setChecked(False)

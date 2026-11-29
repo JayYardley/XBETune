@@ -9,13 +9,13 @@ on:
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - '.github/workflows/debug-build.yml'
-      - '.github/workflows/debug-build.yml'
   pull_request:
     paths:
       - 'xbetune/**'
       - 'tests/**'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
+      - '.github/workflows/debug-build.yml'
   workflow_dispatch:
     inputs:
       debug_tag:
@@ -87,6 +87,21 @@ jobs:
             --name XBETune-Debug --collect-data xbetune --collect-binaries xbetune `
             --hidden-import capstone tools/launch_gui.py
           if (!(Test-Path 'dist/XBETune-Debug/XBETune-Debug.exe')) { throw 'Missing built exe' }
+      - name: Smoke-test the packaged Qt window
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $p = Start-Process -FilePath 'dist/XBETune-Debug/XBETune-Debug.exe' -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(90000)) {
+            $p.Kill()
+            throw 'Packaged GUI did not exit its 90-second smoke-test deadline'
+          }
+          if ($p.ExitCode -ne 0) { throw "Packaged GUI failed startup: exit code $($p.ExitCode)" }
+      - name: Package portable debug build
+        shell: pwsh
+        run: |
+          Copy-Item 'docs/README-DEBUG.txt' 'dist/XBETune-Debug/README-DEBUG.txt' -Force
           Compress-Archive -Path 'dist/XBETune-Debug' -DestinationPath 'dist/XBETune-Debug-windows-x64.zip' -Force
       - uses: actions/upload-artifact@v5
         with:

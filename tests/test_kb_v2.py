@@ -257,3 +257,21 @@ def test_analysis_reports_stage_timings_even_without_disassembler(monkeypatch):
     assert all(name in timings for name in ("function_discovery", "disassembly_and_fingerprinting",
                                             "graphics_analysis", "texture_scan", "total"))
     assert all(value >= 0 for value in timings.values())
+
+
+def test_wal_allows_ongoing_reader_during_single_writer_save(tmp_path):
+    """Analysis workers may hold a read cursor while parent commits new findings."""
+    from xbetune.kb import KnowledgeBase
+    path = str(tmp_path / "kb.json")
+    writer = KnowledgeBase(path)
+    writer.add_event("analysis", sha="source", findings=1)
+    writer.save()
+    reader = KnowledgeBase(path)
+    assert reader.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    cursor = reader.conn.execute("SELECT value FROM events")
+    assert cursor.fetchone()
+    writer.add_event("analysis", sha="next", findings=2)
+    writer.save()
+    cursor.close()
+    reader.close()
+    writer.close()

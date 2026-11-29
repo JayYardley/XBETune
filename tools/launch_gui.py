@@ -1,9 +1,31 @@
-"""Frozen Windows entry point; source installs can continue using python -m xbetune."""
+"""Frozen Windows GUI entry point with a noninteractive CI startup smoke test."""
+from __future__ import annotations
+
 from multiprocessing import freeze_support
+import os
+import sys
+import tempfile
 
 
-def main():
+def _self_test() -> None:
+    """Ensure a packaged executable can create and close its actual Qt main window."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtWidgets as W
+    app = W.QApplication.instance() or W.QApplication([])
+    from xbetune.gui import MainWindow
+    with tempfile.TemporaryDirectory(prefix="xbetune-smoke-") as tmp:
+        window = MainWindow(os.path.join(tmp, "xbetune-kb.json"))
+        app.processEvents()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def main() -> None:
     freeze_support()
+    if "--self-test" in sys.argv:
+        _self_test()
+        return
     from xbetune.gui import main as run_gui
     run_gui()
 
