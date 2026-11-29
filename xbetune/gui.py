@@ -662,8 +662,12 @@ class MainWindow(W.QMainWindow):
 
     def closeEvent(self, event):
         # A live QThread must finish before its parent window can be destroyed.
-        if any(getattr(self, attr, None) is not None and getattr(self, attr).isRunning()
-               for attr in ("worker", "bworker")):
+        catalog = getattr(self, "community_patches", None)
+        catalog_worker = getattr(catalog, "_fetcher", None) if catalog else None
+        if (catalog_worker is not None and catalog_worker.isRunning()) or any(
+            getattr(self, attr, None) is not None and getattr(self, attr).isRunning()
+            for attr in ("worker", "bworker")
+        ):
             event.ignore()
             self.statusBar().showMessage("Analysis is still running; close after it finishes", 4000)
             return

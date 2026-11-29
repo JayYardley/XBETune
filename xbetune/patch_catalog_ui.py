@@ -147,7 +147,7 @@ class CommunityPatchesTab(W.QWidget):
         self._rows = visible
         self.table.setRowCount(len(visible))
         for row, d in enumerate(visible):
-            label = exact[d["path"]]["identity_match"] if d["path"] in exact else "unmatched/unknown"
+            label = exact[d.get("path")]["identity_match"] if d.get("path") in exact else "unmatched/unknown"
             pretty = {"title_id_and_crc32": "Exact XBE CRC", "title_id_only_unverified": "Title only"}.get(label, "Unverified")
             for col, val in enumerate((d.get("name", ""), d.get("category_claimed", ""), pretty,
                                        d.get("assessment", ""), d.get("author", ""))):
