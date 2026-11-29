@@ -94,3 +94,27 @@ def test_record_dialog_only_accepts_internal_size_if_measured(app):
     dialog.internal.setChecked(False)
     assert not dialog.internal_width.isEnabled()
     dialog.close()
+
+
+def test_av_cable_and_desired_output_are_independent(app, tmp_path):
+    w = MainWindow(str(tmp_path / "kb2.json"))
+    assert w.planner.scen.currentData() == "auto"
+    assert w.test_lab.mode.currentData() == "auto"
+    assert w.test_lab.target.currentData() == (1280, 720)
+    assert w.av_cable.currentData() == "component"
+    assert w.easy_preset.findData((1280, 720)) >= 0
+    w.easy_preset.setCurrentIndex(w.easy_preset.findData((1280, 720)))
+    assert w.planner.options().backbuffer == (1280, 720)
+    # Choosing 480p *source code* never removes the desired 720p output.
+    w.planner.scen.setCurrentIndex(w.planner.scen.findData("480p"))
+    assert w.planner.options().backbuffer == (1280, 720)
+    w.av_cable.setCurrentIndex(w.av_cable.findData("composite"))
+    assert w.easy_preset.findData((1280, 720)) < 0
+    assert w.easy_preset.currentData() == (720, 480)
+    assert w.test_lab.cable.currentData() == "composite"
+    assert w.test_lab.target.currentData() == (720, 480)
+    w.av_cable.setCurrentIndex(w.av_cable.findData("component"))
+    assert w.easy_preset.findData((1280, 720)) >= 0
+    assert "&&" in w.q_btn.text()
+    assert "&&" in w.test_lab.create_btn.text()
+    w.close()
