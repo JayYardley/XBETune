@@ -202,6 +202,21 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                 raise DiscBuildError(f"XISO packer exited with code {completed_proc.returncode}: {details}")
             if not expected_output.is_file() or expected_output.stat().st_size < 2048:
                 raise DiscBuildError("XISO tool returned success but did not create a valid-sized output file")
+            # Independently retrieve the default.xbe from a newly packed xdvdfs
+            # image; never mistake packer success for verified disc contents.
+            readback_verified = False
+            if kind == "xdvdfs":
+                roundtrip = tmp / "roundtrip-default.xbe"
+                status("Verifying the finished disc contains your test XBE", 0, 1)
+                argv = [str(packer), "copy-out", str(expected_output), "default.xbe", str(roundtrip)]
+                try:
+                    checked = subprocess.run(argv, cwd=str(tmp), shell=False, check=False,
+                                             capture_output=True, text=True, timeout=3600)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise DiscBuildError("Could not independently verify the XBE inside the new disc: " + str(exc)) from exc
+                if checked.returncode or not roundtrip.is_file() or _file_hash(roundtrip) != _file_hash(patched):
+                    raise DiscBuildError("Packed image does not contain the expected test XBE; refusing to publish")
+                readback_verified = True
             # Atomic exclusive publish: never replace another user's file.
             try:
                 os.link(expected_output, output)
@@ -222,15 +237,18 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                 "expected_test_sha256": manifest["patched_sha256"] if manifest else None,
                 "output_filename": output.name, "iso_bytes": output.stat().st_size,
                 "packer": kind,
-                "validation": "packer_completed; disc_contents_not_independently_verified",
+                "validation": ("packed_xbe_readback_sha256_verified" if readback_verified else
+                               "packer_completed; disc_contents_not_independently_verified"),
                 "native_720p_verified": False,
+                "xbe_readback_verified": readback_verified,
             }
             with sidecar.open("x", encoding="utf-8") as stream:
                 made.append(sidecar)
                 json.dump(report, stream, indent=2)
             status("Disc image ready for xemu (rendering remains unverified)", 1, 1)
             return {"iso": str(output), "report": str(sidecar), "bytes": report["iso_bytes"],
-                    "packer": kind, "quality": "UNVERIFIED"}
+                    "packer": kind, "quality": "UNVERIFIED",
+                    "xbe_readback_verified": readback_verified}
     except Exception:
         for p in reversed(made):
             p.unlink(missing_ok=True)
