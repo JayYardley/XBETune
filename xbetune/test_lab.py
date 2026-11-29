@@ -16,7 +16,8 @@ from typing import Optional
 
 from .xbe import Xbe
 from .patch import PatchSession, PatchError
-from .plan import PlanOptions, build_plan, plan_problems, plan_recipes
+from .plan import PlanOptions, build_plan, plan_problems, plan_recipes, auto_source_mode
+from .video_goal import validate_target
 
 STAGES = (
     ("display", "1 · Display setup", "Change linked backbuffer and viewport dimensions only. This may still be stretched output."),
@@ -87,7 +88,7 @@ def community_clues(definitions, xbe: Xbe) -> tuple[str, ...]:
     return tuple(clues)
 
 
-def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="480p", include_low=False) -> list[Experiment]:
+def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="auto", cable="component", include_low=False) -> list[Experiment]:
     """Produce *inspectable* cumulative stages with full patch dependency validation.
 
     Rules:
@@ -97,12 +98,13 @@ def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="480p", inclu
     * no speculative values unless the user deliberately opts in
     * linked display-mode groups remain intact; all recipes undergo preflight
     """
+    validate_target(cable, target)
     if target not in ((1280, 720), (720, 480)):
         raise ValueError("Test Lab supports 1280x720 and 720x480; use Advanced for other modes")
     if ram_mb not in (64, 128):
         raise ValueError("Console RAM must be 64 or 128 MB")
-    if active_mode not in ("480p", "720p", "sd_wide", "any"):
-        raise ValueError("Unsupported console video setup path")
+    if active_mode not in ("auto", "480p", "720p", "sd_wide", "sd4x3", "pal", "1080i", "any"):
+        raise ValueError("Unsupported existing-game code branch")
     opts = PlanOptions(backbuffer=target, viewport=target, internal=target,
                        scenario=active_mode, scale_render_targets=True,
                        include_speculative=include_low,
@@ -121,9 +123,11 @@ def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="480p", inclu
                 row.include = False
         warnings = []
         missing = []
-        if not observations["linked_backbuffer"]:
+        is_sd = target == (720, 480)
+        if not observations["linked_backbuffer"] and not (is_sd and stage == "projection"):
             missing.append("No backbuffer setup linked to a graphics API call")
-        if stage != "display" and not any(r.include and r.kind in ("rt-full", "rt-frac") for r in stage_rows):
+        if stage != "display" and not (is_sd and stage == "projection") and not any(
+                r.include and r.kind in ("rt-full", "rt-frac") for r in stage_rows):
             missing.append("No independently identified screen-sized internal render targets")
         if stage == "projection" and not any(r.include and r.kind in ("fov", "aspect", "fov-arg", "aspect-arg") for r in stage_rows):
             missing.append("No safe perspective/aspect correction candidates")
@@ -134,11 +138,19 @@ def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="480p", inclu
         if ram_mb == 64 and target == (1280, 720):
             warnings.append("Stock 64 MB Xbox: 720p may require reducing other memory allocations; high risk of black screen or crash")
         if active_mode == "any":
-            warnings.append("All detected display-mode branches may be modified; select your actual video path where possible")
+            warnings.append("All detected existing-game mode branches may be modified; use Advanced to narrow the source code")
+        if active_mode == "auto":
+            source = auto_source_mode(res.findings, target)
+            if source and target == (1280, 720) and source != "720p":
+                warnings.append(f"Existing 720p branch not identified; using possible {source} fallback code. Verify game execution path.")
+            elif source is None:
+                warnings.append("No labelled game mode branch identified; using unbranched graphics candidates only")
+        if cable != "component":
+            warnings.append("Composite/S-Video output is interlaced SD only; 720×480 describes image data, not 480p output")
         if stage == "display":
-            warnings.append("Display mode only: even a successful boot is NOT evidence of native 720p rendering")
+            warnings.append("Display setup only: even a successful boot is NOT evidence of native higher-resolution rendering")
         if stage != "display":
-            warnings.append("Static discovery cannot prove main scene resolution; check GPU/render target measurements")
+            warnings.append("Static discovery cannot prove main scene resolution or widescreen framing; inspect in-game results")
         errors = plan_problems(stage_rows)
         recipes = ()
         if not missing and not errors:
@@ -185,8 +197,9 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
 
 
 def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
-                    *, ram_mb: int, active_mode: str) -> dict:
+                    *, ram_mb: int, active_mode: str, cable: str = "component") -> dict:
     """Create an exclusive new XBE, rollback journal and lab manifest, never in-place."""
+    validate_target(cable, experiment.target)
     problems, warnings = preflight(xbe, res, experiment)
     if problems:
         raise PatchError("; ".join(problems))
@@ -207,7 +220,7 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         "output_filename": output.name,
         "stage": experiment.key, "stage_title": experiment.title,
         "target_resolution": list(experiment.target),
-        "ram_mb": ram_mb, "active_mode": active_mode,
+        "ram_mb": ram_mb, "active_mode": active_mode, "av_cable": cable,
         "patch_ids": [r.id for r in experiment.recipes],
         "warnings": warnings, "quality": "UNVERIFIED", "tests": [],
     }

@@ -47,7 +47,8 @@ def verdict(findings) -> dict:
     if md:
         br = md[0]["data"]["branches"]
         lines.append(f"Mode-dependent: this game picks its size per video mode ({', '.join(sorted({str(b['w']) + 'x' + str(b['h']) for b in br}))}) "
-                     "from cable / region / dashboard settings - a patch only takes effect on the branch your setup selects (choose 'Active setup')")
+                     "from cable / region / dashboard settings. XBETune distinguishes your desired output from "
+                     "the existing source-code branch; automatic branch selection is only a heuristic.")
     tb = by("resolution_table")
     if tb:
         lines.append(f"Resolution table in data ({len(tb[0]['data']['entries'])} modes) - patch the slot your video setup uses")

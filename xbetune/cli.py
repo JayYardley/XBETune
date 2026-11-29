@@ -567,7 +567,7 @@ def build_parser():
     s.add_argument("--internal", help="WxH render targets / screen-space constants (default: back buffer)")
     s.add_argument("--fov-scale", type=float, help="multiply FOV constants/args"); s.add_argument("--hor-plus", action="store_true", help="widen horizontal FOV for 4:3 -> 16:9 keeping vertical FOV")
     s.add_argument("--far-scale", type=float, help="multiply far plane / draw distance"); s.add_argument("--near-scale", type=float)
-    s.add_argument("--scenario", default="any", choices=["any", "sd4x3", "sd_wide", "480p", "720p", "1080i", "pal"],
+    s.add_argument("--scenario", default="auto", choices=["auto", "any", "sd4x3", "sd_wide", "480p", "720p", "1080i", "pal"],
                    help="video setup you run with: patch only the branch/table slot that serves it (games pick sizes per video mode)")
     s.add_argument("--msaa", choices=["none", "2x", "4x", "9x"]); s.add_argument("--scale-floats", action="store_true", help="scale screen-space float constants (speculative)")
     s.add_argument("-o", "--out"); s.add_argument("--out-dir"); s.add_argument("--dry-run", action="store_true")

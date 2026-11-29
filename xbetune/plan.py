@@ -39,7 +39,7 @@ class PlanOptions:
     scale_screen_floats: bool = False
     scale_render_targets: bool = True
     include_speculative: bool = False
-    scenario: str = "any"                  # which video setup you will run with: any|sd4x3|sd_wide|480p|720p|1080i|pal
+    scenario: str = "auto"                 # existing source-code branch: auto|any|sd4x3|sd_wide|480p|720p|1080i|pal
 
 
 @dataclass
@@ -135,6 +135,42 @@ def _hor_plus(v, units, old_a, new_a):
     return math.degrees(n) if units == "deg" else n
 
 
+def auto_source_mode(findings, target: Optional[tuple]) -> Optional[str]:
+    """Best *existing* mode branch to modify, never the desired output mode itself.
+
+    This is a heuristic: real branches can be controlled by region, dashboard
+    settings or title-specific logic. We never claim that the chosen branch ran.
+    """
+    modes = set()
+    sizes_by_mode = {}
+    for finding in findings:
+        data = finding.data or {}
+        if data.get("branch_group") is not None and data.get("mode_key"):
+            key = data["mode_key"]
+            modes.add(key)
+            if "width" in data and "height" in data:
+                sizes_by_mode.setdefault(key, set()).add((data["width"], data["height"]))
+        if finding.category == "resolution_table":
+            for entry in data.get("entries", ()):
+                key = branch_mode(entry["w"], entry["h"])
+                modes.add(key)
+                sizes_by_mode.setdefault(key, set()).add((entry["w"], entry["h"]))
+    if target == (720, 480):
+        preference = ("sd_wide", "480p", "sd4x3", "pal")
+    elif target == (1920, 1080):
+        preference = ("1080i", "720p", "480p", "sd4x3")
+    else:
+        preference = ("720p", "480p", "sd4x3", "sd_wide", "pal")
+    # An existing 720p branch may *already* contain 1280x720 while the game
+    # still selects its SD path. Don't make its no-op rows hide the SD/480p
+    # candidate that actually needs modification. Prefer real, different sizes.
+    if target:
+        for key in preference:
+            if key in modes and sizes_by_mode.get(key) and any(size != target for size in sizes_by_mode[key]):
+                return key
+    return next((key for key in preference if key in modes), None)
+
+
 def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
     findings = res.findings
     ws_paths = [f for f in findings if f.category == "widescreen_path"]
@@ -143,6 +179,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
     vp = opts.viewport or bb
     inner = opts.internal or bb
     rows: list[PlanRow] = []
+    chosen_source = auto_source_mode(findings, bb) if opts.scenario == "auto" else opts.scenario
 
     for f in findings:
         base = dict(category=f.category, confidence=f.confidence, fp=f.fp_exact)
@@ -154,7 +191,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             guard = f.data.get("guard")
             branched = f.data.get("branch_group") is not None
             mk = f.data.get("mode_key")
-            scen_ok = opts.scenario == "any" or not branched or mk == opts.scenario
+            scen_ok = opts.scenario == "any" or not branched or (chosen_source is not None and mk == chosen_source)
             tgt = vp if cat == "viewport_setup" else bb
             kind = {"resolution_setup": "backbuffer", "viewport_setup": "viewport", "resolution_pair": "size-pair"}[cat]
             cur = f"{f.data['width']}x{f.data['height']}"
@@ -167,7 +204,8 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             note = ("linked to a D3D call: changed all-or-nothing with the other display-mode rows" if linked and not branched else "")
             if branched:
                 note = ("mode-specific: this size is used only when the console's video setup selects this branch (cable / region / dashboard). "
-                        + ("Pick your setup under 'Active setup' to patch just that branch. " if opts.scenario == "any" else ""))
+                        + ("All branches selected: verify each branch before applying. " if opts.scenario == "any" else
+                           f"Auto-selected existing {chosen_source} source branch; verify at runtime. " if opts.scenario == "auto" and mk == chosen_source else ""))
             if f.data.get("video_aware") and not branched:
                 note += "reads video settings: the size can vary with cable/region"
             rows.append(PlanRow(f"{f.id}:size", kind, lab, cur, f"{tgt[0]}x{tgt[1]}" if tgt else cur,
@@ -261,7 +299,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             for k, e in enumerate(f.data["entries"]):
                 mkey = branch_mode(e["w"], e["h"])
                 tgt = bb
-                inc = bool(tgt) and opts.scenario != "any" and mkey == opts.scenario
+                inc = bool(tgt) and chosen_source is not None and mkey == chosen_source
                 def mk_build(e=e, f=f):
                     def build(txt):
                         nw, nh = _dims(txt)
@@ -272,7 +310,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
                     return build
                 rows.append(PlanRow(f"{f.id}:t{e['va']:x}", "mode-table", f"Mode table entry #{k} @0x{e['va']:X} ({MODE_LABELS.get(mkey, mkey)} slot)",
                                     f"{e['w']}x{e['h']}", f"{tgt[0]}x{tgt[1]}" if tgt else f"{e['w']}x{e['h']}", inc, f.confidence, None,
-                                    "table entry selected by video mode; patch the slot your setup uses", e["va"], mk_build(), True, f.id))
+                                    "original-game mode slot; auto selection is heuristic and not proof of execution", e["va"], mk_build(), True, f.id))
         elif cat == "projection_call":
             for s in f.data.get("sites", []):
                 role = s["role"]

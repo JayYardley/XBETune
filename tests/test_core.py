@@ -469,7 +469,7 @@ def test_scenario_selects_branch_and_table_slot():
     sizes = {(f.data["width"], f.data["height"]) for f in r2.by_category("resolution_setup") if f.func_va == FN_M}
     assert sizes == {(1280, 720)}                              # 480p branch now 720p; the 720p branch was already 1280x720
     # 'any' keeps every branch selectable but warns
-    rows_any = build_plan(r, PlanOptions(backbuffer=(1280, 720)))
+    rows_any = build_plan(r, PlanOptions(backbuffer=(1280, 720), scenario="any"))
     assert all(row.include for row in rows_any if row.kind == "backbuffer" and "branch" in row.label)
     assert "mode-specific" in next(row for row in rows_any if row.kind == "backbuffer" and "branch" in row.label).note
     # aspect rows carry the widescreen-path warning

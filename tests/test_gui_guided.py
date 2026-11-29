@@ -33,7 +33,7 @@ def test_home_is_guided_and_does_not_offer_patch_before_analysis(window):
 
 
 def test_preset_controls_and_memory_warning(window):
-    window.easy_preset.setCurrentIndex(2)
+    window.easy_preset.setCurrentIndex(1)  # 720p; menu now follows cable capability
     assert window.planner.options().backbuffer == (1280, 720)
     assert "64 MB" in window.preset_warning.text()
     window.target_ram.setCurrentIndex(1)
@@ -57,7 +57,7 @@ def test_cancel_preview_writes_nothing(window, tmp_path, monkeypatch):
     src.write_bytes(build())
     window.xbe = Xbe.load(str(src))
     window.on_done(Analyzer(window.xbe, symbols=False).run())
-    window.easy_preset.setCurrentIndex(2)
+    window.easy_preset.setCurrentIndex(1)  # 720p; menu now follows cable capability
     out = tmp_path / "out.xbe"
     monkeypatch.setattr(W.QFileDialog, "getSaveFileName", lambda *args: (str(out), ""))
     monkeypatch.setattr(PatchReviewDialog, "exec", lambda self: W.QDialog.Rejected)
@@ -71,7 +71,7 @@ def test_original_file_cannot_be_overwritten(window, tmp_path, monkeypatch):
     original = build(); src.write_bytes(original)
     window.xbe = Xbe.load(str(src))
     window.on_done(Analyzer(window.xbe, symbols=False).run())
-    window.easy_preset.setCurrentIndex(2)
+    window.easy_preset.setCurrentIndex(1)  # 720p; menu now follows cable capability
     monkeypatch.setattr(W.QFileDialog, "getSaveFileName", lambda *args: (str(src), ""))
     window.quick_patch()
     assert src.read_bytes() == original

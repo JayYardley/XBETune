@@ -12,7 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as W
 
 from .analysis import Analyzer, ScanCancelled, lvl
 from .kb import KnowledgeBase, default_kb_path
-from . import bulk as BK, quickfix as QF, avmodes, budget as B, textures as T, patch as P
+from . import bulk as BK, quickfix as QF, avmodes, budget as B, textures as T, patch as P, video_goal
 from .plan import PlanOptions, PlanRow, build_plan, plan_recipes, plan_problems, ram_for_plan, MSAA_CODES
 from .summary import verdict
 from .kernel import kname
@@ -487,16 +487,18 @@ class Planner(W.QWidget):
         self.msaa = W.QComboBox(); self.msaa.addItems(["(keep)", "none", "2x", "4x", "9x"])
         self.wsflag = W.QCheckBox("Set WIDESCREEN present flag")
         self.scen = W.QComboBox()
+        self.scen.addItem("Automatic · find existing game branch", "auto")
         for key, label in avmodes.SCENARIOS:
             self.scen.addItem(label, key)
-        self.scen.setToolTip("Many games pick their size per video mode (encoder / AV pack / region / dashboard).\n"
-                             "Choose the setup you will actually run with and only that branch / table slot is ticked by default.")
+        self.scen.setToolTip("ADVANCED: which existing game's code branch to edit, not the HD output desired.\n"
+                             "Automatic prefers an existing HD branch, otherwise tries the game's SD/480p path. "
+                             "This is a heuristic, not a confirmed runtime path.")
         for i, (lbl, w) in enumerate((("Back buffer (present params)", self.bb), ("Viewport", self.vp), ("Internal / render targets", self.inner))):
             l1.addWidget(W.QLabel(lbl), 0, i); l1.addWidget(w, 1, i)
         for i, (lbl, w) in enumerate((("Back buffers", self.buf), ("V-sync", self.vs), ("MSAA", self.msaa))):
             l1.addWidget(W.QLabel(lbl), 2, i); l1.addWidget(w, 3, i)
         l1.addWidget(self.wsflag, 4, 0)
-        l1.addWidget(W.QLabel("Active setup (video mode you run with)"), 4, 1); l1.addWidget(self.scen, 4, 2)
+        l1.addWidget(W.QLabel("Existing game code branch (advanced)"), 4, 1); l1.addWidget(self.scen, 4, 2)
         self.mode_info = W.QLabel(""); self.mode_info.setWordWrap(True); l1.addWidget(self.mode_info, 5, 0, 1, 3)
         v.addWidget(g1)
         g2 = W.QGroupBox("Camera / projection"); l2 = W.QGridLayout(g2)
@@ -548,7 +550,7 @@ class Planner(W.QWidget):
                            fov_horplus=(4 / 3, 16 / 9) if fm == 2 else None, far_scale=self.fars.value() if abs(self.fars.value() - 1) > 1e-6 else None,
                            near_scale=self.nears.value() if abs(self.nears.value() - 1) > 1e-6 else None,
                            scale_screen_floats=self.floats.isChecked(), scale_render_targets=self.rtscale.isChecked(),
-                           include_speculative=self.spec.isChecked(), scenario=self.scen.currentData() or "any")
+                           include_speculative=self.spec.isChecked(), scenario=self.scen.currentData() or "auto")
 
     def set_analysis(self, xbe, res):
         self.xbe, self.res = xbe, res
@@ -783,13 +785,14 @@ class MainWindow(W.QMainWindow):
                             "Only evidence-backed candidates should be considered for testing.")
         guidance.setWordWrap(True); pv.addWidget(guidance)
         guide_row = W.QHBoxLayout()
-        guide_row.addWidget(W.QLabel("Display target"))
+        guide_row.addWidget(W.QLabel("AV cable"))
+        self.av_cable = W.QComboBox()
+        for code, name in video_goal.CABLES:
+            self.av_cable.addItem(name, code)
+        self.av_cable.currentIndexChanged.connect(self._cable_changed)
+        guide_row.addWidget(self.av_cable, 1)
+        guide_row.addWidget(W.QLabel("Desired result"))
         self.easy_preset = W.QComboBox()
-        for text, size in (("Choose a target (no change)", None),
-                           ("480p widescreen · 720 × 480", (720, 480)),
-                           ("720p · 1280 × 720 (memory-intensive)", (1280, 720)),
-                           ("1080i · 1920 × 1080 internally (experimental)", (1920, 1080))):
-            self.easy_preset.addItem(text, size)
         self.easy_preset.currentIndexChanged.connect(self.apply_easy_preset)
         guide_row.addWidget(self.easy_preset, 2)
         guide_row.addWidget(W.QLabel("Console RAM"))
@@ -811,6 +814,7 @@ class MainWindow(W.QMainWindow):
         self.details_toggle.toggled.connect(self.toggle_patch_details)
         pv.addWidget(self.details_toggle)
         self.planner = Planner()
+        self._cable_changed()
         self.planner.changed.connect(self.update_ram)
         self.planner.changed.connect(self.refresh_patch_changes)
         sc = W.QScrollArea(); sc.setWidgetResizable(True); sc.setWidget(self.planner)
@@ -826,7 +830,7 @@ class MainWindow(W.QMainWindow):
         self.ram_note = W.QLabel(""); self.ram_note.setWordWrap(True)
         rl.addWidget(self.ram_note)
         row = W.QHBoxLayout()
-        self.q_btn = W.QPushButton("Step 3: Review & save a patched copy…")
+        self.q_btn = W.QPushButton("Step 3: Review && save a patched copy…")
         self.q_btn.setEnabled(False); self.q_btn.clicked.connect(self.quick_patch)
         self.q_ok = W.QPushButton("Tested: Works")
         self.q_bad = W.QPushButton("Tested: Broken")
@@ -925,6 +929,47 @@ class MainWindow(W.QMainWindow):
         self.stop_btn.hide(); self.statusBar().addPermanentWidget(self.stop_btn)
         self.prog = W.QProgressBar(); self.prog.setMaximumWidth(220); self.prog.hide(); self.statusBar().addPermanentWidget(self.prog)
         self.setAcceptDrops(True)
+        # Cable, RAM and desired result are one user setup across the guided
+        # manual page and Test Lab, never two conflicting copies of reality.
+        self._sharing_video_setup = False
+        for widget in (self.av_cable, self.easy_preset, self.target_ram):
+            widget.currentIndexChanged.connect(self._sync_into_lab)
+        for widget in (self.test_lab.cable, self.test_lab.target, self.test_lab.hardware):
+            widget.currentIndexChanged.connect(self._sync_into_home)
+
+    def _sync_into_lab(self, *_):
+        if self._sharing_video_setup:
+            return
+        self._sharing_video_setup = True
+        try:
+            pairs = ((self.av_cable, self.test_lab.cable),
+                     (self.easy_preset, self.test_lab.target),
+                     (self.target_ram, self.test_lab.hardware))
+            for source, destination in pairs:
+                value = source.currentData()
+                index = (video_goal.find_target_index(destination, value) if isinstance(value, (tuple, list))
+                         else destination.findData(value))
+                if value is not None and index >= 0 and destination.currentIndex() != index:
+                    destination.setCurrentIndex(index)
+        finally:
+            self._sharing_video_setup = False
+
+    def _sync_into_home(self, *_):
+        if self._sharing_video_setup:
+            return
+        self._sharing_video_setup = True
+        try:
+            pairs = ((self.test_lab.cable, self.av_cable),
+                     (self.test_lab.target, self.easy_preset),
+                     (self.test_lab.hardware, self.target_ram))
+            for source, destination in pairs:
+                value = source.currentData()
+                index = (video_goal.find_target_index(destination, value) if isinstance(value, (tuple, list))
+                         else destination.findData(value))
+                if value is not None and index >= 0 and destination.currentIndex() != index:
+                    destination.setCurrentIndex(index)
+        finally:
+            self._sharing_video_setup = False
 
     def open_reference(self):
         self.tabs.setCurrentWidget(self.reference_tab)
@@ -954,20 +999,56 @@ class MainWindow(W.QMainWindow):
             self.patch_changes.addItem(f"...plus {len(rows) - 18} more. Expand technical settings to review every candidate.")
         self.patch_changes.addItem("All changes require review. A static patch does not prove the game will work.")
 
+    def _cable_changed(self, *_):
+        """Cable defines possible output modes; it never chooses source XBE code."""
+        cable = self.av_cable.currentData() or "component"
+        old_target = self.easy_preset.currentData()
+        self.easy_preset.blockSignals(True)
+        self.easy_preset.clear()
+        self.easy_preset.addItem("Choose a result (no change)", None)
+        for label, target in video_goal.available_targets(cable):
+            self.easy_preset.addItem(label, target)
+        index = video_goal.find_target_index(self.easy_preset, old_target)
+        if cable != "component" and (index < 0 or old_target is None):
+            index = video_goal.find_target_index(self.easy_preset, video_goal.SD_WIDE)
+        self.easy_preset.setCurrentIndex(index if index >= 0 else 0)
+        self.easy_preset.blockSignals(False)
+        self.apply_easy_preset()
+
     def apply_easy_preset(self, *_):
         target = self.easy_preset.currentData()
-        if target:
-            self.planner.bb.setEditText(f"{target[0]}x{target[1]}")
-        else:
-            self.planner.bb.setEditText("(keep)")
-        # Viewport and internal render-target sizes inherit the selected back buffer.
-        self.planner.vp.setEditText("(same as back buffer)")
-        self.planner.inner.setEditText("(same as back buffer)")
+        # Apply presets as a single edit; each field previously rebuilt a full
+        # function-plan table and made the screen appear frozen on large XBEs.
+        widgets = (self.planner.bb, self.planner.vp, self.planner.inner,
+                   self.planner.fovm, self.planner.wsflag)
+        blockers = [QtCore.QSignalBlocker(widget) for widget in widgets]
+        try:
+            self.planner.bb.setEditText(f"{target[0]}x{target[1]}" if target else "(keep)")
+            self.planner.vp.setEditText("(same as back buffer)")
+            self.planner.inner.setEditText("(same as back buffer)")
+            if target is None:
+                # Switching back to "no change" must not leave a hidden Hor+
+                # or widescreen flag from a previously selected SD preset.
+                self.planner.fovm.setCurrentIndex(0)
+                self.planner.wsflag.setChecked(False)
+            elif target == (720, 480):
+                # SD widescreen is a *framing* goal, not just a 720px viewport.
+                self.planner.fovm.setCurrentIndex(2)  # Hor+ 4:3 -> 16:9
+                self.planner.wsflag.setChecked(True)
+        finally:
+            del blockers
+        self.planner.rebuild()
         self._hardware_changed()
 
     def _hardware_changed(self, *_):
         target = self.easy_preset.currentData()
         ram = self.target_ram.currentData()
+        cable = self.av_cable.currentData() or "component"
+        if target is not None:
+            try:
+                video_goal.validate_target(cable, target)
+            except ValueError as exc:
+                self.preset_warning.setText(str(exc)); return
         if target and target[0] >= 1280 and ram == 64:
             text = ("64 MB stock Xbox selected: HD rendering may exhaust shared RAM. "
                     "A resolution constant alone is not enough; review the complete dependency chain.")
@@ -975,7 +1056,7 @@ class MainWindow(W.QMainWindow):
             text = "1080i is an experimental workload. Rendering may occur internally at 1920x1080."
         else:
             text = "Memory estimates include assumptions. A scanned patch site is not a tested working modification."
-        self.preset_warning.setText(text)
+        self.preset_warning.setText(video_goal.advice(cable, target) + " " + text)
         if self.res:
             self.show_summary()
 
@@ -1232,6 +1313,8 @@ class MainWindow(W.QMainWindow):
         if not self.res or not self.xbe:
             return
         try:
+            requested = self.planner.options().backbuffer
+            video_goal.validate_target(self.av_cable.currentData() or "component", requested)
             problems = self.planner.validate()
             if problems:
                 self.q_msg.setText("Resolve these issues before patching:\n" + "\n".join(problems))
@@ -1264,7 +1347,9 @@ class MainWindow(W.QMainWindow):
             if os.path.exists(out):
                 self.q_msg.setText("That output file already exists. Choose a new name to avoid overwriting a prior test.")
                 return
-            preview = patch_review_lines(recs, self.target_ram.currentData(), self.xbe.path or "", out)
+            preview = [f"AV cable: {self.av_cable.currentText()}",
+                       f"Desired output: {self.easy_preset.currentText()}"] + patch_review_lines(
+                           recs, self.target_ram.currentData(), self.xbe.path or "", out)
             dialog = PatchReviewDialog(preview, warnings, parent=self)
             if dialog.exec() != W.QDialog.Accepted:
                 self.q_msg.setText("Cancelled. No patched XBE was written.")
