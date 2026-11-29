@@ -54,3 +54,18 @@ def advice(cable: str, target: tuple[int, int] | None) -> str:
         return ("1080i requires compatible hardware/dashboard/display; internal 1920×1080 rendering is "
                 "experimental and especially memory-intensive.")
     return "Component can carry SD widescreen at 480i or 480p; the final signal depends on the console and game."
+
+
+def find_target_index(combo, target: tuple[int, int] | None) -> int:
+    """Qt QVariant cannot reliably compare Python tuples using QComboBox.findData.
+
+    Compare the returned items as Python sequences instead; no Qt dependency in
+    this function, so it remains cheap and independently testable.
+    """
+    for i in range(combo.count()):
+        value = combo.itemData(i)
+        if value is None and target is None:
+            return i
+        if isinstance(value, (tuple, list)) and isinstance(target, (tuple, list)) and tuple(value) == tuple(target):
+            return i
+    return -1
