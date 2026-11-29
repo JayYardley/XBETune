@@ -63,7 +63,7 @@ jobs:
 
   debug-windows:
     name: Windows x64 portable debug package
-    runs-on: windows-latest
+    runs-on: windows-2022
     needs: test
     timeout-minutes: 35
     steps:
