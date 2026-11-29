@@ -150,7 +150,7 @@ def test_active_setup_and_dark_mode(app, tmp_path):
     pl = w.planner
     pl.bb.setEditText("1280x720")
     branch = lambda: {r.current: r.include for r in pl.rows if r.kind == "backbuffer" and "branch" in r.label}
-    assert branch() == {"1280x720": True, "720x480": False}  # auto: existing 720p path first
+    assert branch() == {"1280x720": False, "720x480": True}  # auto: avoid 720p no-op; patch older SD path
     pl.scen.setCurrentIndex(pl.scen.findData("any"))
     assert branch() == {"1280x720": True, "720x480": True}  # advanced explicit all
     assert not any(r.include for r in pl.rows if r.kind == "mode-table")
