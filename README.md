@@ -1,20 +1,48 @@
 # XBETune — Original Xbox Graphics Workbench
 
-Native Python/PySide6 application for original Xbox XBE video analysis, evidence-based patching, and patch archaeology.
+Native Python/PySide6 workbench for analyzing video/rendering code in Original Xbox XBE files, inspecting reference patches, and preparing evidence-based test patches.
 
-## Project status
+## Guided UX update: v0.6.2
 
-Repository initialized for source-controlled development and GitHub Actions debug releases. The current application is based on the existing v0.5.0 archive and retains the v0.6.0 Halo 2 patch-archaeology features. The source tree is not yet committed to GitHub; the debug workflow will be usable once the application sources (`xbetune/`, `tests/`, `tools/` and `requirements.txt`) have been imported.
+The updated source package adds a simpler user flow:
 
-## Debug-build design
+1. **Home:** open an XBE; see progress and plain-language results, including the strongest findings.
+2. **Patch setup:** choose 720×480, 1280×720, or experimental 1920×1080, and select stock 64 MB or upgraded 128 MB hardware.
+3. **Review & save:** inspect proposed byte-level changes, evidence ratings, dependencies and a memory warning. The GUI refuses to overwrite the original or an existing destination.
+4. **Test:** report Works/Broken only after running on original Xbox hardware or xemu.
+5. **Advanced research:** opt in to the detailed patch planner, function explorer, hex, textures, graphs, knowledge history and scan timings.
 
-- Python 3.11; Capstone, NumPy, Pillow, PySide6 and pytest.
-- Run tests on Linux and Windows with offscreen Qt.
-- Build a portable Windows x64 `XBETune-Debug.exe` through PyInstaller (one directory; not one-file).
-- Upload an Actions artifact on successful runs.
-- Publish a GitHub prerelease **only** when manually dispatched with a valid tag such as `v0.6.1-debug.1`.
-- Never include commercial game XBEs, patches, personal KB files, or user saves in release assets.
+Static analysis does not establish that an in-game patch works, and 720p is not guaranteed on 64 MB hardware.
 
-## Safety
+## Current repository state
 
-Analysis is non-destructive. Patches must be backed by verified bytes, dependencies, rollback journals and explicit user selection. A patch being applied to a file is not evidence that it boots or renders correctly on original Xbox hardware.
+The repository includes the debug-build workflow and source-import helper, but **the application source tree has not yet been imported here**. The complete v0.6.2 source package is provided separately in ChatGPT. A standalone Windows debug executable has **not** been built or released.
+
+To import an extracted v0.6.2 package from Windows with Git credentials configured:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\import-source.ps1
+```
+
+The helper clones the current branch, allowlists application files, and pushes a normal commit. It does not force-push or import XBE game dumps, private JMP patches, or user knowledge bases.
+
+Once source is imported, pushing a code change triggers `.github/workflows/debug-build.yml` to run Linux and Windows tests before generating a portable Windows x64 debug artifact. Optional debug tags must match e.g. `v0.6.2-debug.1`. The build has not yet been verified.
+
+## Running the source edition
+
+Windows: double-click **Start XBETune.bat** (runs first-time **Setup XBETune.bat** when needed). Requires Python 3.11+ and internet for the first install.
+
+Or install manually:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m xbetune
+```
+
+## Principles
+
+- Never patch an original XBE in place in the guided GUI.
+- Separate observed binary structure, heuristic inference and real in-game confirmation.
+- Maintain original hashes, rollback journals, KB event history and patch dependencies.
+- Use stock 64 MB RAM as the safe hardware default.
+- Do not include commercial XBE or asset files in code or release artifacts.
