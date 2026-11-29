@@ -667,6 +667,10 @@ class MainWindow(W.QMainWindow):
 
     def closeEvent(self, event):
         # A live QThread must finish before its parent window can be destroyed.
+        if getattr(self, "test_lab", None) is not None and self.test_lab.is_packing():
+            event.ignore()
+            self.statusBar().showMessage("Test disc is still building; close after it finishes", 4000)
+            return
         catalog = getattr(self, "community_patches", None)
         catalog_worker = getattr(catalog, "_fetcher", None) if catalog else None
         if (catalog_worker is not None and catalog_worker.isRunning()) or any(
@@ -1065,6 +1069,9 @@ class MainWindow(W.QMainWindow):
             self.load(p)
 
     def load(self, path):
+        if getattr(self, "test_lab", None) is not None and self.test_lab.is_packing():
+            W.QMessageBox.information(self, "Test disc is building", "Finish building the disc before opening another game.")
+            return
         if self._scan_running():
             W.QMessageBox.information(self, "Analysis in progress", "Finish or stop the current scan before opening another XBE.")
             return
