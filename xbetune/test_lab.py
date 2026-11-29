@@ -1,0 +1,255 @@
+"""Conservative, reversible 720p experiments built from actual analyzer findings.
+
+This module does not claim native rendering. A JMP filename, an output mode and a
+successful binary write are not measurements of the game's internal framebuffer.
+Nothing is written until the user explicitly selects a variant and destination.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from typing import Optional
+
+from .xbe import Xbe
+from .patch import PatchSession, PatchError
+from .plan import PlanOptions, build_plan, plan_problems, plan_recipes
+
+STAGES = (
+    ("display", "1 · Display setup", "Change linked backbuffer and viewport dimensions only. This may still be stretched output."),
+    ("surfaces", "2 · Internal rendering", "Also update discovered screen-sized render targets. Investigate texture, depth and memory limits."),
+    ("projection", "3 · Perspective corrections", "Also adjust identified projection/aspect/FOV settings when supported."),
+)
+STAGE_KINDS = {
+    "display": frozenset(("backbuffer", "viewport", "mode-table")),
+    "surfaces": frozenset(("backbuffer", "viewport", "mode-table", "rt-full", "rt-frac")),
+    "projection": frozenset(("backbuffer", "viewport", "mode-table", "rt-full", "rt-frac", "fov", "aspect", "fov-arg", "aspect-arg")),
+}
+
+
+@dataclass
+class Experiment:
+    key: str
+    title: str
+    description: str
+    readiness: str                      # ready | missing_evidence | invalid
+    evidence: tuple[str, ...]
+    warnings: tuple[str, ...]
+    recipes: tuple                      # Patch Recipe objects; never serialized as raw binaries in UI
+    confidence: str
+    touched: tuple[str, ...]
+    target: tuple[int, int]
+
+    @property
+    def ready(self) -> bool:
+        return self.readiness == "ready"
+
+
+def render_evidence(res) -> dict:
+    """Separate *detected structures* from proof of native pixels or hardware success."""
+    fs = getattr(res, "findings", ())
+    has = lambda cat: [f for f in fs if f.category == cat]
+    linked_bb = [f for f in has("resolution_setup") if f.data.get("linked")]
+    evidence = {
+        "linked_backbuffer": bool(linked_bb),
+        "linked_viewport": any(f.data.get("linked") for f in has("viewport_setup")),
+        "internal_render_targets": bool(has("render_target")),
+        "projection_math": bool(has("projection_matrix") or has("projection_call") or has("fov_constant")),
+        "known_widescreen_path": bool(has("widescreen_path")),
+        "native_render_measured": False,
+        "working_on_hardware": False,
+    }
+    return evidence
+
+
+def community_clues(definitions, xbe: Xbe) -> tuple[str, ...]:
+    """Existing JMPs are research leads; CRC mismatches and upscale claims aren't fixes."""
+    if not definitions:
+        return ()
+    import zlib
+    from .patch_catalog import match_xbe
+    identity = xbe.identity()
+    found = match_xbe(definitions, identity["title_id"], zlib.crc32(bytes(xbe.data)) & 0xFFFFFFFF)
+    clues = []
+    for entry in found[:8]:
+        match = entry.get("identity_match")
+        exact = match == "title_id_and_crc32"
+        assessment = entry.get("assessment", "other_patch_unverified")
+        name = entry.get("name", "Community patch")
+        msg = ("Exact XBE identity" if exact else "Title ID only; wrong revision possible")
+        msg += f" · {name} · {entry.get('author', 'unknown')} · {assessment}"
+        if assessment in ("display_table_only_candidate", "upscale_claim_or_warning"):
+            msg += " · MAY ONLY SCALE THE IMAGE"
+        clues.append(msg)
+    return tuple(clues)
+
+
+def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="480p", include_low=False) -> list[Experiment]:
+    """Produce *inspectable* cumulative stages with full patch dependency validation.
+
+    Rules:
+    * no linked D3D backbuffer => no automatic variants
+    * no independent render targets => no stage-2 or stage-3 claim
+    * missing projection evidence => stage-3 blocked
+    * no speculative values unless the user deliberately opts in
+    * linked display-mode groups remain intact; all recipes undergo preflight
+    """
+    if target not in ((1280, 720), (720, 480)):
+        raise ValueError("Test Lab supports 1280x720 and 720x480; use Advanced for other modes")
+    if ram_mb not in (64, 128):
+        raise ValueError("Console RAM must be 64 or 128 MB")
+    if active_mode not in ("480p", "720p", "sd_wide", "any"):
+        raise ValueError("Unsupported console video setup path")
+    opts = PlanOptions(backbuffer=target, viewport=target, internal=target,
+                       scenario=active_mode, scale_render_targets=True,
+                       include_speculative=include_low,
+                       fov_horplus=(4 / 3, 16 / 9), aspect_to=16 / 9)
+    rows = build_plan(res, opts)
+    observations = render_evidence(res)
+    results = []
+    for stage, title, description in STAGES:
+        # Build independent rows for each experiment; never carry checkbox state
+        # forward or accidentally include an unrelated planner recipe.
+        stage_rows = build_plan(res, opts)
+        for row in stage_rows:
+            row.include = bool(row.include and row.kind in STAGE_KINDS[stage]
+                               and (include_low or row.confidence != "speculative"))
+            if observations["known_widescreen_path"] and row.kind in ("aspect", "aspect-arg"):
+                row.include = False
+        warnings = []
+        missing = []
+        if not observations["linked_backbuffer"]:
+            missing.append("No backbuffer setup linked to a graphics API call")
+        if stage != "display" and not any(r.include and r.kind in ("rt-full", "rt-frac") for r in stage_rows):
+            missing.append("No independently identified screen-sized internal render targets")
+        if stage == "projection" and not any(r.include and r.kind in ("fov", "aspect", "fov-arg", "aspect-arg") for r in stage_rows):
+            missing.append("No safe perspective/aspect correction candidates")
+        if not observations["linked_viewport"]:
+            warnings.append("No linked viewport control found; output may be scaled or misplaced")
+        if observations["known_widescreen_path"]:
+            warnings.append("Game already has widescreen logic; generic aspect edits are omitted")
+        if ram_mb == 64 and target == (1280, 720):
+            warnings.append("Stock 64 MB Xbox: 720p may require reducing other memory allocations; high risk of black screen or crash")
+        if active_mode == "any":
+            warnings.append("All detected display-mode branches may be modified; select your actual video path where possible")
+        if stage == "display":
+            warnings.append("Display mode only: even a successful boot is NOT evidence of native 720p rendering")
+        if stage != "display":
+            warnings.append("Static discovery cannot prove main scene resolution; check GPU/render target measurements")
+        errors = plan_problems(stage_rows)
+        recipes = ()
+        if not missing and not errors:
+            try:
+                recipes = tuple(plan_recipes(stage_rows))
+            except (ValueError, KeyError, PatchError) as ex:
+                errors.append(str(ex))
+        if not recipes and not missing and not errors:
+            missing.append("No matching, editable instruction/data sites")
+        state = "invalid" if errors else ("missing_evidence" if missing else "ready")
+        results.append(Experiment(stage, title, description, state,
+                                  tuple(missing if missing else ("Backbuffer code was linked to D3D",)),
+                                  tuple(warnings + errors), recipes if state == "ready" else (),
+                                  "probable" if state == "ready" else "speculative",
+                                  tuple(sorted({r.kind for r in stage_rows if r.include})), target))
+    return results
+
+
+def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[str]]:
+    """Do not write on errors; return warnings separately for an explicit GUI preview."""
+    if not experiment.ready or not experiment.recipes:
+        return ["Experiment has no evidence-backed, validated patch plan"], []
+    session = PatchSession(Xbe(bytes(xbe.data), xbe.path), res)
+    problems = session.plan(list(experiment.recipes))
+    warnings = list(experiment.warnings)
+    for recipe in experiment.recipes:
+        if session.state(recipe) == "already-applied":
+            problems.append(f"{recipe.id}: bytes already contain the proposed change; nothing to test at this site")
+        for level, message in session.validate(recipe):
+            (problems if level == "error" else warnings).append(f"{recipe.id}: {message}")
+    return problems, warnings
+
+
+def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
+                    *, ram_mb: int, active_mode: str) -> dict:
+    """Create an exclusive new XBE, rollback journal and lab manifest, never in-place."""
+    problems, warnings = preflight(xbe, res, experiment)
+    if problems:
+        raise PatchError("; ".join(problems))
+    output = Path(output).expanduser().absolute()
+    original = Path(xbe.path).expanduser().absolute() if xbe.path else None
+    if output == original:
+        raise PatchError("Original XBE is read-only; choose a different destination")
+    if original and original.is_file() and sha256(original.read_bytes()).hexdigest() != sha256(bytes(xbe.data)).hexdigest():
+        raise PatchError("The original XBE changed on disk after analysis; reopen and rescan before writing")
+    if output.exists() or any(Path(str(output) + suffix).exists() for suffix in (".xbetune-patch.json", ".xbetune-lab.json")):
+        raise PatchError("Output or a related journal already exists; no files overwritten")
+    session = PatchSession(Xbe(bytes(xbe.data), xbe.path), res)
+    session.apply(list(experiment.recipes), allow_warnings=True)
+    journal = session.journal()
+    manifest = {
+        "schema": "xbetune-lab-v1", "created_utc": datetime.now(timezone.utc).isoformat(),
+        "source_sha256": journal["source_sha256"], "patched_sha256": journal["patched_sha256"],
+        "output_filename": output.name,
+        "stage": experiment.key, "stage_title": experiment.title,
+        "target_resolution": list(experiment.target),
+        "ram_mb": ram_mb, "active_mode": active_mode,
+        "patch_ids": [r.id for r in experiment.recipes],
+        "warnings": warnings, "quality": "UNVERIFIED", "tests": [],
+    }
+    # Create the target exclusively. In case of any failed sidecar write, remove
+    # only files created by this operation; never delete a preexisting file.
+    made = []
+    try:
+        with output.open("xb") as stream:
+            made.append(output)
+            stream.write(session.xbe.data)
+        for suffix, content in ((".xbetune-patch.json", journal), (".xbetune-lab.json", manifest)):
+            path = Path(str(output) + suffix)
+            with path.open("x", encoding="utf-8") as handle:
+                made.append(path)
+                json.dump(content, handle, indent=2)
+    except Exception:
+        for path in reversed(made):
+            path.unlink(missing_ok=True)
+        raise
+    return {"output": str(output), "journal": str(output) + ".xbetune-patch.json",
+            "manifest": str(output) + ".xbetune-lab.json", "recipes": len(experiment.recipes),
+            "warnings": warnings, "sha256": journal["patched_sha256"]}
+
+
+def record_test(manifest_path: str | Path, *, environment: str,
+                boots: bool, displayed: bool, perspective_ok: bool, hud_ok: bool,
+                internal_render_measured: bool = False, notes: str = "") -> dict:
+    """Append an explicitly self-reported observation. Never upgrade to 'verified native'."""
+    if environment not in ("xemu", "original_xbox"):
+        raise ValueError("Test environment must be xemu or original Xbox")
+    path = Path(manifest_path)
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest.get("schema") != "xbetune-lab-v1":
+        raise ValueError("Not an XBETune Lab manifest")
+    actual = path.with_name(manifest.get("output_filename", "")) if manifest.get("output_filename") else None
+    if actual and actual.is_file() and sha256(actual.read_bytes()).hexdigest() != manifest["patched_sha256"]:
+        raise ValueError("Test XBE has changed since the manifest was created; cannot attach an outcome")
+    evidence = {
+        "utc": datetime.now(timezone.utc).isoformat(), "environment": environment,
+        "boots": bool(boots), "video_displayed": bool(displayed),
+        "perspective_ok": bool(perspective_ok), "hud_ok": bool(hud_ok),
+        "internal_render_measured": bool(internal_render_measured),
+        "notes": str(notes)[:2000], "evidence_status": "user_reported_unverified",
+    }
+    manifest.setdefault("tests", []).append(evidence)
+    # Atomic manifest replacement (preserves prior tests if interrupted).
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(manifest, stream, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    return evidence

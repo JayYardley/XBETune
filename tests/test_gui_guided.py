@@ -24,7 +24,8 @@ def window(app, tmp_path):
 
 def test_home_is_guided_and_does_not_offer_patch_before_analysis(window):
     assert window.tabs.tabText(0) == "Home"
-    assert window.tabs.tabText(1) == "Patch setup"
+    assert window.tabs.tabText(1) == "720p Lab"
+    assert window.tabs.currentWidget() is not window.test_lab
     assert window.tabs.currentWidget() is not window.patch_page
     assert not window.q_btn.isEnabled()
     assert window.guided_findings.count() == 1
