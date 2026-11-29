@@ -25,7 +25,7 @@ from .xbe import Xbe, XbeError
 MAX_PATCH_BYTES = 256 * 1024 * 1024
 MAX_SEARCH_MATCHES = 1000
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
-_OFFSET = re.compile(r"^0[xX]([0-9a-fA-F]+):([0-9a-fA-F]+)$")
+_OFFSET = re.compile(r"^(?:0[xX])?([0-9a-fA-F]{1,8}):([0-9a-fA-F]+)$")
 
 
 class ReferencePatchError(ValueError):
@@ -69,16 +69,17 @@ def parse_jmp(source: str | bytes) -> JmpPatch:
     out = JmpPatch()
     pending = None
     last_comment = ""
+    disabled_next = False
     total = 0
     for index, original in enumerate(text.splitlines(), 1):
         line = original.strip()
         if not line:
             continue
-        if line.startswith("#[-]"):
-            out.disabled += 1
-            continue
         if line.startswith("#") or line.startswith(";"):
             last_comment = line.lstrip("#;").strip()
+            # [-] disables the *next full patch record* (including both
+            # search and replacement lines), not just the comment line.
+            disabled_next |= "[-]" in last_comment
             continue
         if "=" in line and not line.startswith(("APPEND:", "append:")):
             key, value = line.split("=", 1)
@@ -91,22 +92,35 @@ def parse_jmp(source: str | bytes) -> JmpPatch:
                 raise ReferencePatchError(f"line {index}: unpaired search pattern from line {pending[0]}")
             data = _bytes(match[2], index)
             total += len(data)
-            out.actions.append(JmpAction("offset", index, int(match[1], 16), data, note=last_comment))
+            if disabled_next:
+                out.disabled += 1
+            else:
+                out.actions.append(JmpAction("offset", index, int(match[1], 16), data, note=last_comment))
+            disabled_next = False
         elif line.upper().startswith("APPEND:"):
             if pending:
                 raise ReferencePatchError(f"line {index}: unpaired search pattern from line {pending[0]}")
             data = _bytes(line.split(":", 1)[1], index)
             total += len(data)
-            out.actions.append(JmpAction("append", index, data=data, note=last_comment))
+            if disabled_next:
+                out.disabled += 1
+            else:
+                out.actions.append(JmpAction("append", index, data=data, note=last_comment))
+            disabled_next = False
         elif _HEX.fullmatch(line):
             data = _bytes(line, index)
             if pending is None:
-                pending = (index, data)
+                pending = (index, data, disabled_next, last_comment)
+                disabled_next = False
             else:
-                pline, old = pending
+                pline, old, was_disabled, note = pending
+                total += len(old) + len(data)
                 if len(old) != len(data):
                     raise ReferencePatchError(f"line {index}: search/replacement lengths differ (line {pline})")
-                out.actions.append(JmpAction("search", pline, data=data, old=old, note=last_comment))
+                if was_disabled:
+                    out.disabled += 1
+                else:
+                    out.actions.append(JmpAction("search", pline, data=data, old=old, note=note))
                 pending = None
         else:
             raise ReferencePatchError(f"line {index}: unsupported JMP directive: {line[:60]}")

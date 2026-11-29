@@ -33,7 +33,7 @@ def test_parse_metadata_disabled_noop_and_append():
     p = parse_jmp(j)
     assert p.metadata["game-title"] == "Fixture"
     assert p.disabled == 1
-    assert [r.kind for r in p.actions] == ['search','offset','append']
+    assert [r.kind for r in p.actions] == ['offset','append']
     assert len(p.actions[-1].data)>100
     assert parse_ini(i)[0]['value'] is True
 
