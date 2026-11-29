@@ -117,9 +117,22 @@ class TestLabTab(W.QWidget):
         self._dirty = False
         self._pack_worker = None
         self._last_iso = None
-        layout = W.QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        # The Lab must remain usable at 480p/720p display sizes rather than
+        # clipping its important testing buttons below the window edge.
+        outer = W.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = W.QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(W.QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        content = W.QWidget(scroll)
+        content.setObjectName("mainContent")
+        layout = W.QVBoxLayout(content)
+        layout.setContentsMargins(24, 20, 24, 14)
         layout.setSpacing(14)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
         header = W.QLabel("720p Test Lab")
         header.setObjectName("heroTitle")
         layout.addWidget(header)
@@ -170,10 +183,10 @@ class TestLabTab(W.QWidget):
         self.create_btn.setMinimumHeight(44)
         self.create_btn.setEnabled(False)
         self.create_btn.clicked.connect(self.create_variant)
-        actions.addWidget(self.create_btn, 0, 0)
+        actions.addWidget(self.create_btn, 0, 0, 1, 2)
         self.report_btn = W.QPushButton("Record test result")
         self.report_btn.clicked.connect(self.record_result)
-        actions.addWidget(self.report_btn, 0, 1)
+        actions.addWidget(self.report_btn, 2, 1)
         self.disc_btn = W.QPushButton("Build test disc (XISO)…")
         self.disc_btn.setToolTip("Choose an extracted game folder and an XDVDFS packing tool.\n"
                                      "The original folder stays untouched. Packing runs in the background.")
@@ -185,11 +198,17 @@ class TestLabTab(W.QWidget):
         self.compare_btn = W.QPushButton("Compare screenshots")
         self.compare_btn.clicked.connect(self.compare_screenshots)
         actions.addWidget(self.compare_btn, 2, 0)
+        self.create_btn.setIcon(self.style().standardIcon(W.QStyle.SP_DialogSaveButton))
+        self.disc_btn.setIcon(self.style().standardIcon(W.QStyle.SP_DriveDVDIcon))
+        self.xemu_btn.setIcon(self.style().standardIcon(W.QStyle.SP_MediaPlay))
+        self.compare_btn.setIcon(self.style().standardIcon(W.QStyle.SP_FileDialogDetailedView))
+        actions.addWidget(W.QLabel("Each step is optional. Saving a candidate does not claim it works."), 3, 0, 1, 2)
         layout.addLayout(actions)
         self.status = W.QLabel("Ready when you are. All analysis is read-only until you approve a new test XBE.")
         self.status.setObjectName("mutedText")
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        self.status.setContentsMargins(24, 9, 24, 9)
+        outer.addWidget(self.status)
         for widget in (self.target, self.hardware, self.mode):
             widget.currentIndexChanged.connect(self.refresh)
 

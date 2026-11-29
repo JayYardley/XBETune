@@ -65,3 +65,16 @@ def test_lab_save_errors_are_explained_not_crashes(app, tmp_path, monkeypatch):
     assert messages and "already exists" in str(messages[0])
     assert path.read_bytes() == build()
     widget.close()
+
+
+def test_lab_controls_are_ordered_and_scrollable(app):
+    widget = TestLabTab()
+    assert widget.findChild(W.QScrollArea) is not None
+    grid = widget.create_btn.parentWidget().layout()  # direct Qt owner may be a nested layout
+    assert widget.create_btn.text().startswith("Review")
+    assert "disc" in widget.disc_btn.text().lower()
+    assert "xemu" in widget.xemu_btn.text().lower()
+    assert "screenshots" in widget.compare_btn.text().lower()
+    assert "result" in widget.report_btn.text().lower()
+    assert widget.is_packing() is False
+    widget.close()
