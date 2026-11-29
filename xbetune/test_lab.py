@@ -165,10 +165,22 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     problems = session.plan(list(experiment.recipes))
     warnings = list(experiment.warnings)
     for recipe in experiment.recipes:
-        if session.state(recipe) == "already-applied":
-            problems.append(f"{recipe.id}: bytes already contain the proposed change; nothing to test at this site")
+        try:
+            if session.state(recipe) == "already-applied":
+                problems.append(f"{recipe.id}: bytes already contain the proposed change; nothing to test at this site")
+        except PatchError as exc:
+            problems.append(f"{recipe.id}: {exc}")
+            continue
         for level, message in session.validate(recipe):
-            (problems if level == "error" else warnings).append(f"{recipe.id}: {message}")
+            # An automatic variant must not cut an instruction in half or
+            # write into undecodable executable bytes. The manual planner is
+            # still available for an experienced researcher.
+            if level == "error" or any(x in message.lower() for x in
+                                      ("instruction boundary", "outside any discovered function",
+                                       "undecodable", "not within a decoded instruction")):
+                problems.append(f"{recipe.id}: {message}")
+            else:
+                warnings.append(f"{recipe.id}: {message}")
     return problems, warnings
 
 

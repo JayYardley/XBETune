@@ -11,6 +11,8 @@ from .bridge_xemu import diff_images
 
 
 class TestReportDialog(W.QDialog):
+    __test__ = False  # QWidget, not a pytest test collection
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("What happened when you tested it?")
@@ -82,6 +84,7 @@ class ScreenshotDialog(W.QDialog):
 
 class TestLabTab(W.QWidget):
     """Create only evidence-backed, independently journalled variants; no autopatching."""
+    __test__ = False
 
     def __init__(self, parent=None):
         super().__init__(parent)

@@ -660,6 +660,9 @@ class MainWindow(W.QMainWindow):
         self._last_kb_stats = None
         self._advanced_pending = set()
         self._build_ui()
+        # Apply the selected theme even when callers construct MainWindow
+        # directly (tests, embedded launchers), rather than through main().
+        apply_theme(W.QApplication.instance(), self.dark_chk.isChecked())
         self._set_status()
 
     def closeEvent(self, event):
