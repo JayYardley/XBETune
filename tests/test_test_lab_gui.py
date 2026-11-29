@@ -78,3 +78,19 @@ def test_lab_controls_are_ordered_and_scrollable(app):
     assert "result" in widget.report_btn.text().lower()
     assert widget.is_packing() is False
     widget.close()
+
+
+def test_record_dialog_only_accepts_internal_size_if_measured(app):
+    from xbetune.test_lab_ui import TestReportDialog
+    dialog = TestReportDialog()
+    assert not dialog.internal_width.isEnabled()
+    assert not dialog.internal_height.isEnabled()
+    assert not dialog.measurement_method.isEnabled()
+    dialog.internal.setChecked(True)
+    assert dialog.internal_width.value() == 1280
+    assert dialog.internal_height.value() == 720
+    assert dialog.internal_width.isEnabled()
+    assert dialog.measurement_method.isEnabled()
+    dialog.internal.setChecked(False)
+    assert not dialog.internal_width.isEnabled()
+    dialog.close()
