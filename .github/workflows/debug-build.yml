@@ -8,6 +8,8 @@ on:
       - 'tests/**'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
+      - '.github/workflows/debug-build.yml'
+      - '.github/workflows/debug-build.yml'
   pull_request:
     paths:
       - 'xbetune/**'
@@ -35,11 +37,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: pip
+      - name: Install Qt headless runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libegl1 libopengl0 libgl1 libxkbcommon-x11-0 libxcb-cursor0
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -61,8 +67,8 @@ jobs:
     needs: test
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: pip
@@ -82,7 +88,7 @@ jobs:
             --hidden-import capstone tools/launch_gui.py
           if (!(Test-Path 'dist/XBETune-Debug/XBETune-Debug.exe')) { throw 'Missing built exe' }
           Compress-Archive -Path 'dist/XBETune-Debug' -DestinationPath 'dist/XBETune-Debug-windows-x64.zip' -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: XBETune-Debug-windows-x64
           path: dist/XBETune-Debug-windows-x64.zip
@@ -108,7 +114,7 @@ jobs:
             echo 'Use a tag like v0.6.2-debug.1'; exit 1
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: XBETune-Debug-windows-x64
           path: release
