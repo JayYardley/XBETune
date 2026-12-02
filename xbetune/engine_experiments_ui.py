@@ -2,6 +2,7 @@
 from PySide6 import QtWidgets as W
 from . import engine_experiments as ex
 from . import runtime_graphics as rg
+from . import engine_discovery as ed
 
 class EngineExperimentsTab(W.QWidget):
     def __init__(self,owner):
@@ -26,11 +27,17 @@ class EngineExperimentsTab(W.QWidget):
                            ("Writable telemetry VA (hex)",self.data),("Parameter A",self.first),("Parameter B",self.second),("Parameter C",self.third)):
             form.addRow(name,field)
         root.addLayout(form)
+        b=W.QPushButton("Suggest code/data placement for selected experiment")
+        b.clicked.connect(self.auto_place);root.addWidget(b)
+        b=W.QPushButton("Deep discovery: timing, heap, FMV and graphics evidence")
+        b.clicked.connect(self.deep_discovery);root.addWidget(b)
         self.help=W.QLabel();self.help.setWordWrap(True);root.addWidget(self.help)
         self.kind.currentTextChanged.connect(self.describe)
         self.confirm=W.QCheckBox("I verified the exact ABI, semantic role, all storage, and safe runtime context for this experiment.")
         root.addWidget(self.confirm)
         self.run=W.QPushButton("Export checked experimental XBE…");self.run.clicked.connect(self.export);root.addWidget(self.run)
+        for field in (self.call,self.cave,self.data,self.first,self.second,self.third):
+            field.textChanged.connect(lambda *_:self.confirm.setChecked(False))
         self.describe()
     def reset(self):
         self.confirm.setChecked(False);self.candidates.setRowCount(0);self.padding.clear()
@@ -92,3 +99,60 @@ class EngineExperimentsTab(W.QWidget):
                 W.QMessageBox.information(self,"Experiment saved","Test copy and rollback journal saved. Validate loader, gameplay and real hardware before using the patch.")
         except Exception as e:
             W.QMessageBox.warning(self,"Experiment refused",str(e))
+
+    def auto_place(self):
+        try:
+            h=self.owner.host
+            if not h.res:raise ValueError("Scan an XBE first")
+            kind=self.kind.currentText()
+            sources=[int(f.text(),16) for f in (self.first,self.second) if f.text().strip()] if kind=="heap telemetry" else []
+            buffers=int(self.first.text() or "1") if kind=="device retry" else 1
+            cave,data,n,d=ed.suggest_placement(h.res,kind,int(self.call.text(),16),sources,buffers)
+            self.cave.setText(f"{cave:X}")
+            if data is not None:self.data.setText(f"{data:X}")
+            self.confirm.setChecked(False)
+            W.QMessageBox.information(self,"Static placement candidate",f"Found {n} bytes of code padding"+(f" and {d} bytes of writable storage." if d else ".")+" Verify both locations at runtime before exporting.")
+        except Exception as exc:
+            W.QMessageBox.warning(self,"No usable static placement",str(exc))
+    def deep_discovery(self):
+        h=self.owner.host
+        if not h.res:return W.QMessageBox.warning(self,"No scan","Scan an XBE first.")
+        try:leads,stats=ed.scan(h.res)
+        except Exception as exc:return W.QMessageBox.warning(self,"Discovery failed",str(exc))
+        dialog=W.QDialog(self);dialog.setWindowTitle("Engine discovery evidence");dialog.resize(900,550)
+        layout=W.QVBoxLayout(dialog)
+        summary=W.QLabel(f"{len(leads)} leads · {stats['functions']} functions · {stats['instructions']} instructions"+(" · scan budget reached" if stats["truncated"] else ""))
+        layout.addWidget(summary)
+        tree=W.QTreeWidget();tree.setHeaderLabels(["Kind","VA","Evidence / blockers"])
+        tree.setColumnWidth(0,170);tree.setColumnWidth(1,110);layout.addWidget(tree)
+        for i,lead in enumerate(leads[:3000]):
+            item=W.QTreeWidgetItem([lead.kind,f"{lead.address:X}","; ".join(lead.evidence)])
+            item.setData(0,256,i)
+            for blocker in lead.blockers:item.addChild(W.QTreeWidgetItem(["Verify","",blocker]))
+            tree.addTopLevelItem(item)
+        def use():
+            items=tree.selectedItems()
+            if not items:return
+            item=items[0]
+            if item.parent():item=item.parent()
+            lead=leads[item.data(0,256)]
+            if lead.kind=="heap counter":
+                self.kind.setCurrentText("heap telemetry")
+                field=self.first if not self.first.text().strip() else self.second
+                field.setText(f"{lead.address:X}")
+            elif lead.kind=="FMV allocation":
+                W.QMessageBox.information(dialog,"Research lead","Kernel allocator call must be analyzed before changing decoder memory. No automatic replacement is proposed.");return
+            else:
+                self.kind.setCurrentText(lead.kind);self.call.setText(f"{lead.address:X}")
+            self.confirm.setChecked(False);dialog.accept()
+        b=W.QPushButton("Use selected lead in experiment");b.clicked.connect(use);layout.addWidget(b)
+        b=W.QPushButton("Save full discovery report…")
+        def save():
+            import json
+            path,_=W.QFileDialog.getSaveFileName(dialog,"Save discovery report","","JSON (*.json)")
+            if path:
+                try:
+                    with open(path,"w",encoding="utf-8") as f:
+                        json.dump({"source_sha256":h.xbe.sha256(),"stats":stats,"leads":[l.to_json() for l in leads]},f,indent=2)
+                except Exception as exc:W.QMessageBox.warning(dialog,"Export failed",str(exc))
+        b.clicked.connect(save);layout.addWidget(b);dialog.exec()
