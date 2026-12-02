@@ -1234,7 +1234,8 @@ class MainWindow(W.QMainWindow):
         self._last_kb_stats = None
         self.res = res; self.prog.hide()
         self.adaptive_graphics.refresh_budget()
-        self.adaptive_graphics.refresh_evidence()
+        if self.tabs.currentWidget() is self.adaptive_graphics:
+            self.adaptive_graphics.refresh_evidence()
         self._graph_needs_refresh = True
         self._graph_focus = None
         # Large research views are filled only when opened, preventing a GUI freeze at scan completion.
@@ -1598,6 +1599,8 @@ class MainWindow(W.QMainWindow):
                 self.advanced.currentWidget() is getattr(self, "graph", None))
 
     def _on_workspace_tab(self, _index):
+        if getattr(self, 'adaptive_graphics', None) and self.tabs.currentWidget() is self.adaptive_graphics:
+            self.adaptive_graphics.refresh_evidence()
         if getattr(self, "test_lab", None) and self.tabs.currentWidget() is self.test_lab:
             self.test_lab.set_catalog(getattr(self.community_patches, "_catalog", ()))
             self.test_lab.activate()

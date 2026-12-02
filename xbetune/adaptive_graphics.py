@@ -124,3 +124,52 @@ def counter_recipes(xbe, analysis, call_va, cave_va, counter_va):
     if PatchSession(xbe).plan([r1, r2]):
         raise PatchError("Conflicting trampoline spans")
     return [r1, r2]
+
+
+def fingerprint_manifest(result):
+    return {"schema": 1, "sha256": result.xbe.sha256(),
+            "functions": [{"va": f.va, "hash": f.fp.exact, "name": f.name}
+                          for f in result.funcs.values() if f.fp]}
+
+def compare_manifest(manifest, result):
+    if manifest.get("schema") != 1 or not isinstance(manifest.get("functions"), list):
+        raise ValueError("Not an XBETune function fingerprint manifest")
+    index = {}
+    for f in result.funcs.values():
+        if f.fp:
+            index.setdefault(f.fp.exact, []).append(f.va)
+    rows = []
+    for f in manifest["functions"]:
+        matches = index.get(f["hash"], [])
+        rows.append((f["va"], f.get("name") or "", matches))
+    return rows
+
+def memory_watermarks(samples):
+    """Minimum free MiB by pool, excluding missing values. Imported external measurements only."""
+    import math
+    result = {}
+    for sample in samples:
+        for key in ("system_free_mib", "graphics_free_mib", "general_free_mib"):
+            value = sample.get(key)
+            if value in ("", None):
+                continue
+            value = float(value)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError("Memory samples must be finite and nonnegative")
+            result[key] = min(value, result.get(key, value))
+    return result
+
+def static_mode_recipes(result, row):
+    """Generate existing analyzer-backed static recipes for a selected candidate.
+    Does not alter pixel formats or claim dynamic mode selection.
+    """
+    from .patch import recipes_from_findings
+    if not row["fits"]:
+        raise PatchError("Mode exceeds the entered memory budget")
+    recs = recipes_from_findings(result, resolution=(row["width"], row["height"]),
+                                 buffers=row["back_buffers"],
+                                 msaa={1:"none",2:"2x",4:"4x",9:"9x"}[row["msaa"]],
+                                 include_speculative=False)
+    if not recs:
+        raise PatchError("No analyzer-backed patch recipes found")
+    return recs

@@ -1,4 +1,6 @@
 """Opt-in adaptive graphics research workspace."""
+import csv
+import json
 from PySide6 import QtWidgets as W
 from . import adaptive_graphics as ag
 from .patch import PatchSession, save_recipes
@@ -30,7 +32,11 @@ class AdaptiveGraphicsTab(W.QWidget):
         layout.addLayout(form)
         self.budget = W.QTableWidget(0, 6); self.budget.setHorizontalHeaderLabels(["Mode", "Colour buffers", "MSAA", "Video MiB", "Headroom MiB", "Estimate"])
         self.budget.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
+        self.budget.setEditTriggers(W.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.budget.setSelectionBehavior(W.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.budget.setSelectionMode(W.QAbstractItemView.SelectionMode.SingleSelection)
         layout.addWidget(self.budget, 1)
+        b = W.QPushButton('Export selected static mode candidate…'); b.clicked.connect(self.export_mode); layout.addWidget(b)
         note = W.QLabel("The matrix is a proposed fallback order, not an injected runtime policy. Format, heap size, AV support and allocation behaviour must be validated per title.")
         note.setWordWrap(True); layout.addWidget(note)
         tabs.addTab(page, "Hardware & fallback")
@@ -53,7 +59,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         v.addLayout(form)
         self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime and the call is an appropriate measurement point.")
         v.addWidget(self.confirm)
-        b = W.QPushButton("Export diagnostic patch recipes…"); b.clicked.connect(self.export_counter); v.addWidget(b)
+        b = W.QPushButton("Export instrumented XBE copy…"); b.clicked.connect(self.export_counter); v.addWidget(b)
         self.diag = W.QPlainTextEdit(readOnly=True); self.diag.setPlainText("Counts executions of a selected direct CALL, using a 32-bit counter readable with an external debugger. No in-game overlay or automatic FPS hook identification yet."); v.addWidget(self.diag, 1)
         tabs.addTab(p, "Runtime diagnostics")
         # Timing samples
@@ -66,6 +72,20 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.measurement = W.QLabel("Read counter samples from your debugger. A call rate is FPS only if the selected call occurs once per displayed frame.")
         self.measurement.setWordWrap(True); v.addWidget(self.measurement); v.addStretch()
         tabs.addTab(p, "Timing & calibration")
+        p = W.QWidget(); v = W.QVBoxLayout(p)
+        desc = W.QLabel("Compare normalized function fingerprints from two scanned executable revisions. Matching functions are leads, not permission to relocate patches automatically.")
+        desc.setWordWrap(True); v.addWidget(desc)
+        b = W.QPushButton("Export current revision fingerprints…"); b.clicked.connect(self.export_fingerprints); v.addWidget(b)
+        b = W.QPushButton("Compare against saved revision…"); b.clicked.connect(self.compare_revision); v.addWidget(b)
+        self.revisions = W.QPlainTextEdit(readOnly=True); v.addWidget(self.revisions,1)
+        tabs.addTab(p,"Revision matching")
+        p = W.QWidget(); v = W.QVBoxLayout(p)
+        desc = W.QLabel("Import measured free-memory samples from a debugger or other instrumentation. CSV columns: system_free_mib, graphics_free_mib, general_free_mib. Blank values are ignored.")
+        desc.setWordWrap(True); v.addWidget(desc)
+        b = W.QPushButton("Import memory sample CSV…"); b.clicked.connect(self.import_samples); v.addWidget(b)
+        self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
+        tabs.addTab(p,"Memory measurements")
+        tabs.currentChanged.connect(lambda i: self.refresh_evidence() if i == 1 else None)
         self.refresh_budget()
     def refresh_budget(self, *_):
         xbe = self.host.xbe
@@ -75,6 +95,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         rows = ag.fallback_matrix(int(self.ram.currentText()), xbe.size_of_image if xbe else 0,
                                   self.heap.value(), modes, [4,2][self.color.currentIndex()],
                                   [4,2,0][self.depth.currentIndex()], int(self.msaa.currentText()))
+        self.mode_rows = rows
         self.budget.setRowCount(len(rows))
         for i,r in enumerate(rows):
             values = (f"{r['width']}×{r['height']}", r["total_buffers"], r["msaa"], f"{r['video_mib']:.2f}",
@@ -91,6 +112,8 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.confirm.setChecked(False)
         for field in (self.call, self.cave, self.counter): field.clear()
         self.refresh_budget(); self.tree.clear()
+        self.revisions.clear(); self.samples.clear()
+        self.diag.setPlainText('Select and verify a direct CALL and two unused storage locations.')
     def export_counter(self):
         try:
             if not self.host.xbe or not self.host.res or not self.confirm.isChecked():
@@ -100,10 +123,17 @@ class AdaptiveGraphicsTab(W.QWidget):
             # Dry run on a separate XBE, preserving the loaded original.
             copy = Xbe(bytes(xbe.data))
             PatchSession(copy).apply(recipes)
-            path,_ = W.QFileDialog.getSaveFileName(self, "Export reversible recipes", "", "XBETune recipes (*.json)")
+            path,_ = W.QFileDialog.getSaveFileName(self, "Export experimental instrumented XBE", "", "Xbox executable (*.xbe)")
             if path:
-                save_recipes(path, recipes)
-                self.diag.setPlainText("Dry-run applied successfully to a copy. Recipes saved; import in the existing manual patch workspace. Hardware execution remains unverified.")
+                from pathlib import Path
+                if xbe.path and Path(path).resolve() == Path(xbe.path).resolve():
+                    raise ValueError("Choose a different file; original XBE will not be overwritten.")
+                if Path(path).exists() or Path(path+".xbetune-patch.json").exists():
+                    raise ValueError("Choose a new unused output path.")
+                session = PatchSession(Xbe(bytes(xbe.data)))
+                session.apply(recipes)
+                session.save(path)
+                self.diag.setPlainText("Instrumented test copy and rollback journal saved. Counter VA: " + self.counter.text() + ". Loader compatibility and hardware execution remain unverified.")
         except Exception as exc:
             W.QMessageBox.warning(self, "Diagnostic recipe refused", str(exc))
     def measure(self):
@@ -114,3 +144,56 @@ class AdaptiveGraphicsTab(W.QWidget):
             self.measurement.setText(f"Call rate: {data['calls_per_second']:.2f}/s. " + (f"Clock ratio: {ratio:.4f}× nominal." if ratio is not None else "CPU ratio not measured."))
         except (ValueError, OverflowError) as exc:
             self.measurement.setText(str(exc))
+
+    def export_mode(self):
+        try:
+            idx=self.budget.currentRow()
+            if idx < 0 or not self.host.res:
+                raise ValueError("Complete a scan and select a candidate row first.")
+            row=self.mode_rows[idx]
+            recs=ag.static_mode_recipes(self.host.res,row)
+            # The estimate assumes the selected formats; this recipe does not change them.
+            summary="\n".join(r.description for r in recs[:15])
+            if W.QMessageBox.question(self,"Review static experiment",
+                f"{len(recs)} recipes. This changes dimensions, buffer count and MSAA only where the existing analyzer provides candidates. Colour/depth assumptions are not applied. Hardware compatibility is unverified.\n\n{summary}\n\nExport recipes?") != W.QMessageBox.StandardButton.Yes:
+                return
+            copy=Xbe(bytes(self.host.xbe.data))
+            PatchSession(copy).apply(recs)
+            path,_=W.QFileDialog.getSaveFileName(self,"Save candidate recipes","","JSON (*.json)")
+            if path: save_recipes(path,recs)
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Static mode candidate refused",str(exc))
+    def export_fingerprints(self):
+        if not self.host.res:
+            return W.QMessageBox.warning(self,"No scan","Scan an XBE first.")
+        path,_=W.QFileDialog.getSaveFileName(self,"Save fingerprints","","JSON (*.json)")
+        if path:
+            try:
+                with open(path,"w",encoding="utf-8") as f:
+                    json.dump(ag.fingerprint_manifest(self.host.res),f)
+            except Exception as exc:
+                W.QMessageBox.warning(self,"Export failed",str(exc))
+    def compare_revision(self):
+        if not self.host.res:
+            return W.QMessageBox.warning(self,"No scan","Scan the other revision first.")
+        path,_=W.QFileDialog.getOpenFileName(self,"Load fingerprint manifest","","JSON (*.json)")
+        if not path: return
+        try:
+            with open(path,encoding="utf-8") as f: rows=ag.compare_manifest(json.load(f),self.host.res)
+            unique=sum(len(m)==1 for _,_,m in rows)
+            ambiguous=sum(len(m)>1 for _,_,m in rows)
+            lines=[f"{unique} unique normalized matches; {ambiguous} ambiguous; {len(rows)-unique-ambiguous} unmatched."]
+            for va,name,m in rows:
+                if m and len(lines)<2001:
+                    lines.append(f"0x{va:X} {name} -> "+", ".join(f"0x{v:X}" for v in m[:10]))
+            self.revisions.setPlainText("\n".join(lines))
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Comparison failed",str(exc))
+    def import_samples(self):
+        path,_=W.QFileDialog.getOpenFileName(self,"Load memory measurements","","CSV (*.csv)")
+        if not path: return
+        try:
+            with open(path,encoding="utf-8-sig",newline="") as f: marks=ag.memory_watermarks(csv.DictReader(f))
+            self.samples.setPlainText("\n".join(f"{k}: {v:.3f} MiB minimum free" for k,v in marks.items()) or "No recognized memory measurements.")
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Import failed",str(exc))

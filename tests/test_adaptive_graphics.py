@@ -40,3 +40,16 @@ def test_counter_roundtrip():
     with pytest.raises(PatchError): ag.counter_recipes(x,result,call,cave,count+1)
     result.xrefs={cave:[call]}
     with pytest.raises(PatchError): ag.counter_recipes(x,result,call,cave,count)
+
+
+def test_memory_watermarks():
+    assert ag.memory_watermarks([{"system_free_mib":"4","graphics_free_mib":"2"},
+                                 {"system_free_mib":"3","graphics_free_mib":""}]) == {"system_free_mib":3,"graphics_free_mib":2}
+    with pytest.raises(ValueError): ag.memory_watermarks([{"system_free_mib":"nan"}])
+
+def test_revision_matching():
+    result=SimpleNamespace(funcs={1:SimpleNamespace(va=1,name="test",fp=SimpleNamespace(exact="x")),
+                                  2:SimpleNamespace(va=2,name=None,fp=SimpleNamespace(exact="x"))},
+                           xbe=Xbe(build()))
+    manifest=ag.fingerprint_manifest(result)
+    assert ag.compare_manifest(manifest,result)[0]==(1,"test",[1,2])
