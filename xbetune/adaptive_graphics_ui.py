@@ -118,6 +118,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.revisions.clear(); self.samples.clear()
         for flag in (self.mem_verified,self.grow_confirm,self.scalar_confirm,self.ov_confirm): flag.setChecked(False)
         for field in self.ov_fields.values(): field.clear()
+        self.engine_experiments.reset()
         for field in (self.mem_call,self.mem_cave,self.mem_data,self.scalar_va,self.scalar_old,self.scalar_new): field.clear()
         self.diag.setPlainText('Select and verify a direct CALL and two unused storage locations.')
     def export_counter(self):
@@ -263,6 +264,9 @@ class AdaptiveGraphicsTab(W.QWidget):
         info=W.QLabel("Green: measured call rate (FPS if once per frame). Blue: minimum free physical RAM in MiB from an existing probe. Requires kernel counter/frequency imports and a verified six-argument stdcall Clear. About 8 KiB of code/geometry storage. Xbox validation pending.")
         info.setWordWrap(True); v.addWidget(info); v.addStretch()
         tabs.addTab(p,"In-game overlay")
+        from .engine_experiments_ui import EngineExperimentsTab
+        self.engine_experiments=EngineExperimentsTab(self)
+        tabs.addTab(self.engine_experiments,"Engine experiments")
     def _new_output(self,caption):
         from pathlib import Path
         path,_=W.QFileDialog.getSaveFileName(self,caption,"","Xbox executable (*.xbe)")
