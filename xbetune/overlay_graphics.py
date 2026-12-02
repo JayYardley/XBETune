@@ -32,15 +32,19 @@ def overlay_blob(cave,target,clear,qpc,qpf,state,minimum_pages,x,y,scale,flags):
         raise PatchError("Invalid overlay settings")
     c=Code(cave)
     c.emit(b"\x9c\x60") # flags, integer registers
+    # Frequency is stable over the supported session. Cache it in the previous
+    # initialization DWORD, saving one kernel query per frame after startup.
+    c.emit(b"\x8b\x1d"+u32(state+12)+b"\x85\xdb")
+    c.jump(b"\x0f\x85","have_frequency")
     c.emit(b"\xff\x15"+u32(qpf)+b"\x85\xd2")
     c.jump(b"\x0f\x85","draw")
     c.emit(b"\x85\xc0")
     c.jump(b"\x0f\x84","draw")
     c.emit(b"\x89\xc3\xff\x15"+u32(qpc))
-    c.emit(b"\x83\x3d"+u32(state+12)+b"\x00")
-    c.jump(b"\x0f\x85","sample")
-    c.emit(b"\xa3"+u32(state)+b"\xc7\x05"+u32(state+12)+u32(1))
+    c.emit(b"\xa3"+u32(state)+b"\x89\x1d"+u32(state+12))
     c.jump(b"\xe9","draw")
+    c.label("have_frequency")
+    c.emit(b"\xff\x15"+u32(qpc))
     c.label("sample")
     c.emit(b"\xff\x05"+u32(state+4)+b"\x89\xc6\x2b\x05"+u32(state)+b"\x39\xd8")
     c.jump(b"\x0f\x82","draw")
@@ -118,7 +122,8 @@ def overlay_recipes(xbe,analysis,call,cave,state,clear,minimum_pages,x,y,scale,f
     for va,n in spans[1:3]:
         if any(va<f.va+f.size and f.va<va+n for f in analysis.funcs.values()) or any(va<=a<va+n for a in (clear,target)):
             raise PatchError("Storage intersects discovered executable code")
-        if any(va<=ref<va+n for ref in analysis.xrefs) or any(va<slot+4 and slot<va+n for slot in xbe.kernel_imports):
+        if (any(va<=ref<va+n for ref in analysis.xrefs) or any(va<=ref<va+n for ref in getattr(analysis,"branch_destinations",()))
+                or any(va<slot+4 and slot<va+n for slot in xbe.kernel_imports) or va<=xbe.entry_point<va+n):
             raise PatchError("Storage has a known reference or overlaps a thunk")
     key=f"overlay-{call:x}"
     data_recipe=Recipe(key+"-data","Initialize unmeasured FPS sentinel",state,data,bytes(8)+u32(0xffffffff)+bytes(4),category="diagnostics")

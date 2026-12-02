@@ -36,3 +36,21 @@ def test_full_span_placement_avoids_xrefs():
     assert cave>start+8 and storage is None and n>0 and d==0
     cave,storage,n,d=suggest_placement(a,"heap telemetry",call,[heap])
     assert cave>start+8 and storage==data and d==8
+
+
+def test_branch_destination_excluded_and_decode_reused():
+    a,call,start,data,heap=fixture()
+    a.branch_destinations={start+40}
+    assert PlacementIndex(a).find(48,executable=True)[0]>start+40
+    # Multiple call leads to the same timing target must share one ABI decode.
+    a.funcs[call].calls*=20
+    _,stats=scan(a)
+    assert stats["decode_calls"]<=3
+    assert stats["cache_hits"]>=1
+
+def test_large_function_skipped_not_terminating_scan():
+    a,call,start,data,heap=fixture()
+    a.funcs[TEXT+0x100].size=2*1024*1024
+    leads,stats=scan(a)
+    assert stats["skipped_large_functions"]==1
+    assert any(l.kind=="heap counter" for l in leads)

@@ -96,7 +96,8 @@ def memory_recipes(xbe, analysis, call_va, cave_va, storage, mode=None):
     for va,n in spans[1:]:
         if va<=target<va+n or any(va<f.va+f.size and f.va<va+n for f in analysis.funcs.values()):
             raise PatchError("Storage overlaps executable function")
-        if any(va<=ref<va+n for ref in analysis.xrefs) or any(va<slot+4 and slot<va+n for slot in xbe.kernel_imports):
+        if (any(va<=ref<va+n for ref in analysis.xrefs) or any(va<=ref<va+n for ref in getattr(analysis,"branch_destinations",()))
+                or any(va<slot+4 and slot<va+n for slot in xbe.kernel_imports) or va<=xbe.entry_point<va+n):
             raise PatchError("Storage has a cross-reference or overlaps a kernel import")
     key=f"memory-{call_va:x}"
     data=Recipe(key+"-data","Initialize memory watermark",storage,zero,bytes(8)+u32(0xffffffff),category="diagnostics")

@@ -35,3 +35,9 @@ These are constrained experiments, not a universal automatic patcher. The retry 
 ## Deep discovery and placement
 
 Bounded structural scan finds unsigned cycle-delta leads (RDTSC plus subtraction), paired absolute DWORD increment/decrement sites, allocator calls near named FMV decoders, and direct call sites from independently detected symbols or confirmed KB labels. Reports include blockers and scan coverage. The GUI can populate call/heap addresses and select size-matched padding automatically, excluding discovered function spans, cross-references, call targets, entry point, and kernel imports. Static evidence does not prove heap semantics, timing semantics, or unused runtime storage. Every parameter edit clears the review confirmation. No autonomous FMV size or GPU compression change is inferred.
+
+## Performance and independent development audit
+
+Discovery now caches decoded functions in a bounded LRU, shares ABI checks per target, verifies decoded direct calls against current bytes without repeated caller disassembly, skips oversized functions instead of terminating the entire pass, and reports decode count/cache hits/elapsed time. Repeat opening of the same result uses a GUI cache. Existing analyzer records direct branch destinations to protect injection storage. FPS overlay caches valid counter frequency after initialization (assumes stable kernel counter frequency in a session). No hardware FPS or timing improvement measured yet.
+
+See [independent development policy](INDEPENDENT-DEVELOPMENT.md). No external patch definitions or byte payloads added in this change.

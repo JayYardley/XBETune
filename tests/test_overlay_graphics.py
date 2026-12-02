@@ -20,3 +20,11 @@ def test_overlay_code_and_geometry_layout():
     assert all(int(i.op_str,16) in addresses for i in ins[:-1] if i.mnemonic.startswith("j"))
     assert sum(i.mnemonic=="call" and i.op_str==hex(clear) for i in ins)==6
     assert struct.unpack_from("<I",data,n)[0]==6
+
+
+def test_frequency_query_is_cached_in_state():
+    data,n=overlay_blob(0x100000,0x110000,0x120000,0x130000,0x130004,0x140000,0x140100,16,16,2,0xf0)
+    # mov ebx,[frequency]; test ebx,ebx; jne cached path
+    assert data[2:10]==b"\x8b\x1d"+struct.pack("<I",0x14000c)+b"\x85\xdb"
+    assert data[:n].count(b"\xff\x15"+struct.pack("<I",0x130004))==1
+    assert b"\x89\x1d"+struct.pack("<I",0x14000c) in data[:n]

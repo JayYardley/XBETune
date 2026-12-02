@@ -1,5 +1,5 @@
 """Supported engine-specific experiments; all executable exports require review."""
-from PySide6 import QtWidgets as W
+from PySide6 import QtWidgets as W, QtCore
 from . import engine_experiments as ex
 from . import runtime_graphics as rg
 from . import engine_discovery as ed
@@ -8,6 +8,7 @@ class EngineExperimentsTab(W.QWidget):
     def __init__(self,owner):
         super().__init__()
         self.owner=owner
+        self._discovery_cache=None
         root=W.QVBoxLayout(self)
         intro=W.QLabel("Scan for named engine call sites and available storage, then generate checked test copies. A discovered candidate is not proof of ABI, unused memory, or runtime safety.")
         intro.setWordWrap(True);root.addWidget(intro)
@@ -40,6 +41,7 @@ class EngineExperimentsTab(W.QWidget):
             field.textChanged.connect(lambda *_:self.confirm.setChecked(False))
         self.describe()
     def reset(self):
+        self._discovery_cache=None
         self.confirm.setChecked(False);self.candidates.setRowCount(0);self.padding.clear()
         for f in (self.call,self.cave,self.data,self.first,self.second,self.third):f.clear()
     def refresh(self):
@@ -117,11 +119,17 @@ class EngineExperimentsTab(W.QWidget):
     def deep_discovery(self):
         h=self.owner.host
         if not h.res:return W.QMessageBox.warning(self,"No scan","Scan an XBE first.")
-        try:leads,stats=ed.scan(h.res)
+        try:
+            if self._discovery_cache is None or self._discovery_cache[0] is not h.res:
+                W.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+                try:leads,stats=ed.scan(h.res)
+                finally:W.QApplication.restoreOverrideCursor()
+                self._discovery_cache=(h.res,leads,stats)
+            else:_,leads,stats=self._discovery_cache
         except Exception as exc:return W.QMessageBox.warning(self,"Discovery failed",str(exc))
         dialog=W.QDialog(self);dialog.setWindowTitle("Engine discovery evidence");dialog.resize(900,550)
         layout=W.QVBoxLayout(dialog)
-        summary=W.QLabel(f"{len(leads)} leads · {stats['functions']} functions · {stats['instructions']} instructions"+(" · scan budget reached" if stats["truncated"] else ""))
+        summary=W.QLabel(f"{len(leads)} leads · {stats['functions']} functions · {stats['instructions']} instructions · {stats.get('elapsed_seconds',0):.2f}s · {stats.get('cache_hits',0)} decode-cache hits"+(" · scan budget reached" if stats["truncated"] else ""))
         layout.addWidget(summary)
         tree=W.QTreeWidget();tree.setHeaderLabels(["Kind","VA","Evidence / blockers"])
         tree.setColumnWidth(0,170);tree.setColumnWidth(1,110);layout.addWidget(tree)

@@ -120,6 +120,7 @@ class AnalysisResult:
         self.textures: list = []
         self.xrefs: dict[int, list[int]] = defaultdict(list)
         self.callers: dict[int, set] = defaultdict(set)
+        self.branch_destinations: set[int] = set()
         self.reanalysis: Optional[tuple] = None
         self.stats: dict = {}
         self.kb_matches: list = []
@@ -355,7 +356,9 @@ class Analyzer:
                 for r_ in ("eax", "ecx", "edx"):
                     regimp.pop(r_, None)
                 continue
-            if branch_target(mn, ops) is not None:
+            dest = branch_target(mn, ops)
+            if dest is not None:
+                res.branch_destinations.add(dest)
                 continue
             imm = None
             for j, p in enumerate(parts):

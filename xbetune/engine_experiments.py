@@ -29,7 +29,8 @@ def storage_check(xbe,analysis,va,n,exec=False,write=False):
     old=_space(xbe,va,n,executable=exec,writable=write)
     if any(va<f.va+f.size and f.va<va+n for f in analysis.funcs.values()):
         raise PatchError("Storage intersects a discovered function")
-    if any(va<=r<va+n for r in analysis.xrefs) or any(va<s+4 and s<va+n for s in xbe.kernel_imports):
+    if (any(va<=r<va+n for r in analysis.xrefs) or any(va<=r<va+n for r in getattr(analysis,"branch_destinations",()))
+            or any(va<s+4 and s<va+n for s in xbe.kernel_imports) or va<=xbe.entry_point<va+n):
         raise PatchError("Storage is referenced or overlaps a kernel import")
     if old!=bytes(n) and (not exec or old[0] not in (0x90,0xcc) or old!=bytes([old[0]])*n):
         raise PatchError("Storage is not uniform unused padding")
