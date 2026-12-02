@@ -21,3 +21,7 @@ Additional GUI tools: export static mode recipes using the existing analyzer (co
 - Expert scalar experiments for independently identified allocators, FMV, timing, GPU and scaling sites. These are not automatic semantic identification or game-specific fixes.
 
 Remaining: automatic ABI recognition, kernel import insertion, true allocation-failure retry, in-game overlays, heap discovery/telemetry, CPU frequency correction, render scaling integration, semantic FMV and GPU patch generation, general section insertion and physical Xbox tests.
+
+## Numeric overlay experiment
+
+Independent rectangle glyph generation and x86 frame-rate sampler using existing KeQueryPerformanceCounter / KeQueryPerformanceFrequency imports (ordinals 126/127, OpenXDK export documentation). Six Clear calls per frame draw two three-digit rows: measured call rate and minimum physical free MiB from an independently installed probe. Clear flags and the six-argument stdcall ABI must be verified for the title. This does not automatically locate the presentation hook or support per-engine heaps. No physical execution verified. If the counter frequency exceeds 32 bits or the frame hook stalls longer than a low-tick wrap, measurement is not reliable. Code and data are generated locally; no external payloads.

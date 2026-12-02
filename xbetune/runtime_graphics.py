@@ -111,6 +111,8 @@ def digest_recipes(original, changed):
     """Repair changed sections' length-prefixed SHA1. Header RSA signature remains invalid."""
     result=[]
     for s in original.sections:
+        if not s.raw_size:
+            continue
         a,b=s.raw_addr,s.raw_addr+s.raw_size
         if a<original.size_of_headers or b>len(original.data) or b>len(changed.data):
             raise PatchError("Invalid file-backed section extent")

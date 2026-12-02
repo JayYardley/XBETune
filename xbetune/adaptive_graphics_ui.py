@@ -4,6 +4,7 @@ import json
 from PySide6 import QtWidgets as W
 from . import adaptive_graphics as ag
 from . import runtime_graphics as rg
+from . import overlay_graphics as og
 from .patch import PatchSession, save_recipes
 from .xbe import Xbe
 
@@ -115,7 +116,8 @@ class AdaptiveGraphicsTab(W.QWidget):
         for field in (self.call, self.cave, self.counter): field.clear()
         self.refresh_budget(); self.tree.clear()
         self.revisions.clear(); self.samples.clear()
-        for flag in (self.mem_verified,self.grow_confirm,self.scalar_confirm): flag.setChecked(False)
+        for flag in (self.mem_verified,self.grow_confirm,self.scalar_confirm,self.ov_confirm): flag.setChecked(False)
+        for field in self.ov_fields.values(): field.clear()
         for field in (self.mem_call,self.mem_cave,self.mem_data,self.scalar_va,self.scalar_old,self.scalar_new): field.clear()
         self.diag.setPlainText('Select and verify a direct CALL and two unused storage locations.')
     def export_counter(self):
@@ -241,6 +243,26 @@ class AdaptiveGraphicsTab(W.QWidget):
         info=W.QLabel("For known heap budgets, FMV buffers, timing constants, GPU parameters and render scaling. Code locations must be a decoded 32-bit non-branch immediate. Values are not automatically inferred.")
         info.setWordWrap(True); v.addWidget(info); v.addStretch()
         tabs.addTab(p,"Expert tuning")
+        p=W.QWidget(); v=W.QVBoxLayout(p); form=W.QFormLayout()
+        self.ov_fields={}
+        for key,label in (("call","Before-present direct CALL VA"),("cave","Large executable padding VA"),
+                          ("state","16-byte writable zero storage VA"),("clear","Verified Clear function VA"),
+                          ("minimum","Minimum pages DWORD VA"),("flags","Verified colour-only Clear flags")):
+            widget=W.QLineEdit(); widget.setPlaceholderText("0x…"); self.ov_fields[key]=widget; form.addRow(label,widget)
+        self.ov_w=W.QSpinBox(); self.ov_w.setRange(320,1920); self.ov_w.setValue(1280)
+        self.ov_h=W.QSpinBox(); self.ov_h.setRange(240,1080); self.ov_h.setValue(720)
+        self.ov_x=W.QSpinBox(); self.ov_x.setRange(0,1920); self.ov_x.setValue(16)
+        self.ov_y=W.QSpinBox(); self.ov_y.setRange(0,1080); self.ov_y.setValue(16)
+        self.ov_scale=W.QSpinBox(); self.ov_scale.setRange(1,4); self.ov_scale.setValue(2)
+        for label,widget in (("Render target width",self.ov_w),("Render target height",self.ov_h),("X",self.ov_x),("Y",self.ov_y),("Digit scale",self.ov_scale)):
+            form.addRow(label,widget)
+        v.addLayout(form)
+        self.ov_confirm=W.QCheckBox("Verified single-threaded once-per-frame hook, no live floating-point state, colour-only Clear ABI, render target and telemetry storage.")
+        v.addWidget(self.ov_confirm)
+        b=W.QPushButton("Export experimental in-game overlay XBE…"); b.clicked.connect(self.export_overlay); v.addWidget(b)
+        info=W.QLabel("Green: measured call rate (FPS if once per frame). Blue: minimum free physical RAM in MiB from an existing probe. Requires kernel counter/frequency imports and a verified six-argument stdcall Clear. About 8 KiB of code/geometry storage. Xbox validation pending.")
+        info.setWordWrap(True); v.addWidget(info); v.addStretch()
+        tabs.addTab(p,"In-game overlay")
     def _new_output(self,caption):
         from pathlib import Path
         path,_=W.QFileDialog.getSaveFileName(self,caption,"","Xbox executable (*.xbe)")
@@ -289,3 +311,17 @@ class AdaptiveGraphicsTab(W.QWidget):
             if path:session.save(path)
         except Exception as exc:
             W.QMessageBox.warning(self,"Scalar patch refused",str(exc))
+
+    def export_overlay(self):
+        try:
+            if not self.host.xbe or not self.host.res or not self.ov_confirm.isChecked():
+                raise ValueError("Scan a game and verify overlay prerequisites first")
+            recs=og.overlay_recipes(self.host.xbe,self.host.res,
+                *(int(self.ov_fields[key].text(),16) for key in ("call","cave","state","clear","minimum")),
+                self.ov_x.value(),self.ov_y.value(),self.ov_scale.value(),int(self.ov_fields["flags"].text(),16),
+                self.ov_w.value(),self.ov_h.value())
+            session=rg.checked_session(self.host.xbe,recs)
+            path=self._new_output("Save experimental overlay")
+            if path:session.save(path)
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Overlay refused",str(exc))
