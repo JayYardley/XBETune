@@ -3,6 +3,7 @@ import csv
 import json
 from PySide6 import QtWidgets as W
 from . import adaptive_graphics as ag
+from . import runtime_graphics as rg
 from .patch import PatchSession, save_recipes
 from .xbe import Xbe
 
@@ -86,6 +87,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
         tabs.addTab(p,"Memory measurements")
         tabs.currentChanged.connect(lambda i: self.refresh_evidence() if i == 1 else None)
+        self.add_runtime_tools(tabs)
         self.refresh_budget()
     def refresh_budget(self, *_):
         xbe = self.host.xbe
@@ -113,6 +115,8 @@ class AdaptiveGraphicsTab(W.QWidget):
         for field in (self.call, self.cave, self.counter): field.clear()
         self.refresh_budget(); self.tree.clear()
         self.revisions.clear(); self.samples.clear()
+        for flag in (self.mem_verified,self.grow_confirm,self.scalar_confirm): flag.setChecked(False)
+        for field in (self.mem_call,self.mem_cave,self.mem_data,self.scalar_va,self.scalar_old,self.scalar_new): field.clear()
         self.diag.setPlainText('Select and verify a direct CALL and two unused storage locations.')
     def export_counter(self):
         try:
@@ -130,8 +134,7 @@ class AdaptiveGraphicsTab(W.QWidget):
                     raise ValueError("Choose a different file; original XBE will not be overwritten.")
                 if Path(path).exists() or Path(path+".xbetune-patch.json").exists():
                     raise ValueError("Choose a new unused output path.")
-                session = PatchSession(Xbe(bytes(xbe.data)))
-                session.apply(recipes)
+                session = rg.checked_session(xbe, recipes)
                 session.save(path)
                 self.diag.setPlainText("Instrumented test copy and rollback journal saved. Counter VA: " + self.counter.text() + ". Loader compatibility and hardware execution remain unverified.")
         except Exception as exc:
@@ -197,3 +200,92 @@ class AdaptiveGraphicsTab(W.QWidget):
             self.samples.setPlainText("\n".join(f"{k}: {v:.3f} MiB minimum free" for k,v in marks.items()) or "No recognized memory measurements.")
         except Exception as exc:
             W.QMessageBox.warning(self,"Import failed",str(exc))
+
+    def add_runtime_tools(self,tabs):
+        p=W.QWidget(); v=W.QVBoxLayout(p); form=W.QFormLayout()
+        self.mem_call=W.QLineEdit(); self.mem_cave=W.QLineEdit(); self.mem_data=W.QLineEdit()
+        self.mem_mode=W.QCheckBox("Enable 720p when memory thresholds pass (original 480p otherwise)")
+        self.mem_total=W.QSpinBox(); self.mem_total.setRange(64,256); self.mem_total.setValue(128); self.mem_total.setSuffix(" MiB")
+        self.mem_free=W.QSpinBox(); self.mem_free.setRange(1,256); self.mem_free.setValue(24); self.mem_free.setSuffix(" MiB")
+        for title,widget in (("Direct CALL VA (hex)",self.mem_call),("Executable padding VA (hex)",self.mem_cave),("12-byte writable storage VA (hex)",self.mem_data),("Mode policy",self.mem_mode),("Minimum total",self.mem_total),("Minimum available",self.mem_free)):
+            form.addRow(title,widget)
+        v.addLayout(form)
+        self.mem_verified=W.QCheckBox("Verified unused storage, safe single-threaded kernel-call context, and (if enabled) writable first-argument D3D parameters, compatible formats and 720p output support.")
+        self.mem_verified.setToolTip("No automatic ABI validation or device-creation retry. This uses an existing MmQueryStatistics import.")
+        v.addWidget(self.mem_verified)
+        b=W.QPushButton("Export memory probe / mode policy test XBE…"); b.clicked.connect(self.export_memory_probe); v.addWidget(b)
+        info=W.QLabel("Debugger reads three DWORDs: total pages, available pages, minimum available pages (0xffffffff until first successful sample). Multiply by 4096 for bytes. The policy does not retry device creation or change display flags.")
+        info.setWordWrap(True); v.addWidget(info); v.addStretch()
+        tabs.addTab(p,"Live memory & mode")
+        p=W.QWidget(); v=W.QVBoxLayout(p); form=W.QFormLayout()
+        self.grow_index=W.QSpinBox(); self.grow_index.setRange(0,1023)
+        self.grow_bytes=W.QSpinBox(); self.grow_bytes.setRange(1,65536); self.grow_bytes.setValue(4096)
+        form.addRow("Last section index",self.grow_index); form.addRow("Additional bytes",self.grow_bytes)
+        v.addLayout(form)
+        self.grow_confirm=W.QCheckBox("Verified final section is safe to expand; retain the untouched original.")
+        v.addWidget(self.grow_confirm)
+        b=W.QPushButton("Export expanded test XBE…"); b.clicked.connect(self.export_growth); v.addWidget(b)
+        self.grow_info=W.QLabel("Only a final, preloaded, page-aligned section with no trailing file overlay is supported. Header RSA signature is not repaired.")
+        self.grow_info.setWordWrap(True); v.addWidget(self.grow_info); v.addStretch()
+        tabs.addTab(p,"Section expansion")
+        p=W.QWidget(); v=W.QVBoxLayout(p); form=W.QFormLayout()
+        self.scalar_kind=W.QComboBox(); self.scalar_kind.addItems(["allocator","FMV","timing","GPU","render scaling"])
+        self.scalar_fmt=W.QComboBox(); self.scalar_fmt.addItems(["uint32","float32"])
+        self.scalar_va=W.QLineEdit(); self.scalar_old=W.QLineEdit(); self.scalar_new=W.QLineEdit()
+        for title,widget in (("Category",self.scalar_kind),("Value type",self.scalar_fmt),("Value VA (hex)",self.scalar_va),("Expected value",self.scalar_old),("New value",self.scalar_new)):
+            form.addRow(title,widget)
+        v.addLayout(form)
+        self.scalar_confirm=W.QCheckBox("Verified semantic role and all references to this value.")
+        v.addWidget(self.scalar_confirm)
+        b=W.QPushButton("Export reviewed scalar experiment…"); b.clicked.connect(self.export_scalar); v.addWidget(b)
+        info=W.QLabel("For known heap budgets, FMV buffers, timing constants, GPU parameters and render scaling. Code locations must be a decoded 32-bit non-branch immediate. Values are not automatically inferred.")
+        info.setWordWrap(True); v.addWidget(info); v.addStretch()
+        tabs.addTab(p,"Expert tuning")
+    def _new_output(self,caption):
+        from pathlib import Path
+        path,_=W.QFileDialog.getSaveFileName(self,caption,"","Xbox executable (*.xbe)")
+        if not path:return None
+        xbe=self.host.xbe
+        if xbe.path and Path(path).resolve()==Path(xbe.path).resolve():
+            raise ValueError("Cannot overwrite original XBE")
+        if any(Path(path+s).exists() for s in ("",".xbetune-patch.json",".orig")):
+            raise ValueError("Choose an unused output path")
+        return path
+    def export_memory_probe(self):
+        try:
+            if not self.host.xbe or not self.host.res or not self.mem_verified.isChecked():
+                raise ValueError("Scan a game and verify the runtime prerequisites first")
+            mode=(1280,720,1,self.mem_total.value()*256,self.mem_free.value()*256) if self.mem_mode.isChecked() else None
+            recs=rg.memory_recipes(self.host.xbe,self.host.res,*(int(f.text(),16) for f in (self.mem_call,self.mem_cave,self.mem_data)),mode=mode)
+            session=rg.checked_session(self.host.xbe,recs)
+            path=self._new_output("Save experimental memory probe")
+            if path:
+                session.save(path)
+                W.QMessageBox.information(self,"Test copy saved","Memory telemetry and rollback journal saved. Modified-XBE loader and Xbox hardware execution are unverified.")
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Probe refused",str(exc))
+    def export_growth(self):
+        try:
+            if not self.host.xbe or not self.grow_confirm.isChecked():
+                raise ValueError("Open a game and verify the section first")
+            expanded,va=rg.expand_tail(self.host.xbe,self.grow_index.value(),self.grow_bytes.value())
+            path=self._new_output("Save expanded XBE")
+            if path:
+                from pathlib import Path
+                Path(path+".orig").write_bytes(self.host.xbe.data)
+                Path(path).write_bytes(expanded.data)
+                self.grow_info.setText(f"Expanded copy saved. New storage begins at 0x{va:X}. Exact original saved alongside as .orig. Rescan the expanded copy.")
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Expansion refused",str(exc))
+    def export_scalar(self):
+        try:
+            if not self.host.xbe or not self.host.res or not self.scalar_confirm.isChecked():
+                raise ValueError("Scan a game and verify the value first")
+            fmt=self.scalar_fmt.currentText()
+            convert=(lambda s:int(s,0)) if fmt=="uint32" else float
+            r=rg.scalar_recipe(self.host.xbe,self.host.res,int(self.scalar_va.text(),16),convert(self.scalar_old.text()),convert(self.scalar_new.text()),self.scalar_kind.currentText(),fmt)
+            session=rg.checked_session(self.host.xbe,[r])
+            path=self._new_output("Save reviewed scalar experiment")
+            if path:session.save(path)
+        except Exception as exc:
+            W.QMessageBox.warning(self,"Scalar patch refused",str(exc))

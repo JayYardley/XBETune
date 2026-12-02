@@ -11,3 +11,13 @@ Independent implementation of research concepts; no external game patch bytes, o
 Outstanding: automated D3D scaling and adaptive runtime mode selection, runtime RAM detection and heap instrumentation, in-game overlay, timing correction injection, safe section growth and digest handling, GPU tile/depth modifications, FMV allocation patching, semantic cross-revision relocation, physical Xbox verification. Existing 720p lab/manual tools remain available. No guaranteed compatibility or originality of incidental machine-code sequences.
 
 Additional GUI tools: export static mode recipes using the existing analyzer (colour/depth assumptions are not applied), import external free-memory CSV and calculate minimum observed headroom. These are not autonomous runtime patches.
+
+## Second test increment
+
+- Existing MmQueryStatistics (ordinal 181) import: injectable physical-page probe with a minimum available-pages watermark. Caller verifies safe execution context and unused data/code; probe requires a pre-existing import. Uses the public nxdk MM_STATISTICS ABI (https://github.com/XboxDev/nxdk/blob/master/lib/xboxkrnl/xboxkrnl.h) and ordinal documented at https://github.com/XboxDev/OpenXDK/blob/master/src/xboxkrnl/xboxkrnl.exe.def.
+- Optional guarded 720p upgrade at a manually verified first-argument present-parameters call; original 640x480 dimensions and memory thresholds required. Does not change flags, formats, viewport, or retry CreateDevice on failure. Confirm dashboard and engine support independently.
+- Changed-section digest repair using length-prefixed SHA1, documented at https://xboxdevwiki.net/Xbe. RSA header signature is not repaired. Modified-XBE-compatible loader is required; no hardware verification.
+- Conservative final section expansion, with original backup. Other layouts refused. Reload and rescan expanded copies.
+- Expert scalar experiments for independently identified allocators, FMV, timing, GPU and scaling sites. These are not automatic semantic identification or game-specific fixes.
+
+Remaining: automatic ABI recognition, kernel import insertion, true allocation-failure retry, in-game overlays, heap discovery/telemetry, CPU frequency correction, render scaling integration, semantic FMV and GPU patch generation, general section insertion and physical Xbox tests.
