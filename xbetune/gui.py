@@ -922,6 +922,9 @@ class MainWindow(W.QMainWindow):
         btn.clicked.connect(self.copy_performance)
         perf_v.addWidget(btn)
         self.advanced.addTab(perf_page, "Performance")
+        from .adaptive_graphics_ui import AdaptiveGraphicsTab
+        self.adaptive_graphics = AdaptiveGraphicsTab(self)
+        self.tabs.addTab(self.adaptive_graphics, "Adaptive graphics")
         self.status = W.QLabel(); self.statusBar().addWidget(self.status, 1)
         self.stop_btn = W.QPushButton("Stop scan")
         self.stop_btn.setToolTip("Stop after the current analysis checkpoint; completed batch results are kept")
@@ -1170,6 +1173,7 @@ class MainWindow(W.QMainWindow):
             W.QMessageBox.warning(self, "Cannot open XBE", f"XBETune could not read this file as an Original Xbox XBE.\n\n{exc}")
             return
         self.xbe = new_xbe; self.res = None
+        self.adaptive_graphics.reset_context()
         self.last_fix = None
         self.q_ok.setEnabled(False); self.q_bad.setEnabled(False); self.q_btn.setEnabled(False)
         self.q_msg.setText("No patches made for this game.")
@@ -1229,6 +1233,8 @@ class MainWindow(W.QMainWindow):
         self.kb.refresh()  # worker committed new observations and KB version
         self._last_kb_stats = None
         self.res = res; self.prog.hide()
+        self.adaptive_graphics.refresh_budget()
+        self.adaptive_graphics.refresh_evidence()
         self._graph_needs_refresh = True
         self._graph_focus = None
         # Large research views are filled only when opened, preventing a GUI freeze at scan completion.
