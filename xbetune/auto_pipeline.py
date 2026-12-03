@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=7
+DEVELOPMENT_REVISION=8
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -148,29 +148,46 @@ def generated_candidates(xbe,res,s,evidence):
     candidates.extend(c for _,c in hypotheses)
     # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.
     tried={h["key"]:h for h in s["history"] if h["key"]!="baseline"}
+    # Deduplicate on each pass and preserve all bounded discovery leads.
+    # Previously a repeated reduction could consume the 128-entry slice.
+    seen={R.plan_hash(c.recipes) for c in candidates}
+    reduced_count=0
     for _ in range(3):
         more=[]
         for c in candidates:
             key="plan:"+R.plan_hash(c.recipes)
-            if key in tried and tried[key]["outcome"]!="works":
-                more.extend(R.reduced_variants(c,xbe,res))
+            if key not in tried or tried[key]["outcome"]=="works":continue
+            for v in R.reduced_variants(c,xbe,res):
+                k=R.plan_hash(v.recipes)
+                if k in seen:continue
+                seen.add(k);more.append(v);reduced_count+=1
+                if reduced_count>=48:break
+            if reduced_count>=48:break
         if not more:break
-        candidates=(candidates+more)[:128]
+        candidates.extend(more)
+        if reduced_count>=48:break
     # Develop targeted reductions of exact failed plans, not generic heap edits.
     # Reports may prioritize a reduction but never authorize new write locations.
     from .memory_recovery import variants as recovery_variants,observed_failure,FAILURES
     by_report={r.get("report_id"):r for r in evidence}
-    memory=[]
-    for c in candidates[:128]:
-        key="plan:"+R.plan_hash(c.recipes)
-        prior=tried.get(key)
-        if not prior or prior["outcome"] not in FAILURES:continue
+    memory={}
+    # Traverse the actual failed attempts newest first, not discovery order.
+    # Retain the best score for duplicate variants, without spending extra slots.
+    parents={}
+    for c in candidates:parents.setdefault("plan:"+R.plan_hash(c.recipes),c)
+    for prior in reversed(s["history"]):
+        c=parents.get(prior["key"])
+        if c is None or prior["outcome"] not in FAILURES:continue
         measured=observed_failure(by_report.get(prior.get("report_id")),prior,s["source_sha256"],s["hardware"])
         for strength,recovery in recovery_variants(xbe,res,c):
-            scores[R.plan_hash(recovery.recipes)]=110+strength*5+(20 if measured else 0)
-            memory.append(recovery)
-        if len(memory)>=24:break
-    candidates.extend(memory[:24])
+            k=R.plan_hash(recovery.recipes)
+            savings=recovery.estimated_color_savings_bytes
+            bonus=min(9,(savings or 0)//(4*1024*1024))
+            score=110+strength*5+(20 if measured else 0)+bonus
+            if k in memory and score<=scores[k]:continue
+            if k not in memory and len(memory)>=24:continue
+            scores[k]=score;memory[k]=recovery
+    candidates.extend(memory.values())
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue

@@ -43,6 +43,7 @@ class Experiment:
     confidence: str
     touched: tuple[str, ...]
     target: tuple[int, int]
+    estimated_color_savings_bytes: int | None = None
 
     @property
     def ready(self) -> bool:
@@ -230,6 +231,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         "patch_groups": [{"id":r.id,"group":r.group,"category":r.category,"fingerprint":r.fp} for r in experiment.recipes],
         "warnings": warnings, "evidence": list(experiment.evidence), "quality": "UNVERIFIED", "tests": [],
     }
+    if experiment.estimated_color_savings_bytes is not None:
+        manifest["estimated_color_savings_bytes"] = experiment.estimated_color_savings_bytes
     # Create the target exclusively. In case of any failed sidecar write, remove
     # only files created by this operation; never delete a preexisting file.
     made = []

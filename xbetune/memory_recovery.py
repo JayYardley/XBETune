@@ -13,6 +13,36 @@ from . import test_lab as lab,plan
 
 FAILURES={"black_screen","freeze","crash","slow","fmv"}
 SAMPLES={"2x":2,"4x":4,"9x":9}
+COLOR_BPP={0x05:2,0x11:2,0x06:4,0x07:4,0x12:4,0x1e:4}
+
+def nominal_color_savings(target, before, after):
+    """Unaligned color backbuffer bytes only; no claim about actual allocation."""
+    def size(values):
+        fmt,count,msaa=values
+        bpp=COLOR_BPP.get(fmt)
+        samples={plan.MSAA_CODES["none"]:1,**{plan.MSAA_CODES[k]:n for k,n in SAMPLES.items()}}.get(msaa)
+        if bpp is None or count not in (1,2,3) or samples is None:return None
+        return target[0]*target[1]*bpp*count*samples
+    if target!=(1280,720) or before[0]!=after[0]:return None
+    old,new=size(before),size(after)
+    return old-new if old is not None and new is not None and old>new else None
+
+def _effective_fields(xbe,fields,sites,recipes):
+    """Require decoded, matching settings; account for exact immediate edits."""
+    values=[]
+    for role in ("BackBufferFormat","BackBufferCount","MultiSampleType"):
+        site=sites.get(role)
+        if not site or fields.get(role)!=site.get("imm") or not _checked_immediate(xbe,site):return None
+        va=site["imm_va"];old=struct.pack("<I",site["imm"])
+        if xbe.read_va(va,4)!=old:return None
+        value=site["imm"]
+        for r in recipes:
+            if r.va<va+4 and va<r.va+len(r.new):
+                if r.va!=va or r.expected!=old or len(r.new)!=4:return None
+                value=struct.unpack("<I",r.new)[0]
+        values.append(value)
+    return tuple(values)
+
 
 def observed_failure(report,history,source,hardware):
     """Only a sample tied to the exact local test identity is a priority hint."""
@@ -71,10 +101,15 @@ def variants(xbe,res,parent):
             recipes=parent.recipes+extra
             key=plan_hash(recipes)
             if key in seen:continue
+            before=_effective_fields(xbe,fields,sites,parent.recipes)
+            after=_effective_fields(xbe,fields,sites,recipes)
+            savings=nominal_color_savings(parent.target,before,after) if before and after else None
+            estimate=(f"Nominal color-backbuffer storage reduction: {savings} bytes (excluding pitch, tiling, depth, overhead and game heaps).",) if savings is not None else ()
             exp=replace(parent,key="research-memory-recovery-"+key[:16],
                 title="Experimental memory recovery · "+" + ".join(kinds),
                 description="Retest the exact failed resolution plan with identified memory-cost settings reduced.",
-                evidence=parent.evidence+("Matching original presentation structure; existing resolution changes preserved; "+" and ".join(kinds)+" reduced.",),
+                evidence=parent.evidence+("Matching original presentation structure; existing resolution changes preserved; "+" and ".join(kinds)+" reduced.",)+estimate,
+                estimated_color_savings_bytes=savings,
                 warnings=parent.warnings+("Estimated reduction only; runtime memory availability and rendering behavior remain unverified.",),
                 recipes=recipes,touched=tuple(sorted(set(parent.touched)|set(kinds))))
             if lab.preflight(xbe,res,exp)[0]:continue

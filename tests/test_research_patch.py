@@ -238,8 +238,11 @@ def test_targeted_memory_recovery_preserves_failed_plan(tmp_path):
     assert strongest.target==parent.target and strongest.recipes[:len(parent.recipes)]==parent.recipes
     assert {struct.unpack("<I",v.new)[0] for v in strongest.recipes[len(parent.recipes):]}=={1,MSAA_CODES["none"]}
     assert not variants(x,res,strongest)
+    assert strongest.estimated_color_savings_bytes==1280*720*4*7
+    assert sorted(c.estimated_color_savings_bytes for _,c in vv)==[1280*720*4*n for n in (4,6,7)]
     out=tmp_path/"lean.xbe";lab.save_experiment(x,res,strongest,out,ram_mb=64,active_mode="auto")
     assert bytes(x.data)==bytes(data)
+    assert json.loads(Path(str(out)+".xbetune-lab.json").read_text())["estimated_color_savings_bytes"]==1280*720*4*7
     key="plan:"+R.plan_hash(parent.recipes)
     hist={"key":key,"sha256":"b"*64,"report_id":"r","stage":parent.key,"outcome":"black_screen"}
     report={"report_id":"r","source_sha256":x.sha256(),"patched_sha256":"b"*64,"plan_sha256":key[5:],"baseline":"yes","hardware":HW,"stage_probe":{"mode":"allocation","entered":4,"returned":4,"null_returns":1}}
@@ -251,3 +254,16 @@ def test_targeted_memory_recovery_preserves_failed_plan(tmp_path):
     chosen,phase,_=P.select_next(candidates,state)
     assert phase=="test" and chosen.stage.startswith("research-memory-recovery-")
     assert chosen.score>=140
+
+
+
+def test_nominal_color_estimates_reject_unknown_layouts():
+    from xbetune.memory_recovery import nominal_color_savings
+    from xbetune.plan import MSAA_CODES as M
+    target=(1280,720)
+    assert nominal_color_savings(target,(5,3,M["2x"]),(5,1,M["none"]))==1280*720*2*5
+    assert nominal_color_savings(target,(0xff,2,M["4x"]),(0xff,1,M["none"])) is None
+    assert nominal_color_savings(target,(6,2,0xffff),(6,1,M["none"])) is None
+    assert nominal_color_savings(target,(6,2,M["4x"]),(5,1,M["none"])) is None
+    assert nominal_color_savings(target,(6,1,M["none"]),(6,2,M["4x"])) is None
+    assert nominal_color_savings((640,480),(6,2,M["4x"]),(6,1,M["none"])) is None
