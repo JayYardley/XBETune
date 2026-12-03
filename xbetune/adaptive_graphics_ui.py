@@ -122,6 +122,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         desc.setWordWrap(True); v.addWidget(desc)
         b = W.QPushButton("Import memory sample CSV…"); b.clicked.connect(self.import_samples); v.addWidget(b)
         b = W.QPushButton("Identify heap and arena leads from scanned game"); b.clicked.connect(self.inspect_heap_leads); v.addWidget(b)
+        b = W.QPushButton("Plan evidence-based heap reduction…"); b.clicked.connect(self.plan_heap_reduction); v.addWidget(b)
         b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
         b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
         self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
@@ -304,6 +305,31 @@ class AdaptiveGraphicsTab(W.QWidget):
             return
         try:self.samples.setPlainText(heap_inventory.describe(self.host.xbe,self.host.res)+"\n\n"+arena_capacity.describe(self.host.xbe,self.host.res))
         except Exception as exc:W.QMessageBox.warning(self,"Heap evidence unavailable",str(exc))
+
+    def plan_heap_reduction(self):
+        from . import heap_reduction
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Heap planning unavailable","Scan the original uninstrumented XBE first.")
+            return
+        desc,_=W.QFileDialog.getOpenFileName(self,"Select multi-writer diagnostic descriptor","","XBETune probe (*.xbetune-probe.json)")
+        if not desc:return
+        labels=("Startup / menu","Gameplay stress","Level transition","Cinematic or equivalent stress")
+        samples={}
+        try:
+            identity=heap_reduction.source_identity(self.host.xbe,self.host.res,desc)
+            for stage,label in zip(heap_reduction.STAGES,labels):
+                path,_=W.QFileDialog.getOpenFileName(self,"Select checkpoint capture: "+label,"","JSON (*.json)")
+                if not path:return
+                samples[stage]=heap_reduction.load_json(path)
+            if W.QMessageBox.question(self,"Confirm test evidence",
+                "Confirm these four captures were made in order during one uninterrupted diagnostic run, on the same console, with each named checkpoint actually exercised. The selected RAM and graphics formats in Hardware & fallback must match the intended test. One back buffer is assumed. This creates a review-only estimate, not a patch.")!=W.QMessageBox.Yes:return
+            p=heap_reduction.plan(identity,samples,attested=True,ram_mib=int(self.ram.currentText()),
+                color_bpp=[4,2][self.color.currentIndex()],depth_bpp=[4,2,0][self.depth.currentIndex()],msaa=int(self.msaa.currentText()))
+            self.samples.setPlainText(heap_reduction.describe(p))
+            path,_=W.QFileDialog.getSaveFileName(self,"Optional: save review-only plan","heap-reduction-plan.json","JSON (*.json)")
+            if path:
+                with open(path,"x",encoding="utf-8") as f:json.dump(p,f,indent=2)
+        except Exception as exc:W.QMessageBox.warning(self,"Heap planning refused",str(exc))
 
     def import_fragmentation(self):
         from . import fragmentation
