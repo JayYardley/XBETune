@@ -104,6 +104,8 @@ class AdaptiveGraphicsTab(W.QWidget):
         desc = W.QLabel("Import measured free-memory samples from a debugger or other instrumentation. CSV columns: system_free_mib, graphics_free_mib, general_free_mib. Blank values are ignored.")
         desc.setWordWrap(True); v.addWidget(desc)
         b = W.QPushButton("Import memory sample CSV…"); b.clicked.connect(self.import_samples); v.addWidget(b)
+        b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
+        b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
         self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
         tabs.addTab(p,"Memory measurements")
         tabs.currentChanged.connect(lambda i: self.refresh_evidence() if i == 1 else None)
@@ -257,6 +259,25 @@ class AdaptiveGraphicsTab(W.QWidget):
             self.samples.setPlainText("\n".join(f"{k}: {v:.3f} MiB minimum free" for k,v in marks.items()) or "No recognized memory measurements.")
         except Exception as exc:
             W.QMessageBox.warning(self,"Import failed",str(exc))
+
+    def import_fragmentation(self):
+        from . import fragmentation
+        path,_=W.QFileDialog.getOpenFileName(self,"Load complete measured physical free-page snapshot","","JSON (*.json)")
+        if not path:return
+        try:self.samples.setPlainText(fragmentation.describe(fragmentation.load(path)))
+        except Exception as exc:W.QMessageBox.warning(self,"Physical snapshot refused",str(exc))
+
+    def save_fragmentation_example(self):
+        import json
+        path,_=W.QFileDialog.getSaveFileName(self,"Save example schema (not measured data)","physical-snapshot-example.json","JSON (*.json)")
+        if not path:return
+        example={"schema":"xbetune-physical-free-v1","address_space":"physical","complete":False,
+                 "installed_bytes":64*1024*1024,"free_ranges":[[0,4*1024*1024],[8*1024*1024,4*1024*1024]],
+                 "request":{"bytes":6*1024*1024,"lowest":0,"highest":0x03ffffff,"alignment":4096}}
+        try:
+            with open(path,"x",encoding="utf-8") as f:json.dump(example,f,indent=2)
+            self.samples.setPlainText("Example saved. Replace illustrative ranges with a complete measured physical snapshot and set complete=true. Virtual walkmem mappings are not suitable.")
+        except Exception as exc:W.QMessageBox.warning(self,"Example export failed",str(exc))
 
     def add_runtime_tools(self,tabs):
         p=W.QWidget(); v=W.QVBoxLayout(p); form=W.QFormLayout()

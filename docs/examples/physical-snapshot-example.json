@@ -1,0 +1,22 @@
+{
+  "schema": "xbetune-physical-free-v1",
+  "address_space": "physical",
+  "complete": false,
+  "installed_bytes": 67108864,
+  "free_ranges": [
+    [
+      0,
+      4194304
+    ],
+    [
+      8388608,
+      4194304
+    ]
+  ],
+  "request": {
+    "bytes": 6291456,
+    "lowest": 0,
+    "highest": 67108863,
+    "alignment": 4096
+  }
+}
