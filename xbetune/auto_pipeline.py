@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=4
+DEVELOPMENT_REVISION=5
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -138,7 +138,7 @@ def generated_candidates(xbe,res,s,evidence):
     except (ValueError,AttributeError,KeyError,TypeError):lean=[]
     candidates=[c for c,_ in ready]+lean
     from .research_patch import discover
-    hypotheses=discover(xbe,res,target)
+    hypotheses=discover(xbe,res,target,ram_mb=config['ram'])
     scores={R.plan_hash(c.recipes):score for score,c in hypotheses}
     candidates.extend(c for _,c in hypotheses)
     # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.

@@ -78,12 +78,12 @@ def _referenced_pairs(xbe,res):
             if not fns:continue
             yield start,dims,fns,len(callers)
 
-def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
-    if not (getattr(res,"findings",None) or getattr(res,"xrefs",None) or getattr(res,"computed_dimensions",None)):return []
+def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
+    if not (getattr(res,"findings",None) or getattr(res,"xrefs",None) or getattr(res,"computed_dimensions",None) or getattr(res,"surface_layouts",None)):return []
     # Real analyzer findings have IDs and concrete sites. Do not treat generic
     # UI rows or incomplete findings as patchable evidence.
     findings={f.id:f for f in res.findings if getattr(f,"id",None)}
-    if not findings and not getattr(res,"xrefs",None) and not getattr(res,"computed_dimensions",None):return []
+    if not findings and not getattr(res,"xrefs",None) and not getattr(res,"computed_dimensions",None) and not getattr(res,"surface_layouts",None):return []
     opts=plan.PlanOptions(backbuffer=target,viewport=target,internal=target,scenario="any",include_speculative=True,scale_render_targets=True,buffers=1,msaa="none")
     rows=plan.build_plan(res,opts)
     by_finding=defaultdict(list)
@@ -100,6 +100,24 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
           (evidence,),("Graphics role and hardware behavior are not proven.",),recipes,"speculative",(kind,),target)
         if lab.preflight(xbe,res,exp)[0]:return
         seen.add(key);output.append((score,exp,fn,dims))
+    # Complete linear descriptor experiments before isolated width/height rows.
+    from .surface_layout import targets_for
+    from bisect import bisect_right
+    layout_sites=set()
+    branch_targets=sorted(getattr(res,"branch_destinations",()))
+    for fn,stores,bpp,alignments,end in getattr(res,"surface_layouts",()):
+        dims=tuple(v.value for v in stores[:2])
+        if dims not in MODES or dims==target:continue
+        first=stores[0].site["insn_va"];i=bisect_right(branch_targets,first)
+        if i<len(branch_targets) and branch_targets[i]<end:continue
+        if not all(_checked_immediate(xbe,v.site) for v in stores):continue
+        values=targets_for(stores,bpp,alignments,target,ram_mb)
+        # Avoid width/height-only hypotheses on recognized linear descriptors even
+        # when alignment ambiguity prevents us from generating a complete patch.
+        layout_sites.update(v.site["imm_va"] for v in stores[:2])
+        if values is None:continue
+        recipes=[Recipe(f"research:layout:{v.site['imm_va']:x}",label,v.site["imm_va"],struct.pack("<I",v.site["imm"]),struct.pack("<I",n)) for v,n,label in zip(stores,values,("Surface width","Surface height","Linear row pitch","Surface byte count"))]
+        add("linear-layout",91+10*(fn in graphics),recipes,"Four adjacent dimension/pitch/byte-count stores satisfy a unique linear pixel-width relation. Adjusted together; not proof of allocator behavior or tiled layout.",fn,dims)
     for f in findings.values():
         if f.category not in ("resolution_setup","resolution_pair","viewport_setup","render_target","resolution_table"):continue
         if f.category=="resolution_table":
@@ -128,7 +146,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
             if f.category=="render_target" and row.kind=="rt-fixed":continue
             try:
                 recipes=_row_pair(xbe,f,row)
-                if not recipes:continue
+                if not recipes or any(v.va in layout_sites for v in recipes):continue
                 add(kind,score,recipes,f.title,f.func_va,dims)
                 if kind=="present-structure":
                     lean=[]
@@ -154,6 +172,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
         i=bisect_right(branch_targets,w.seed_va)
         if i<len(branch_targets) and branch_targets[i]<end:continue
         if not all(_checked_immediate(xbe,seed_site(c)) for c in (w,h)):continue
+        if any(seed_site(c)["imm_va"] in layout_sites for c in (w,h)):continue
         seeds=[c.replacement(v) for c,v in zip((w,h),target)]
         if any(v is None for v in seeds):continue
         recipes=[Recipe(f"research:computed:{c.seed_va:x}","Calculated dimension seed",seed_site(c)["imm_va"],struct.pack("<I",c.seed),struct.pack("<I",v)) for c,v in zip((w,h),seeds)]
@@ -174,7 +193,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
     for score,display,fn,dims in seeds:
         if not fn or not dims or display.touched[0] not in ("present-structure","lean-present"):continue
         for other_score,surface,other_fn,other_dims in seeds:
-            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure","computed-dimensions"):continue
+            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure","computed-dimensions","linear-layout"):continue
             related=fn==other_fn or fn in getattr(res,"callers",{}).get(other_fn,()) or other_fn in getattr(res,"callers",{}).get(fn,())
             if not related:continue
             # Never merge two interpretations of the same bytes, even if equal.

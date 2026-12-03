@@ -141,3 +141,36 @@ def test_computed_refuses_unknown_arithmetic_or_branch():
     assert not list(pairs(disasm(chain.replace(b"\xd1\xe0",b"\x31\xc0")+second,TEXT)))
     # A different register used as the destination base is not a fixed structure.
     assert not list(pairs(disasm(chain+second.replace(b"\x89\x4c\x24\x14",b"\x89\x48\x14"),TEXT)))
+
+
+def test_linear_layout_actual_binary_patch(tmp_path):
+    from xbetune.surface_layout import layouts
+    from xbetune.disasm import disasm
+    # Width, height, pitch, allocation size are adjacent fields.
+    vals=(640,480,2560,1228800)
+    code=b"\x55\x8b\xec\x83\xec\x60"+b"".join(b"\xc7\x44\x24"+bytes([16+4*i])+struct.pack("<I",v) for i,v in enumerate(vals))+b"\x8b\xe5\x5d\xc3"
+    data=bytearray(build());data[0x1000:0x1100]=code+b"\xcc"*(0x100-len(code))
+    x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
+    assert any(fn==TEXT and tuple(v.value for v in stores)==vals for fn,stores,_,_,_ in res.surface_layouts)
+    exp=next(c for _,c in D.discover(x,res,(1280,720)) if c.key.startswith("research-linear-layout"))
+    assert len(exp.recipes)==4 and len({v.group for v in exp.recipes})==1
+    out=tmp_path/"surface.xbe";lab.save_experiment(x,res,exp,out,ram_mb=64,active_mode="auto")
+    patched=Xbe.load(str(out))
+    assert any(tuple(v.value for v in stores)==(1280,720,5120,3686400) for stores,_,_,_ in layouts(disasm(patched.read_va(TEXT,len(code)),TEXT)))
+    assert bytes(x.data)==bytes(data)
+
+def test_layout_rejects_ambiguous_pitch_and_wrong_byte_count():
+    from xbetune.surface_layout import layouts,targets_for
+    from xbetune.disasm import disasm
+    def scan(vals):
+        code=b"".join(b"\xc7\x44\x24"+bytes([16+4*i])+struct.pack("<I",v) for i,v in enumerate(vals))
+        return list(layouts(disasm(code,TEXT)))
+    # 640*2 rounds to 2048; 640*4 rounds to 4096, so 4096 is ambiguous.
+    assert not scan((640,480,4096,4096*480))
+    assert not scan((640,480,2560,123))
+    stores,bpp,alignments,_=scan((640,480,2560,2560*480))[0]
+    assert targets_for(stores,bpp,alignments,(1280,720),64)==[1280,720,5120,3686400]
+    assert targets_for(stores,bpp,alignments,(854,480),64) is None
+    # 1920*1080*4 exceeds the conservative 8 MiB? It is 7.91 MiB,
+    # so test ambiguity instead of incorrectly claiming an over-budget result.
+    assert targets_for(stores,bpp,alignments,(2048,1080),64) is None

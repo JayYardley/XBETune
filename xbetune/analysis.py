@@ -128,6 +128,7 @@ class AnalysisResult:
         self.video_scope: dict = {}
         self.learn_records: list = []
         self.computed_dimensions: list = []
+        self.surface_layouts: list = []
 
     def func_at(self, va):
         i = bisect.bisect_right(self.starts, va) - 1
@@ -425,6 +426,10 @@ class Analyzer:
         if len(res.computed_dimensions)<MAX_LEADS:
             from itertools import islice
             res.computed_dimensions.extend((fi.va,w,h,end) for w,h,end in islice(pairs(insns),MAX_LEADS-len(res.computed_dimensions)))
+        from .surface_layout import layouts, MAX_LEADS as MAX_LAYOUTS
+        if len(res.surface_layouts)<MAX_LAYOUTS:
+            from itertools import islice
+            res.surface_layouts.extend((fi.va,stores,bpp,alignments,end) for stores,bpp,alignments,end in islice(layouts(insns),MAX_LAYOUTS-len(res.surface_layouts)))
 
     # ------------------------------------------------------------------ findings
     def add(self, cat, title, va, func_va, conf, evidence=None, data=None, patchable=False):
