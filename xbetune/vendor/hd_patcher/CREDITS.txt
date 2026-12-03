@@ -1,0 +1,4 @@
+Xbox HD Patcher by mulzoffh
+https://github.com/mulzoffh/xbox-hd-patcher
+Upstream revision 8d13f55bebbe1f8546c33e4795a5caa0589b012d
+Original patch definitions integrated with permission reported by the XBETune maintainer. Original authorship remains with mulzoffh and contributors credited upstream. No public license file was found; no broader license grant is inferred.

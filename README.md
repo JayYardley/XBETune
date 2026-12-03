@@ -275,3 +275,7 @@ Running a real file immediately exposed gaps the synthetic tests could not:
 - 720p is usually more than resolution numbers (UI math, tiling, RAM). The RAM budget is a rough estimate.
 - Ghidra export and xemu launch/capture remain untested; Ghidra import and screenshot diff are tested.
 - Speed ~90k insn/s per file (~12 s per 3 MB of code); bulk scans parallelise across files.
+
+## Xbox HD Patcher integration
+
+Game-specific Xbox HD Patcher definitions by **[mulzoffh](https://github.com/mulzoffh/xbox-hd-patcher)** are integrated with permission reported by the XBETune maintainer. The dedicated workspace identifies exact supported revisions, retains upstream options and memory notes, and checks output MD5 against the author's expected result. Imported work remains distinct from XBETune-generated patches. See [credits and provenance](docs/INDEPENDENT-DEVELOPMENT.md).

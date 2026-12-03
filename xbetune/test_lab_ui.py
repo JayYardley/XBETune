@@ -230,6 +230,7 @@ class TestLabTab(W.QWidget):
         setup.addStretch()
         b=W.QPushButton("Continue to recommended patches");b.setObjectName("primaryButton");b.clicked.connect(lambda:self.stack.setCurrentIndex(1));setup.addWidget(b)
         choose.addWidget(W.QLabel("Choose a test · start with the simplest available patch"))
+        b=W.QPushButton("Check Xbox HD Patcher by mulzoffh…");b.clicked.connect(self.open_hd_catalog);choose.addWidget(b)
         self.list = W.QListWidget()
         self.list.setMinimumHeight(150)
         self.list.setAlternatingRowColors(False)
@@ -662,3 +663,7 @@ class TestLabTab(W.QWidget):
         required=[r["text"] for r in report["references"] if r["required"]]
         calls=report.get("file_imports",[])
         self.dependency_hint.setText(f"{len(required)} candidate media dependencies; {len(calls)} file API imports. "+("Examples: "+", ".join(required[:3])+". " if required else "")+"Missing detected files block packaging and unattended xemu tests. Dynamic paths may remain unresolved.")
+
+    def open_hd_catalog(self):
+        host=self.window()
+        if hasattr(host,"hd_patcher"):host.tabs.setCurrentWidget(host.hd_patcher)

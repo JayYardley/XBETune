@@ -974,6 +974,9 @@ class MainWindow(W.QMainWindow):
         from .workbench_ui import WorkbenchTab
         self.workbench=WorkbenchTab(self)
         self.tabs.addTab(self.workbench,"Graphics workbench")
+        from .hd_catalog_ui import HDPatcherTab
+        self.hd_patcher=HDPatcherTab(self)
+        self.tabs.addTab(self.hd_patcher,"Xbox HD Patcher")
         # Preserve QTabWidget API and page indices; use persistent navigation instead.
         shell=W.QWidget();layout=W.QHBoxLayout(shell);layout.setContentsMargins(0,0,0,0)
         self.workspace_nav=W.QListWidget();self.workspace_nav.setMinimumWidth(150);self.workspace_nav.setMaximumWidth(195)
@@ -1237,6 +1240,8 @@ class MainWindow(W.QMainWindow):
         self.xbe = new_xbe; self.res = None
         self.adaptive_graphics.reset_context()
         self.workbench.reset()
+        self.hd_patcher.reset()
+        if self.tabs.currentWidget() is self.hd_patcher:self.hd_patcher.refresh()
         self.last_fix = None
         self.q_ok.setEnabled(False); self.q_bad.setEnabled(False); self.q_btn.setEnabled(False)
         self.q_msg.setText("No patches made for this game.")
@@ -1665,6 +1670,7 @@ class MainWindow(W.QMainWindow):
                 self.advanced.currentWidget() is getattr(self, "graph", None))
 
     def _on_workspace_tab(self, _index):
+        if getattr(self,"hd_patcher",None) and self.tabs.currentWidget() is self.hd_patcher:self.hd_patcher.refresh()
         if getattr(self,"workbench",None) and self.tabs.currentWidget() is self.workbench:self.workbench.refresh()
         if getattr(self, 'adaptive_graphics', None) and self.tabs.currentWidget() is self.adaptive_graphics:
             self.adaptive_graphics.refresh_evidence()

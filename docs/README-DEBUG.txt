@@ -20,3 +20,7 @@ XBETune continues to perform its built-in XBE/disassembly and D3D scans without
 that external helper. Hardware and emulator launch behavior is not verified by CI.
 
 Project: https://github.com/TroJanVirus/XBETune
+
+Xbox HD Patcher definitions by mulzoffh, integrated with permission.
+https://github.com/mulzoffh/xbox-hd-patcher
+See the Xbox HD Patcher workspace for original options, notes and attribution.
