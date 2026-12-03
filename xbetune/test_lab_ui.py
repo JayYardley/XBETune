@@ -81,6 +81,15 @@ class TestReportDialog(W.QDialog):
         for field in (self.internal_width, self.internal_height, self.measurement_method):
             field.setEnabled(False)
             self.internal.toggled.connect(field.setEnabled)
+        performance=W.QFormLayout()
+        self.fps=W.QDoubleSpinBox();self.fps.setRange(-1,1000);self.fps.setSpecialValueText("Not measured");self.fps.setValue(-1);self.fps.setDecimals(1)
+        self.ram_free=W.QDoubleSpinBox();self.ram_free.setRange(-1,256);self.ram_free.setSpecialValueText("Not measured");self.ram_free.setValue(-1);self.ram_free.setDecimals(2)
+        self.telemetry_source=W.QComboBox();self.telemetry_source.setEditable(True)
+        self.telemetry_source.addItems(["","Cerbios debug","XBDM / external profiler","XBETune diagnostic strip","xemu statistics","Other (describe)"])
+        if QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool):
+            self.telemetry_source.setCurrentText("Cerbios debug")
+        performance.addRow("Measured FPS",self.fps);performance.addRow("Free RAM (MiB)",self.ram_free)
+        performance.addRow("Measurement source",self.telemetry_source);v.addLayout(performance)
         self.notes = W.QPlainTextEdit()
         self.notes.setPlaceholderText("What happened? Boot problems, flickering, black screens, FPS, image stretching, how you measured resolution…")
         self.notes.setMaximumHeight(80)
@@ -432,7 +441,10 @@ class TestLabTab(W.QWidget):
                         displayed=dialog.video.isChecked(), perspective_ok=dialog.perspective.isChecked(),
                         hud_ok=dialog.hud.isChecked(), internal_render_measured=dialog.internal.isChecked(),
                         internal_size=measured, measurement_method=dialog.measurement_method.text(),
-                        notes=dialog.notes.toPlainText())
+                        notes=dialog.notes.toPlainText(),
+                        fps=dialog.fps.value() if dialog.fps.value()>=0 else None,
+                        ram_free_mib=dialog.ram_free.value() if dialog.ram_free.value()>=0 else None,
+                        telemetry_source=dialog.telemetry_source.currentText())
         except (OSError, ValueError) as exc:
             W.QMessageBox.warning(self, "Couldn't save report", str(exc)); return
         self.status.setText("Test observations saved locally. Not automatically promoted to verified native 720p.")

@@ -241,6 +241,7 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                 "expected_test_sha256": manifest["patched_sha256"] if manifest else None,
                 "output_filename": output.name, "iso_bytes": output.stat().st_size,
                 "packer": kind,
+                "dependency_preflight":dependency_report,
                 "validation": ("packed_xbe_readback_sha256_verified" if readback_verified else
                                "packer_completed; disc_contents_not_independently_verified"),
                 "native_720p_verified": False,

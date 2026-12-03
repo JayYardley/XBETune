@@ -12,8 +12,8 @@ from .xbe import Xbe
 FILE_ORDINALS={190:"NtCreateFile",202:"NtOpenFile",207:"NtQueryDirectoryFile",219:"NtReadFile"}
 OPEN_ORDINALS={190,202,207}
 EXTS=frozenset("xbe xpr xmv bink bik wmv wav wma ogg mp3 adx sfd pak pck dat bin map bsp wad zip arc big cab tga dds png jpg bmp ini cfg xml txt lua str xsb xwb xwb vob afs fsb rws dff txd col lvl loc pss mus sfx".split())
-ASCII=re.compile(rb"[\x20-\x7e]{2,260}(?=\x00)")
-WIDE=re.compile(rb"(?:[\x20-\x7e]\x00){2,260}(?=\x00\x00)")
+ASCII=re.compile(rb"[\x20-\x7e]{2,}")
+WIDE=re.compile(rb"(?:[\x20-\x7e]\x00){2,}")
 PATH=re.compile(r"^[A-Za-z0-9_ .!()+@&%$~,'#\-\[\]/\\:*?]+$")
 class DependencyError(ValueError):pass
 
@@ -54,6 +54,8 @@ def classify(text):
 def scan(xbe,analysis=None,limit=4096):
     refs={};truncated=False
     code_buffers=[xbe.section_bytes(s) for s in xbe.sections if s.executable and s.raw_size]
+    # Build a bounded index only for immediate pointers into this XBE.
+    immediate_refs=None
     # Scan mapped sections, not certificate strings or trailing debug overlays.
     # A raw string alone is weaker evidence than a decoded xref.
     for sec in xbe.sections:
@@ -61,6 +63,9 @@ def scan(xbe,analysis=None,limit=4096):
         raw=xbe.section_bytes(sec)
         for regex,enc in ((ASCII,"ascii"),(WIDE,"utf-16le")):
             for m in regex.finditer(raw):
+                size=m.end()-m.start()
+                terminator=b"\x00\x00" if enc=="utf-16le" else b"\x00"
+                if size>(520 if enc=="utf-16le" else 260) or not raw.startswith(terminator,m.end()):continue
                 text=m.group().decode(enc).strip()
                 c=classify(text)
                 if not c:continue
@@ -71,11 +76,21 @@ def scan(xbe,analysis=None,limit=4096):
                 # when code references the actual literal. Standalone preflight
                 # finds conservative push/mov immediate pointer evidence below.
                 if not strong and scope=="relative" and va is not None and not referenced:
-                    needle=struct.pack("<I",va)
-                    for data in code_buffers:
-                        idx=data.find(needle)
-                        if idx>0 and data[idx-1] in (0x68,*range(0xb8,0xc0)):
-                            referenced=True;break
+                    if immediate_refs is None:
+                        immediate_refs=set()
+                        # Bound the fallback to actual mapped section addresses;
+                        # raw byte patterns are only corroborating evidence.
+                        ranges=[(s.vaddr,s.vaddr+s.vsize) for s in xbe.sections if s.raw_size]
+                        for data in code_buffers:
+                            for match in re.finditer(rb"[\x68\xb8-\xbf]",data):
+                                at=match.end()
+                                if at+4>len(data):continue
+                                val=struct.unpack_from("<I",data,at)[0]
+                                if any(lo<=val<hi for lo,hi in ranges):
+                                    immediate_refs.add(val)
+                                if len(immediate_refs)>=250000:break
+                            if len(immediate_refs)>=250000:break
+                    referenced=va in immediate_refs
                 required=scope in ("disc_absolute","relative") and (strong or referenced)
                 ref=Reference(text,path,scope,"code_reference" if referenced else "literal_path",offset,va,required,directory)
                 key=(scope,path.casefold())

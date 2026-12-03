@@ -164,6 +164,7 @@ def build_test_xiso_from_image(source_iso: str | Path, patched_xbe: str | Path,
                 'expected_test_sha256': expected_hash,
                 'output_filename': dest.name, 'iso_bytes': dest.stat().st_size,
                 'packer': backend,
+                'dependency_preflight':dependency_report,
                 'validation': 'packed_xbe_readback_sha256_verified',
                 'native_720p_verified': False,
             }

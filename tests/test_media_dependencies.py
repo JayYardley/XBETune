@@ -33,3 +33,26 @@ def test_transitive_xbe_dependencies(tmp_path):
     assert not check(tmp_path)["ready"]
     (tmp_path/"movies").mkdir();(tmp_path/"movies"/"credits.xmv").write_bytes(b"movie")
     assert require(tmp_path)["ready"]
+
+
+def test_utf16_and_wildcard_directory(tmp_path):
+    raw=bytearray(build())
+    text="D:\\movies\\intro.xmv".encode("utf-16le")+b"\0\0"
+    raw[0x2240:0x2240+len(text)]=text
+    (tmp_path/"default.xbe").write_bytes(raw)
+    assert not check(tmp_path)["ready"]
+    (tmp_path/"movies").mkdir()
+    (tmp_path/"movies"/"intro.xmv").write_bytes(b"video")
+    assert check(tmp_path)["ready"]
+
+def test_pack_refuses_missing_asset_before_packer_runs(tmp_path,monkeypatch):
+    import sys
+    from xbetune import bridge_xemu
+    root=tmp_path/"game";root.mkdir()
+    raw=sample(b"D:\\maps\\start.map")
+    (root/"default.xbe").write_bytes(raw)
+    patched=tmp_path/"patch.xbe";patched.write_bytes(raw)
+    monkeypatch.setattr(bridge_xemu.subprocess,"run",lambda *a,**k:pytest.fail("Packer must not run"))
+    with pytest.raises(DiscBuildError,match="Missing or unresolved game dependencies"):
+        build_test_xiso(root,patched,tmp_path/"test.iso",sys.executable,backend="xdvdfs")
+    assert not (tmp_path/"test.iso").exists()

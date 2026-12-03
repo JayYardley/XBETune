@@ -168,3 +168,17 @@ def test_measured_render_resolution_separates_native_claim_from_scaled(monkeypat
         lab.record_test(manifest, environment="xemu", boots=True, displayed=True,
                         perspective_ok=True, hud_ok=True, internal_render_measured=True,
                         internal_size=(0, 720), measurement_method="GPU trace")
+
+
+def test_manual_telemetry_is_optional_and_identifies_source(tmp_path):
+    import json,hashlib
+    from xbetune.test_lab import record_test
+    from tests.synth import build
+    xbe=tmp_path/"sample.xbe";xbe.write_bytes(build())
+    manifest=tmp_path/"sample.xbe.xbetune-lab.json"
+    manifest.write_text(json.dumps({"schema":"xbetune-lab-v1","output_filename":xbe.name,"patched_sha256":hashlib.sha256(xbe.read_bytes()).hexdigest(),"target_resolution":[1280,720]}))
+    fields=dict(environment="original_xbox",boots=True,displayed=True,perspective_ok=True,hud_ok=True)
+    with pytest.raises(ValueError,match="Specify the tool"):record_test(manifest,**fields,fps=60)
+    result=record_test(manifest,**fields,fps=29.9,ram_free_mib=3.25,telemetry_source="Cerbios debug")
+    assert result["fps"]==29.9 and result["ram_free_mib"]==3.25
+    assert result["telemetry_source"]=="Cerbios debug"

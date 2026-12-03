@@ -249,7 +249,8 @@ def record_test(manifest_path: str | Path, *, environment: str,
                 boots: bool, displayed: bool, perspective_ok: bool, hud_ok: bool,
                 internal_render_measured: bool = False, notes: str = "",
                 internal_size: tuple[int, int] | None = None,
-                measurement_method: str = "") -> dict:
+                measurement_method: str = "", fps: float | None = None,
+                ram_free_mib: float | None = None, telemetry_source: str = "") -> dict:
     """Append an explicitly self-reported observation. Never upgrade to 'verified native'."""
     if environment not in ("xemu", "original_xbox"):
         raise ValueError("Test environment must be xemu or original Xbox")
@@ -268,6 +269,12 @@ def record_test(manifest_path: str | Path, *, environment: str,
             raise ValueError("Measured internal size must contain two positive pixel dimensions")
         if not measurement_method.strip():
             raise ValueError("Describe how the internal render-target dimensions were measured")
+    import math
+    for value,maximum,label in ((fps,1000,"FPS"),(ram_free_mib,256,"Free RAM")):
+        if value is not None and (not math.isfinite(value) or not 0<=value<=maximum):
+            raise ValueError(f"Invalid measured {label}")
+    if (fps is not None or ram_free_mib is not None) and not telemetry_source.strip():
+        raise ValueError("Specify the tool used to measure FPS or free RAM")
     target = manifest.get("target_resolution", [])
     if internal_size is None:
         rendering_evidence = "internal_render_size_not_recorded"
@@ -285,6 +292,8 @@ def record_test(manifest_path: str | Path, *, environment: str,
         "internal_render_size": list(internal_size) if internal_size else None,
         "measurement_method": measurement_method.strip()[:300] if internal_size else "",
         "rendering_evidence": rendering_evidence,
+        "fps": fps, "ram_free_mib": ram_free_mib,
+        "telemetry_source": telemetry_source.strip()[:300] if fps is not None or ram_free_mib is not None else "",
         "notes": str(notes)[:2000], "evidence_status": "user_reported_unverified",
     }
     manifest.setdefault("tests", []).append(evidence)
