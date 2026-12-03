@@ -231,6 +231,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         "patch_groups": [{"id":r.id,"group":r.group,"category":r.category,"fingerprint":r.fp} for r in experiment.recipes],
         "warnings": warnings, "evidence": list(experiment.evidence), "quality": "UNVERIFIED", "tests": [],
     }
+    from .allocation_inventory import summary as allocation_summary
+    manifest["allocation_inventory"] = allocation_summary(xbe,res)
     if experiment.estimated_color_savings_bytes is not None:
         manifest["estimated_color_savings_bytes"] = experiment.estimated_color_savings_bytes
     # Create the target exclusively. In case of any failed sidecar write, remove

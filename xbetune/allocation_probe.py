@@ -56,20 +56,23 @@ def recipes(xbe,analysis,call,cave,storage):
 
 def suggestions(result,limit=12):
     from .engine_discovery import PlacementIndex
+    from .allocation_inventory import inventory
     idx=PlacementIndex(result);out=[]
-    for f in result.funcs.values():
-        for call,ordinal,_ in f.kernel_calls:
-            if ordinal not in ORDINAL_ARGS:continue
-            try:_,slot,ordinal=import_at(result.xbe,result,call)
+    labels={"surface_link":"linked surface lead","graphics_context":"graphics context only","contiguous_unclassified":"ownership unknown"}
+    leads,_=inventory(result.xbe,result)
+    for lead in leads:
+        call,ordinal=lead.call,lead.ordinal
+        if ordinal not in ORDINAL_ARGS:continue
+        try:_,slot,ordinal=import_at(result.xbe,result,call)
+        except PatchError:continue
+        n=len(blob(call,slot,call,ordinal));avoid=[(call,call+6),(slot,slot+4)]
+        for cave in idx.find(n,executable=True,exclude=avoid,limit=3):
+            data=idx.find(SAMPLE_BYTES,writable=True,exclude=avoid+[(cave,cave+n)],limit=1)
+            if not data:continue
+            try:recipes(result.xbe,result,call,cave,data[0])
             except PatchError:continue
-            n=len(blob(call,slot,call,ordinal));avoid=[(call,call+6),(slot,slot+4)]
-            for cave in idx.find(n,executable=True,exclude=avoid,limit=3):
-                data=idx.find(SAMPLE_BYTES,writable=True,exclude=avoid+[(cave,cave+n)],limit=1)
-                if not data:continue
-                try:recipes(result.xbe,result,call,cave,data[0])
-                except PatchError:continue
-                out.append(("allocation",f"Kernel ordinal {ordinal}",call,cave,data[0]));break
-            if len(out)>=limit:return out
+            out.append(("allocation",f"Kernel ordinal {ordinal} — {labels[lead.context]}",call,cave,data[0]));break
+        if len(out)>=limit:return out
     return out
 
 def validate(x,d):

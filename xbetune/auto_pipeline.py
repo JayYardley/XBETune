@@ -317,6 +317,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 if analysis is not None:
                     from collections import Counter
                     r["recognition_summary"]=dict(Counter(R.token(f.category,64) for f in analysis.findings if R.token(f.category,64)).most_common(24))
+                    from .allocation_inventory import summary as allocation_summary
+                    r["allocation_inventory"]=allocation_summary(xbe,analysis)
                 r["report_id"]=R.sha256((s["id"]+":no-patch").encode()).hexdigest()[:32]
                 if not (Path(report_dir)/(r["report_id"]+".json")).exists():R.store(report_dir,r)
                 if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])

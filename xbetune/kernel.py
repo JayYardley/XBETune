@@ -2,6 +2,7 @@
 Ordinals recalled from XDK/xboxdev headers - verify against your own kernel export list before trusting."""
 KERNEL_NAMES = {
     1: "AvGetSavedDataAddress", 2: "AvSendTVEncoderOption", 3: "AvSetDisplayMode", 4: "AvSetSavedDataAddress",
+    14: "ExAllocatePool", 15: "ExAllocatePoolWithTag",
     24: "ExQueryNonVolatileSetting", 29: "ExSaveNonVolatileSetting",
     99: "KeDelayExecutionThread", 126: "KeQueryPerformanceCounter", 127: "KeQueryPerformanceFrequency",
     165: "MmAllocateContiguousMemory", 166: "MmAllocateContiguousMemoryEx", 181: "MmQueryStatistics",
@@ -19,6 +20,8 @@ def kname(ordinal: int) -> str:
 
 # parameter names from the XDK-style header (xbox.h) for stack-arg labelling of kernel calls
 KERNEL_ARGS = {
+    "ExAllocatePool": ["NumberOfBytes"],
+    "ExAllocatePoolWithTag": ["NumberOfBytes", "Tag"],
     "MmAllocateContiguousMemory": ["NumberOfBytes"],
     "MmAllocateContiguousMemoryEx": ["NumberOfBytes", "LowestAcceptableAddress", "HighestAcceptableAddress", "Alignment", "ProtectionType"],
     "AvSetDisplayMode": ["RegisterBase", "Step", "DisplayMode", "SourceColorFormat", "Pitch", "FrameBuffer"],

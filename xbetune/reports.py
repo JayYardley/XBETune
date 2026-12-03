@@ -47,14 +47,33 @@ def manifest_report(m,obs,hardware,identity=None):
             "perspective_ok":obs.get("perspective_ok") if type(obs.get("perspective_ok")) is bool else None}
     for k,maxval in (("fps",1000),("ram_free_mib",256)):
         v=obs.get(k);report[k]=v if type(v) in (int,float) and 0<=v<=maxval else None
+    allocation=clean_allocation_inventory(m.get("allocation_inventory"))
+    if allocation is not None:report["allocation_inventory"]=allocation
     return report
+
+def clean_allocation_inventory(value):
+    # Public summaries contain only fixed categories and bounded counts.
+    from .allocation_inventory import KINDS,LIMIT
+    if not isinstance(value,dict) or type(value.get("truncated"))!=bool:return None
+    counts=value.get("counts")
+    if not isinstance(counts,dict) or any(type(counts.get(k))!=int or not 0<=counts[k]<=LIMIT for k in KINDS):return None
+    if sum(counts[k] for k in KINDS)>LIMIT:return None
+    return {"counts":{k:counts[k] for k in KINDS},"truncated":value["truncated"]}
+
 def advice(r):
-    if r.get("outcome")=="no_patch":return ["Investigate missing graphics recognition and unsupported engine structures for this exact revision."]
+    if r.get("outcome")=="no_patch":
+        out=["Investigate missing graphics recognition and unsupported engine structures for this exact revision."]
+        a=clean_allocation_inventory(r.get("allocation_inventory"))
+        if a and a["counts"]["surface_link"]:out.append("Decoded surface-linked allocation leads exist; examine their layout and size constraints. Static recognition is not runtime allocation evidence.")
+        return out
     if r.get("baseline")!="yes":return ["Confirm the original unpatched game works on the same hardware before attributing failure to the patch."]
     o=r.get("outcome")
     probe=r.get("stage_probe")
     if isinstance(probe,dict) and probe.get("mode")=="allocation" and type(probe.get("null_returns"))==int and 0<probe["null_returns"]<=0xffffffff:
-        return ["A selected contiguous-memory allocation returned null. Investigate requested size, address range, alignment, available contiguous pages and earlier allocation lifetimes. This is not proof that reducing an arbitrary heap is safe."]
+        out=["A selected contiguous-memory allocation returned null. Investigate requested size, address range, alignment, available contiguous pages and earlier allocation lifetimes. This is not proof that reducing an arbitrary heap is safe."]
+        a=clean_allocation_inventory(r.get("allocation_inventory"))
+        if a and a["counts"]["surface_link"]:out.append("The original executable contains surface-linked allocation leads. Match the failing probe to its actual call before associating the failure with a surface.")
+        return out
     return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],
       "freeze":["Isolate the last working stage; investigate allocation or execution failures."],
       "crash":["Check patch boundaries, dependencies and device initialization."],
@@ -189,6 +208,8 @@ def reduced_variants(experiment,xbe,res):
         recs=tuple(r for r in experiment.recipes if r.id not in remove)
         if not recs:continue
         c=replace(experiment,key=experiment.key+"-reduce-"+str(i),title="Diagnostic: omit "+name,recipes=recs,
+                  estimated_color_savings_bytes=None,
+                  evidence=tuple(v for v in experiment.evidence if not v.startswith("Nominal color-backbuffer storage reduction:")),
                   description="Controlled removal experiment, not a complete HD patch. Compare with the original and the failed parent variant.")
         if not preflight(xbe,res,c)[0]:out.append(c)
     return out[:24]

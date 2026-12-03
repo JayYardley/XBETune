@@ -267,3 +267,34 @@ def test_nominal_color_estimates_reject_unknown_layouts():
     assert nominal_color_savings(target,(6,2,M["4x"]),(5,1,M["none"])) is None
     assert nominal_color_savings(target,(6,1,M["none"]),(6,2,M["4x"])) is None
     assert nominal_color_savings((640,480),(6,2,M["4x"]),(6,1,M["none"])) is None
+
+
+
+def test_allocation_inventory_real_link_and_report_privacy():
+    from xbetune.allocation_inventory import inventory,summary,KINDS
+    from types import SimpleNamespace
+    x,_=_allocation_fixture()
+    res=Analyzer(x,symbols=False).run()
+    leads,truncated=inventory(x,res)
+    assert not truncated and any(v.context=="surface_link" and v.ordinal==166 for v in leads)
+    linked=next(v for v in leads if v.context=="surface_link")
+    # A second unclassified import is not a graphics-owned heap merely because
+    # it is in the same executable. Repeated calls are deduplicated by identity.
+    res.funcs[0x700000]=SimpleNamespace(kernel_calls=[(0x700010,14,[]),(0x700010,14,[]),(0x700020,184,[])])
+    a=summary(x,res)
+    assert a["counts"]["pool_unclassified"]>=1 and a["counts"]["virtual_unclassified"]>=1
+    assert a["counts"]["surface_link"]>=1
+    m={"source_sha256":x.sha256(),"patched_sha256":"a"*64,"stage":"test","allocation_inventory":{**a,"address":linked.call,"counts":{**a["counts"],"secret":99}}}
+    r=R.manifest_report(m,{"outcome":"black_screen","baseline":"yes","environment":"xemu"},HW)
+    assert r["allocation_inventory"]==a
+    assert set(r["allocation_inventory"]["counts"])==set(KINDS)
+    assert R.clean_allocation_inventory({"counts":{**a["counts"],"surface_link":-1},"truncated":False}) is None
+    assert R.clean_allocation_inventory({"counts":{k:4096 for k in KINDS},"truncated":False}) is None
+
+def test_allocation_inventory_does_not_invent_surface_link():
+    from xbetune.allocation_inventory import inventory
+    x,_=_allocation_fixture(size=123456)
+    res=Analyzer(x,symbols=False).run()
+    leads,_=inventory(x,res)
+    assert any(v.ordinal==166 for v in leads)
+    assert not any(v.context=="surface_link" for v in leads)
