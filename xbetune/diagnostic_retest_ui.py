@@ -5,10 +5,10 @@ from .xbdm_reader import Monitor
 from .xbox_deploy import local_address
 
 class Worker(QtCore.QThread):
-    done=QtCore.Signal(object);failed=QtCore.Signal(str)
-    def __init__(self,fn,parent=None):super().__init__(parent);self.fn=fn
+    done=QtCore.Signal(object);failed=QtCore.Signal(str);progress=QtCore.Signal(str)
+    def __init__(self,fn,parent=None,transfer=False):super().__init__(parent);self.fn=fn;self.transfer=transfer
     def run(self):
-        try:self.done.emit(self.fn())
+        try:self.done.emit(self.fn(self.progress.emit,self.isInterruptionRequested) if self.transfer else self.fn())
         except Exception as e:self.failed.emit(str(e))
 
 class RetestDialog(W.QDialog):
@@ -21,6 +21,8 @@ class RetestDialog(W.QDialog):
         self.status=W.QLabel("");self.status.setWordWrap(True);v.addWidget(self.status)
         self.prepare=W.QPushButton("Prepare diagnostic test");self.prepare.clicked.connect(self.prepare_test);v.addWidget(self.prepare)
         self.open=W.QPushButton("Open diagnostic output");self.open.clicked.connect(self.open_output);v.addWidget(self.open)
+        self.transfer=W.QPushButton("Transfer diagnostic game to Xbox…");self.transfer.clicked.connect(self.transfer_game);v.addWidget(self.transfer)
+        self.cancel=W.QPushButton("Cancel transfer");self.cancel.clicked.connect(self.cancel_transfer);self.cancel.hide();v.addWidget(self.cancel)
         self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4 address");v.addWidget(self.host)
         self.capture=W.QPushButton("Read running diagnostic");self.capture.clicked.connect(self.capture_now);v.addWidget(self.capture)
         self.outcome=W.QComboBox();self.outcome.addItems(["black_screen","freeze","crash","distorted","slow","fmv","hud","no_improvement","works"]);v.addWidget(self.outcome)
@@ -32,8 +34,12 @@ class RetestDialog(W.QDialog):
         self.prepare.setEnabled(not busy and self.retest is not None)
         for w in (self.open,self.capture,self.save,self.outcome):w.setEnabled(not busy and self.output is not None)
         self.close_btn.setEnabled(not busy)
-    def start(self,fn,handler):
-        self.handler=handler;self.worker=Worker(fn,self)
+        self.transfer.setEnabled(not busy and self.output is not None and self.output.is_dir())
+        self.cancel.setVisible(busy and self.worker.transfer)
+        self.cancel.setEnabled(busy and self.worker.transfer)
+    def start(self,fn,handler,transfer=False):
+        self.handler=handler;self.worker=Worker(fn,self,transfer=transfer)
+        self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(self.completed);self.worker.failed.connect(self.failed);self.worker.finished.connect(self.ready)
         self.refresh();self.worker.start()
     @QtCore.Slot(object)
@@ -55,6 +61,24 @@ class RetestDialog(W.QDialog):
         self.status.setText("Run this separate diagnostic build on the same Xbox, reproduce the failure, then read the diagnostic. "+str(path))
     def open_output(self):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self.output if self.output.is_dir() else self.output.parent)))
+    def transfer_game(self):
+        if self.worker or self.output is None or not self.output.is_dir():return
+        from .xbox_deploy_ui import DeployDialog
+        dialog=DeployDialog(self)
+        if self.host.text():dialog.host.setText(self.host.text())
+        if not dialog.exec() or not dialog.values:return
+        args=dialog.values;dialog.values=None
+        self.host.setText(args[0]);self.sample=None
+        self.start(lambda progress,stopped:self.retest.deploy(*args,approved=True,progress=progress,stopped=stopped),
+                   self.transferred,transfer=True)
+
+    def cancel_transfer(self):
+        if self.worker and self.worker.transfer:
+            self.worker.requestInterruption();self.cancel.setEnabled(False);self.status.setText("Cancelling transfer…")
+
+    def transferred(self,result):
+        self.status.setText(f"Verified {result['files_verified']} files. On the Xbox, launch "+result["remote_path"]+"\\default.xbe, reproduce the problem and read the diagnostic.")
+
     def capture_now(self):
         self.sample=None
         try:host=local_address(self.host.text())

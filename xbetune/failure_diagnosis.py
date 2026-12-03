@@ -84,3 +84,31 @@ def matched(report,history,source,hardware):
     if not key.startswith("plan:") or not R.hashval(key[5:]) or report.get("plan_sha256")!=key[5:]:return None
     if report.get("baseline")!="yes" or report.get("outcome")!=history.get("outcome") or R.hardware_key(report)!=R.hardware_key({"hardware":hardware}):return None
     return classify(report)
+
+
+def matched_retest(report,history,parent_report,session):
+    """A local, explicitly linked diagnostic is a weak ordering hint only.
+
+    Instrumentation changes timing and memory use. Require the same failure
+    outcome and hardware; never treat a diagnostic as the parent itself.
+    """
+    if not isinstance(report,dict) or not R.valid(report) or report.get("issue") is not None:return None
+    parent=matched(parent_report,history,session.get("source_sha256"),session.get("hardware",{}))
+    if parent is None:return None
+    if report.get("stage")!="diagnostic-retest" or report.get("source_sha256")!=session.get("source_sha256") or report.get("baseline")!="yes":return None
+    if report.get("diagnostic_parent_sha256")!=history.get("sha256") or report.get("diagnostic_parent_plan_sha256")!=history.get("key","")[5:] or report.get("diagnostic_parent_report_id")!=history.get("report_id"):return None
+    if report.get("patched_sha256") in (history.get("sha256"),session.get("source_sha256")) or report.get("plan_sha256"):return None
+    if report.get("outcome")!=history.get("outcome") or report.get("outcome") not in ("black_screen","freeze","crash","slow","fmv","distorted","hud","no_improvement"):return None
+    if R.hardware_key(report)!=R.hardware_key(parent_report):return None
+    sid=session.get("id")
+    if not isinstance(sid,str) or len(sid)!=32:return None
+    expected=R.sha256((sid+":diagnostic:"+history["sha256"]).encode()).hexdigest()[:32]
+    rid=report["report_id"]
+    if rid!=expected or rid not in session.get("reports",[]):return None
+    links=session.get("diagnostic_links",{})
+    if not isinstance(links,dict):return None
+    link=links.get(history["sha256"])
+    if link!={"report_id":rid,"diagnostic_sha256":report["patched_sha256"],"parent_report_id":history["report_id"]}:return None
+    sample=clean_counts(report.get("stage_probe"))
+    if sample is None or sample["mode"]!=report.get("diagnostic_mode") or sample["mode"] not in ("allocation","return","counter"):return None
+    return classify(report)

@@ -174,6 +174,7 @@ def generated_candidates(xbe,res,s,evidence):
     # Develop targeted reductions of exact failed plans, not generic heap edits.
     # Reports may prioritize a reduction but never authorize new write locations.
     from .memory_recovery import variants as recovery_variants,observed_failure,FAILURES
+    from .failure_diagnosis import matched_retest
     # Only local session reports can prioritize observed allocation failure.
     # Community reports remain separate compatibility-ranking evidence.
     by_report={r.get("report_id"):r for r in evidence if not r.get("issue")}
@@ -185,12 +186,17 @@ def generated_candidates(xbe,res,s,evidence):
     for prior in reversed(s["history"]):
         c=parents.get(prior["key"])
         if c is None or prior["outcome"] not in FAILURES:continue
-        measured=observed_failure(by_report.get(prior.get("report_id")),prior,s["source_sha256"],s["hardware"])
+        parent_report=by_report.get(prior.get("report_id"))
+        measured=observed_failure(parent_report,prior,s["source_sha256"],s["hardware"])
+        links=s.get("diagnostic_links",{})
+        link=links.get(prior.get("sha256"),{}) if isinstance(links,dict) else {}
+        retest=matched_retest(by_report.get(link.get("report_id")) if isinstance(link,dict) else None,prior,parent_report,s)
+        hint=bool(retest and retest["memory_priority"])
         for strength,recovery in recovery_variants(xbe,res,c):
             k=R.plan_hash(recovery.recipes)
             savings=recovery.estimated_color_savings_bytes
             bonus=min(9,(savings or 0)//(4*1024*1024))
-            score=110+strength*5+(20 if measured else 0)+bonus
+            score=110+strength*5+(20 if measured else 10 if hint else 0)+bonus
             if k in memory and score<=scores[k]:continue
             if k not in memory and len(memory)>=24:continue
             scores[k]=score;memory[k]=recovery

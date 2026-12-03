@@ -225,9 +225,22 @@ class AutomaticWindow(W.QMainWindow):
         if d.exec() and d.result_data:
             r=d.result_data
             if r["report_id"] not in self.session["reports"]:self.session["reports"].append(r["report_id"])
+            parent=self.session["history"][-1]
+            if r.get("diagnostic_parent_sha256")==parent["sha256"] and r.get("diagnostic_parent_report_id")==parent["report_id"]:
+                self.session.setdefault("diagnostic_links",{})[parent["sha256"]]={"report_id":r["report_id"],"diagnostic_sha256":r["patched_sha256"],"parent_report_id":parent["report_id"]}
             P.save(self.folder,self.session);self.render()
             diagnosis=classify(r)
             self.status.setText("Separate diagnostic result: "+diagnosis["observation"]+" "+diagnosis["next_action"])
+            from .failure_diagnosis import matched_retest
+            records=P.session_reports(self.session,self.report_dir)
+            parent_report=next((v for v in records if v["report_id"]==parent["report_id"]),None)
+            hint=matched_retest(r,parent,parent_report,self.session)
+            # Re-evaluate at most once per diagnostic, within the existing
+            # budget. Combined heap follow-ups use their own restricted path.
+            if hint and hint["memory_priority"] and len(self.session["history"])-1<P.MAX_TESTS and not parent["stage"].startswith("arena-reduction-display-720p") and r["report_id"] not in self.session.get("diagnostic_rechecks",[]):
+                if W.QMessageBox.question(self,tr("Recheck patch options"),tr("The separate diagnostic reproduced the failure and observed a null contiguous allocation. Re-evaluate eligible patch options within the existing test limit?"))==W.QMessageBox.Yes:
+                    self.session.setdefault("diagnostic_rechecks",[]).append(r["report_id"])
+                    self.session["phase"]="prepare";self.session["current"]=None;P.save(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
 
     def deploy_xbox(self):
         if self.busy() or not self.session or self.session["phase"]!="test":return

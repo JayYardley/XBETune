@@ -86,7 +86,7 @@ class Retest:
         m=bounded_json(str(p)+".xbetune-lab.json");j=bounded_json(str(p)+".xbetune-patch.json")
         if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=s["source_sha256"] or m.get("patched_sha256")!=h["sha256"] or self.parent.sha256()!=h["sha256"] or m.get("plan_sha256")!=h["key"][5:]:
             raise PatchError("Failed test identity changed")
-        self.parent_manifest=m
+        self.parent_manifest=m;self.parent_history=dict(h)
         with A.source_game(s["source"],packer,converter) as (x,_):
             A.checked_source(s,x);self.spans=recover_parent(x,self.parent,j,h["key"][5:])
             res=Analyzer(self.parent,symbols=False).run()
@@ -116,6 +116,14 @@ class Retest:
                 A.prepare_game_copy(media,self.out,self.root/"game",self.meta)
         if (self.root/"game").exists() and A.digest(self.root/"game"/"default.xbe")!=self.meta["patched_sha256"]:raise PatchError("Prepared diagnostic game changed")
         return self.root/"game" if (self.root/"game").is_dir() else self.out
+    def deploy(self,host,username,password,drive,allow_unknown_space=False,*,approved=False,progress=lambda t:None,stopped=lambda:False):
+        from .xbox_deploy import deploy
+        self.verify_local()
+        game=self.root/"game"
+        if not game.is_dir():raise PatchError("Prepare a complete diagnostic game before transfer")
+        return deploy(game,host,username,password,drive,self.d["patched_sha256"],approved=approved,
+                      allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped)
+
     def verify_local(self):
         if A.digest(self.out)!=self.d["patched_sha256"] or bounded_json(self.desc)!=self.d or bounded_json(str(self.out)+".xbetune-lab.json")!=self.meta:
             raise PatchError("Diagnostic output or descriptor changed")
@@ -141,13 +149,15 @@ class Retest:
         if sample is not None and not R.add_probe_sample(r,sample):raise PatchError("Invalid diagnostic sample")
         r["diagnostic_parent_sha256"]=self.parent.sha256()
         r["diagnostic_mode"]=self.mode
+        r["diagnostic_parent_plan_sha256"]=self.parent_history["key"][5:]
+        r["diagnostic_parent_report_id"]=self.parent_history["report_id"]
         # One separately identified retest per parent. Never replace the
         # parent report or include this as a normal candidate result.
         r["report_id"]=R.sha256((self.s["id"]+":diagnostic:"+self.parent.sha256()).encode()).hexdigest()[:32]
         path=Path(report_dir)/(r["report_id"]+".json")
         if path.exists():
             old=bounded_json(path)
-            if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("source_sha256","patched_sha256","diagnostic_parent_sha256","outcome","stage_probe")):
+            if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("source_sha256","patched_sha256","diagnostic_parent_sha256","diagnostic_parent_plan_sha256","diagnostic_parent_report_id","diagnostic_mode","hardware","outcome","stage_probe")):
                 raise PatchError("A different diagnostic result already exists for this parent")
             r=old
         else:R.store(report_dir,r)
