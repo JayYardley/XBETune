@@ -3,14 +3,19 @@ from pathlib import Path
 import json
 from PySide6 import QtCore
 
-LANGUAGES={"auto":"Automatic (system language)","en":"English","es":"Español","pt":"Português (Brasil)"}
+LANGUAGES={"auto":"Automatic (system language)","en":"English","es":"Español","pt":"Português (Brasil)","fr":"Français","de":"Deutsch","it":"Italiano","nl":"Nederlands","pl":"Polski","ru":"Русский","uk":"Українська","tr":"Türkçe","zh-Hans":"简体中文","zh-Hant":"繁體中文","ja":"日本語","ko":"한국어","ar":"العربية","hi":"हिन्दी","id":"Bahasa Indonesia"}
 _active="en"
 _catalog={}
 def resolve(preference,system_languages):
-    if preference in ("en","es","pt"):return preference
+    if preference in LANGUAGES and preference!="auto":return preference
     for tag in system_languages:
-        lang=str(tag).replace("_","-").split("-")[0].lower()
-        if lang in ("en","es","pt"):return lang
+        parts=str(tag).replace("_","-").lower().split("-")
+        lang=parts[0]
+        if lang=="zh":
+            if "hant" in parts:return "zh-Hant"
+            if "hans" in parts:return "zh-Hans"
+            return "zh-Hant" if any(p in ("tw","hk","mo") for p in parts[1:]) else "zh-Hans"
+        if lang in LANGUAGES and lang!="auto":return lang
     return "en"
 def preference():
     p=str(QtCore.QSettings("xbetune","xbetune").value("language","auto"))
@@ -18,9 +23,13 @@ def preference():
 def initialize():
     global _active,_catalog
     _active=resolve(preference(),QtCore.QLocale.system().uiLanguages())
-    path=Path(__file__).resolve().parent/"locales"/(_active+".json")
-    _catalog=json.loads(path.read_text(encoding="utf-8")) if path.is_file() and _active!="en" else {}
+    _catalog=load_catalog(_active)
     return _active
+def load_catalog(language):
+    if language=="en":return {}
+    if language not in LANGUAGES or language=="auto":raise ValueError("Unsupported language")
+    path=Path(__file__).resolve().parent/"locales"/(language+".json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 def active():return _active
 def tr(text):return _catalog.get(text,text)
 def set_preference(value):
