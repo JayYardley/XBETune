@@ -119,3 +119,13 @@ def test_av_cable_and_desired_output_are_independent(app, tmp_path):
     assert "&&" in w.q_btn.text()
     assert "&&" in w.test_lab.create_btn.text()
     w.close()
+
+
+def test_guided_step_navigation(app):
+    widget=TestLabTab()
+    assert widget.stack.count()==4
+    widget.steps.button(2).click()
+    assert widget.stack.currentIndex()==2
+    widget.stack.setCurrentIndex(3)
+    assert widget.steps.button(3).isChecked()
+    widget.close()

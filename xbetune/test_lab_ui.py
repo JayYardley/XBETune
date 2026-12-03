@@ -162,6 +162,19 @@ class TestLabTab(W.QWidget):
         sub.setObjectName("mutedText")
         sub.setWordWrap(True)
         layout.addWidget(sub)
+        self.steps=W.QButtonGroup(self);self.steps.setExclusive(True)
+        nav=W.QHBoxLayout()
+        for i,label in enumerate(("1  Setup","2  Choose patch","3  Play test","4  Results")):
+            b=W.QPushButton(label);b.setCheckable(True);self.steps.addButton(b,i);nav.addWidget(b)
+        layout.addLayout(nav)
+        self.stack=W.QStackedWidget();layout.addWidget(self.stack,1)
+        self.steps.idClicked.connect(self.stack.setCurrentIndex)
+        self.stack.currentChanged.connect(lambda i:self.steps.button(i).setChecked(True))
+        pages=[]
+        for _ in range(4):
+            p=W.QWidget();v=W.QVBoxLayout(p);v.setContentsMargins(0,8,0,0);v.setSpacing(10);self.stack.addWidget(p);pages.append(v)
+        setup,choose,play,results=pages
+        self.steps.button(0).setChecked(True)
         choices = W.QFrame()
         choices.setObjectName("surfaceCard")
         form = W.QGridLayout(choices)
@@ -193,21 +206,26 @@ class TestLabTab(W.QWidget):
         self.branch_toggle.toggled.connect(self.existing_mode_box.setVisible)
         form.addWidget(self.branch_toggle, 2, 0, 1, 3)
         form.addWidget(self.existing_mode_box, 3, 0, 1, 3)
-        layout.addWidget(choices)
+        setup.addWidget(choices)
         self.hint = W.QLabel("Open an XBE from Home to discover its video settings.")
         self.hint.setObjectName("mutedText")
         self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        layout.addWidget(W.QLabel("SMART EXPERIMENTS  ·  Test one change group at a time"))
+        setup.addWidget(self.hint)
+        self.ram_hint=W.QLabel();self.ram_hint.setWordWrap(True);setup.addWidget(self.ram_hint)
+        b=W.QPushButton("Manage testing tools…");b.clicked.connect(self.manage_tools);setup.addWidget(b)
+        b=W.QPushButton("Hardware profiles…");b.clicked.connect(lambda:self.open_workbench(1));setup.addWidget(b)
+        setup.addStretch()
+        b=W.QPushButton("Continue to recommended patches");b.setObjectName("primaryButton");b.clicked.connect(lambda:self.stack.setCurrentIndex(1));setup.addWidget(b)
+        choose.addWidget(W.QLabel("Choose a test · start with the simplest available patch"))
         self.list = W.QListWidget()
         self.list.setMinimumHeight(150)
         self.list.setAlternatingRowColors(False)
         self.list.currentRowChanged.connect(self._selected)
-        layout.addWidget(self.list, 1)
+        choose.addWidget(self.list, 1)
         self.details = W.QTextBrowser()
         self.details.setOpenExternalLinks(False)
         self.details.setMinimumHeight(145)
-        layout.addWidget(self.details, 1)
+        choose.addWidget(self.details, 1)
         actions = W.QGridLayout()
         actions.setHorizontalSpacing(12)
         actions.setVerticalSpacing(10)
@@ -216,33 +234,43 @@ class TestLabTab(W.QWidget):
         self.create_btn.setMinimumHeight(44)
         self.create_btn.setEnabled(False)
         self.create_btn.clicked.connect(self.create_variant)
-        actions.addWidget(self.create_btn, 0, 0, 1, 2)
+        choose.addWidget(self.create_btn)
+        b=W.QPushButton("Explore advanced graphics options");b.clicked.connect(self.open_adaptive);choose.addWidget(b)
         self.report_btn = W.QPushButton("Record test result")
         self.report_btn.clicked.connect(self.record_result)
-        actions.addWidget(self.report_btn, 2, 1)
+        results.addWidget(self.report_btn)
         self.disc_btn = W.QPushButton("Build test disc from ISO / folder…")
         self.disc_btn.setToolTip("Choose an original XISO or an extracted game folder.\n"
                                  "The source stays untouched; packing runs in the background.\n"
                                  "Direct ISO import needs xdvdfs, and the finished XBE is verified.")
         self.disc_btn.clicked.connect(self.build_test_disc)
-        actions.addWidget(self.disc_btn, 1, 0)
+        play.addWidget(self.disc_btn)
         self.xemu_btn = W.QPushButton("Launch test disc in xemu…")
         self.xemu_btn.clicked.connect(self.open_xemu)
-        actions.addWidget(self.xemu_btn, 1, 1)
+        play.addWidget(self.xemu_btn)
         self.compare_btn = W.QPushButton("Compare screenshots")
         self.compare_btn.clicked.connect(self.compare_screenshots)
         self.coverage_btn = W.QPushButton("Game coverage && unattended checks…")
         self.coverage_btn.setToolTip("Find every XBE in the whole game, including launcher references and missing files.\n"
                                     "Create independent xemu smoke checks with NV2A surface observations.")
         self.coverage_btn.clicked.connect(self.open_game_coverage)
-        actions.addWidget(self.compare_btn, 2, 0)
+        results.addWidget(self.compare_btn)
         self.create_btn.setIcon(self.style().standardIcon(W.QStyle.SP_DialogSaveButton))
         self.disc_btn.setIcon(self.style().standardIcon(W.QStyle.SP_DriveDVDIcon))
         self.xemu_btn.setIcon(self.style().standardIcon(W.QStyle.SP_MediaPlay))
         self.compare_btn.setIcon(self.style().standardIcon(W.QStyle.SP_FileDialogDetailedView))
-        actions.addWidget(self.coverage_btn, 3, 0, 1, 2)
-        actions.addWidget(W.QLabel("Each step is optional. Saving a candidate does not claim it works."), 4, 0, 1, 2)
-        layout.addLayout(actions)
+        play.addWidget(self.coverage_btn)
+        self.test_file=W.QLabel("No test created yet. Create a test XBE or open a previous manifest.");self.test_file.setWordWrap(True)
+        play.insertWidget(0,self.test_file)
+        b=W.QPushButton("Open a previously created test…");b.clicked.connect(self.open_test);play.insertWidget(1,b)
+        b=W.QPushButton("Install or locate xemu / disc tools…");b.clicked.connect(self.manage_tools);play.addWidget(b)
+        b=W.QPushButton("Automated test campaigns…");b.clicked.connect(lambda:self.open_workbench(2));play.addWidget(b)
+        play.addStretch()
+        b=W.QPushButton("Continue to results");b.clicked.connect(lambda:self.stack.setCurrentIndex(3));play.addWidget(b)
+        b=W.QPushButton("View experiment history");b.clicked.connect(lambda:self.open_workbench(3));results.addWidget(b)
+        note=W.QLabel("Record boot, picture, HUD and internal resolution separately. A saved patch is not a verified result.");note.setWordWrap(True);results.addWidget(note)
+        results.addStretch()
+        b=W.QPushButton("Try another patch");b.clicked.connect(lambda:self.stack.setCurrentIndex(1));results.addWidget(b)
         self.status = W.QLabel("Ready when you are. All analysis is read-only until you approve a new test XBE.")
         self.status.setObjectName("mutedText")
         self.status.setWordWrap(True)
@@ -269,6 +297,7 @@ class TestLabTab(W.QWidget):
         self.last_manifest = None
         self._last_iso = None
         self._dirty = True
+        self.test_file.setText("No test selected.");self.stack.setCurrentIndex(0)
         # Large analyses should not rebuild hundreds of plan rows three times
         # on the GUI thread at scan completion: do so when the tab is opened.
         if xbe is None:
@@ -290,6 +319,7 @@ class TestLabTab(W.QWidget):
 
     def refresh(self, *_):
         self._dirty = False
+        self.refresh_ram_hint()
         self.list.blockSignals(True)
         self.list.clear()
         self.candidates = []
@@ -316,7 +346,7 @@ class TestLabTab(W.QWidget):
             item.setData(QtCore.Qt.UserRole, c.key)
             self.list.addItem(item)
         self.list.blockSignals(False)
-        self.list.setCurrentRow(0)
+        self.list.setCurrentRow(next((i for i,c in enumerate(self.candidates) if c.ready),0))
         self.hint.setText(f"{self.xbe.identity().get('title_name') or 'Game'} · {ram} MB console · "
                           + video_goal.advice(self.cable.currentData(), target) + " Tests are unverified.")
 
@@ -376,6 +406,7 @@ class TestLabTab(W.QWidget):
             return
         self.last_manifest = output_info["manifest"]
         self._last_iso = None
+        self.test_file.setText("Selected test: "+output_info["output"]);self.stack.setCurrentIndex(2)
         self.status.setText(f"Created {Path(output_info['output']).name} with rollback journal. "
                             "Now repack it into a game disc image or deploy to your Xbox, then record what happened.")
         W.QMessageBox.information(self, "Test copy created", "Your original XBE was not modified.\n\n"
@@ -403,6 +434,7 @@ class TestLabTab(W.QWidget):
         except (OSError, ValueError) as exc:
             W.QMessageBox.warning(self, "Couldn't save report", str(exc)); return
         self.status.setText("Test observations saved locally. Not automatically promoted to verified native 720p.")
+        self.stack.setCurrentIndex(3)
 
     def compare_screenshots(self):
         original, _ = W.QFileDialog.getOpenFileName(self, "Select BASELINE screenshot", "", "Images (*.png *.jpg *.jpeg *.bmp)")
@@ -478,12 +510,11 @@ class TestLabTab(W.QWidget):
         best_tool = (existing_tool if Path(existing_tool).is_file() and
                      (not is_image or old_is_xdvdfs) else (candidates[0] if candidates else ""))
         if not best_tool:
-            best_tool, _ = W.QFileDialog.getOpenFileName(
-                self, "Choose xdvdfs.exe or xdvdfs-cli.exe" if is_image
-                else "Choose xdvdfs.exe or extract-xiso.exe", "",
-                "XISO packing tools (*.exe *);;All files (*)")
-            if not best_tool:
-                return
+            from .tool_manager_ui import ensure_tool
+            best_tool=ensure_tool(self,"xdvdfs")
+            if not best_tool:return
+            if is_image and Path(best_tool).stem.lower() not in ("xdvdfs","xdvdfs-cli"):
+                return W.QMessageBox.warning(self,"Wrong tool","Direct ISO input requires xdvdfs.")
         step_description = (
             "XBETune will temporarily unpack the ISO, check the original and patched XBE hashes, "
             "repack it, then verify the test XBE inside the new ISO."
@@ -544,8 +575,8 @@ class TestLabTab(W.QWidget):
         settings = QtCore.QSettings("xbetune", "xbetune")
         exe = str(settings.value("xemu_path", ""))
         if not Path(exe).is_file():
-            exe, _ = W.QFileDialog.getOpenFileName(self, "Select xemu executable", exe,
-                                                   "Executables (*.exe *);;All Files (*)")
+            from .tool_manager_ui import ensure_tool
+            exe=ensure_tool(self,"xemu")
         if not exe:
             return
         iso = self._last_iso if self._last_iso and Path(self._last_iso).is_file() else ""
@@ -573,3 +604,40 @@ class TestLabTab(W.QWidget):
         folder = (Path(self.xbe.path).parent if self.xbe and self.xbe.path else None)
         dialog = GameCoverageDialog(self, default_folder=folder, last_iso=self._last_iso)
         dialog.exec()
+
+
+    def manage_tools(self):
+        from .tool_manager_ui import ToolDialog
+        ToolDialog(self).exec()
+
+    def open_workbench(self,index):
+        host=self.window()
+        if hasattr(host,"workbench"):
+            host.workbench.pages.setCurrentIndex(index)
+            host.tabs.setCurrentWidget(host.workbench)
+
+    def open_adaptive(self):
+        host=self.window()
+        if hasattr(host,"adaptive_graphics"):host.tabs.setCurrentWidget(host.adaptive_graphics)
+
+    def refresh_ram_hint(self):
+        from .budget import model
+        target=self.target.currentData()
+        ram=self.hardware.currentData()
+        if not target or not ram:return
+        w,h=target
+        m=model({"width":w,"height":h},{"width":640,"height":480},self.xbe.size_of_image if self.xbe else 0,(ram,))
+        self.ram_hint.setText(f"Estimated fixed memory: {m['systems'][ram]['fixed_MB']:.1f} MiB / {ram} MiB. Game heaps and extra render targets are unknown. Use Adaptive graphics for detailed budgeting.")
+
+    def open_test(self):
+        path,_=W.QFileDialog.getOpenFileName(self,"Open test manifest","","XBETune tests (*.xbetune-lab.json)")
+        if not path:return
+        try:
+            import json,hashlib
+            p=Path(path);m=json.loads(p.read_text(encoding="utf-8"));name=m["output_filename"]
+            if m.get("schema")!="xbetune-lab-v1" or not name or Path(name).name!=name:raise ValueError("Invalid test manifest")
+            xbe=p.with_name(name)
+            if hashlib.sha256(xbe.read_bytes()).hexdigest()!=m["patched_sha256"]:raise ValueError("Test XBE hash mismatch")
+            if self.xbe and self.xbe.sha256()!=m["source_sha256"]:raise ValueError("Test belongs to a different original XBE")
+            self.last_manifest=path;self._last_iso=None;self.test_file.setText("Selected test: "+str(xbe))
+        except Exception as e:W.QMessageBox.warning(self,"Test not opened",str(e))

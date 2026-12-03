@@ -92,6 +92,7 @@ class WorkbenchTab(W.QWidget):
         self.seconds=W.QSpinBox();self.seconds.setRange(1,300);self.seconds.setValue(25);form.addRow("Seconds per variant",self.seconds);v.addLayout(form)
         self.run=W.QPushButton("Run campaign in xemu");self.run.clicked.connect(self.run_campaign);v.addWidget(self.run)
         self.stop=W.QPushButton("Stop after current operation");self.stop.clicked.connect(self.stop_campaign);self.stop.setEnabled(False);v.addWidget(self.stop)
+        b=W.QPushButton("Manage / download testing tools…");b.clicked.connect(self.manage_tools);v.addWidget(b)
         self.pages.addTab(p,"Experiment campaigns")
     def browse(self,field,folder):
         path=W.QFileDialog.getExistingDirectory(self,"Choose folder") if folder else W.QFileDialog.getOpenFileName(self,"Choose executable")[0]
@@ -109,6 +110,9 @@ class WorkbenchTab(W.QWidget):
         except Exception as e:W.QMessageBox.warning(self,"Campaign refused",str(e))
     def run_campaign(self):
         if self.busy() or not self.records:return
+        from .tool_manager_ui import configured
+        if not self.packer.text().strip():self.packer.setText(configured("xdvdfs"))
+        if not self.emulator.text().strip():self.emulator.setText(configured("xemu"))
         if not all(f.text().strip() for f in (self.game,self.packer,self.emulator)):
             return W.QMessageBox.warning(self,"Missing paths","Choose the extracted game, packer and xemu first")
         if W.QMessageBox.question(self,"Start campaign","Pack and run each new test image sequentially? This uses disk space and launches your selected xemu executable.")!=W.QMessageBox.StandardButton.Yes:return
@@ -200,3 +204,10 @@ class WorkbenchTab(W.QWidget):
             self.refresh_history()
             W.QMessageBox.information(self,"Imported",f"{added} new observations recorded; duplicate observations skipped.")
         except Exception as e:W.QMessageBox.warning(self,"Import refused",str(e))
+
+    def manage_tools(self):
+        from .tool_manager_ui import ToolDialog,configured
+        ToolDialog(self).exec()
+        for key,field in (("xemu",self.emulator),("xdvdfs",self.packer)):
+            p=configured(key)
+            if p:field.setText(p)

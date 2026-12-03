@@ -47,3 +47,8 @@ Persistent sidebar preserves original pages. New workbench provides engine strin
 ## Read-only runtime debugger and observations
 
 The native debugger page implements a bounded, local-address-only XBDM RDCP connection to query monitor version, modules, threads and available performance counters, with strict read-only command allowlist, timeouts and snapshot export. Public protocol reference: https://xboxdevwiki.net/Xbox_Debug_Monitor. No authentication bypass, memory writes, execution control or arbitrary command entry. Actual monitor compatibility unverified. Workbench can also import existing Test Lab manual outcomes after source/target hash verification, preserving failures and hardware context without claiming runtime proof. Duplicate identical observations are skipped. Mock protocol and Qt navigation tests added. Memory inspection, breakpoints, trace capture, FTP deployment and hardware tests still outstanding.
+
+
+## Guided lab redesign
+
+Four-stage lab (setup, choose patch, play test, results), reusable prior test manifests with hash checks, memory estimate, tool management, direct links to profiles, advanced graphics, campaigns and history. Evidence graph uses labelled columns, bounded cards, panning, zoom, double-click focus and F to fit. Managed downloads pinned to official xemu 0.8.139 Windows x64 and xdvdfs 0.8.3 assets; SHA-256 verified for xemu, xdvdfs upstream checksum unavailable (explicit warning, size check, hash recorded). ZIP path/size validation, private installation directory, no automatic launch. No BIOS or game files downloaded. Mock archive tests and wizard navigation tests added; real downloads and physical testing not verified.

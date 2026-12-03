@@ -200,51 +200,90 @@ class HexView(W.QPlainTextEdit):
 
 
 class GraphView(W.QGraphicsView):
-    """Evidence graph: functions <-> kernel imports / findings / callers, built from real xrefs & call data."""
+    """Layered evidence graph, built only from actual analysis relationships."""
     def __init__(self):
         super().__init__()
-        self._scene = W.QGraphicsScene(self)
-        self.setScene(self._scene)
+        self._scene=W.QGraphicsScene(self);self.setScene(self._scene)
         self.setRenderHint(QtGui.QPainter.Antialiasing)
-
-    def build(self, res, focus_func=None):
-        sc = self.scene(); sc.clear()
-        funcs = {f.func_va for f in res.findings if f.func_va and f.category not in ("library", "texture")}
+        self.setDragMode(W.QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
+        self._res=None
+    def wheelEvent(self,event):
+        if event.angleDelta().y():
+            factor=1.15 if event.angleDelta().y()>0 else 1/1.15
+            if .15<=self.transform().m11()*factor<=4:self.scale(factor,factor)
+            event.accept()
+        else:super().wheelEvent(event)
+    def keyPressEvent(self,event):
+        if event.key()==QtCore.Qt.Key_F:
+            self.fitInView(self.sceneRect(),QtCore.Qt.KeepAspectRatio);return
+        super().keyPressEvent(event)
+    def mouseDoubleClickEvent(self,event):
+        item=self.itemAt(event.position().toPoint())
+        while item and item.data(0) is None:item=item.parentItem()
+        if item and item.data(0) is not None and self._res is not None:
+            self.build(self._res,int(item.data(0)));return
+        super().mouseDoubleClickEvent(event)
+    def build(self,res,focus_func=None):
+        self._res=res
+        sc=self.scene();sc.clear();nodes={};edges=set();cols=[[],[],[]]
+        categories={}
+        for f in res.findings:
+            if f.func_va and f.category not in ("library","texture","kb_match","d3d_symbol"):
+                categories.setdefault(f.func_va,[]).append(f)
         if focus_func:
-            funcs = {focus_func} | {f for f in funcs if f in res.callers.get(focus_func, set())}
-        funcs = set(sorted(funcs)[:60])
-        nodes, edges = {}, []
-        per_func = {}
-        for finding in res.findings:
-            if finding.func_va in funcs and finding.category not in ("library", "kb_match", "texture", "d3d_symbol"):
-                per_func.setdefault(finding.func_va, []).append(finding)
-        for fv in sorted(funcs):
-            fi = res.funcs.get(fv)
-            nodes[("f", fv)] = (fi.name if fi and fi.name else f"func 0x{fv:X}")
-            for f in per_func.get(fv, []):
-                key = ("c", f.category, f.va)
-                nodes[key] = f"{f.category}\n0x{f.va:X}"; edges.append((("f", fv), key))
-            if fi:
-                for _, o, _ in fi.kernel_calls:
-                    if kname(o).startswith(("Av", "ExQuery", "Mm")):
-                        k = ("k", o); nodes[k] = kname(o); edges.append((("f", fv), k))
-                for _, t in fi.calls:
-                    if t in funcs:
-                        edges.append((("f", fv), ("f", t)))
-        pos = {}
-        fnodes = [k for k in nodes if k[0] == "f"]; others = [k for k in nodes if k[0] != "f"]
-        for i, k in enumerate(fnodes):
-            a = 2 * math.pi * i / max(1, len(fnodes)); pos[k] = (math.cos(a) * 240, math.sin(a) * 240)
-        for i, k in enumerate(others):
-            a = 2 * math.pi * i / max(1, len(others)); pos[k] = (math.cos(a) * 440, math.sin(a) * 440)
-        for a, b in edges:
-            if a in pos and b in pos:
-                sc.addLine(*pos[a], *pos[b], QtGui.QPen(QtGui.QColor("#888")))
-        for k, label in nodes.items():
-            x, y = pos[k]
-            col = {"f": "#4a7bd0", "c": "#d08a2e", "k": "#3aa17e"}[k[0]]
-            sc.addRect(x - 55, y - 16, 110, 32, QtGui.QPen(QtGui.QColor(col)), QtGui.QBrush(QtGui.QColor(col).lighter(170)))
-            t = sc.addText(label); t.setDefaultTextColor(QtGui.QColor("#111")); t.setPos(x - 52, y - 16); t.setScale(0.8)
+            callers=sorted(res.callers.get(focus_func,set()))[:12]
+            fi=res.funcs.get(focus_func)
+            callees=sorted({t for _,t in fi.calls if t in res.funcs and t!=focus_func})[:12] if fi else []
+            funcs=[focus_func]+[v for v in callers+callees if v!=focus_func]
+        else:funcs=sorted(categories,key=lambda v:(-len(categories[v]),v))[:24]
+        funcs=list(dict.fromkeys(funcs))
+        def add(key,title,sub,col,focus=None):
+            if key not in nodes:nodes[key]=(title,sub,col,focus);cols[col].append(key)
+        for v in funcs:
+            f=res.funcs.get(v);name=f.name if f and f.name else f"Function 0x{v:X}"
+            col=0 if focus_func and v in res.callers.get(focus_func,set()) and v!=focus_func else 1
+            add(("f",v),name,f"0x{v:X}",col,v)
+        for v in funcs:
+            f=res.funcs.get(v);key=("f",v)
+            for finding in categories.get(v,[])[:6]:
+                k=("e",finding.id);add(k,finding.category.replace("_"," ").title(),f"0x{finding.va:X} · {finding.confidence}",2,v);edges.add((key,k))
+            if f:
+                for _,o,_ in f.kernel_calls:
+                    name=kname(o)
+                    if name.startswith(("Av","ExQuery","Mm")):
+                        k=("k",o);add(k,name,f"Kernel ordinal {o}",2,v);edges.add((key,k))
+                for _,t in f.calls:
+                    if t in funcs and t!=v:edges.add((key,("f",t)))
+        if not nodes:
+            sc.addText("No linked graphics evidence. Scan an XBE first.");return
+        pos={};width=238;height=58;pitch=82
+        for c,keys in enumerate(cols):
+            x=c*340
+            header=sc.addText(("CALLERS","FUNCTIONS","FINDINGS & IMPORTS")[c]);header.setDefaultTextColor(QtGui.QColor("#8898ac"));header.setPos(x,-45)
+            for i,key in enumerate(keys):pos[key]=(x,i*pitch)
+        for a,b in sorted(edges,key=str):
+            x,y=pos[a];xx,yy=pos[b]
+            p=QtGui.QPainterPath(QtCore.QPointF(x+width,y+height/2))
+            if xx>x:
+                mid=(x+width+xx)/2;p.cubicTo(mid,y+height/2,mid,yy+height/2,xx,yy+height/2)
+            else:
+                lane=max(x,xx)+width+32;p.cubicTo(lane,y+height/2,lane,yy+height/2,xx+width,yy+height/2)
+            edge=sc.addPath(p,QtGui.QPen(QtGui.QColor("#62758b"),1.2));edge.setZValue(-1)
+        items={}
+        for key,(title,sub,col,focus) in nodes.items():
+            x,y=pos[key];color={"f":"#4169a0","e":"#ab783c","k":"#368877"}[key[0]]
+            rect=sc.addRect(x,y,width,height,QtGui.QPen(QtGui.QColor(color),1.5),QtGui.QBrush(QtGui.QColor("#263446")))
+            rect.setData(0,focus);rect.setToolTip(title+"\n"+sub+"\nDouble-click to focus related function")
+            rect.setFlag(W.QGraphicsItem.ItemIsSelectable)
+            if focus_func and key==("f",focus_func):rect.setPen(QtGui.QPen(QtGui.QColor("#79b9ff"),3))
+            for j,(label,color_text) in enumerate(((title,"#eef4fa"),(sub,"#a9b9cb"))):
+                t=W.QGraphicsSimpleTextItem(label if len(label)<=32 else label[:29]+"…",rect)
+                t.setBrush(QtGui.QBrush(QtGui.QColor(color_text)));t.setPos(x+10,y+8+j*23);t.setData(0,focus)
+            items[key]=rect
+        sc.setSceneRect(sc.itemsBoundingRect().adjusted(-25,-25,40,30));self.resetTransform()
+        if focus_func:self.centerOn(items[("f",focus_func)])
+        else:self.centerOn(340,160)
 
 
 # ------------------------------------------------------------------ textures
