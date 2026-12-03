@@ -37,8 +37,6 @@ def test_invalid_and_incomplete_traces():
 def test_instrumented_trace_capture(tmp_path,ordinal,free_ordinal):
     x,res,call,free=fixture(ordinal,free_ordinal)
     cave=TEXT+0xd00;storage=DATA+0xc00
-    for va,n in ((cave,512),(storage,T.SAMPLE_BYTES)):
-        off=x.va_to_off(va);x.data[off:off+n]=bytes(n)
     recs=P.recipes(x,res,call,cave,storage,trace=True)
     s=checked_session(x,recs)
     output=tmp_path/"trace.xbe";output.write_bytes(s.xbe.data)

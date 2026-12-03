@@ -304,6 +304,17 @@ class Analyzer:
             if not code:
                 continue
             insns = disasm(code, va)
+            # The discovery pass uses adjacent starts as conservative bounds.
+            # Trim only a long trailing INT3 run after a decoded terminal RET,
+            # never zeros, mixed padding, or bytes in the middle of a function.
+            # Placement/export still reject known xrefs, branches and thunks;
+            # runtime verification of unused storage remains mandatory.
+            if code.endswith(b"\xcc"*32):
+                end=len(code.rstrip(b"\xcc"))
+                cut=va+end
+                if end and any(a+n==cut and m=="ret" for a,n,m,_ in insns):
+                    fi.size=end
+                    insns=[i for i in insns if i[0]<cut]
             fi.n_insn = len(insns)
             stats["insns"] += len(insns)
             self._process(fi, insns)

@@ -38,8 +38,6 @@ def test_faults_and_unstable_capture():
 def test_export_and_capture(tmp_path,ordinal,free_ordinal):
     x,res,call,free=fixture(ordinal,free_ordinal)
     cave=TEXT+0xd00;storage=DATA+0xc00
-    for va,n in ((cave,512),(storage,L.SAMPLE_BYTES)):
-        off=x.va_to_off(va);x.data[off:off+n]=bytes(n)
     s=checked_session(x,P.recipes(x,res,call,cave,storage,trace="ledger"))
     output=tmp_path/"ledger.xbe";output.write_bytes(s.xbe.data)
     d=stage_probe.descriptor(x,s.xbe,output,call,cave,storage,"memory_ledger",pair_info=P.layout(x,res,call,cave,storage,trace="ledger")[4])

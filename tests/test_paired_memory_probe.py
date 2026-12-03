@@ -10,10 +10,7 @@ from tests.synth import TEXT,DATA
 def test_pair_export_and_capture(tmp_path,ordinal,release):
     x,res,call,free=fixture(ordinal,release)
     cave=TEXT+0xe30;storage=DATA+0xf00
-    # Reserve synthetic padding; the original analyzer still identifies only real functions.
-    for va,n in ((cave,200),(storage,20)):
-        off=x.va_to_off(va);x.data[off:off+n]=bytes(n)
-    # Cave candidates in this synthetic image are not part of a discovered function.
+    # The fixture reserves terminal INT3 and writable zero storage before analysis.
     recs=P.recipes(x,res,call,cave,storage)
     assert len(recs)==3 and len({r.group for r in recs})==1
     s=checked_session(x,recs)
