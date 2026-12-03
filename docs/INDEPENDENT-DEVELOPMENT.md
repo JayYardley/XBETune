@@ -26,4 +26,4 @@ No claim of legal clearance, formal clean-room certification or hardware verific
 
 ## Authorized upstream integration
 
-The XBETune maintainer reports permission from mulzoffh to integrate Xbox HD Patcher. The original definition files are retained at pinned revision 8d13f55bebbe1f8546c33e4795a5caa0589b012d. They are a distinct credited source, not independently generated XBETune work. Earlier restrictions still apply to XBETune's independent generator. No public license file was found; retain notices and confirm redistribution terms in writing. See bundled CREDITS.txt and the in-app source link.
+The XBETune maintainer reports permission from Mulzoffh to integrate Xbox HD Patcher. The original definition files are retained at pinned revision 8d13f55bebbe1f8546c33e4795a5caa0589b012d. They are a distinct credited source, not independently generated XBETune work. Earlier restrictions still apply to XBETune's independent generator. No public license file was found; retain notices and confirm redistribution terms in writing. See bundled CREDITS.txt and the in-app source link.

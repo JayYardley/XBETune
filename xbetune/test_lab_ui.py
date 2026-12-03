@@ -230,7 +230,7 @@ class TestLabTab(W.QWidget):
         setup.addStretch()
         b=W.QPushButton("Continue to recommended patches");b.setObjectName("primaryButton");b.clicked.connect(lambda:self.stack.setCurrentIndex(1));setup.addWidget(b)
         choose.addWidget(W.QLabel("Choose a test · start with the simplest available patch"))
-        b=W.QPushButton("Check Xbox HD Patcher by mulzoffh…");b.clicked.connect(self.open_hd_catalog);choose.addWidget(b)
+        b=W.QPushButton("Check Xbox HD Patcher by Mulzoffh…");b.clicked.connect(self.open_hd_catalog);choose.addWidget(b)
         self.list = W.QListWidget()
         self.list.setMinimumHeight(150)
         self.list.setAlternatingRowColors(False)

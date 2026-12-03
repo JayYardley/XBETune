@@ -21,6 +21,6 @@ that external helper. Hardware and emulator launch behavior is not verified by C
 
 Project: https://github.com/TroJanVirus/XBETune
 
-Xbox HD Patcher definitions by mulzoffh, integrated with permission.
+Xbox HD Patcher definitions by Mulzoffh, integrated with permission.
 https://github.com/mulzoffh/xbox-hd-patcher
 See the Xbox HD Patcher workspace for original options, notes and attribution.

@@ -5,7 +5,7 @@ def test_bundled_catalog():
     games=h.load_catalog()
     assert len(games)==13
     assert len({g["id"] for g in games})==13
-    assert h.AUTHOR=="mulzoffh"
+    assert h.AUTHOR=="Mulzoffh"
     assert (h.ROOT/"CREDITS.txt").is_file()
 def test_roundtrip_and_verified_growth(tmp_path):
     base=bytes(build());out=bytearray(base+bytes(16));out[-4:]=b"ABCD"
@@ -18,7 +18,7 @@ def test_roundtrip_and_verified_growth(tmp_path):
     match=h.identify(bytes(out),[g]);assert match.key=="1" and match.original==base
     assert h.build(g,match.original,"0")==base
     p=tmp_path/"test.xbe";meta=h.export(match,"1",p)
-    assert meta["author"]=="mulzoffh" and p.read_bytes()==out
+    assert meta["author"]=="Mulzoffh" and p.read_bytes()==out
     with pytest.raises(FileExistsError):h.export(match,"1",p)
     assert h.identify(base+b"unknown",[g]) is None
     g["combos"]["1"]="0"*32

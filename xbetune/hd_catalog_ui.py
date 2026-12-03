@@ -6,7 +6,7 @@ class HDPatcherTab(W.QWidget):
         super().__init__();self.host=host;self.match=None;self.boxes=[];self.games=None
         v=W.QVBoxLayout(self)
         heading=W.QLabel("Xbox HD Patcher");heading.setObjectName("heading");v.addWidget(heading)
-        credit=W.QLabel('Game-specific patches by <a href="https://github.com/mulzoffh/xbox-hd-patcher">mulzoffh · Original project</a> — integrated with permission.')
+        credit=W.QLabel('Game-specific patches by <a href="https://github.com/mulzoffh/xbox-hd-patcher">Mulzoffh · Original project</a> — integrated with permission.')
         credit.setOpenExternalLinks(True);credit.setWordWrap(True);v.addWidget(credit)
         self.status=W.QLabel("Open an XBE to check supported revisions.");self.status.setWordWrap(True);v.addWidget(self.status)
         self.options=W.QGroupBox("Choose original author’s patch options");self.form=W.QVBoxLayout(self.options);v.addWidget(self.options)
@@ -27,7 +27,7 @@ class HDPatcherTab(W.QWidget):
                 legacy=hd.legacy(data,self.games)
                 self.status.setText("Known older build; use the original retail XBE." if legacy else "No exact supported revision. Use XBETune research tools instead.")
                 self.details.setPlainText("\n".join(f"{g}: {n}" for g,n in legacy) or "\n".join(g["name"] for g in self.games));return
-            g=self.match.game;self.status.setText(g["name"]+" · Exact revision recognised · mulzoffh")
+            g=self.match.game;self.status.setText(g["name"]+" · Exact revision recognised · Mulzoffh")
             external=QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool)
             for option,flag in zip(g["options"],self.match.key):
                 b=W.QCheckBox(option["label"]);b.setToolTip(option.get("info",""))
@@ -47,5 +47,5 @@ class HDPatcherTab(W.QWidget):
             p,_=W.QFileDialog.getSaveFileName(self,"Save Xbox HD Patcher output","","Xbox executable (*.xbe)")
             if not p:return
             result=hd.export(self.match,key,p)
-            W.QMessageBox.information(self,"Xbox HD Patcher · mulzoffh","Saved separate XBE and attributed test manifest.\nMD5 "+result["output_md5"]+" matches upstream expected output.\nOpen the original retail XBE and the manifest in Graphics Test Lab to test.")
+            W.QMessageBox.information(self,"Xbox HD Patcher · Mulzoffh","Saved separate XBE and attributed test manifest.\nMD5 "+result["output_md5"]+" matches upstream expected output.\nOpen the original retail XBE and the manifest in Graphics Test Lab to test.")
         except Exception as e:W.QMessageBox.warning(self,"Patch not saved",str(e))

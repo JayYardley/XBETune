@@ -1,10 +1,10 @@
-"""Credited adapter for Xbox HD Patcher format 2 definitions by mulzoffh."""
+"""Credited adapter for Xbox HD Patcher format 2 definitions by Mulzoffh."""
 from pathlib import Path
 import hashlib,json,re
 from dataclasses import dataclass
 from .xbe import Xbe
 
-AUTHOR="mulzoffh"
+AUTHOR="Mulzoffh"
 SOURCE="https://github.com/mulzoffh/xbox-hd-patcher"
 REVISION="8d13f55bebbe1f8546c33e4795a5caa0589b012d"
 ROOT=Path(__file__).resolve().parent/"vendor"/"hd_patcher"
