@@ -35,6 +35,8 @@ class WorkbenchTab(W.QWidget):
         root.addWidget(title)
         self.pages=W.QTabWidget();root.addWidget(self.pages,1)
         self.make_pipeline();self.make_profiles();self.make_campaign();self.make_history();self.make_export()
+        from .debugger_ui import DebuggerTab
+        self.debugger=DebuggerTab(self);self.pages.addTab(self.debugger,"Runtime debugger")
     def make_pipeline(self):
         p=W.QWidget();v=W.QVBoxLayout(p)
         self.engine=W.QPlainTextEdit();self.engine.setReadOnly(True);self.engine.setMaximumHeight(110);v.addWidget(self.engine)
@@ -94,7 +96,7 @@ class WorkbenchTab(W.QWidget):
     def browse(self,field,folder):
         path=W.QFileDialog.getExistingDirectory(self,"Choose folder") if folder else W.QFileDialog.getOpenFileName(self,"Choose executable")[0]
         if path:field.setText(path)
-    def busy(self):return self.worker is not None and self.worker.isRunning()
+    def busy(self):return (self.worker is not None and self.worker.isRunning()) or self.debugger.busy()
     def create_campaign(self):
         try:
             if self.busy() or not self.host.res or not self.host.xbe:raise ValueError("Finish any active campaign and scan a game first")
@@ -115,7 +117,7 @@ class WorkbenchTab(W.QWidget):
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
     def stop_campaign(self):
-        if self.busy():self.worker.requestInterruption()
+        if self.worker is not None and self.worker.isRunning():self.worker.requestInterruption()
     def finished(self):
         self.create.setEnabled(True);self.run.setEnabled(True);self.stop.setEnabled(False);self.host.statusBar().clearMessage()
     def record_result(self,pair):
@@ -128,6 +130,7 @@ class WorkbenchTab(W.QWidget):
     def make_history(self):
         p=W.QWidget();v=W.QVBoxLayout(p)
         self.history=W.QTreeWidget();self.history.setHeaderLabels(["Stage","Hardware","Assessment","Time"]);v.addWidget(self.history,1)
+        b=W.QPushButton("Import a recorded Test Lab result…");b.clicked.connect(self.import_outcome);v.addWidget(b)
         b=W.QPushButton("Refresh outcome history");b.clicked.connect(self.refresh_history);v.addWidget(b)
         self.pages.addTab(p,"Outcome history")
     def refresh_history(self):
@@ -171,3 +174,29 @@ class WorkbenchTab(W.QWidget):
         # Existing research view is retained; show selected address in hex.
         va=items[0].data(0,256);off=self.host.xbe.va_to_off(va)
         if off is not None:self.host.hex.show_range(self.host.xbe,off)
+
+    def import_outcome(self):
+        try:
+            if self.busy() or not self.host.xbe:raise ValueError("Open original XBE and finish any active operation")
+            path,_=W.QFileDialog.getOpenFileName(self,"Open tested variant manifest","","Lab manifest (*.xbetune-lab.json)")
+            if not path:return
+            p=Path(path);m=json.loads(p.read_text(encoding="utf-8"))
+            if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=self.host.xbe.sha256():
+                raise ValueError("Manifest does not identify current original XBE")
+            filename=m.get("output_filename","")
+            if not filename or Path(filename).name!=filename:raise ValueError("Invalid output filename")
+            import hashlib
+            if hashlib.sha256(p.with_name(filename).read_bytes()).hexdigest()!=m.get("patched_sha256"):
+                raise ValueError("Tested XBE differs from manifest")
+            tests=m.get("tests",[])
+            if not tests:raise ValueError("Record an outcome in Test Lab first")
+            existing=self.host.kb.history(m["source_sha256"])
+            added=0
+            for obs in tests:
+                if any(e.get("type")=="workbench_experiment" and e.get("patched_sha")==m["patched_sha256"] and e.get("observation")==obs for e in existing):continue
+                profile=wb.HardwareProfile(**{**self.profile().to_json(),"environment":obs["environment"],"ram_mb":m["ram_mb"],"cable":m.get("av_cable","component")})
+                if W.QMessageBox.question(self,"Confirm test hardware",f"Import observation using {profile.name}, {profile.ram_mb} MiB, {profile.cpu_mhz} MHz, {profile.environment}? CPU/encoder/BIOS come from the selected profile.")!=W.QMessageBox.StandardButton.Yes:continue
+                wb.record_observation(self.host.kb,m["source_sha256"],m["patched_sha256"],profile,obs,m["stage"]);added+=1
+            self.refresh_history()
+            W.QMessageBox.information(self,"Imported",f"{added} new observations recorded; duplicate observations skipped.")
+        except Exception as e:W.QMessageBox.warning(self,"Import refused",str(e))
