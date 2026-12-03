@@ -1835,7 +1835,8 @@ class MainWindow(W.QMainWindow):
 def main(kb_path=None, xbe_path=None):
     app = W.QApplication.instance() or W.QApplication(sys.argv)
     apply_theme(app, bool(QtCore.QSettings("xbetune", "xbetune").value("dark", True, type=bool)))
-    w = MainWindow(kb_path); w.show()
+    from .auto_pipeline_ui import AutomaticWindow
+    w = AutomaticWindow(kb_path,resume=not bool(xbe_path)); w.show()
     if xbe_path:
-        w.load(xbe_path)
+        w.choose_source(xbe_path)
     app.exec()

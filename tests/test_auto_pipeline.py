@@ -1,0 +1,114 @@
+"""End-to-end automatic pipeline on synthetic original Xbox executables."""
+from pathlib import Path
+import json
+import pytest
+from xbetune import auto_pipeline as P,hd_catalog as hd,test_lab as lab,reports as R
+from xbetune.xbe import Xbe
+from tests.synth import build
+from tests.test_test_lab import fake_rows,fake_analysis
+
+HW={"environment":"original_xbox","ram_mb":64,"cpu_mhz":733,"encoder":"Focus","cable":"component","bios":"stock","region":"NTSC"}
+@pytest.fixture
+def source(tmp_path):
+    game=tmp_path/"original";game.mkdir()
+    path=game/"default.xbe";path.write_bytes(build())
+    return path
+
+def known_fixture(source,monkeypatch):
+    a=source.read_bytes();b=bytearray(a);b[-4:]=b"TEST";c=bytearray(b);c[-8:-4]=b"MORE"
+    g={"id":"fixture","name":"Fixture","format":2,"size":len(a),"md5":hd.md5(a),"options":[{"id":"hd","label":"HD","default":True},{"id":"fps60","label":"FPS","default":True}],
+       "sizes":[len(a),len(a)],"groups":[{"needs":[0],"runs":[[len(a)-4,a[-4:].hex(),"54455354"]]},{"needs":[1],"runs":[[len(a)-8,a[-8:-4].hex(),"4d4f5245"]]}],"combos":{"00":hd.md5(a),"10":hd.md5(b),"11":hd.md5(c)}}
+    monkeypatch.setattr(hd,"load_catalog",lambda:[g])
+    return a,bytes(b),bytes(c)
+
+def test_known_pipeline_baseline_failure_refine_resume_success(tmp_path,source,monkeypatch):
+    original,lean,full=known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    reports=tmp_path/"reports";kb=str(tmp_path/"kb.json")
+    with pytest.raises(P.PipelineError):P.advance(folder,s,reports,kb)
+    P.report(folder,s,reports,"works")
+    s,_=P.advance(folder,s,reports,kb)
+    assert s["phase"]=="test"
+    output,m=P.current_manifest(folder,s)
+    assert output.read_bytes()==full and m["author"]=="Mulzoffh"
+    with pytest.raises(P.PipelineError):P.advance(folder,s,reports,kb)
+    s=P.load(folder);P.report(folder,s,reports,"black_screen",audio="yes")
+    s,_=P.advance(folder,P.load(folder),reports,kb)
+    second,m=P.current_manifest(folder,s)
+    assert second!=output and second.read_bytes()==lean and source.read_bytes()==original
+    P.report(folder,s,reports,"works")
+    s,_=P.advance(folder,s,reports,kb)
+    assert s["phase"]=="complete" and len(R.read_reports(reports))==3
+    assert any(r["audio"]=="yes" and r["patched_sha256"]==hd.sha256(full) for r in R.read_reports(reports))
+
+def test_baseline_failure_blocks_and_modified_input_rejected(tmp_path,source,monkeypatch):
+    original,_,_=known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    P.report(folder,s,tmp_path/"reports","crash")
+    assert s["phase"]=="blocked" and not list(folder.glob("test-*"))
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    P.report(folder,s,tmp_path/"reports","works")
+    data=bytearray(original);data[-4:]=b"EDIT";source.write_bytes(data)
+    with pytest.raises(P.PipelineError,match="changed"):P.advance(folder,s,tmp_path/"reports",str(tmp_path/"kb.json"))
+    assert not list(folder.glob("test-*"))
+
+def test_generated_pipeline_progression_and_hash_check(tmp_path,source,monkeypatch):
+    monkeypatch.setattr(hd,"load_catalog",lambda:[])
+    res=fake_analysis();res.xbe=Xbe.load(str(source))
+    monkeypatch.setattr(lab,"build_plan",lambda *a:fake_rows(res.xbe))
+    monkeypatch.setattr(lab,"memory_recovery_variants",lambda *a,**k:[])
+    folder,s=P.create(tmp_path/"sessions",source,HW);report_dir=tmp_path/"reports"
+    P.report(folder,s,report_dir,"works")
+    s,_=P.advance(folder,s,report_dir,str(tmp_path/"kb.json"),analysis=res)
+    first,m=P.current_manifest(folder,s);assert m["stage"]=="display"
+    P.report(folder,s,report_dir,"no_improvement")
+    s,_=P.advance(folder,s,report_dir,str(tmp_path/"kb.json"),analysis=res)
+    second,m=P.current_manifest(folder,s);assert m["stage"]=="surfaces" and second!=first
+    second.write_bytes(source.read_bytes())
+    with pytest.raises(P.PipelineError,match="changed"):P.report(folder,s,report_dir,"works")
+
+def test_no_patch_reports_and_no_fake_output(tmp_path,source,monkeypatch):
+    monkeypatch.setattr(hd,"load_catalog",lambda:[])
+    res=fake_analysis(linked=False);res.xbe=Xbe.load(str(source))
+    monkeypatch.setattr(lab,"build_plan",lambda *a:fake_rows(res.xbe))
+    monkeypatch.setattr(lab,"memory_recovery_variants",lambda *a,**k:[])
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    P.report(folder,s,tmp_path/"reports","works")
+    s,_=P.advance(folder,s,tmp_path/"reports",str(tmp_path/"kb.json"),analysis=res)
+    assert s["phase"]=="blocked" and not list(folder.glob("test-*"))
+    assert any(r["outcome"]=="no_patch" for r in R.read_reports(tmp_path/"reports"))
+
+def test_full_game_copy_dependency_gate(tmp_path,source,monkeypatch):
+    import xbetune.media_dependencies as deps
+    original=source.read_bytes();patched=tmp_path/"patched.xbe";data=bytearray(original);data[-4:]=b"TEST";patched.write_bytes(data)
+    (source.parent/"asset.dat").write_bytes(b"asset")
+    m={"source_sha256":hd.sha256(original),"patched_sha256":hd.sha256(data)}
+    monkeypatch.setattr(deps,"require",lambda p:{"ready":True})
+    P.prepare_game_copy(source.parent,patched,tmp_path/"test-game",m)
+    assert (tmp_path/"test-game"/"asset.dat").read_bytes()==b"asset"
+    assert (tmp_path/"test-game"/"default.xbe").read_bytes()==data and source.read_bytes()==original
+    def blocked(p):raise deps.DependencyError("Missing asset")
+    monkeypatch.setattr(deps,"require",blocked)
+    with pytest.raises(deps.DependencyError):P.prepare_game_copy(source.parent,patched,tmp_path/"blocked",m)
+    assert not (tmp_path/"blocked").exists()
+
+def test_default_ui_single_path(tmp_path,source,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C
+    from xbetune import auto_pipeline_ui as UI
+    app=W.QApplication.instance() or W.QApplication([])
+    local=C.QSettings(str(tmp_path/"test.ini"),C.QSettings.IniFormat);monkeypatch.setattr(UI,"settings",lambda:local)
+    known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    w=UI.AutomaticWindow(str(tmp_path/"kb.json"),resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
+    w.resume_session(folder)
+    assert "original" in w.title.text().lower()
+    # The UI's result action schedules automatic generation, not a recipe dialog.
+    monkeypatch.setattr(w,"advance",lambda:None)
+    w.record("works")
+    app.processEvents()
+    assert w.session["phase"]=="prepare"
+    s,_=P.advance(folder,w.session,w.report_dir,w.kb_path)
+    w.advanced_result((s,None))
+    assert w.session["phase"]=="test" and "ready" in w.title.text().lower()
+    assert not w.findChildren(W.QTabWidget)
+    w.close()

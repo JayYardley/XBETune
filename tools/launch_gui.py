@@ -25,6 +25,9 @@ def _self_test() -> None:
     if not load_hd_catalog():
         raise RuntimeError("Missing packaged Xbox HD Patcher definitions")
     with tempfile.TemporaryDirectory(prefix="xbetune-smoke-") as tmp:
+        from xbetune.auto_pipeline_ui import AutomaticWindow
+        automatic=AutomaticWindow(os.path.join(tmp, "xbetune-kb.json"),resume=False,root=tmp,report_dir=tmp)
+        automatic.show();app.processEvents();automatic.close();automatic.deleteLater();app.processEvents()
         window = MainWindow(os.path.join(tmp, "xbetune-kb.json"))
         app.processEvents()
         window.close()

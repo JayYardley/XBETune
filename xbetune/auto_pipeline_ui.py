@@ -1,0 +1,270 @@
+"""Default XBETune experience: original -> one test -> result -> next test."""
+from pathlib import Path
+import json,shutil,subprocess,copy
+from PySide6 import QtCore as C,QtGui as G,QtWidgets as W
+from . import auto_pipeline as P
+from .localization import tr,initialize
+from .kb import default_kb_path
+from .report_ui import report_root,preview
+from .tool_manager_ui import configured,ToolDialog
+
+class PipelineWorker(C.QThread):
+    progress=C.Signal(str)
+    done=C.Signal(object)
+    failed=C.Signal(str)
+    def __init__(self,action,args,parent=None,analysis=None):
+        super().__init__(parent);self.action=action;self.args=args;self.analysis=analysis
+    def run(self):
+        try:
+            if self.action=="create":self.done.emit(P.create(*self.args))
+            else:self.done.emit(P.advance(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis))
+        except Exception as e:
+            self.failed.emit(str(e) or type(e).__name__)
+
+def settings():return C.QSettings("xbetune","xbetune")
+def storage():
+    custom=str(settings().value("auto_output",""))
+    return Path(custom) if custom else Path(C.QStandardPaths.writableLocation(C.QStandardPaths.AppLocalDataLocation))/"automatic-tests"
+def default_profile():
+    # Assumptions used for generation do not become claimed actual hardware.
+    return {"environment":"unknown","ram_mb":None,"cpu_mhz":None,"encoder":"unknown","cable":"unknown","bios":"unknown","region":"unknown"}
+
+class AutomaticWindow(W.QMainWindow):
+    def __init__(self,kb_path=None,*,resume=True,root=None,report_dir=None):
+        super().__init__();initialize()
+        self.kb_path=kb_path or default_kb_path();self.root=Path(root) if root else storage();self.report_dir=Path(report_dir) if report_dir else report_root()
+        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.lock=None;self.profile=default_profile()
+        raw=settings().value("auto_hardware","")
+        if raw:
+            try:self.profile.update(json.loads(raw))
+            except (ValueError,TypeError):pass
+        self.setWindowTitle("XBETune — "+tr("Automatic game testing"))
+        self.resize(820,670);self.setMinimumSize(630,500);self.setAcceptDrops(True)
+        shell=W.QWidget();self.setCentralWidget(shell);outer=W.QVBoxLayout(shell);outer.setContentsMargins(32,24,32,24);outer.setSpacing(18)
+        top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand);top.addStretch()
+        self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
+        menu=W.QMenu(self.settings_btn);menu.addAction(tr("Test hardware…"),self.configure_hardware)
+        menu.addAction(tr("Testing tools…"),lambda:ToolDialog(self).exec());menu.addAction(tr("Test output folder…"),self.choose_storage)
+        menu.addAction(tr("Resume saved test…"),self.pick_session);menu.addAction(tr("Advanced research tools…"),self.open_advanced)
+        menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
+        share_option=menu.addAction(tr("Automatically open public report drafts"));share_option.setCheckable(True);share_option.setChecked(settings().value("auto_report_drafts",False,type=bool))
+        def change_sharing(on):
+            if on and W.QMessageBox.question(self,tr("Public reporting"),tr("Open a prefilled GitHub issue in your browser after each patch result? You still review and submit it yourself. Your GitHub account is public; no game binaries or private paths are included."))!=W.QMessageBox.Yes:
+                share_option.blockSignals(True);share_option.setChecked(False);share_option.blockSignals(False);on=False
+            settings().setValue("auto_report_drafts",bool(on))
+        share_option.toggled.connect(change_sharing)
+        from .localization import LANGUAGES,preference,set_preference
+        languages=menu.addMenu(tr("Language"));group=G.QActionGroup(languages);group.setExclusive(True)
+        for code,label in LANGUAGES.items():
+            a=languages.addAction(tr(label));a.setCheckable(True);a.setChecked(preference()==code);group.addAction(a)
+            a.triggered.connect(lambda checked,code=code:(set_preference(code),W.QMessageBox.information(self,tr("Language"),tr("Restart XBETune to apply the new language. Your current session is unchanged."))) if checked else None)
+        self.settings_btn.setMenu(menu);top.addWidget(self.settings_btn);outer.addLayout(top)
+        self.step=W.QLabel();self.step.setStyleSheet("font-size:13px;font-weight:600;color:#8795a8");outer.addWidget(self.step)
+        self.game=W.QLabel();self.game.setTextFormat(C.Qt.PlainText);self.game.setWordWrap(True);self.game.setStyleSheet("font-size:14px;font-weight:500");outer.addWidget(self.game)
+        scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame);outer.addWidget(scroll,1)
+        body=W.QWidget();scroll.setWidget(body);self.body=W.QVBoxLayout(body);self.body.setContentsMargins(0,0,0,0);self.body.setSpacing(14)
+        self.title=W.QLabel();self.title.setWordWrap(True);self.title.setStyleSheet("font-size:26px;font-weight:650");self.body.addWidget(self.title)
+        self.description=W.QLabel();self.description.setWordWrap(True);self.description.setTextFormat(C.Qt.PlainText);self.description.setStyleSheet("font-size:15px");self.body.addWidget(self.description)
+        self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
+        self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
+        self.actions=W.QVBoxLayout();self.actions.setSpacing(9);self.body.addLayout(self.actions)
+        self.body.addStretch()
+        footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
+        self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
+        self.share_btn=W.QPushButton(tr("Share latest report…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
+        self.render()
+        if resume:
+            last=str(settings().value("auto_last_session",""))
+            if last:
+                try:self.resume_session(Path(last))
+                except Exception as e:self.status.setText(tr("Could not resume saved test: ")+str(e))
+    def busy(self):return self.worker is not None and self.worker.isRunning()
+    def clear_actions(self):
+        while self.actions.count():
+            i=self.actions.takeAt(0)
+            if i.widget():i.widget().deleteLater()
+    def button(self,text,callback,primary=False):
+        b=W.QPushButton(tr(text));b.setMinimumHeight(43 if primary else 34)
+        if primary:b.setObjectName("primaryButton")
+        b.clicked.connect(callback);self.actions.addWidget(b);return b
+    def lock_folder(self,folder):
+        lock=C.QLockFile(str(Path(folder)/"session.lock"))
+        if not lock.tryLock(0):raise P.PipelineError("This test session is open in another XBETune window.")
+        if self.lock:self.lock.unlock()
+        self.lock=lock
+    def resume_session(self,folder):
+        if self.busy():return
+        s=P.load(folder)
+        if s["phase"]=="test":P.current_manifest(folder,s)
+        self.lock_folder(folder);self.folder=Path(folder);self.session=s;self.analysis=None
+        settings().setValue("auto_last_session",str(self.folder));self.render()
+        if s["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+    def pick_session(self):
+        p,_=W.QFileDialog.getOpenFileName(self,tr("Resume saved test"),str(self.root),"Session (session.json)")
+        if p:
+            try:self.resume_session(Path(p).parent)
+            except Exception as e:self.error(str(e))
+    def render(self):
+        self.clear_actions();self.busy_bar.hide();self.output.hide()
+        self.settings_btn.setEnabled(not self.busy());self.new_btn.setVisible(self.session is not None);self.new_btn.setEnabled(not self.busy())
+        self.share_btn.setVisible(bool(self.session and self.session["reports"]));self.share_btn.setEnabled(not self.busy())
+        self.game.setText(self.session["title"] if self.session else "")
+        if not self.session:
+            self.step.setText(tr("1 · Open game"));self.title.setText(tr("Choose your original Xbox game"))
+            self.description.setText(tr("XBETune will choose, create and refine your patches automatically. Your original game is never changed."))
+            self.button("Open game folder…",self.pick_folder,True);self.button("Open XBE or disc image…",self.pick_file)
+            self.status.setText(tr("Default goal: 720p using conservative stock-console assumptions. Change hardware only if needed."));return
+        s=self.session;phase=s["phase"];attempt=1+sum(h["key"]!="baseline" for h in s["history"])
+        if phase=="baseline":
+            self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))
+            self.description.setText(tr("Test the unmodified game on the Xbox or emulator you intend to use. If you already know it works on that setup, confirm below."))
+            self.button("Yes, original game works",lambda:self.record("works"),True);self.button("No, original game fails",lambda:self.record("crash"))
+        elif phase=="prepare":
+            self.step.setText(tr("3 · Automatic preparation"));self.title.setText(tr("Preparing your next test"))
+            self.description.setText(tr("XBETune selects the next patch automatically. No patch settings are required."))
+            self.button("Continue automatic preparation",self.advance,True)
+        elif phase=="test":
+            self.step.setText(tr("4 · Test and report")+"  ·  "+str(attempt));self.title.setText(tr("Your test is ready"))
+            c=s["current"];p=Path(self.folder)/c["directory"];self.output.show()
+            output=p/(c.get("disc") or c.get("game_folder") or "default.xbe")
+            self.output.setText(str(output))
+            self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"])
+            self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p))),True)
+            if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu)
+            self.button("Works — picture and gameplay look right",lambda:self.record("works"))
+            self.button("Black screen",lambda:self.record("black_screen"))
+            self.button("Black screen, but audio plays",lambda:self.record("black_screen",audio="yes"))
+            self.button("Freezes or crashes",lambda:self.record("freeze"))
+            self.button("Picture is wrong",lambda:self.record("distorted"))
+            self.button("Game runs, but no visible improvement",lambda:self.record("no_improvement"))
+            self.button("Runs poorly",lambda:self.record("slow"))
+            self.button("Menus or cinematics broken",lambda:self.record("fmv"))
+        else:
+            self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
+            self.description.setText(s.get("message",""))
+            good=next((h for h in reversed(s["history"]) if h["key"]!="baseline" and h["outcome"]=="works"),None)
+            if good and good.get("directory"):
+                self.button("Open last working test",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/good["directory"]))),True)
+            if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
+            self.button("Open another game",self.new_game)
+        self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+    def loading(self,title):
+        self.clear_actions();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
+        self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False)
+        self.button("Stop after current operation",self.stop)
+    def stop(self):
+        if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
+    def start_worker(self,action,args,callback):
+        if self.busy():return
+        self.loading("Preparing your next test" if action=="advance" else "Opening original game")
+        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action=="advance" else None);self.worker.progress.connect(self.status.setText)
+        self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
+        self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
+        self.pending_result=None;self.pending_error=None
+        self.worker.finished.connect(lambda:self.finished(callback));self.worker.start()
+    def finished(self,callback):
+        worker=self.worker;self.worker=None
+        if worker:worker.deleteLater()
+        if self.pending_error:
+            if self.folder:
+                try:self.session=P.load(self.folder)
+                except Exception:pass
+            self.render();self.error(self.pending_error);return
+        try:
+            if self.pending_result is not None:callback(self.pending_result)
+            else:self.render()
+        except Exception as e:self.render();self.error(str(e))
+    def choose_source(self,path):
+        if self.busy() or not path:return
+        if self.session and self.session["phase"] in ("baseline","prepare","test"):
+            if W.QMessageBox.question(self,tr("Start another game"),tr("The current session is saved. Start another game?"))!=W.QMessageBox.Yes:return
+        p=Path(path);packer=configured("xdvdfs")
+        if p.suffix.lower() in (".iso",".xiso",".cci") and not packer:
+            ToolDialog(self,"xdvdfs").exec();packer=configured("xdvdfs")
+            if not packer:return
+        self.start_worker("create",(self.root,str(p),dict(self.profile),packer,shutil.which("xverter") or ""),self.created)
+    def created(self,result):
+        folder,s=result;self.lock_folder(folder);self.folder=folder;self.session=s;self.analysis=None
+        settings().setValue("auto_last_session",str(folder));self.render()
+    def pick_folder(self):
+        p=W.QFileDialog.getExistingDirectory(self,tr("Open original game folder"))
+        if p:self.choose_source(p)
+    def pick_file(self):
+        p,_=W.QFileDialog.getOpenFileName(self,tr("Open original Xbox game"),"","Xbox game (*.xbe *.iso *.xiso *.cci)")
+        if p:self.choose_source(p)
+    def new_game(self):
+        if self.busy():return
+        if self.session and self.session["phase"] in ("baseline","prepare","test") and W.QMessageBox.question(self,tr("Start another game"),tr("The current session is saved. Start another game?"))!=W.QMessageBox.Yes:return
+        if self.lock:self.lock.unlock();self.lock=None
+        self.session=None;self.folder=None;self.analysis=None;settings().remove("auto_last_session");self.render()
+    def advance(self):
+        if self.busy() or not self.session or self.session["phase"]!="prepare":return
+        args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),shutil.which("xverter") or "")
+        # Reuse analysis only inside this session; worker reopens and checks original hash.
+        self.start_worker("advance",args,self.advanced_result)
+    def advanced_result(self,result):
+        before=set(self.session["reports"]) if self.session else set()
+        self.session,self.analysis=result;self.render()
+        if self.session["phase"]=="blocked" and set(self.session["reports"])-before:self.open_report_draft(self.session["reports"][-1])
+    def record(self,outcome,*,audio="unknown"):
+        if self.busy() or not self.session:return
+        try:
+            was_patch=self.session["phase"]=="test"
+            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio)
+            self.render()
+            if was_patch:self.open_report_draft(r["report_id"])
+            if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+        except Exception as e:
+            try:self.session=P.load(self.folder)
+            except Exception:pass
+            self.render();self.error(str(e))
+    def open_report_draft(self,rid):
+        if not settings().value("auto_report_drafts",False,type=bool):return
+        try:
+            from .reports import issue_url
+            r=json.loads((self.report_dir/(rid+".json")).read_text(encoding="utf-8"));url=issue_url(r)
+            G.QDesktopServices.openUrl(C.QUrl(url))
+        except Exception:self.status.setText(tr("Report saved locally. Use Share latest report to submit it."))
+    def share(self):
+        if not self.session or not self.session["reports"]:return
+        try:
+            rid=self.session["reports"][-1];r=json.loads((self.report_dir/(rid+".json")).read_text(encoding="utf-8"))
+            preview(self,r)
+        except Exception as e:self.error(str(e))
+    def launch_xemu(self):
+        if not self.session or self.session["phase"]!="test":return
+        try:
+            P.current_manifest(self.folder,self.session)
+            c=self.session["current"];disc=Path(self.folder)/c["directory"]/c["disc"]
+            if not disc.is_file():raise ValueError("Test disc missing")
+            exe=configured("xemu")
+            if not exe:ToolDialog(self,"xemu").exec();exe=configured("xemu")
+            if exe:subprocess.Popen([exe,"-dvd_path",str(disc)])
+        except Exception as e:self.error(str(e))
+    def configure_hardware(self):
+        if self.session:
+            W.QMessageBox.information(self,tr("Test hardware"),tr("Start a new session to change hardware. All tests in a session must use the same setup."));return
+        from .report_ui import choose_hardware
+        h=choose_hardware(self)
+        if h is not None:self.profile=h;settings().setValue("auto_hardware",json.dumps(h));self.status.setText(tr("Hardware profile saved."))
+    def choose_storage(self):
+        p=W.QFileDialog.getExistingDirectory(self,tr("Choose test output folder"),str(self.root))
+        if p:self.root=Path(p);settings().setValue("auto_output",p)
+    def open_advanced(self):
+        if self.busy():return
+        from .gui import MainWindow
+        self.advanced=MainWindow(self.kb_path);self.advanced.setAttribute(C.Qt.WA_DeleteOnClose)
+        self.advanced.destroyed.connect(self.return_from_advanced);self.advanced.show();self.hide()
+    def return_from_advanced(self,*_):
+        self.advanced=None;self.show()
+    def error(self,message):
+        self.status.setText(str(message));W.QMessageBox.warning(self,tr("Could not continue"),str(message))
+    def dragEnterEvent(self,event):
+        if not self.busy() and event.mimeData().hasUrls() and len(event.mimeData().urls())==1:event.acceptProposedAction()
+    def dropEvent(self,event):
+        urls=event.mimeData().urls()
+        if len(urls)==1 and urls[0].isLocalFile():self.choose_source(urls[0].toLocalFile());event.acceptProposedAction()
+    def closeEvent(self,event):
+        if self.busy():self.stop();event.ignore();return
+        if self.lock:self.lock.unlock()
+        super().closeEvent(event)

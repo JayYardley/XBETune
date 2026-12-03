@@ -1,0 +1,271 @@
+"""Automatic, single-output test pipeline. All experiments start from original bytes."""
+from pathlib import Path
+from contextlib import contextmanager
+from dataclasses import dataclass
+import json,os,tempfile,uuid
+from . import hd_catalog as hd,reports as R,test_lab as lab
+from .xbe import Xbe
+
+SCHEMA="xbetune-auto-v1"
+MAX_TESTS=12
+class PipelineError(ValueError):pass
+def digest(path):return R.sha256(Path(path).read_bytes()).hexdigest()
+def atomic(path,data):
+    path=Path(path)
+    fd,name=tempfile.mkstemp(prefix=".session-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(data,f,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(name,path)
+    finally:Path(name).unlink(missing_ok=True)
+
+@contextmanager
+def source_game(source,packer="",converter=""):
+    p=Path(source).expanduser()
+    if p.is_symlink():raise PipelineError("Choose the actual game, not a symbolic link.")
+    p=p.resolve(strict=True)
+    if p.is_file() and p.suffix.lower()==".xbe":
+        # Selecting a loose XBE is not consent to copy all adjacent files.
+        yield Xbe.load(str(p)),None
+        return
+    from .game_coverage import staged_game
+    with staged_game(p,xdvdfs=packer or None,cci_converter=converter or None) as folder:
+        files=[v for v in folder.iterdir() if v.name.lower()=="default.xbe" and v.is_file() and not v.is_symlink()]
+        if len(files)!=1:raise PipelineError("The selected game must contain exactly one default.xbe.")
+        yield Xbe.load(str(files[0])),folder
+
+def save(folder,s):atomic(Path(folder)/"session.json",s)
+def load(folder):
+    p=Path(folder)/"session.json"
+    if p.stat().st_size>2*1024*1024:raise PipelineError("Invalid session size")
+    s=json.loads(p.read_text(encoding="utf-8"))
+    if s.get("schema")!=SCHEMA or not R.hashval(s.get("source_sha256")) or s.get("phase") not in ("baseline","prepare","test","complete","blocked","exhausted"):raise PipelineError("Invalid testing session")
+    return s
+
+def create(root,source,hardware,packer="",converter=""):
+    root=Path(root).resolve()
+    if Path(source).is_symlink():raise PipelineError("Choose the actual game, not a symbolic link.")
+    p=Path(source).resolve(strict=True)
+    original_dir=p if p.is_dir() else p.parent if p.suffix.lower()==".xbe" else None
+    if original_dir and (root==original_dir or original_dir in root.parents):raise PipelineError("Test storage must be outside the original game folder.")
+    root.mkdir(parents=True,exist_ok=True)
+    with source_game(p,packer,converter) as (xbe,media):
+        catalog=hd.load_catalog();match=hd.identify(bytes(xbe.data),catalog)
+        if match and "1" in match.key:raise PipelineError("This is already patched. Select the original unmodified game.")
+        if not match and hd.legacy(bytes(xbe.data),catalog):raise PipelineError("This is a known older patched executable. Select the original game.")
+        identity=xbe.identity()
+        s={"schema":SCHEMA,"id":uuid.uuid4().hex,"source":str(p),"source_sha256":xbe.sha256(),"title":identity.get("title_name") or p.name,
+           "title_id":str(identity.get("title_id","")),"hardware":dict(hardware),"phase":"baseline","history":[],"current":None,"reports":[],"message":"","target":[1280,720]}
+    folder=root/s["id"];folder.mkdir();save(folder,s);return folder,s
+
+def checked_source(s,xbe):
+    if xbe.sha256()!=s["source_sha256"]:raise PipelineError("The original executable has changed. Restore it before continuing.")
+
+def current_manifest(folder,s):
+    c=s.get("current")
+    if not c:raise PipelineError("No test is awaiting a result.")
+    directory=c["directory"]
+    if Path(directory).name!=directory or not directory.startswith("test-"):raise PipelineError("Invalid test directory")
+    p=Path(folder)/directory/"default.xbe";mp=Path(str(p)+".xbetune-lab.json")
+    m=json.loads(mp.read_text(encoding="utf-8"))
+    if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=s["source_sha256"] or m.get("patched_sha256")!=c["sha256"] or digest(p)!=c["sha256"]:raise PipelineError("Test executable changed or does not belong to this session.")
+    return p,m
+
+def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown"):
+    if outcome not in R.OUTCOMES or outcome in ("no_patch","unknown"):raise PipelineError("Choose a test result")
+    phase=s["phase"]
+    if phase=="baseline":
+        m={"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"baseline","target_resolution":[]}
+        key="baseline"
+    elif phase=="test":
+        _,m=current_manifest(folder,s);key=s["current"]["key"]
+    else:raise PipelineError("No test is awaiting a result.")
+    obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
+    # Stable ID makes retry after a crash idempotent.
+    r["report_id"]=R.sha256((s["id"]+":"+key+":"+str(len(s["history"]))).encode()).hexdigest()[:32]
+    dest=Path(report_dir)/ (r["report_id"]+".json")
+    if dest.exists():
+        prior=json.loads(dest.read_text(encoding="utf-8"))
+        if prior.get("outcome")!=outcome:raise PipelineError("A result already exists; resume with that result.")
+        r=prior
+    else:R.store(report_dir,r)
+    s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else ""})
+    s["reports"].append(r["report_id"]);s["current"]=None
+    if phase=="baseline" and outcome!="works":
+        s["phase"]="blocked";s["message"]="The original game did not work. Fix the original game or test setup before testing patches."
+    else:s["phase"]="prepare"
+    save(folder,s);return r
+
+@dataclass
+class Candidate:
+    key:str
+    stage:str
+    kind:str
+    value:object
+    title:str
+    score:int=0
+
+def known_candidates(match,s,evidence):
+    g=match.game
+    # Preserve the HD goal. Never offer unrelated FPS-only/CPU-only or overlay patches as HD.
+    hd_index=next((i for i,o in enumerate(g["options"]) if o["id"]=="hd"),None)
+    if hd_index is None:return []
+    if s["hardware"].get("cable") in ("composite","s_video"):return []
+    default="".join("1" if o.get("default") and o["id"]!="overlay" else "0" for o in g["options"])
+    keys=[k for k in g["combos"] if k[hd_index]=="1" and all(o["id"]!="overlay" or bit=="0" for o,bit in zip(g["options"],k))]
+    order=R.rank_known(g,default,evidence,s["source_sha256"],s["hardware"],hd.REVISION,True)
+    keys.sort(key=lambda k:(order.index(k) if k in order else len(order)))
+    return [Candidate("hd:"+k,"known","known",k,"HD patch by Mulzoffh") for k in keys]
+
+def generated_candidates(xbe,res,s,evidence):
+    from .beginner_patch import available
+    cable=s["hardware"].get("cable")
+    if cable not in ("component","composite","s_video"):cable="component"
+    target=(1280,720) if cable=="component" else (720,480)
+    config=dict(target=target,ram=min(s["hardware"].get("ram_mb") or 64,128),cable=cable,mode="auto")
+    ready,blocked=available(xbe,res,**config)
+    # Memory-recovery is a secondary lead; a failing optional lead must not block valid candidates.
+    try:lean=lab.memory_recovery_variants(xbe,res,target=target,ram_mb=config["ram"],cable=cable)
+    except (ValueError,AttributeError,KeyError,TypeError):lean=[]
+    candidates=[c for c,_ in ready]+lean
+    # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.
+    tried={h["key"]:h for h in s["history"] if h["key"]!="baseline"}
+    for _ in range(3):
+        more=[]
+        for c in candidates:
+            key="plan:"+R.plan_hash(c.recipes)
+            if key in tried and tried[key]["outcome"]!="works":
+                more.extend(R.reduced_variants(c,xbe,res))
+        if not more:break
+        candidates=(candidates+more)[:128]
+    unique={}
+    for c in candidates:
+        if not c.ready or lab.preflight(xbe,res,c)[0]:continue
+        k="plan:"+R.plan_hash(c.recipes)
+        if k not in unique:
+            ok,bad=R.evidence_score(evidence,s["source_sha256"],s["hardware"],plan=k[5:])
+            unique[k]=Candidate(k,c.key,"generated",c,c.title,ok-bad)
+    return list(unique.values()),blocked,config
+
+def select_next(candidates,s):
+    history=[h for h in s["history"] if h["key"]!="baseline"]
+    tried={h["key"] for h in history}
+    if len(history)>=MAX_TESTS:
+        if history[-1]["outcome"]=="works":return None,"complete","The latest test passed. The test budget is complete; keep the last working output."
+        return None,"exhausted","Test limit reached. Results are saved for developer investigation."
+    if history and history[-1]["outcome"]=="works" and history[-1]["stage"].startswith("mulzoffh-"):
+        return None,"complete","The credited HD patch passed your test. Keep the tested copy; further gameplay checks are recommended."
+    pending=[c for c in candidates if c.key not in tried]
+    last=history[-1] if history else None
+    if last and last["outcome"] in ("works","no_improvement") and last["stage"] in ("projection","surfaces","display"):
+        stages=["display","surfaces","projection"]
+        pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
+        if not pending:
+            if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
+            return None,"exhausted","The game ran but no visible improvement was reported. Further graphics research is needed."
+    elif last and last["outcome"]=="works":
+        return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
+    if not pending:return None,"exhausted" if history else "blocked","No additional evidence-backed patch is available. Your reports are saved for developer investigation."
+    def priority(c):
+        if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
+            # Prefer smaller or memory-reduced changes after startup failure.
+            if c.kind=="known":return (0, -c.value.count("1"),c.score)
+            if c.stage.startswith("display-lean"):return (3,c.score,0)
+            if "-reduce-" in c.stage:return (2,c.score,-len(c.value.recipes))
+            if c.stage=="display":return (1,c.score,0)
+            # Do not escalate to a larger untested cumulative patch after a failed baseline display.
+            return (-1,c.score,0)
+        if c.kind=="known":return (1,0,0)
+        return (0,{"display":3,"surfaces":2,"projection":1}.get(c.stage,0),c.score)
+    if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
+        pending=[c for c in pending if c.kind=="known" or priority(c)[0]>=0]
+        if not pending:return None,"exhausted","The tested patch failed and no smaller or memory-reduced alternative is supported."
+    return max(pending,key=priority),"test",""
+
+def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None):
+    """Generate only the next eligible output. Reopen original source on every attempt."""
+    if s["phase"]!="prepare":raise PipelineError("Report the current test before generating another.")
+    folder=Path(folder)
+    with source_game(s["source"],packer,converter) as (xbe,media):
+        checked_source(s,xbe)
+        progress("Checking available patches…")
+        evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
+        match=hd.identify(bytes(xbe.data),hd.load_catalog())
+        config=None;blocked=[]
+        if match:
+            candidates=known_candidates(match,s,evidence)
+        else:
+            if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
+                from .analysis import Analyzer
+                from .kb import KnowledgeBase
+                kb=KnowledgeBase(kb_path)
+                try:analysis=Analyzer(xbe,kb,False,lambda stage,fraction:progress("Analysing game… "+str(int(fraction*100))+"%"),cancel=stopped).run()
+                finally:kb.close()
+            candidates,blocked,config=generated_candidates(xbe,analysis,s,evidence)
+        if stopped():return s,analysis
+        candidate,phase,message=select_next(candidates,s)
+        if candidate is None:
+            s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
+            if not any(h["key"]!="baseline" for h in s["history"]) and phase=="blocked":
+                r=R.manifest_report({"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"recognition","patch_ids":[]},
+                     {"outcome":"no_patch","environment":s["hardware"].get("environment"),"baseline":"yes"},s["hardware"],{"title_id":s["title_id"]})
+                r["report_id"]=R.sha256((s["id"]+":no-patch").encode()).hexdigest()[:32]
+                if not (Path(report_dir)/(r["report_id"]+".json")).exists():R.store(report_dir,r)
+                if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
+            save(folder,s);return s,analysis
+        progress("Creating your next test…")
+        directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
+        if candidate.kind=="known":
+            meta=hd.export(match,candidate.value,out)
+        else:
+            lab.save_experiment(xbe,analysis,candidate.value,out,ram_mb=config["ram"],active_mode="auto",cable=config["cable"])
+            meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
+        if meta["patched_sha256"]==s["source_sha256"]:raise PipelineError("The generated test has no changes.")
+        if meta["patched_sha256"] in {h["sha256"] for h in s["history"]}:raise PipelineError("The generated output duplicates an earlier test.")
+        # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
+        s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
+        s["phase"]="test";save(folder,s)
+        if media and not stopped() and (packer or Path(s["source"]).is_dir() or Path(s["source"]).suffix.lower() in (".iso",".xiso",".cci")):
+            progress("Preparing a test disc…")
+            try:
+                if packer:
+                    from .bridge_xemu import build_test_xiso
+                    disc=directory/"test.iso"
+                    build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress("Preparing test disc…"))
+                    s["current"]["disc"]="test.iso";s["current"]["media_note"]="Test disc created from your original game."
+                else:
+                    prepare_game_copy(media,out,directory/"game",meta,progress,stopped)
+                    s["current"]["game_folder"]="game";s["current"]["media_note"]="Complete test game folder. Transfer this folder to your Xbox without replacing your original game."
+            except Exception as e:
+                s["current"]["media_note"]="Complete game preparation was blocked. The patched XBE is available, but is not a standalone game. Details: "+str(e)
+            save(folder,s)
+        return s,analysis
+
+
+def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lambda:False):
+    """Prepare an isolated full folder, not a disc containing only an XBE."""
+    import shutil
+    from .game_coverage import _safe_tree
+    from .media_dependencies import require
+    media=Path(media).resolve();dest=Path(dest).resolve()
+    if media==dest or media in dest.parents:raise PipelineError("Output must be outside the game folder.")
+    if dest.exists():raise PipelineError("Game output already exists.")
+    paths=_safe_tree(media)
+    entry=[p for p in paths if p.parent==media and p.name.lower()=="default.xbe"]
+    if len(entry)!=1 or digest(entry[0])!=meta["source_sha256"]:raise PipelineError("Original game revision does not match the test.")
+    size=sum(p.stat().st_size for p in paths)+Path(patched).stat().st_size
+    if shutil.disk_usage(dest.parent).free<size+64*1024*1024:raise PipelineError("Not enough space for a complete game copy.")
+    temp=Path(tempfile.mkdtemp(prefix=".game-",dir=dest.parent))
+    try:
+        for p in paths:
+            if stopped():raise PipelineError("Game preparation stopped.")
+            if p==entry[0] or p.name.lower().endswith((".xbetune-lab.json",".xbetune-patch.json",".xbetune-xiso.json")):continue
+            if p.is_symlink() or not p.is_file():raise PipelineError("Game files changed during copying.")
+            output=temp/p.relative_to(media);output.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,output)
+        shutil.copy2(patched,temp/"default.xbe")
+        if digest(temp/"default.xbe")!=meta["patched_sha256"]:raise PipelineError("Copied test executable failed verification.")
+        progress("Checking complete game dependencies…");require(temp)
+        temp.rename(dest)
+    finally:
+        if temp.exists():shutil.rmtree(temp)

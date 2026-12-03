@@ -7,7 +7,7 @@ import json,re,uuid,urllib.parse
 from . import __version__
 SCHEMA="xbetune-report-v1"
 REPO="https://github.com/JayYardley/XBETune"
-OUTCOMES=("works","black_screen","freeze","crash","distorted","slow","hud","fmv","no_patch","unknown")
+OUTCOMES=("works","black_screen","freeze","crash","distorted","slow","hud","fmv","no_improvement","no_patch","unknown")
 STAGES=("startup","intro","menu","gameplay","transition","unknown")
 TRI=("yes","no","unknown")
 def enum(value,choices):
@@ -60,6 +60,7 @@ def advice(r):
       "hud":["Investigate logical HUD dimensions and orthographic projection."],
       "fmv":["Investigate decoder buffers, video surfaces and minimum available RAM."],
       "works":["Retest menus, gameplay, cinematics and level transitions."],
+      "no_improvement":["Investigate internal render targets, output-mode fallback and viewport; running is not proof of an HD improvement."],
       "no_patch":["Investigate missing graphics recognition and unsupported engine structures."]}.get(o,["Collect baseline, video and audio observations."])
 def store(root,r):
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
