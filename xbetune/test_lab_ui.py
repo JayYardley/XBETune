@@ -645,17 +645,21 @@ class TestLabTab(W.QWidget):
         m=model({"width":w,"height":h},{"width":640,"height":480},self.xbe.size_of_image if self.xbe else 0,(ram,))
         self.ram_hint.setText(f"Estimated fixed memory: {m['systems'][ram]['fixed_MB']:.1f} MiB / {ram} MiB. Game heaps and extra render targets are unknown. Use Adaptive graphics for detailed budgeting.")
 
+    def select_saved_test(self,path):
+        """Attach a newly saved or previously verified test to the play stage."""
+        import json,hashlib
+        p=Path(path);m=json.loads(p.read_text(encoding="utf-8"));name=m["output_filename"]
+        if m.get("schema")!="xbetune-lab-v1" or not name or Path(name).name!=name:raise ValueError("Invalid test manifest")
+        patched=p.with_name(name)
+        if hashlib.sha256(patched.read_bytes()).hexdigest()!=m["patched_sha256"]:raise ValueError("Test XBE hash mismatch")
+        host_xbe=self.xbe or getattr(self.window(),"xbe",None)
+        if host_xbe and host_xbe.sha256() not in (m["source_sha256"],m.get("input_sha256")):raise ValueError("Test belongs to a different original XBE")
+        self.last_manifest=str(p);self._last_iso=None;self.test_file.setText("Selected test: "+str(patched));self.stack.setCurrentIndex(2)
+
     def open_test(self):
         path,_=W.QFileDialog.getOpenFileName(self,"Open test manifest","","XBETune tests (*.xbetune-lab.json)")
         if not path:return
-        try:
-            import json,hashlib
-            p=Path(path);m=json.loads(p.read_text(encoding="utf-8"));name=m["output_filename"]
-            if m.get("schema")!="xbetune-lab-v1" or not name or Path(name).name!=name:raise ValueError("Invalid test manifest")
-            xbe=p.with_name(name)
-            if hashlib.sha256(xbe.read_bytes()).hexdigest()!=m["patched_sha256"]:raise ValueError("Test XBE hash mismatch")
-            if self.xbe and self.xbe.sha256()!=m["source_sha256"]:raise ValueError("Test belongs to a different original XBE")
-            self.last_manifest=path;self._last_iso=None;self.test_file.setText("Selected test: "+str(xbe))
+        try:self.select_saved_test(path)
         except Exception as e:W.QMessageBox.warning(self,"Test not opened",str(e))
 
     def refresh_dependency_hint(self):

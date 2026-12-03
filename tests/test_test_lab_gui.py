@@ -18,7 +18,7 @@ def test_default_home_focuses_on_lab_and_advanced_is_optional(app, tmp_path):
     w = MainWindow(str(tmp_path / "kb.json"))
     assert w.tabs.tabText(0) == "Home"
     assert w.tabs.tabText(1) == "720p Lab"
-    assert w.review_btn.text().startswith("Explore 720p")
+    assert w.review_btn.text().startswith("Patch this game")
     assert not w.review_btn.isEnabled()
     assert not w.test_lab.create_btn.isEnabled()
     assert not w.patch_details.isVisible()

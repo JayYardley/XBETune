@@ -816,11 +816,13 @@ class MainWindow(W.QMainWindow):
         sv.addWidget(self.guided_findings, 1)
         self.guided_findings.addItem("No scan yet. Findings will appear here.")
         bottom = W.QHBoxLayout()
-        self.review_btn = W.QPushButton("Explore 720p solutions →")
+        self.review_btn = W.QPushButton(tr("Patch this game…"))
         self.review_btn.setObjectName("primaryButton")
         self.review_btn.setEnabled(False); self.review_btn.setMinimumHeight(42)
-        self.review_btn.clicked.connect(lambda: self.tabs.setCurrentWidget(self.test_lab))
+        self.review_btn.clicked.connect(self.beginner_patch)
         bottom.addWidget(self.review_btn)
+        self.patch_hint=W.QLabel(tr("Open a game to check for available patches."));self.patch_hint.setWordWrap(True);sv.addWidget(self.patch_hint)
+        lab_btn=W.QPushButton(tr("Graphics Test Lab"));lab_btn.clicked.connect(lambda:self.tabs.setCurrentWidget(self.test_lab));bottom.addWidget(lab_btn)
         raw_btn = W.QPushButton("Technical findings…")
         raw_btn.clicked.connect(lambda: self.open_advanced(0))
         bottom.addWidget(raw_btn)
@@ -1262,6 +1264,7 @@ class MainWindow(W.QMainWindow):
         self.q_ok.setEnabled(False); self.q_bad.setEnabled(False); self.q_btn.setEnabled(False)
         self.q_msg.setText("No patches made for this game.")
         self.review_btn.setEnabled(False)
+        self.patch_hint.setText(tr("Checking available patches…"))
         self.guided_findings.clear(); self.guided_findings.addItem("Scanning the game for graphics-related evidence…")
         self.scan_state.setText("Step 2 of 3 · Scanning game code. The original file is read-only.")
         self._graph_needs_refresh = True
@@ -1277,6 +1280,7 @@ class MainWindow(W.QMainWindow):
         self.sum_title.setText(f"{i['title_name'] or os.path.basename(path)}  -  {i['build_type']} build")
         self.sum_text.setPlainText("Analysing…")
         self.tabs.setCurrentIndex(0)
+        self.check_beginner_patch()
         self.analyse()
 
     def open_kb(self):
@@ -1341,8 +1345,8 @@ class MainWindow(W.QMainWindow):
         self.planner.set_analysis(self.xbe, res)
         self.test_lab.set_analysis(self.xbe, res)
         self.q_btn.setEnabled(True)
-        self.review_btn.setEnabled(True)
-        self.scan_state.setText("Scan complete · Choose Explore 720p solutions to build a reversible test.")
+        self.check_beginner_patch()
+        self.scan_state.setText(tr("Scan complete. Choose Patch this game to create a patched XBE."))
         self.show_summary()
         self.refresh_performance()
         perf = res.stats.get("timings_seconds", {})
@@ -1402,6 +1406,38 @@ class MainWindow(W.QMainWindow):
             lab.setStyleSheet(f"font-weight:600;padding:6px;color:white;background:{GRADE[s['grade']]};border-radius:4px")
         self.ram_note.setText(("Original resolution not detected - assuming 640x480. " if m["assumed_base"] else "") +
                               "Estimate of the *configuration* only; the game's heap is unknown. Assumptions: " + " ".join(B.ASSUMPTIONS))
+
+    def check_beginner_patch(self):
+        self._beginner_match=None;self._beginner_catalog_error=""
+        if self.xbe is None:return
+        from .beginner_patch import known_match
+        try:self._beginner_match=known_match(self.xbe)
+        except Exception as exc:self._beginner_catalog_error="HD catalog: "+str(exc)
+        if self._beginner_match:
+            self.patch_hint.setText(tr("Exact Xbox HD Patcher match — Mulzoffh. Choose Patch this game."))
+            self.review_btn.setEnabled(True)
+        elif self.res is not None:
+            self.patch_hint.setText(tr("Scan complete. Check available experimental patches."))
+            self.review_btn.setEnabled(True)
+        else:
+            self.patch_hint.setText(tr("No exact catalog match. Scanning for experimental patches."))
+            self.review_btn.setEnabled(False)
+
+    def beginner_patch(self):
+        if self.xbe is None:return
+        # Avoid losing a new manifest when the analysis worker finishes.
+        if self._scan_running():
+            W.QMessageBox.information(self,tr("Analysis in progress"),tr("Finish or stop the scan before saving a patch."));return
+        from .beginner_patch_ui import BeginnerPatchDialog
+        dialog=BeginnerPatchDialog(self,getattr(self,"_beginner_match",None),getattr(self,"_beginner_catalog_error",""))
+        if dialog.exec()!=W.QDialog.Accepted:return
+        if dialog.next_page=="test":
+            self.test_lab.select_saved_test(dialog.saved)
+            self.tabs.setCurrentWidget(self.test_lab)
+            self.test_lab.stack.setCurrentIndex(2)
+            self.patch_hint.setText(tr("Patched XBE saved. Open the Test Lab to build a disc or record results."))
+        elif dialog.next_page=="lab":
+            self.tabs.setCurrentWidget(self.test_lab);self.test_lab.stack.setCurrentIndex(1)
 
     def quick_patch(self):
         if not self.res or not self.xbe:

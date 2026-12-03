@@ -50,5 +50,8 @@ class HDPatcherTab(W.QWidget):
             p,_=W.QFileDialog.getSaveFileName(self,tr("Save Xbox HD Patcher output"),"","Xbox executable (*.xbe)")
             if not p:return
             result=hd.export(self.match,key,p)
-            W.QMessageBox.information(self,"Xbox HD Patcher · Mulzoffh","Saved separate XBE and attributed test manifest.\nMD5 "+result["output_md5"]+" matches upstream expected output.\nOpen the original retail XBE and the manifest in Graphics Test Lab to test.")
+            self.host.test_lab.select_saved_test(str(p)+".xbetune-lab.json")
+            self.host.tabs.setCurrentWidget(self.host.test_lab)
+            self.host.test_lab.stack.setCurrentIndex(2)
+            W.QMessageBox.information(self,"Xbox HD Patcher · Mulzoffh","Saved separate XBE and attributed test manifest.\nMD5 "+result["output_md5"]+" matches upstream expected output.")
         except Exception as e:W.QMessageBox.warning(self,tr("Patch not saved"),str(e))

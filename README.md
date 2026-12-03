@@ -283,3 +283,12 @@ Game-specific Xbox HD Patcher definitions by **[Mulzoffh](https://github.com/mul
 ## Languages
 
 XBETune detects your system UI language on launch. Supported languages: English, Spanish, Brazilian Portuguese, French, German, Italian, Dutch, Polish, Russian, Ukrainian, Turkish, Simplified and Traditional Chinese, Japanese, Korean, Arabic, Hindi and Indonesian. French and German cover the initial full UI catalog; other newly added languages cover core navigation and testing controls, with English fallback. Full right-to-left layout and native-speaker review are pending. Use Settings → Language to override it, or select Automatic; restart to apply changes. Initial translations cover main navigation, guided testing and upstream patch selection. Advanced research text falls back to English where untranslated. Xbox HD Patcher option descriptions use Mulzoffh’s supplied translations.
+
+## Quick start: patch a game
+
+1. Open your original game XBE from Home.
+2. Select **Patch this game…** after analysis finishes (or stop analysis for an exact Xbox HD Patcher match).
+3. Choose Mulzoffh's supported combination, or an evidence-backed XBETune experimental variant. Save a new XBE.
+4. XBETune opens the saved test in the Test Lab. Build a disc from complete original media, or test on your Xbox. Record the result.
+
+If no automatic patch is available, the dialog explains why and provides access to research tools. Analysis alone does not modify a game, and a generated patch is not automatically hardware-verified.
