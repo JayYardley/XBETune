@@ -74,7 +74,10 @@ def classify(report):
     if report.get("outcome")=="fmv":
         return result("cinematic_symptom","Tester reported menu or cinematic trouble.","Inspect video surfaces, decoder buffers and stage-specific memory use.")
     if report.get("outcome")=="slow":
-        return result("performance_symptom","Tester reported poor performance.","Investigate multisampling, framebuffer costs and frame pacing.")
+        from .performance_triage import for_report
+        queue=for_report(report)
+        action=queue[0]["next_action"] if queue else "Investigate multisampling, framebuffer costs and frame pacing."
+        return result("performance_symptom","Tester reported poor performance.",action)
     return result("inconclusive","Failure reported; no decisive selected-call observation.","Collect signal, audio and failure timing or a matched diagnostic capture.")
 
 def matched(report,history,source,hardware):

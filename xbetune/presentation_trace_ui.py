@@ -53,6 +53,8 @@ class TraceDialog(W.QDialog):
             with Monitor(host) as m:return self.trace.capture(m,tsc_hz=hz)
         self.start(run,self.captured)
     def captured(self,result):
+        from .performance_triage import for_trace
+        result["investigation_queue"]=for_trace(result,source=self.trace.x.sha256(),patched=self.trace.session.xbe.sha256())
         with (self.trace.root/("timestamps-"+uuid.uuid4().hex[:8]+".json")).open("x",encoding="utf-8") as f:json.dump(result,f,indent=2)
         self.log.appendPlainText(json.dumps({k:v for k,v in result.items() if k not in ("interval_ticks","intervals")},indent=2))
     def reject(self):

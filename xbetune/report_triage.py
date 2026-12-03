@@ -66,6 +66,8 @@ def build(records):
             row["counts"]=clean_counts(r.get("stage_probe"))
             from .strategy_knowledge import clean as clean_strategy
             row["strategy"]=clean_strategy(r.get("strategy_signature"))
+            from .performance_triage import for_report
+            row["performance_actions"]=for_report(r)
         except (ValueError,TypeError,KeyError,AttributeError):invalid+=1;continue
         rid=row["report_id"];previous=indexed.get(rid)
         if previous is not None:
@@ -117,6 +119,8 @@ def build(records):
             "status":status,"priority":priority,"outcomes":dict(sorted(counts.items())),"report_count":len(members),
             "baseline_confirmed_count":len(confirmed),"leads":dict(sorted(Counter(r["lead"] for r in members).items())),
             "recognition":sorted({t for r in members for t in r["recognition"]}),
+            "performance_actions":sorted({a["code"] for r in members for a in r["performance_actions"]}),
+            "performance_action_details":sorted({a["code"]:a for r in members for a in r["performance_actions"]}.values(),key=lambda a:(-a["priority"],a["code"])),
             "report_ids":ids[:MAX_MEMBERS],"issues":issues[:MAX_MEMBERS],"members_truncated":len(ids)>MAX_MEMBERS or len(issues)>MAX_MEMBERS})
     investigations.sort(key=lambda g:(-g["priority"],-g["report_count"],g["source_sha256"],g["patched_sha256"],g["report_ids"][0]))
     structural=[{"pattern":tag,"revision_count":len(revs),"revisions":sorted(revs)[:MAX_MEMBERS],"members_truncated":len(revs)>MAX_MEMBERS} for tag,revs in sorted(cohorts.items())]
