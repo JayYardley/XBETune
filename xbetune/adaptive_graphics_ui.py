@@ -66,6 +66,12 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.trace_probe=W.QCheckBox("Record first 32 allocation/release returns (local pointer matching)");self.trace_probe.setEnabled(False);v.addWidget(self.trace_probe)
         self.allocation_probe.toggled.connect(lambda checked:self.trace_probe.setEnabled(checked and self.paired_probe.isChecked()))
         self.paired_probe.toggled.connect(lambda checked:self.trace_probe.setEnabled(checked and self.allocation_probe.isChecked()))
+        self.ledger_probe=W.QCheckBox("Track current/peak requested bytes and lifetime continuously (16 live slots)");self.ledger_probe.setEnabled(False);v.addWidget(self.ledger_probe)
+        self.allocation_probe.toggled.connect(lambda checked:self.ledger_probe.setEnabled(checked and self.paired_probe.isChecked()))
+        self.paired_probe.toggled.connect(lambda checked:self.ledger_probe.setEnabled(checked and self.allocation_probe.isChecked()))
+        self.trace_probe.toggled.connect(lambda checked:self.ledger_probe.setChecked(False) if checked else None)
+        self.ledger_probe.toggled.connect(lambda checked:self.trace_probe.setChecked(False) if checked else None)
+        self.ledger_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.trace_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.paired_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.allocation_probe.toggled.connect(lambda checked:self.return_probe.setEnabled(not checked))
@@ -140,7 +146,7 @@ class AdaptiveGraphicsTab(W.QWidget):
             if self.allocation_probe.isChecked():
                 if self.paired_probe.isChecked():
                     from .paired_memory_probe import suggestions
-                    candidates=suggestions(self.host.res,trace=self.trace_probe.isChecked())
+                    candidates=suggestions(self.host.res,trace="ledger" if self.ledger_probe.isChecked() else self.trace_probe.isChecked())
                 else:
                     from .allocation_probe import suggestions
                     candidates=suggestions(self.host.res)
@@ -161,11 +167,11 @@ class AdaptiveGraphicsTab(W.QWidget):
             xbe = self.host.xbe
             from . import stage_probe
             addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
-            mode=(("memory_trace" if self.trace_probe.isChecked() else "memory_pair") if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
+            mode=(("memory_ledger" if self.ledger_probe.isChecked() else "memory_trace" if self.trace_probe.isChecked() else "memory_pair") if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
             pair_info=None
-            if mode in ("memory_pair","memory_trace"):
+            if mode in ("memory_pair","memory_trace","memory_ledger"):
                 from .paired_memory_probe import recipes as paired_recipes,layout
-                trace=mode=="memory_trace"
+                trace="ledger" if mode=="memory_ledger" else mode=="memory_trace"
                 pair_info=layout(xbe,self.host.res,*addresses,trace=trace)[4]
                 make_probe=lambda x,r,*a:paired_recipes(x,r,*a,trace=trace)
             elif mode=="allocation":

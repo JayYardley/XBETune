@@ -89,6 +89,12 @@ def advice(r):
         return out
     if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
         return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
+    ledger=clean_memory_ledger(probe)
+    if ledger is not None:
+        out=["Review continuous selected-call-site requested bytes and completed allocation lifetime in TSC ticks; these are not total RAM or calibrated seconds."]
+        if ledger["fault_flags"]:out.append("The ledger was invalidated by a tracking fault; restart the instrumented title before measuring again.")
+        if ledger["null_returns"]:out.append("The selected allocator returned null; inspect its actual allocation constraints.")
+        return out
     trace=clean_memory_trace(probe)
     if trace is not None:
         out=["Review the bounded selected-call-site memory trace; completion order and requested bytes are not total physical memory usage."]
@@ -280,6 +286,26 @@ def load_shared_cache(root):
     except (OSError,ValueError,TypeError):return []
 
 
+def clean_memory_ledger(sample):
+    from .memory_ledger import CAPACITY,FAULTS
+    if not isinstance(sample,dict) or sample.get("mode")!="memory_ledger":return None
+    keys=("events","allocation_returns","null_returns","release_returns","matched_releases","fault_flags")
+    if any(type(sample.get(k))!=int or not 0<=sample[k]<=0xffffffff for k in keys):return None
+    c={k:sample[k] for k in keys}
+    ordinal=sample.get("allocator_ordinal")
+    if type(ordinal)!=int or ordinal not in (14,15,165,166):return None
+    if c["fault_flags"]&~sum(FAULTS) or c["events"]!=c["allocation_returns"]+c["release_returns"] or c["null_returns"]>c["allocation_returns"] or c["matched_releases"]>c["release_returns"]:return None
+    live,current,peak,ticks=(sample.get(k) for k in ("live_allocations","observed_current_requested_bytes","observed_peak_requested_bytes","longest_completed_tsc_ticks"))
+    if c["fault_flags"]:
+        if any(v is not None for v in (live,current,peak,ticks)):return None
+    else:
+        if any(type(v)!=int for v in (live,current,peak)) or not 0<=live<=CAPACITY or not 0<=current<=peak<=0xffffffff or (not live and current):return None
+        if c["release_returns"]!=c["matched_releases"] or c["allocation_returns"]-c["null_returns"]-c["matched_releases"]!=live:return None
+        if c["matched_releases"]:
+            if type(ticks)!=int or not 0<=ticks<=0xffffffffffffffff:return None
+        elif ticks is not None:return None
+    return {"mode":"memory_ledger","allocator_ordinal":ordinal,**c,"live_allocations":live,"observed_current_requested_bytes":current,"observed_peak_requested_bytes":peak,"longest_completed_tsc_ticks":ticks}
+
 def clean_memory_trace(sample):
     from .memory_event_trace import CAPACITY
     if not isinstance(sample,dict) or sample.get("mode")!="memory_trace":return None
@@ -298,7 +324,12 @@ def clean_memory_trace(sample):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger"):return False
+    if mode=="memory_ledger":
+        ledger=clean_memory_ledger(sample)
+        if ledger is None:return False
+        report["stage_probe"]=ledger
+        return True
     if mode=="memory_trace":
         trace=clean_memory_trace(sample)
         if trace is None:return False

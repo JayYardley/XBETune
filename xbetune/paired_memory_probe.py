@@ -38,12 +38,18 @@ def layout(xbe,res,call,cave,storage,*,pair=None,trace=False):
     return old,free,payload,len(a),{"release":release,"release_slot":free_slot,"slot":slot,"ordinal":ordinal}
 
 def probe_blobs(cave,slot,free_slot,storage,ordinal,trace=False):
+    if trace=="ledger":
+        from .memory_ledger import blobs
+        return blobs(cave,slot,free_slot,storage,ordinal)
     if trace:
         from .memory_event_trace import blobs
         return blobs(cave,slot,free_slot,storage,ordinal)
     return allocation_blob(cave,slot,storage,ordinal),release_blob(free_slot,storage+16)
 
 def storage_size(trace=False):
+    if trace=="ledger":
+        from .memory_ledger import SAMPLE_BYTES as ledger_bytes
+        return ledger_bytes
     if trace:
         from .memory_event_trace import SAMPLE_BYTES as trace_bytes
         return trace_bytes
@@ -81,7 +87,7 @@ def suggestions(res,limit=12,*,trace=False):
             if not data:continue
             try:recipes(x,res,call,cave,data[0],pair=pair,trace=trace)
             except PatchError:continue
-            out.append(("memory_trace" if trace else "memory_pair",f"Kernel {ordinal} → {ALLOC[ordinal]}",call,cave,data[0]));break
+            out.append(("memory_ledger" if trace=="ledger" else "memory_trace" if trace else "memory_pair",f"Kernel {ordinal} → {ALLOC[ordinal]}",call,cave,data[0]));break
         if len(out)>=limit:break
     return out
 
@@ -91,7 +97,7 @@ def validate(x,d):
     release,slot,free_slot,ordinal=(d.get(k) for k in ("release","slot","release_slot","ordinal"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (release,slot,free_slot)) or type(ordinal)!=int or ordinal not in ORDINAL_ARGS or x.kernel_imports.get(slot)!=ordinal or x.kernel_imports.get(free_slot)!=ALLOC[ordinal]:
         raise DebugError("Invalid paired import identities")
-    trace=d.get("mode")=="memory_trace"
+    trace="ledger" if d.get("mode")=="memory_ledger" else d.get("mode")=="memory_trace"
     a,b=probe_blobs(cave,slot,free_slot,storage,ordinal,trace)
     payload=a+b
     n=storage_size(trace)
