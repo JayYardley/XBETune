@@ -62,6 +62,7 @@ class ReportDashboard(W.QWidget):
         self.details=W.QPlainTextEdit();self.details.setReadOnly(True);self.details.setMaximumHeight(160);v.addWidget(self.details)
         self.sync_btn=W.QPushButton("Refresh shared GitHub reports");self.sync_btn.clicked.connect(self.sync);v.addWidget(self.sync_btn)
         b=W.QPushButton("Refresh local reports");b.clicked.connect(self.refresh);v.addWidget(b)
+        b=W.QPushButton("Developer investigation queue…");b.clicked.connect(self.triage);v.addWidget(b)
         b=W.QPushButton("Open shared developer report inbox");b.clicked.connect(lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl(R.REPO+"/issues?q=is%3Aissue+%22%5BTest+report%5D%22")));v.addWidget(b)
         b=W.QPushButton("Review / submit selected local report");b.clicked.connect(self.share);v.addWidget(b)
         self.refresh()
@@ -70,6 +71,32 @@ class ReportDashboard(W.QWidget):
         a=R.aggregate(self.records);self.summary.setText(str(a["total"])+" local / shared reports · "+", ".join(f"{k}: {v}" for k,v in a["outcomes"].items()))
         for i,r in enumerate(self.records):
             item=W.QTreeWidgetItem([r["outcome"],r["stage"],r["source_sha256"][:12],str(r["hardware"].get("ram_mb") or "?"),r["hardware"].get("environment","unknown"),str(r.get("issue",""))]);item.setData(0,256,i);self.table.addTopLevelItem(item)
+    def triage(self):
+        from .report_triage import build
+        # Retain duplicate copies until the triage builder checks conflicts.
+        result=build(R.read_reports(report_root())+self.shared)
+        d=W.QDialog(self);d.setWindowTitle("Developer investigation queue");d.resize(920,600);v=W.QVBoxLayout(d)
+        label=W.QLabel(f"{result['unique_reports']} unique reports · {len(result['investigations'])} investigation groups · {len(result['diagnostic_links'])} separate diagnostics · {len(result['conflicting_report_ids'])} conflicting report IDs excluded")
+        label.setWordWrap(True);v.addWidget(label)
+        table=W.QTreeWidget();table.setHeaderLabels(["Investigation","Revision","Stage","Reports","Hardware"]);v.addWidget(table,1)
+        details=W.QPlainTextEdit();details.setReadOnly(True);v.addWidget(details,1)
+        for group in result["investigations"]:
+            item=W.QTreeWidgetItem([group["status"],group["source_sha256"][:12],group["stage"],str(group["report_count"]),"Complete" if group["hardware_complete"] else "Incomplete"])
+            item.setData(0,256,group);table.addTopLevelItem(item)
+        for diag in result["diagnostic_links"]:
+            item=W.QTreeWidgetItem(["Diagnostic: "+diag["status"],diag["parent_sha256"][:12],diag["lead"],"1","Separate retest"])
+            item.setData(0,256,diag);table.addTopLevelItem(item)
+        table.itemSelectionChanged.connect(lambda:details.setPlainText(json.dumps(table.currentItem().data(0,256),indent=2)) if table.currentItem() else details.clear())
+        if table.topLevelItemCount():table.setCurrentItem(table.topLevelItem(0))
+        b=W.QPushButton("Copy structured investigation index");b.clicked.connect(lambda:W.QApplication.clipboard().setText(json.dumps(result,indent=2)));v.addWidget(b)
+        def export():
+            path,_=W.QFileDialog.getSaveFileName(d,"Export investigation index","xbetune-triage.json","JSON (*.json)")
+            if path:
+                try:
+                    with open(path,"x",encoding="utf-8") as f:json.dump(result,f,indent=2)
+                except OSError as e:W.QMessageBox.warning(d,"Export refused",str(e))
+        b=W.QPushButton("Export new JSON file…");b.clicked.connect(export);v.addWidget(b)
+        b=W.QPushButton("Close");b.clicked.connect(d.accept);v.addWidget(b);d.exec()
     def share(self):
         i=self.table.currentItem()
         if i is not None:
