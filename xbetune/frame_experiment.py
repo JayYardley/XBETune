@@ -94,7 +94,13 @@ class Pair:
         except Exception:
             shutil.rmtree(folder);self.descriptors={};self.sim_descriptors={};raise
         return folder
-    def measure(self,role,monitor,*,clock=time.monotonic,pause=time.sleep,stopped=lambda:False):
+    def measure(self,role,monitor,*,clock=time.monotonic,pause=time.sleep,stopped=lambda:False,consistency=False):
+        from . import pacing_consistency as PC
+        window_count=PC.WINDOW_COUNT if consistency else 3
+        delay=PC.INTERVAL_SECONDS if consistency else 3.0
+        min_gap=PC.MIN_GAP if consistency else 2.0
+        max_gap=PC.MAX_GAP if consistency else 10.0
+        max_read=PC.MAX_READ_SECONDS if consistency else .25
         if role not in self.descriptors:raise PatchError("Prepare matched builds first")
         path,expected=self.descriptors[role]
         d,hook,stub=stage_probe.validate_descriptor(path)
@@ -118,28 +124,32 @@ class Pair:
             result={}
             for name,va in counters:
                 t0=clock();n=struct.unpack("<I",monitor.read_probe_bytes(va,4,regions))[0];t1=clock()
-                if not 0<=t1-t0<=.25:raise PatchError("Debugger read latency too high for this measurement")
+                if not 0<=t1-t0<=max_read:raise PatchError("Debugger read latency too high for this measurement")
                 result[name]=(t0,t1,n)
-            if max(v[1] for v in result.values())-min(v[0] for v in result.values())>.5:raise PatchError("Counter sampling skew too high")
+            if max(v[1] for v in result.values())-min(v[0] for v in result.values())>(.2 if consistency else .5):raise PatchError("Counter sampling skew too high")
             verify()
             return result
         windows=[];simulation_windows=[];prior=sample()
-        for _ in range(3):
+        for _ in range(window_count):
             if stopped():raise PatchError("Measurement cancelled")
-            pause(3.0)
+            pause(delay)
             if stopped():raise PatchError("Measurement cancelled")
-            now=sample();windows.append(rate_window(prior["presentation"],now["presentation"]))
-            if self.simulation:simulation_windows.append(rate_window(prior["simulation"],now["simulation"]))
+            now=sample();windows.append(rate_window(prior["presentation"],now["presentation"],min_gap=min_gap,max_gap=max_gap))
+            if self.simulation:simulation_windows.append(rate_window(prior["simulation"],now["simulation"],min_gap=min_gap,max_gap=max_gap))
             prior=now
-        return {"schema":"xbetune-presentation-rate-v1","source_sha256":self.x.sha256(),"patched_sha256":d["patched_sha256"],
+        result={"schema":"xbetune-pacing-consistency-v1" if consistency else "xbetune-presentation-rate-v1","source_sha256":self.x.sha256(),"patched_sha256":d["patched_sha256"],
                 "role":role,"utc":datetime.now(timezone.utc).isoformat(),"windows":windows,
                 "median_calls_per_second":median(w["calls_per_second"] for w in windows),
                 "simulation_windows":simulation_windows,
                 "interpretation":"Selected presentation call entry rate, not displayed FPS or game speed."}
+        if consistency:
+            result["consistency"]=PC.summarize(windows)
+            if simulation_windows:result["simulation_consistency"]=PC.summarize(simulation_windows)
+        return result
 
-def rate_window(a,b):
+def rate_window(a,b,*,min_gap=2.0,max_gap=10.0):
     t0,t1,n=a;t2,t3,m=b
-    if not all(math.isfinite(v) for v in (t0,t1,t2,t3)) or not t0<=t1<t2<=t3 or t2-t1<2 or t3-t0>10:
+    if not all(math.isfinite(v) for v in (t0,t1,t2,t3)) or not t0<=t1<t2<=t3 or t2-t1<min_gap or t3-t0>max_gap:
         raise PatchError("Invalid measurement interval")
     if not all(type(v)==int and 0<=v<=0xffffffff for v in (n,m)) or m<n:raise PatchError("Counter reset or wrapped; repeat uninterrupted")
     delta=m-n
@@ -181,3 +191,16 @@ def simulation_comparison(a,b):
     if blo>ahi*1.05 or bhi<alo*.95:return "changed"
     if blo>=ahi*.95 and bhi<=alo*1.05:return "within_tolerance"
     return "inconclusive"
+
+
+def compare_consistency(pair,baseline,modified,*,same_scene=False):
+    from . import pacing_consistency as PC
+    if same_scene is not True:raise PatchError("Confirm matching scene, console and video mode")
+    for role,s in (("baseline-counter",baseline),("interval-one-counter",modified)):
+        if not isinstance(s,dict) or s.get("schema")!="xbetune-pacing-consistency-v1" or s.get("role")!=role or s.get("source_sha256")!=pair.x.sha256() or s.get("patched_sha256")!=pair.descriptors[role][1]["patched_sha256"]:
+            raise PatchError("Consistency measurement identity mismatch")
+    result=PC.compare(baseline["windows"],modified["windows"])
+    if getattr(pair,"simulation",None):
+        result["simulation"]=PC.compare(baseline.get("simulation_windows"),modified.get("simulation_windows"))
+    return {"schema":"xbetune-pacing-consistency-comparison-v1","source_sha256":pair.x.sha256(),
+            "baseline_sha256":baseline["patched_sha256"],"modified_sha256":modified["patched_sha256"],**result}

@@ -14,7 +14,7 @@ class Worker(QtCore.QThread):
 
 class PacingDialog(W.QDialog):
     def __init__(self,x,res,parent=None):
-        super().__init__(parent);self.pair=None;self.worker=None;self.samples={}
+        super().__init__(parent);self.pair=None;self.worker=None;self.samples={};self.consistency_samples={}
         self.setWindowTitle("Experimental frame pacing comparison");self.resize(690,450)
         v=W.QVBoxLayout(self)
         self.info=W.QLabel("A single recognized two-refresh interval may be changed to one. No resolution or game timing constants change. Expert review is required. Use isolated game copies and backed-up saves. Call rate is not displayed FPS.");self.info.setWordWrap(True);v.addWidget(self.info)
@@ -24,13 +24,16 @@ class PacingDialog(W.QDialog):
         self.role=W.QComboBox();self.role.addItems(["baseline-counter","interval-one-counter"]);v.addWidget(self.role)
         self.log=W.QPlainTextEdit(readOnly=True);v.addWidget(self.log,1)
         self.prepare=W.QPushButton("Prepare matched test XBEs…");self.prepare.clicked.connect(lambda:self.prepare_pair(x,res));v.addWidget(self.prepare)
-        self.capture=W.QPushButton("Measure running test (three windows)");self.capture.clicked.connect(self.measure);v.addWidget(self.capture)
+        self.capture=W.QPushButton("Measure running test (three windows)");self.capture.clicked.connect(lambda:self.measure(False));v.addWidget(self.capture)
+        self.consistency=W.QPushButton("Measure consistency (twenty shorter windows)");self.consistency.clicked.connect(lambda:self.measure(True));v.addWidget(self.consistency)
+        self.compare_consistency_btn=W.QPushButton("Compare window consistency");self.compare_consistency_btn.clicked.connect(self.compare_consistency);v.addWidget(self.compare_consistency_btn)
         self.compare_btn=W.QPushButton("Review comparison and gameplay timing");self.compare_btn.clicked.connect(self.compare);v.addWidget(self.compare_btn)
         self.cancel=W.QPushButton("Cancel measurement");self.cancel.clicked.connect(lambda:self.worker.requestInterruption() if self.worker else None);v.addWidget(self.cancel)
         self.close_btn=W.QPushButton("Close");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn);self.refresh()
     def refresh(self):
         busy=self.worker is not None
         self.prepare.setEnabled(not busy and self.pair is None);self.dual.setEnabled(not busy and self.pair is None);self.capture.setEnabled(not busy and self.pair is not None)
+        self.consistency.setEnabled(not busy and self.pair is not None);self.compare_consistency_btn.setEnabled(not busy and len(self.consistency_samples)==2)
         self.compare_btn.setEnabled(not busy and len(self.samples)==2);self.cancel.setEnabled(busy);self.close_btn.setEnabled(not busy);self.role.setEnabled(not busy)
     def start(self,fn,handler):
         self.handler=handler;self.worker=Worker(fn,self)
@@ -58,23 +61,35 @@ class PacingDialog(W.QDialog):
         self.start(run,self.prepared)
     def prepared(self,p):
         self.pair=p;self.log.appendPlainText("Prepared "+str(p.root)+"\nRun baseline-counter.xbe and interval-one-counter.xbe separately in the same game scene and video mode. interval-one.xbe has no diagnostics; test only after comparison.")
-    def measure(self):
+    def measure(self,consistency=False):
         try:host=local_address(self.host.text())
         except ValueError as e:self.failed(str(e));return
         role=self.role.currentText()
         if W.QMessageBox.question(self,"Confirm running build","Is "+role+".xbe running on the same Xbox in the selected repeatable gameplay scene? Do not restart or switch scenes during measurement.")!=W.QMessageBox.Yes:return
-        self.samples.pop(role,None)
+        (self.consistency_samples if consistency else self.samples).pop(role,None)
         def run(stopped):
-            with Monitor(host) as m:return self.pair.measure(role,m,stopped=stopped)
+            with Monitor(host) as m:return self.pair.measure(role,m,stopped=stopped,consistency=consistency)
         self.start(run,self.measured)
     def measured(self,s):
-        self.samples[s["role"]]=s;self.log.appendPlainText(f"{s['role']}: {s['median_calls_per_second']:.2f} selected calls/s (not FPS)")
+        consistency=s.get("schema")=="xbetune-pacing-consistency-v1"
+        (self.consistency_samples if consistency else self.samples)[s["role"]]=s
+        self.log.appendPlainText(f"{s['role']}: {s['median_calls_per_second']:.2f} selected calls/s (not FPS)")
+        if consistency:
+            c=s["consistency"]
+            self.log.appendPlainText(f"Twenty windows: {c['zero_call_windows']} zero-call, {c['low_activity_windows']} low-activity; variation (MAD) {c['median_absolute_deviation']:.2f} calls/s. Not individual frame times.")
         if s.get("simulation_windows"):
             from statistics import median
             rate=median(w["calls_per_second"] for w in s["simulation_windows"])
             self.log.appendPlainText(f"Selected simulation call: {rate:.2f}/s (not proof of simulation frequency)")
         p=self.pair.root/(s["role"]+"-"+uuid.uuid4().hex[:8]+".json")
         with p.open("x",encoding="utf-8") as f:json.dump(s,f,indent=2)
+    def compare_consistency(self):
+        if W.QMessageBox.question(self,"Matched conditions","Confirm same Xbox, video mode and repeatable scene for both consistency measurements.")!=W.QMessageBox.Yes:return
+        try:
+            r=F.compare_consistency(self.pair,self.consistency_samples["baseline-counter"],self.consistency_samples["interval-one-counter"],same_scene=True)
+            with (self.pair.root/("consistency-"+uuid.uuid4().hex[:8]+".json")).open("x",encoding="utf-8") as f:json.dump(r,f,indent=2)
+            self.log.appendPlainText("Consistency comparison: "+(", ".join(r["flags"]) or "No selected warning triggered")+". "+r["interpretation"])
+        except Exception as e:self.failed(str(e))
     def compare(self):
         if W.QMessageBox.question(self,"Matched conditions","Confirm same Xbox, video mode and repeatable scene for both measurements.")!=W.QMessageBox.Yes:return
         answers={}
