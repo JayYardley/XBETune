@@ -53,7 +53,17 @@ def manifest_report(m,obs,hardware,identity=None):
     if lifetime is not None:report["allocation_lifetime"]=lifetime
     heaps=clean_heap_inventory(m.get("heap_inventory"))
     if heaps is not None:report["heap_inventory"]=heaps
+    arenas=clean_arena_capacity(m.get("arena_capacity"))
+    if arenas is not None:report["arena_capacity"]=arenas
     return report
+
+def clean_arena_capacity(value):
+    from .arena_capacity import LIMIT,COUNT_KEYS
+    if not isinstance(value,dict) or type(value.get("truncated"))!=bool:return None
+    c=value.get("counts")
+    if not isinstance(c,dict) or any(type(c.get(k))!=int or not 0<=c[k]<=LIMIT for k in COUNT_KEYS):return None
+    if c["checked_bump_arenas"]+c["ambiguous_arenas"]>c["initialized_arenas"]:return None
+    return {"counts":{k:c[k] for k in COUNT_KEYS},"truncated":value["truncated"]}
 
 def clean_heap_inventory(value):
     from .heap_inventory import LIMIT,COUNT_KEYS,CONTEXTS

@@ -274,11 +274,11 @@ class AdaptiveGraphicsTab(W.QWidget):
             W.QMessageBox.warning(self,"Import failed",str(exc))
 
     def inspect_heap_leads(self):
-        from . import heap_inventory
+        from . import heap_inventory,arena_capacity
         if not self.host.xbe or not self.host.res:
             W.QMessageBox.warning(self,"Heap evidence unavailable","Scan a game executable first.")
             return
-        try:self.samples.setPlainText(heap_inventory.describe(self.host.xbe,self.host.res))
+        try:self.samples.setPlainText(heap_inventory.describe(self.host.xbe,self.host.res)+"\n\n"+arena_capacity.describe(self.host.xbe,self.host.res))
         except Exception as exc:W.QMessageBox.warning(self,"Heap evidence unavailable",str(exc))
 
     def import_fragmentation(self):

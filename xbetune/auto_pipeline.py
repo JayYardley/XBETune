@@ -323,6 +323,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     r["allocation_lifetime"]=lifetime_summary(xbe,analysis)
                     from .heap_inventory import summary as heap_summary
                     r["heap_inventory"]=heap_summary(xbe,analysis)
+                    from .arena_capacity import summary as arena_summary
+                    r["arena_capacity"]=arena_summary(xbe,analysis)
                 r["report_id"]=R.sha256((s["id"]+":no-patch").encode()).hexdigest()[:32]
                 if not (Path(report_dir)/(r["report_id"]+".json")).exists():R.store(report_dir,r)
                 if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
