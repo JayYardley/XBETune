@@ -44,8 +44,14 @@ class Inventory:
                 if not sec or sec.executable or disp+4>sec.vaddr+min(sec.vsize,sec.raw_size):continue
                 raw=x.read_va(disp,4)
                 if raw in STEPS:self.add("fixed_step_lead",va,fn.va,nominal_hz=STEPS[raw])
-        # A backward conditional edge with comparison inside its loop and
-        # timing context is merely a polling/loop lead, not a limiter.
+        # Local clock activity inside the actual decoded loop is stronger
+        # evidence than a timer somewhere else in the same function.
+        from .frame_topology import loop_regions
+        for loop in loop_regions(fn,selected):
+            if loop["conditional"] and loop["clock_inside"] and loop["comparison_inside"]:
+                self.add("timing_loop_lead",loop["end"],fn.va,clock_inside=True)
+        # Retain broader timing-context leads separately in the local details.
+        # They are not proof of throttling.
         for i,(va,_,m,ops) in enumerate(selected):
             if not m.startswith("j") or m=="jmp":continue
             dest=branch_target(m,ops)
@@ -96,5 +102,6 @@ def describe(res):
     lines.extend(f"{k.replace('_',' ')}: {n}" for k,n in inv.summary()["counts"].items())
     for row in inv.leads[:80]:
         detail=f" interval={row['interval']:#x}" if "interval" in row else f" candidate 1/{row['nominal_hz']} second constant" if "nominal_hz" in row else ""
+        if row["kind"]=="timing_loop_lead":detail+=" (clock inside loop)" if row.get("clock_inside") else " (clock elsewhere in function)"
         lines.append(f"{row['kind'].replace('_',' ')} @ 0x{row['va']:X}"+detail)
     return "\n".join(lines)

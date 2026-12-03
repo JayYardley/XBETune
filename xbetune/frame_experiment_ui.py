@@ -18,6 +18,8 @@ class PacingDialog(W.QDialog):
         self.setWindowTitle("Experimental frame pacing comparison");self.resize(690,450)
         v=W.QVBoxLayout(self)
         self.info=W.QLabel("A single recognized two-refresh interval may be changed to one. No resolution or game timing constants change. Expert review is required. Use isolated game copies and backed-up saves. Call rate is not displayed FPS.");self.info.setWordWrap(True);v.addWidget(self.info)
+        self.dual=W.QCheckBox("Also measure a uniquely recognized simulation-update call (requires supported symbols)")
+        v.addWidget(self.dual)
         self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4");v.addWidget(self.host)
         self.role=W.QComboBox();self.role.addItems(["baseline-counter","interval-one-counter"]);v.addWidget(self.role)
         self.log=W.QPlainTextEdit(readOnly=True);v.addWidget(self.log,1)
@@ -28,7 +30,7 @@ class PacingDialog(W.QDialog):
         self.close_btn=W.QPushButton("Close");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn);self.refresh()
     def refresh(self):
         busy=self.worker is not None
-        self.prepare.setEnabled(not busy and self.pair is None);self.capture.setEnabled(not busy and self.pair is not None)
+        self.prepare.setEnabled(not busy and self.pair is None);self.dual.setEnabled(not busy and self.pair is None);self.capture.setEnabled(not busy and self.pair is not None)
         self.compare_btn.setEnabled(not busy and len(self.samples)==2);self.cancel.setEnabled(busy);self.close_btn.setEnabled(not busy);self.role.setEnabled(not busy)
     def start(self,fn,handler):
         self.handler=handler;self.worker=Worker(fn,self)
@@ -47,8 +49,9 @@ class PacingDialog(W.QDialog):
         folder=W.QFileDialog.getExistingDirectory(self,"Select parent of new isolated test folder")
         if not folder:return
         if W.QMessageBox.question(self,"Expert review","Confirm verified unused storage, the selected presentation call, and compatible hardware. Prepare three separate XBEs?")!=W.QMessageBox.Yes:return
+        dual=self.dual.isChecked()
         def run(stopped):
-            p=F.Pair(x,res)
+            p=F.Pair(x,res,dual=dual)
             if stopped():raise ValueError("Cancelled")
             p.prepare(Path(folder)/("frame-test-"+uuid.uuid4().hex[:12]),approved=True)
             return p
@@ -66,6 +69,10 @@ class PacingDialog(W.QDialog):
         self.start(run,self.measured)
     def measured(self,s):
         self.samples[s["role"]]=s;self.log.appendPlainText(f"{s['role']}: {s['median_calls_per_second']:.2f} selected calls/s (not FPS)")
+        if s.get("simulation_windows"):
+            from statistics import median
+            rate=median(w["calls_per_second"] for w in s["simulation_windows"])
+            self.log.appendPlainText(f"Selected simulation call: {rate:.2f}/s (not proof of simulation frequency)")
         p=self.pair.root/(s["role"]+"-"+uuid.uuid4().hex[:8]+".json")
         with p.open("x",encoding="utf-8") as f:json.dump(s,f,indent=2)
     def compare(self):
@@ -78,7 +85,7 @@ class PacingDialog(W.QDialog):
         try:
             r=F.compare(self.pair,self.samples["baseline-counter"],self.samples["interval-one-counter"],same_scene=True,**answers)
             with (self.pair.root/("comparison-"+uuid.uuid4().hex[:8]+".json")).open("x",encoding="utf-8") as f:json.dump(r,f,indent=2)
-            self.log.appendPlainText("Comparison: "+r["status"]+". "+r["interpretation"])
+            self.log.appendPlainText("Comparison: "+r["status"]+"; simulation call rate: "+r["simulation_rate"]+". "+r["interpretation"])
         except Exception as e:self.failed(str(e))
     def reject(self):
         if not self.worker:super().reject()
