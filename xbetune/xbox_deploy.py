@@ -47,7 +47,24 @@ def inventory(root):
     if not any(rel==("default.xbe",) for rel,_,_ in items):raise DeploymentError("Prepared default.xbe missing")
     return sorted(dirs,key=lambda p:(len(p),p)),sorted(items,key=lambda v:(v[0]==("default.xbe",),v[0]))
 
-def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def free_bytes(ftp,drive):
+    """Only accept explicit bytes in a successful single-line response.
+
+    UnleashX documents SITE FREESPACE <Drive Letter>; other dashboards and
+    ambiguous or unitless responses are deliberately treated as unknown.
+    """
+    if drive not in ("E","F","G"):raise DeploymentError("Unsupported test drive")
+    try:reply=ftp.sendcmd("SITE FREESPACE "+drive)
+    except (ftplib.error_perm,ftplib.error_temp,ftplib.error_reply,AttributeError):return None
+    m=re.fullmatch(r"2\d\d[ -](?:Free space:\s*)?(\d{1,16})\s+bytes(?:\s+free)?\.?",reply.strip(),re.I)
+    return int(m.group(1)) if m else None
+
+def required_bytes(items):
+    # Round to a conservative 64 KiB cluster per file, plus directory
+    # allowance and 32 MiB spare space; not an exact FATX allocation model.
+    return sum(((size+65535)//65536)*65536+65536 for _,_,size in items)+32*1048576
+
+def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,allow_unknown_space=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
     if approved is not True:raise DeploymentError("Explicit transfer approval required")
     host=local_address(host)
     if drive not in ("E","F","G"):raise DeploymentError("Choose E, F or G test storage")
@@ -71,6 +88,11 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,pr
         # Force data connections to the control peer (Python FTP default).
         if hasattr(ftp,"trust_server_pasv_ipv4_address"):ftp.trust_server_pasv_ipv4_address=False
         ftp.cwd("/"+drive)
+        free=free_bytes(ftp,drive);needed=required_bytes(items)
+        if free is not None and free<needed:raise DeploymentError("Insufficient reported drive space: need approximately "+str((needed+1048575)//1048576)+" MiB")
+        if free is None and allow_unknown_space is not True:raise DeploymentError("Dashboard did not return an unambiguous free-space count. Check available space manually and explicitly allow unknown capacity.")
+        progress("Drive capacity checked" if free is not None else "Drive capacity manually confirmed; automatic measurement unavailable")
+        check()
         ftp.mkd(remote);created=True
         ftp.cwd(remote)
         base=ftp.pwd()
@@ -113,9 +135,9 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,pr
             try:ftp.close()
             except Exception:pass
 
-def deploy_current(folder,s,host,username,password,drive,*,approved=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=False,*,approved=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
     if s.get("phase")!="test" or s.get("hardware",{}).get("environment")!="original_xbox":raise DeploymentError("No original Xbox test is ready")
     out,_=A.current_manifest(folder,s)
     A.validate_test_media(folder,s)
     if s["current"].get("game_folder")!="game":raise DeploymentError("Prepare the complete game folder before FTP deployment")
-    return deploy(out.parent/"game",host,username,password,drive,s["current"]["sha256"],approved=approved,progress=progress,stopped=stopped,ftp_factory=ftp_factory)
+    return deploy(out.parent/"game",host,username,password,drive,s["current"]["sha256"],approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory)

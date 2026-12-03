@@ -8,6 +8,7 @@ class FTP:
     def connect(self,*a,**kw):pass
     def login(self,*a):pass
     def set_pasv(self,*a):pass
+    def sendcmd(self,cmd):return "200 1000000000 bytes free"
     def cwd(self,name):
         self.location=name if name.startswith("/") else self.location+"/"+name
     def pwd(self):return self.location
@@ -58,3 +59,17 @@ def test_existing_root_refused(game):
     ftp=Existing()
     with pytest.raises(D.DeploymentError):run(game,ftp)
     assert not ftp.files
+
+
+def test_space_check_before_creating_directory(game):
+    class Small(FTP):
+        def sendcmd(self,cmd):return "200 1 bytes free"
+    ftp=Small()
+    with pytest.raises(D.DeploymentError,match="Insufficient"):run(game,ftp)
+    assert not ftp.commands
+    class Unknown(FTP):
+        def sendcmd(self,cmd):return "200 999"
+    ftp=Unknown()
+    with pytest.raises(D.DeploymentError,match="unambiguous"):run(game,ftp)
+    assert not ftp.commands
+    assert run(game,Unknown(),allow_unknown_space=True)["files_verified"]==2
