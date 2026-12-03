@@ -33,7 +33,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         old=source.read_va(call,6)
         if not old or old[:2]!=b"\xff\x15":raise PatchError("Invalid original allocator hook")
         d["slot"]=struct.unpack_from("<I",old,2)[0];d["ordinal"]=source.kernel_imports.get(d["slot"])
-    if mode=="memory_pair":
+    if mode in ("memory_pair","memory_trace"):
         if not isinstance(pair_info,dict):raise PatchError("Missing paired release identity")
         d.update({k:pair_info[k] for k in ("release","slot","release_slot","ordinal")})
         from .paired_memory_probe import validate
@@ -49,7 +49,7 @@ def validate_descriptor(path):
     call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
     mode=d.get("mode")
-    if mode=="memory_pair":
+    if mode in ("memory_pair","memory_trace"):
         from .paired_memory_probe import validate
         hook,stub,_=validate(x,d);return d,hook,stub
     if mode=="allocation":
@@ -78,12 +78,16 @@ def capture(path,monitor):
     def read(va,n):return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
     if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
         raise DebugError("Running title does not contain the exact probe hook")
-    if d["mode"]=="memory_pair":
+    if d["mode"] in ("memory_pair","memory_trace"):
         from .runtime_graphics import _rel32
-        from .allocation_probe import blob
-        offset=len(blob(d["cave"],d["slot"],d["storage"],d["ordinal"]))
+        from .paired_memory_probe import probe_blobs
+        trace=d["mode"]=="memory_trace"
+        offset=len(probe_blobs(d["cave"],d["slot"],d["release_slot"],d["storage"],d["ordinal"],trace)[0])
         expected=b"\xe8"+_rel32(d["release"],d["cave"]+offset)+b"\x90"
         if read(d["release"],6)!=expected:raise DebugError("Running title does not contain the exact release hook")
+        if trace:
+            from .memory_event_trace import capture as capture_trace
+            return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_trace","allocator_ordinal":d["ordinal"],**capture_trace(read,d["storage"])}
         entered,last,returned,failed,releases=struct.unpack("<IIIII",read(d["storage"],20))
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_pair","allocator_ordinal":d["ordinal"],"entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"release_entries":releases,"interpretation":"Independent selected call-site counters; release entries are not completed frees, and counts cannot establish live bytes or leaks."}
     if d["mode"]=="allocation":

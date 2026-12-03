@@ -89,6 +89,12 @@ def advice(r):
         return out
     if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
         return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
+    trace=clean_memory_trace(probe)
+    if trace is not None:
+        out=["Review the bounded selected-call-site memory trace; completion order and requested bytes are not total physical memory usage."]
+        if trace["null_returns"]:out.append("The observed allocator returned null; inspect its actual allocation constraints.")
+        if trace["observed_peak_requested_bytes"] is None:out.append("Trace overflow or inconsistent pointer matching: current and peak totals were withheld.")
+        return out
     return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],
       "freeze":["Isolate the last working stage; investigate allocation or execution failures."],
       "crash":["Check patch boundaries, dependencies and device initialization."],
@@ -274,10 +280,30 @@ def load_shared_cache(root):
     except (OSError,ValueError,TypeError):return []
 
 
+def clean_memory_trace(sample):
+    from .memory_event_trace import CAPACITY
+    if not isinstance(sample,dict) or sample.get("mode")!="memory_trace":return None
+    keys=("events","allocation_returns","null_returns","release_returns","matched_releases","unmatched_releases","duplicate_allocations")
+    if any(type(sample.get(k))!=int or not 0<=sample[k]<=CAPACITY for k in keys):return None
+    c={k:sample[k] for k in keys}
+    overflow=sample.get("overflow");ordinal=sample.get("allocator_ordinal")
+    if type(overflow)!=bool or type(ordinal)!=int or ordinal not in (14,15,165,166):return None
+    if (overflow and c["events"]!=CAPACITY) or c["events"]!=c["allocation_returns"]+c["release_returns"] or c["release_returns"]!=c["matched_releases"]+c["unmatched_releases"] or c["null_returns"]+c["duplicate_allocations"]>c["allocation_returns"] or c["matched_releases"]>c["allocation_returns"]-c["null_returns"]-c["duplicate_allocations"]:return None
+    current=sample.get("observed_current_requested_bytes");peak=sample.get("observed_peak_requested_bytes")
+    if overflow or c["unmatched_releases"] or c["duplicate_allocations"]:
+        if current is not None or peak is not None:return None
+    elif type(current)!=int or type(peak)!=int or not 0<=current<=peak<=CAPACITY*0xffffffff:return None
+    return {"mode":"memory_trace","allocator_ordinal":ordinal,"overflow":overflow,**c,"observed_current_requested_bytes":current,"observed_peak_requested_bytes":peak}
+
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace"):return False
+    if mode=="memory_trace":
+        trace=clean_memory_trace(sample)
+        if trace is None:return False
+        report["stage_probe"]=trace
+        return True
     def number(k):
         v=sample.get(k)
         return v if type(v)==int and 0<=v<=0xffffffff else None

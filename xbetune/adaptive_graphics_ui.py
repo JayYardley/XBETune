@@ -63,6 +63,10 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.allocation_probe=W.QCheckBox("Observe pool or contiguous memory allocations instead");v.addWidget(self.allocation_probe)
         self.paired_probe=W.QCheckBox("Also observe the recognized matching release call");self.paired_probe.setEnabled(False);v.addWidget(self.paired_probe)
         self.allocation_probe.toggled.connect(self.paired_probe.setEnabled)
+        self.trace_probe=W.QCheckBox("Record first 32 allocation/release returns (local pointer matching)");self.trace_probe.setEnabled(False);v.addWidget(self.trace_probe)
+        self.allocation_probe.toggled.connect(lambda checked:self.trace_probe.setEnabled(checked and self.paired_probe.isChecked()))
+        self.paired_probe.toggled.connect(lambda checked:self.trace_probe.setEnabled(checked and self.allocation_probe.isChecked()))
+        self.trace_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.paired_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.allocation_probe.toggled.connect(lambda checked:self.return_probe.setEnabled(not checked))
         self.allocation_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
@@ -136,9 +140,10 @@ class AdaptiveGraphicsTab(W.QWidget):
             if self.allocation_probe.isChecked():
                 if self.paired_probe.isChecked():
                     from .paired_memory_probe import suggestions
+                    candidates=suggestions(self.host.res,trace=self.trace_probe.isChecked())
                 else:
                     from .allocation_probe import suggestions
-                candidates=suggestions(self.host.res)
+                    candidates=suggestions(self.host.res)
             else:candidates=ag.suggest_stage_probes(self.host.res,return_status=self.return_probe.isChecked())
             if not candidates:raise ValueError("No supported named graphics call with suitable padding found")
             labels=[f"{stage} · {name} · 0x{call:X}" for stage,name,call,cave,data in candidates]
@@ -156,11 +161,13 @@ class AdaptiveGraphicsTab(W.QWidget):
             xbe = self.host.xbe
             from . import stage_probe
             addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
-            mode=("memory_pair" if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
+            mode=(("memory_trace" if self.trace_probe.isChecked() else "memory_pair") if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
             pair_info=None
-            if mode=="memory_pair":
-                from .paired_memory_probe import recipes as make_probe,layout
-                pair_info=layout(xbe,self.host.res,*addresses)[4]
+            if mode in ("memory_pair","memory_trace"):
+                from .paired_memory_probe import recipes as paired_recipes,layout
+                trace=mode=="memory_trace"
+                pair_info=layout(xbe,self.host.res,*addresses,trace=trace)[4]
+                make_probe=lambda x,r,*a:paired_recipes(x,r,*a,trace=trace)
             elif mode=="allocation":
                 from .allocation_probe import recipes as make_probe
             else:make_probe=stage_probe.return_recipes if mode=="return" else ag.counter_recipes
