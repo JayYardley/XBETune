@@ -244,8 +244,11 @@ def test_targeted_memory_recovery_preserves_failed_plan(tmp_path):
     assert bytes(x.data)==bytes(data)
     assert json.loads(Path(str(out)+".xbetune-lab.json").read_text())["estimated_color_savings_bytes"]==1280*720*4*7
     key="plan:"+R.plan_hash(parent.recipes)
-    hist={"key":key,"sha256":"b"*64,"report_id":"r","stage":parent.key,"outcome":"black_screen"}
-    report={"report_id":"r","source_sha256":x.sha256(),"patched_sha256":"b"*64,"plan_sha256":key[5:],"baseline":"yes","hardware":HW,"stage_probe":{"mode":"allocation","entered":4,"returned":4,"null_returns":1}}
+    report=R.manifest_report({"source_sha256":x.sha256(),"patched_sha256":"b"*64,"plan_sha256":key[5:],"stage":parent.key},{"outcome":"black_screen","baseline":"yes","environment":HW["environment"]},HW)
+    hist={"key":key,"sha256":"b"*64,"report_id":report["report_id"],"stage":parent.key,"outcome":"black_screen"}
+    report["stage_probe"]={"mode":"allocation","entered":4,"returned":4,"null_returns":1,"last_request_bytes":4096,"allocator_ordinal":165}
+    legacy={k:v for k,v in report["stage_probe"].items() if k!="allocator_ordinal"}
+    assert not observed_failure({**report,"stage_probe":legacy},hist,x.sha256(),HW)
     assert observed_failure(report,hist,x.sha256(),HW)
     assert not observed_failure({**report,"patched_sha256":"c"*64},hist,x.sha256(),HW)
     assert not observed_failure({**report,"stage_probe":{"mode":"allocation","entered":1,"returned":1,"null_returns":2}},hist,x.sha256(),HW)
