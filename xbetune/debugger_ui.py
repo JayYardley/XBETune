@@ -6,11 +6,16 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None):super().__init__(parent);self.host=host;self.probe=probe
+    def __init__(self,host,parent=None,probe=None,arena=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena
     def run(self):
         try:
             with Monitor(self.host) as m:
-                if self.probe:
+                if self.arena:
+                    from .arena_sampler import capture_file
+                    path,rank,attempts=self.arena
+                    self.success.emit(capture_file(path,m,rank=rank,attempts=attempts,cancelled=self.isInterruptionRequested))
+                elif self.probe:
                     from .stage_probe import capture
                     self.success.emit(capture(self.probe,m))
                 else:self.success.emit(m.inspect())
@@ -20,27 +25,47 @@ class DebuggerTab(W.QWidget):
     def __init__(self,parent=None):
         super().__init__(parent);self.worker=None;self.snapshot=None;self.probe_path=None
         v=W.QVBoxLayout(self)
-        info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. No memory writes, execution control or arbitrary commands. Stage probes allow bounded reads of validated generated code and counters only.")
+        info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. No memory writes, execution control or arbitrary commands. Stage probes and arena sampling allow bounded reads of validated code and known static slots only.")
         info.setWordWrap(True);v.addWidget(info)
         row=W.QHBoxLayout();self.host=W.QLineEdit();self.host.setPlaceholderText("Local Xbox IPv4 address");row.addWidget(self.host)
         self.connect_btn=W.QPushButton("Inspect console");self.connect_btn.clicked.connect(self.inspect);row.addWidget(self.connect_btn);v.addLayout(row)
         self.out=W.QPlainTextEdit();self.out.setReadOnly(True);v.addWidget(self.out,1)
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
+        row=W.QHBoxLayout()
+        self.arena_btn=W.QPushButton("Sample arena usage from running XBE…");self.arena_btn.clicked.connect(self.read_arena);row.addWidget(self.arena_btn)
+        self.stop_btn=W.QPushButton("Stop sampling");self.stop_btn.setEnabled(False);self.stop_btn.clicked.connect(self.stop_arena);row.addWidget(self.stop_btn);v.addLayout(row)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
     def busy(self):return self.worker is not None and self.worker.isRunning()
     def inspect(self):
         if self.busy():return
-        self.probe_path=None;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.out.setPlainText("Connecting…")
+        self.probe_path=None;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False);self.out.setPlainText("Connecting…")
         self.worker=QueryWorker(self.host.text(),self)
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
-    def ready(self):self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True)
+    def ready(self):
+        self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
+    def read_arena(self):
+        if self.busy():return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
+        if not p:return
+        rank,ok=W.QInputDialog.getInt(self,"Arena selection","Arena rank (largest recognized capacity first)",1,1,128)
+        if not ok:return
+        attempts,ok=W.QInputDialog.getInt(self,"Sampling window","Number of observations (one-second interval plus read time)",30,1,120)
+        if not ok:return
+        if W.QMessageBox.question(self,"Confirm running game","Run the exact selected XBE on your own debug-enabled Xbox. Only verified static arena slots are read; observed peaks can miss activity between samples.")!=W.QMessageBox.Yes:return
+        self.probe_path=None;self.snapshot=None
+        self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False);self.stop_btn.setEnabled(True)
+        self.out.setPlainText("Scanning arena structure and sampling usage. Play through the desired test stage; Stop sampling ends the current session.")
+        self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts))
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
+    def stop_arena(self):
+        if self.busy() and self.worker.arena:self.worker.requestInterruption()
     def read_probe(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select instrumented XBE probe descriptor","","XBETune probe (*.xbetune-probe.json)")
         if not p:return
         if W.QMessageBox.question(self,"Confirm running game","Only continue if the exact instrumented XBE is running on your own debug-enabled Xbox. Compatible mapped-memory queries are required.")!=W.QMessageBox.Yes:return
-        self.probe_path=p;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False)
+        self.probe_path=p;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False)
         self.worker=QueryWorker(self.host.text(),self,probe=p);self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def show_result(self,result):
         self.snapshot=result

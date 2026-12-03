@@ -111,6 +111,9 @@ def advice(r):
         return out
     if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
         return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
+    arena=clean_arena_usage(probe)
+    if arena is not None:
+        return ["Review sampled arena cursor usage and highest observed extent. Unobserved peaks, resets and unknown writers prevent deriving a safe smaller capacity from these measurements alone."]
     pressure=clean_allocation_pressure(probe)
     if pressure is not None:
         if not pressure["failure_observed"]:return ["No null return was captured at the selected contiguous allocation site; this does not establish that other allocations succeeded."]
@@ -388,10 +391,28 @@ def clean_memory_trace(sample):
     elif type(current)!=int or type(peak)!=int or not 0<=current<=peak<=CAPACITY*0xffffffff:return None
     return {"mode":"memory_trace","allocator_ordinal":ordinal,"overflow":overflow,**c,"observed_current_requested_bytes":current,"observed_peak_requested_bytes":peak}
 
+def clean_arena_usage(sample):
+    from .arena_sampler import MAX_SAMPLES
+    from .arena_capacity import MAX_CAPACITY
+    if not isinstance(sample,dict) or sample.get("mode")!="arena_usage":return None
+    keys=("arena_rank","capacity_bytes","attempted_samples","valid_samples","skipped_samples","cursor_decreases","current_observed_bytes","peak_observed_bytes","minimum_observed_remaining_bytes")
+    if any(type(sample.get(k))!=int for k in keys):return None
+    c={k:sample[k] for k in keys}
+    if not 1<=c["arena_rank"]<=128 or not 1<=c["capacity_bytes"]<=MAX_CAPACITY or not 1<=c["valid_samples"]<=c["attempted_samples"]<=MAX_SAMPLES:return None
+    if c["skipped_samples"]!=c["attempted_samples"]-c["valid_samples"] or not 0<=c["cursor_decreases"]<c["valid_samples"]:return None
+    if not 0<=c["current_observed_bytes"]<=c["peak_observed_bytes"]<=c["capacity_bytes"] or c["minimum_observed_remaining_bytes"]!=c["capacity_bytes"]-c["peak_observed_bytes"]:return None
+    if any(type(sample.get(k))!=bool for k in ("scan_truncated","stopped_early")):return None
+    return {"mode":"arena_usage",**c,"scan_truncated":sample["scan_truncated"],"stopped_early":sample["stopped_early"]}
+
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","arena_usage"):return False
+    if mode=="arena_usage":
+        arena=clean_arena_usage(sample)
+        if arena is None:return False
+        report["stage_probe"]=arena
+        return True
     if mode=="allocation_pressure":
         pressure=clean_allocation_pressure(sample)
         if pressure is None:return False
