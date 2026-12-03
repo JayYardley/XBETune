@@ -1,0 +1,142 @@
+"""Structured, opt-in test evidence. No executable bytes, paths or logs are published."""
+from pathlib import Path
+from hashlib import sha256
+from collections import Counter
+from datetime import datetime,timezone
+import json,re,uuid,urllib.parse
+from . import __version__
+SCHEMA="xbetune-report-v1"
+REPO="https://github.com/JayYardley/XBETune"
+OUTCOMES=("works","black_screen","freeze","crash","distorted","slow","hud","fmv","no_patch","unknown")
+STAGES=("startup","intro","menu","gameplay","transition","unknown")
+TRI=("yes","no","unknown")
+def enum(value,choices):
+    return value if value in choices else "unknown"
+def token(value,limit=120):
+    return value[:limit] if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_.:+ -]+",value) else ""
+def hashval(value):
+    return value if isinstance(value,str) and re.fullmatch("[a-f0-9]{64}",value) else ""
+def manifest_report(m,obs,hardware,identity=None):
+    identity=identity or {}
+    source=hashval(m.get("source_sha256"));patched=hashval(m.get("patched_sha256"))
+    if not source or not patched:raise ValueError("Missing verified experiment identity")
+    h={"environment":enum(obs.get("environment"),("xemu","original_xbox")),"ram_mb":hardware.get("ram_mb") if hardware.get("ram_mb") in (64,128,256) else None,
+       "cpu_mhz":hardware.get("cpu_mhz") if type(hardware.get("cpu_mhz"))==int and 100<=hardware["cpu_mhz"]<=2000 else None,
+       "encoder":enum(hardware.get("encoder"),("Conexant","Focus","Xcalibur")),
+       "cable":enum(hardware.get("cable"),("component","composite","s_video","hdmi")),
+       "bios":enum(hardware.get("bios"),("Cerbios","Cerbios debug","stock","other")),
+       "region":enum(hardware.get("region"),("PAL","NTSC"))}
+    target=m.get("target_resolution",[])
+    if not isinstance(target,list) or len(target)!=2 or any(type(x)!=int or not 1<=x<=8192 for x in target):target=[]
+    # Patch IDs and fingerprints are identifiers, never raw instructions or bytes.
+    ids=[token(v) for v in m.get("patch_ids",[])[:128] if token(v)]
+    options=[token(v) for v in m.get("options",[])[:16] if token(v)]
+    report={"schema":SCHEMA,"report_id":uuid.uuid4().hex,"utc":datetime.now(timezone.utc).isoformat(),
+            "version":__version__,"source_sha256":source,"patched_sha256":patched,
+            "title_id":token(str(identity.get("title_id",""))),
+            "stage":token(m.get("stage","")),"target":target,"patch_ids":ids,"patch_count":len(m.get("patch_ids",[])),
+            "author":"Mulzoffh" if m.get("author")=="Mulzoffh" else "XBETune",
+            "source_revision":token(m.get("source_revision","")),"option_key":token(m.get("option_key","")),"options":options,
+            "hardware":h,"outcome":enum(obs.get("outcome"),OUTCOMES),"when":enum(obs.get("when"),STAGES),
+            "baseline":enum(obs.get("baseline"),TRI),"audio":enum(obs.get("audio"),TRI),"signal":enum(obs.get("signal"),TRI),
+            "boots":obs.get("boots") if type(obs.get("boots")) is bool else None,
+            "video_displayed":obs.get("video_displayed") if type(obs.get("video_displayed")) is bool else None,
+            "hud_ok":obs.get("hud_ok") if type(obs.get("hud_ok")) is bool else None,
+            "perspective_ok":obs.get("perspective_ok") if type(obs.get("perspective_ok")) is bool else None}
+    for k,maxval in (("fps",1000),("ram_free_mib",256)):
+        v=obs.get(k);report[k]=v if type(v) in (int,float) and 0<=v<=maxval else None
+    return report
+def advice(r):
+    if r.get("baseline")!="yes":return ["Confirm the original unpatched game works on the same hardware before attributing failure to the patch."]
+    o=r.get("outcome")
+    return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],
+      "freeze":["Isolate the last working stage; investigate allocation or execution failures."],
+      "crash":["Check patch boundaries, dependencies and device initialization."],
+      "distorted":["Investigate render-target pitch, format, dimensions and viewport."],
+      "slow":["Investigate MSAA, framebuffer costs, frame pacing and memory pressure."],
+      "hud":["Investigate logical HUD dimensions and orthographic projection."],
+      "fmv":["Investigate decoder buffers, video surfaces and minimum available RAM."],
+      "works":["Retest menus, gameplay, cinematics and level transitions."],
+      "no_patch":["Investigate missing graphics recognition and unsupported engine structures."]}.get(o,["Collect baseline, video and audio observations."])
+def store(root,r):
+    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    p=root/(r["report_id"]+".json")
+    with p.open("x",encoding="utf-8") as f:json.dump(r,f,indent=2)
+    return p
+def read_reports(root):
+    out=[]
+    for p in sorted(Path(root).glob("*.json")):
+        try:
+            if p.stat().st_size>65536:continue
+            r=json.loads(p.read_text(encoding="utf-8"))
+            if valid(r):out.append(r)
+        except (OSError,ValueError,TypeError):continue
+    return out
+def valid(r):
+    return isinstance(r,dict) and r.get("schema")==SCHEMA and bool(re.fullmatch("[a-f0-9]{32}",str(r.get("report_id","")))) and bool(hashval(r.get("source_sha256"))) and bool(hashval(r.get("patched_sha256"))) and r.get("outcome") in OUTCOMES and isinstance(r.get("hardware"),dict)
+def issue_url(r):
+    if not valid(r):raise ValueError("Invalid report")
+    body="XBETune structured test report (self-reported; not independently verified).\n\n"+chr(96)*3+"json\n"+json.dumps(r,ensure_ascii=True,separators=(",",":"))+"\n"+chr(96)*3
+    # Keep the URL small enough for common browsers. Full report can be copied.
+    url=REPO+"/issues/new?"+urllib.parse.urlencode({"title":"[Test report] "+r["outcome"]+" "+r["source_sha256"][:12],"body":body})
+    if len(url)>7800:raise ValueError("Report too large for browser URL; copy the JSON into a new issue instead.")
+    return url
+def parse_issue(issue):
+    body=issue.get("body") or ""
+    if not str(issue.get("title","")).startswith("[Test report]") or len(body)>65536:return None
+    m=re.search(r"\x60{3}json\s*(.*?)\s*\x60{3}",body,re.S)
+    if not m:return None
+    try:r=json.loads(m.group(1))
+    except ValueError:return None
+    return {**r,"issue":issue.get("number"),"state":issue.get("state")} if valid(r) else None
+def hardware_key(r):
+    h=r.get("hardware",{})
+    return tuple(h.get(k) for k in ("environment","ram_mb","cpu_mhz","encoder","cable","bios","region"))
+def aggregate(reports):
+    unique={r["report_id"]:r for r in reports if valid(r)}
+    groups={}
+    for r in unique.values():
+        key=(r["source_sha256"],r["patched_sha256"],hardware_key(r))
+        row=groups.setdefault(key,{"source_sha256":key[0],"patched_sha256":key[1],"hardware":r["hardware"],"outcomes":Counter(),"issues":[]})
+        row["outcomes"][r["outcome"]]+=1
+        if isinstance(r.get("issue"),int):row["issues"].append(r["issue"])
+    return {"total":len(unique),"outcomes":dict(Counter(r["outcome"] for r in unique.values())),"groups":list(groups.values())}
+def known_alternatives(game,key,external=False):
+    """Single-option changes, plus pristine baseline; never invent combinations."""
+    out=[]
+    for i,o in enumerate(game["options"]):
+        if key[i]!="1":continue
+        alt=key[:i]+"0"+key[i+1:]
+        if alt in game["combos"] and (not external or all(v["id"]!="overlay" or k=="0" for v,k in zip(game["options"],alt))):
+            out.append((alt,"Disable "+o["label"]))
+    baseline="0"*len(key)
+    if baseline in game["combos"] and baseline!=key and all(k!=baseline for k,_ in out):out.append((baseline,"Restore original baseline"))
+    return out
+def rank_candidates(candidates,reports,source,hardware):
+    """Only compare matching revision and complete identical hardware profiles."""
+    h=hardware_key({"hardware":hardware})
+    if any(v is None or v=="unknown" for v in h):return candidates
+    def score(item):
+        c=item[0]
+        relevant=[r for r in reports if r["source_sha256"]==source and hardware_key(r)==h and r.get("stage")==c.key and r.get("patch_count")==len(c.recipes) and set(r.get("patch_ids",[]))=={x.id for x in c.recipes} and r.get("baseline")=="yes"]
+        return sum(1 if r["outcome"]=="works" else -1 if r["outcome"] in ("black_screen","freeze","crash") else 0 for r in relevant)
+    return sorted(candidates,key=score,reverse=True)
+def reduced_variants(experiment,xbe,res):
+    from dataclasses import replace
+    from .test_lab import preflight
+    units={}
+    for r in experiment.recipes:units.setdefault(r.group or r.id,set()).add(r.id)
+    out=[]
+    for i,(name,remove) in enumerate(units.items()):
+        # Remove dependent groups transitively; never break atomic groups.
+        remove=set(remove)
+        while True:
+            old=len(remove)
+            for r in experiment.recipes:
+                if set(r.depends_on)&remove:remove.update(units[r.group or r.id])
+            if len(remove)==old:break
+        recs=tuple(r for r in experiment.recipes if r.id not in remove)
+        if not recs:continue
+        c=replace(experiment,key=experiment.key+"-reduce-"+str(i),title="Diagnostic: omit "+name,recipes=recs)
+        if not preflight(xbe,res,c)[0]:out.append(c)
+    return out[:24]

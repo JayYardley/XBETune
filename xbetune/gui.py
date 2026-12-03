@@ -995,6 +995,8 @@ class MainWindow(W.QMainWindow):
         from .hd_catalog_ui import HDPatcherTab
         self.hd_patcher=HDPatcherTab(self)
         self.tabs.addTab(self.hd_patcher,"Xbox HD Patcher")
+        from .report_ui import ReportDashboard
+        self.report_dashboard=ReportDashboard(self);self.tabs.addTab(self.report_dashboard,"Test reports")
         # Preserve QTabWidget API and page indices; use persistent navigation instead.
         shell=W.QWidget();layout=W.QHBoxLayout(shell);layout.setContentsMargins(0,0,0,0)
         self.workspace_nav=W.QListWidget();self.workspace_nav.setMinimumWidth(150);self.workspace_nav.setMaximumWidth(195)
@@ -1729,6 +1731,7 @@ class MainWindow(W.QMainWindow):
                 self.advanced.currentWidget() is getattr(self, "graph", None))
 
     def _on_workspace_tab(self, _index):
+        if getattr(self,"report_dashboard",None) and self.tabs.currentWidget() is self.report_dashboard:self.report_dashboard.refresh()
         if getattr(self,"hd_patcher",None) and self.tabs.currentWidget() is self.hd_patcher:self.hd_patcher.refresh()
         if getattr(self,"workbench",None) and self.tabs.currentWidget() is self.workbench:self.workbench.refresh()
         if getattr(self, 'adaptive_graphics', None) and self.tabs.currentWidget() is self.adaptive_graphics:

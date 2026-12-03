@@ -213,6 +213,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         raise PatchError("Output or a related journal already exists; no files overwritten")
     session = PatchSession(Xbe(bytes(xbe.data), xbe.path), res)
     session.apply(list(experiment.recipes), allow_warnings=True)
+    from .runtime_graphics import digest_recipes
+    session.apply(digest_recipes(xbe,session.xbe))
     journal = session.journal()
     manifest = {
         "schema": "xbetune-lab-v1", "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -222,6 +224,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         "target_resolution": list(experiment.target),
         "ram_mb": ram_mb, "active_mode": active_mode, "av_cable": cable,
         "patch_ids": [r.id for r in experiment.recipes],
+        "title_id": str(xbe.identity().get("title_id","")),
+        "patch_groups": [{"id":r.id,"group":r.group,"category":r.category,"fingerprint":r.fp} for r in experiment.recipes],
         "warnings": warnings, "quality": "UNVERIFIED", "tests": [],
     }
     # Create the target exclusively. In case of any failed sidecar write, remove
@@ -250,7 +254,7 @@ def record_test(manifest_path: str | Path, *, environment: str,
                 internal_render_measured: bool = False, notes: str = "",
                 internal_size: tuple[int, int] | None = None,
                 measurement_method: str = "", fps: float | None = None,
-                ram_free_mib: float | None = None, telemetry_source: str = "") -> dict:
+                ram_free_mib: float | None = None, telemetry_source: str = "", diagnostic: dict | None = None) -> dict:
     """Append an explicitly self-reported observation. Never upgrade to 'verified native'."""
     if environment not in ("xemu", "original_xbox"):
         raise ValueError("Test environment must be xemu or original Xbox")
@@ -296,6 +300,9 @@ def record_test(manifest_path: str | Path, *, environment: str,
         "telemetry_source": telemetry_source.strip()[:300] if fps is not None or ram_free_mib is not None else "",
         "notes": str(notes)[:2000], "evidence_status": "user_reported_unverified",
     }
+    if diagnostic:
+        from .reports import enum, OUTCOMES, STAGES, TRI
+        evidence.update(outcome=enum(diagnostic.get("outcome"),OUTCOMES),when=enum(diagnostic.get("when"),STAGES),baseline=enum(diagnostic.get("baseline"),TRI),audio=enum(diagnostic.get("audio"),TRI),signal=enum(diagnostic.get("signal"),TRI))
     manifest.setdefault("tests", []).append(evidence)
     # Atomic manifest replacement (preserves prior tests if interrupted).
     import tempfile

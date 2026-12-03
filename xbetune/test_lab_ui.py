@@ -42,7 +42,7 @@ class TestReportDialog(W.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("What happened when you tested it?")
-        self.resize(600, 400)
+        self.resize(700, 850)
         v = W.QVBoxLayout(self)
         v.setSpacing(12)
         title = W.QLabel(tr("Record your observations"))
@@ -56,6 +56,8 @@ class TestReportDialog(W.QDialog):
         self.where.addItem("xemu", "xemu")
         self.where.addItem("Original Xbox hardware", "original_xbox")
         v.addWidget(self.where)
+        from .report_ui import FailureFields
+        self.failure=FailureFields(self);v.addWidget(self.failure)
         self.boot = W.QCheckBox("Game starts and reaches playable content")
         self.video = W.QCheckBox("Picture appears correctly on screen")
         self.perspective = W.QCheckBox("3D geometry/projection is not visibly stretched")
@@ -251,6 +253,8 @@ class TestLabTab(W.QWidget):
         self.report_btn = W.QPushButton(tr("Record test result"))
         self.report_btn.clicked.connect(self.record_result)
         results.addWidget(self.report_btn)
+        quick_report=W.QPushButton("Report test result / failure…");quick_report.clicked.connect(self.record_result);play.addWidget(quick_report)
+        retry=W.QPushButton("Generate diagnostic alternatives…");retry.clicked.connect(self.recovery_variants);results.addWidget(retry)
         self.disc_btn = W.QPushButton(tr("Build test disc from ISO / folder…"))
         self.disc_btn.setToolTip("Choose an original XISO or an extracted game folder.\n"
                                  "The source stays untouched; packing runs in the background.\n"
@@ -439,18 +443,29 @@ class TestLabTab(W.QWidget):
         try:
             measured = ((dialog.internal_width.value(), dialog.internal_height.value())
                         if dialog.internal.isChecked() else None)
-            record_test(path, environment=dialog.where.currentData(), boots=dialog.boot.isChecked(),
+            observation=record_test(path, environment=dialog.where.currentData(), boots=dialog.boot.isChecked(),
                         displayed=dialog.video.isChecked(), perspective_ok=dialog.perspective.isChecked(),
                         hud_ok=dialog.hud.isChecked(), internal_render_measured=dialog.internal.isChecked(),
                         internal_size=measured, measurement_method=dialog.measurement_method.text(),
                         notes=dialog.notes.toPlainText(),
                         fps=dialog.fps.value() if dialog.fps.value()>=0 else None,
                         ram_free_mib=dialog.ram_free.value() if dialog.ram_free.value()>=0 else None,
-                        telemetry_source=dialog.telemetry_source.currentText())
+                        telemetry_source=dialog.telemetry_source.currentText(),diagnostic=dialog.failure.observation())
         except (OSError, ValueError) as exc:
             W.QMessageBox.warning(self, "Couldn't save report", str(exc)); return
         self.status.setText("Test observations saved locally. Not automatically promoted to verified native 720p.")
         self.stack.setCurrentIndex(3)
+        try:
+            from . import reports as R
+            from .report_ui import report_root,preview
+            import json
+            m=json.loads(Path(path).read_text(encoding="utf-8"))
+            report=R.manifest_report(m,observation,dialog.failure.hardware(),{"title_id":m.get("title_id","")})
+            R.store(report_root(),report)
+            self.last_manifest=path
+            self.status.setText("Report saved. "+ " ".join(R.advice(report)))
+            if W.QMessageBox.question(self,"Share report?","Local report saved. Review an optional public GitHub report?")==W.QMessageBox.StandardButton.Yes:preview(self,report)
+        except Exception as exc:W.QMessageBox.warning(self,"Local observation saved",str(exc))
 
     def compare_screenshots(self):
         original, _ = W.QFileDialog.getOpenFileName(self, "Select BASELINE screenshot", "", "Images (*.png *.jpg *.jpeg *.bmp)")
@@ -672,3 +687,36 @@ class TestLabTab(W.QWidget):
     def open_hd_catalog(self):
         host=self.window()
         if hasattr(host,"hd_patcher"):host.tabs.setCurrentWidget(host.hd_patcher)
+
+    def recovery_variants(self):
+        try:
+            import json
+            from . import reports as R,hd_catalog as hd
+            from .test_lab import experiments,preflight,save_experiment
+            if not self.last_manifest:raise ValueError("Open or create a test first")
+            m=json.loads(Path(self.last_manifest).read_text(encoding="utf-8"))
+            if not self.xbe:raise ValueError("Open the original game")
+            if self.xbe.sha256()!=m["source_sha256"]:raise ValueError("Load the exact original XBE before generating alternatives")
+            options=[];known=m.get("author")=="Mulzoffh"
+            if known:
+                match=hd.identify(bytes(self.xbe.data),hd.load_catalog())
+                if not match:raise ValueError("Exact upstream revision required")
+                external=QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool)
+                options=[(label,key) for key,label in R.known_alternatives(match.game,m["option_key"],external)]
+            else:
+                if self.analysis is None:raise ValueError("Scan the original game first")
+                variants=experiments(self.analysis,target=tuple(m["target_resolution"]),ram_mb=m["ram_mb"],cable=m["av_cable"],active_mode=m["active_mode"])
+                current=next((c for c in variants if c.key==m["stage"]),None)
+                if current:variants+=R.reduced_variants(current,self.xbe,self.analysis)
+                options=[(c.title,c) for c in variants if c.key!=m["stage"] and c.ready and not preflight(self.xbe,self.analysis,c)[0]]
+            if not options:raise ValueError("No additional dependency-safe variants; developer investigation required")
+            labels=[label for label,_ in options]
+            label,ok=W.QInputDialog.getItem(self,"Diagnostic alternatives","Choose one change to investigate (unverified)",labels,0,False)
+            if not ok:return
+            choice=options[labels.index(label)][1]
+            p,_=W.QFileDialog.getSaveFileName(self,"Save diagnostic XBE","","Xbox executable (*.xbe)")
+            if not p:return
+            if known:hd.export(match,choice,p);manifest=p+".xbetune-lab.json"
+            else:manifest=save_experiment(self.xbe,self.analysis,choice,p,ram_mb=m["ram_mb"],active_mode=m["active_mode"],cable=m["av_cable"])["manifest"]
+            self.select_saved_test(manifest)
+        except Exception as exc:W.QMessageBox.warning(self,"Alternative not generated",str(exc))

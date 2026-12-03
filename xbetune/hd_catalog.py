@@ -78,6 +78,7 @@ def export(match,key,path):
           "source_md5":match.game["md5"],"output_md5":md5(data),"expected_md5":match.game["combos"][key],
           "author":AUTHOR,"project":"Xbox HD Patcher","source_url":SOURCE,"source_revision":REVISION,
           "option_key":key,"options":[o["id"] for o,k in zip(match.game["options"],key) if k=="1"],
+          "title_id":str(Xbe(match.original).identity().get("title_id","")),
           "target_resolution":[],"tests":[],"evidence_status":"upstream_hash_verified_not_runtime_verified"}
     made=[]
     try:

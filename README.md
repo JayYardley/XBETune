@@ -292,3 +292,7 @@ XBETune detects your system UI language on launch. Supported languages: English,
 4. XBETune opens the saved test in the Test Lab. Build a disc from complete original media, or test on your Xbox. Record the result.
 
 If no automatic patch is available, the dialog explains why and provides access to research tools. Analysis alone does not modify a game, and a generated patch is not automatically hardware-verified.
+
+## Report a failed patch
+
+In Test Lab choose Report test result / failure, identify what happened, confirm whether the original works, and select your actual hardware. Keep the report local or preview and submit it to the public GitHub report inbox. The Results page offers diagnostic alternatives. [Shared report inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22). Do not include game files, BIOS, private paths or personal information. The maintainer can retrieve structured reports with `python -m tools.report_dashboard`.
