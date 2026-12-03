@@ -25,6 +25,9 @@ class PipelineWorker(C.QThread):
     def run(self):
         try:
             args=list(self.args)
+            if self.action=="deploy":
+                from .xbox_deploy import deploy_current
+                self.done.emit(deploy_current(*args,approved=True,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="launch":
                 self.done.emit(self.tool("xemu"));return
             if self.action=="create":
@@ -183,6 +186,10 @@ class AutomaticWindow(W.QMainWindow):
                 self.status.setText(tr("No result can be recorded until the complete test is ready."));return
             self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu)
+            if c.get("game_folder")=="game" and s["hardware"].get("environment")=="original_xbox":
+                self.button("Transfer test game to Xbox…",self.deploy_xbox)
+                if c.get("deployment") and c["deployment"].get("patched_sha256")==c["sha256"]:
+                    self.output.setText(str(output)+"\nXbox: "+c["deployment"]["remote_path"]+"\\default.xbe")
             self.button("Works — picture and gameplay look right",lambda:self.record("works"))
             self.button("Black screen",lambda:self.record("black_screen"))
             self.button("Black screen, but audio plays",lambda:self.record("black_screen",audio="yes"))
@@ -203,6 +210,21 @@ class AutomaticWindow(W.QMainWindow):
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+    def deploy_xbox(self):
+        if self.busy() or not self.session or self.session["phase"]!="test":return
+        from .xbox_deploy_ui import DeployDialog
+        d=DeployDialog(self)
+        if not d.exec() or not d.values:return
+        args=(self.folder,copy.deepcopy(self.session),*d.values)
+        d.values=None
+        self.start_worker("deploy",args,self.deployed_xbox)
+
+    def deployed_xbox(self,result):
+        c=self.session["current"]
+        if result["patched_sha256"]!=c["sha256"]:raise P.PipelineError("Deployment does not match current test")
+        c["deployment"]=result;P.save(self.folder,self.session);self.render()
+        self.status.setText("All "+str(result["files_verified"])+" files verified. Launch default.xbe using the Xbox dashboard file manager.")
+
     def recover_memory(self):
         if self.busy() or not self.session:return
         from .recovery_workspace_ui import RecoveryDialog
@@ -224,7 +246,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Preparing your next test" if action in ("advance","media","recovery") else "Opening original game")
+        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
