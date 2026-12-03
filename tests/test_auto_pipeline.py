@@ -176,3 +176,14 @@ def test_community_refresh_is_bounded_and_offline_safe(tmp_path,monkeypatch):
     def fail(max_pages):raise OSError("offline")
     monkeypatch.setattr(R,"fetch_shared",fail)
     P.refresh_evidence(tmp_path/"offline")
+
+
+def test_target_profile_required_unknown_valid(tmp_path,source,monkeypatch):
+    known_fixture(source,monkeypatch)
+    with pytest.raises(P.PipelineError,match="target Xbox"):P.create(tmp_path/"sessions",source,{})
+    unknown=dict(environment="unknown",ram_mb=None,cpu_mhz=None,encoder="unknown",cable="unknown",bios="unknown",region="unknown")
+    folder,s=P.create(tmp_path/"sessions",source,unknown)
+    assert s["hardware_confirmed"] and s["hardware"]==unknown
+    P.report(folder,s,tmp_path/"reports","works",environment="original_xbox")
+    s.pop("hardware_confirmed")
+    with pytest.raises(P.PipelineError,match="target Xbox"):P.advance(folder,s,tmp_path/"reports",str(tmp_path/"kb.json"))

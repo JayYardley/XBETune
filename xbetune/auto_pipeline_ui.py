@@ -7,6 +7,7 @@ from .localization import tr,initialize
 from .kb import default_kb_path
 from .report_ui import report_root,preview
 from .tool_manager_ui import configured,ToolDialog
+from . import tool_manager as TM
 
 class PipelineWorker(C.QThread):
     progress=C.Signal(str)
@@ -14,13 +15,36 @@ class PipelineWorker(C.QThread):
     failed=C.Signal(str)
     def __init__(self,action,args,parent=None,analysis=None,sync_reports=False):
         super().__init__(parent);self.action=action;self.args=args;self.analysis=analysis;self.sync_reports=sync_reports
+    def tool(self,key):
+        path=configured(key)
+        if path:return path
+        self.progress.emit("Downloading required tool: "+key+"…")
+        path=TM.ensure(key,lambda n,total:self.progress.emit(f"Installing {key}… {n*100//max(1,total)}%"),stopped=self.isInterruptionRequested)
+        settings().setValue(TM.TOOLS[key].setting,path)
+        return path
     def run(self):
         try:
-            if self.action=="create":self.done.emit(P.create(*self.args))
-            elif self.action=="media":self.done.emit((P.retry_media(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
-            else:self.done.emit(P.advance(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports))
-        except Exception as e:
-            self.failed.emit(str(e) or type(e).__name__)
+            args=list(self.args)
+            if self.action=="launch":
+                self.done.emit(self.tool("xemu"));return
+            if self.action=="create":
+                source=Path(args[1]);ext=source.suffix.lower()
+                if source.is_file() and ext in (".iso",".xiso",".cci"):
+                    args[3]=args[3] or self.tool("xdvdfs")
+                    if ext==".cci":args[4]=args[4] or self.tool("xverter")
+                self.done.emit(P.create(*args))
+            else:
+                session=args[1];source=Path(session["source"]);ext=source.suffix.lower()
+                pi,ci=(4,5) if self.action=="advance" else (2,3)
+                if source.is_file() and ext in (".iso",".xiso",".cci"):
+                    args[pi]=args[pi] or self.tool("xdvdfs")
+                    if ext==".cci":args[ci]=args[ci] or self.tool("xverter")
+                elif session["hardware"].get("environment")=="xemu" and source.is_dir():
+                    args[pi]=args[pi] or self.tool("xdvdfs")
+                if self.isInterruptionRequested():raise ValueError("Preparation cancelled.")
+                if self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
+                else:self.done.emit(P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports))
+        except Exception as e:self.failed.emit(str(e) or type(e).__name__)
 
 def settings():return C.QSettings("xbetune","xbetune")
 def storage():
@@ -100,7 +124,15 @@ class AutomaticWindow(W.QMainWindow):
         if s["phase"]=="test":P.current_manifest(folder,s)
         self.lock_folder(folder);self.folder=Path(folder);self.session=s;self.analysis=None
         settings().setValue("auto_last_session",str(self.folder));self.render()
-        if s["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+        if s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
+    def confirm_session(self):
+        from .report_ui import choose_hardware
+        h=choose_hardware(self,initial=self.session["hardware"],required=True)
+        if h is None:return
+        if self.session["history"] and h!=self.session["hardware"]:
+            self.error("Hardware differs from the previous test. Start a new session.");return
+        self.session["hardware"]=h;self.session["hardware_confirmed"]=True;P.save(self.folder,self.session);self.render()
+        if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
     def pick_session(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Resume saved test"),str(self.root),"Session (session.json)")
         if p:
@@ -115,8 +147,11 @@ class AutomaticWindow(W.QMainWindow):
             self.step.setText(tr("1 · Open game"));self.title.setText(tr("Choose your original Xbox game"))
             self.description.setText(tr("XBETune will choose, create and refine your patches automatically. Your original game is never changed."))
             self.button("Open game folder…",self.pick_folder,True);self.button("Open XBE or disc image…",self.pick_file)
-            self.status.setText(tr("Default goal: 720p using conservative stock-console assumptions. Change hardware only if needed."));return
-        s=self.session;phase=s["phase"];attempt=1+sum(h["key"]!="baseline" for h in s["history"])
+            self.status.setText(tr("Target Xbox details are required before testing. Choose I don’t know for anything uncertain."));return
+        s=self.session
+        if not s.get("hardware_confirmed") or not P.profile_ready(s.get("hardware")):
+            self.step.setText(tr("Target Xbox"));self.title.setText(tr("Confirm your testing hardware"));self.description.setText(tr("Older sessions must be confirmed before continuing. Start a new session if your testing hardware has changed."));self.button("Confirm target Xbox…",self.confirm_session,True);self.button("Start another game",self.new_game);return
+        phase=s["phase"];attempt=1+sum(h["key"]!="baseline" for h in s["history"])
         if phase=="baseline":
             self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))
             self.description.setText(tr("Test the unmodified game on the Xbox or emulator you intend to use. If you already know it works on that setup, confirm below."))
@@ -189,11 +224,12 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not path:return
         if self.session and self.session["phase"] in ("baseline","prepare","test"):
             if W.QMessageBox.question(self,tr("Start another game"),tr("The current session is saved. Start another game?"))!=W.QMessageBox.Yes:return
-        p=Path(path);packer=configured("xdvdfs")
-        if p.suffix.lower() in (".iso",".xiso",".cci") and not packer:
-            ToolDialog(self,"xdvdfs").exec();packer=configured("xdvdfs")
-            if not packer:return
-        self.start_worker("create",(self.root,str(p),dict(self.profile),packer,shutil.which("xverter") or ""),self.created)
+        from .report_ui import choose_hardware
+        h=choose_hardware(self,initial=self.profile,required=True)
+        if h is None:return
+        self.profile=h;settings().setValue("auto_hardware",json.dumps(h))
+        p=Path(path)
+        self.start_worker("create",(self.root,str(p),dict(h),configured("xdvdfs"),configured("xverter")),self.created)
     def created(self,result):
         folder,s=result;self.lock_folder(folder);self.folder=folder;self.session=s;self.analysis=None
         settings().setValue("auto_last_session",str(folder));self.render()
@@ -210,7 +246,7 @@ class AutomaticWindow(W.QMainWindow):
         self.session=None;self.folder=None;self.analysis=None;settings().remove("auto_last_session");self.render()
     def advance(self):
         if self.busy() or not self.session or self.session["phase"]!="prepare":return
-        args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),shutil.which("xverter") or "")
+        args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),configured("xverter"))
         # Reuse analysis only inside this session; worker reopens and checks original hash.
         self.start_worker("advance",args,self.advanced_result)
     def advanced_result(self,result):
@@ -219,10 +255,7 @@ class AutomaticWindow(W.QMainWindow):
     def retry_media(self):
         if self.busy() or not self.session:return
         packer=configured("xdvdfs")
-        if self.session["hardware"].get("environment")=="xemu" and not packer:
-            ToolDialog(self,"xdvdfs").exec();packer=configured("xdvdfs")
-            if not packer:return
-        self.start_worker("media",(self.folder,copy.deepcopy(self.session),packer,shutil.which("xverter") or ""),self.advanced_result)
+        self.start_worker("media",(self.folder,copy.deepcopy(self.session),packer,configured("xverter")),self.advanced_result)
     def record(self,outcome,*,audio="unknown",environment=None):
         if self.busy() or not self.session:return
         try:
@@ -254,14 +287,17 @@ class AutomaticWindow(W.QMainWindow):
             c=self.session["current"];disc=Path(self.folder)/c["directory"]/c["disc"]
             if not disc.is_file():raise ValueError("Test disc missing")
             exe=configured("xemu")
-            if not exe:ToolDialog(self,"xemu").exec();exe=configured("xemu")
-            if exe:subprocess.Popen([exe,"-dvd_path",str(disc)])
+            if not exe:
+                self.start_worker("launch",(),lambda path:self.launch_ready(path,disc));return
+            self.launch_ready(exe,disc)
         except Exception as e:self.error(str(e))
+    def launch_ready(self,exe,disc):
+        self.render();subprocess.Popen([exe,"-dvd_path",str(disc)])
     def configure_hardware(self):
         if self.session:
             W.QMessageBox.information(self,tr("Test hardware"),tr("Start a new session to change hardware. All tests in a session must use the same setup."));return
         from .report_ui import choose_hardware
-        h=choose_hardware(self)
+        h=choose_hardware(self,initial=self.profile,required=True)
         if h is not None:self.profile=h;settings().setValue("auto_hardware",json.dumps(h));self.status.setText(tr("Hardware profile saved."))
     def choose_storage(self):
         p=W.QFileDialog.getExistingDirectory(self,tr("Choose test output folder"),str(self.root))

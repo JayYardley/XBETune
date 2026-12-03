@@ -81,6 +81,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
+      - name: Verify live official tool downloads and reuse
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; import tempfile; from xbetune import tool_manager as t; root=Path(tempfile.mkdtemp()); print(root); [(print(k, t.install(k,root=root)), print(t.ensure(k,root=root))) for k in t.TOOLS]"
       - name: Build portable GUI
         shell: pwsh
         run: |

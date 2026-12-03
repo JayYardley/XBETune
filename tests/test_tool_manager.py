@@ -28,3 +28,39 @@ def test_pinned_download_with_mock(tmp_path,monkeypatch):
     out=Path(tm.install("xemu",root=tmp_path,opener=lambda *a,**kw:Response(data)))
     assert out.read_bytes()==b"MZ synthetic"
     assert (out.parent/"xbetune-tool.json").is_file()
+
+
+def test_archives_retained_and_install_reused(tmp_path,monkeypatch):
+    from xbetune import tool_manager as tm
+    from dataclasses import replace
+    import io,hashlib
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,"w") as f:f.writestr("bin/xdvdfs.exe",b"MZ fixture")
+    data=buf.getvalue()
+    monkeypatch.setattr(tm,"supported",lambda:True)
+    monkeypatch.setitem(tm.TOOLS,"xdvdfs",replace(tm.TOOLS["xdvdfs"],size=len(data),sha256=hashlib.sha256(data).hexdigest()))
+    calls=[]
+    class Response(io.BytesIO):
+        def geturl(self):return "https://release-assets.githubusercontent.com/test"
+    def opener(*a,**kw):
+        calls.append(1)
+        if len(calls)==1:raise OSError("temporary download error")
+        return Response(data)
+    path=tm.install("xdvdfs",root=tmp_path,opener=opener)
+    assert len(calls)==2
+    assert (tmp_path/"downloads"/tm.archive_name(tm.TOOLS["xdvdfs"])).read_bytes()==data
+    assert tm.installed("xdvdfs",tmp_path)==path
+    assert tm.install("xdvdfs",root=tmp_path,opener=opener)==path and len(calls)==2
+
+def test_raw_converter_download(tmp_path,monkeypatch):
+    from xbetune import tool_manager as tm
+    from dataclasses import replace
+    import io,hashlib
+    data=b"MZ fixture converter"
+    monkeypatch.setattr(tm,"supported",lambda:True)
+    monkeypatch.setitem(tm.TOOLS,"xverter",replace(tm.TOOLS["xverter"],size=len(data),sha256=hashlib.sha256(data).hexdigest()))
+    class Response(io.BytesIO):
+        def geturl(self):return "https://github.com/test"
+    path=Path(tm.install("xverter",root=tmp_path,opener=lambda *a,**kw:Response(data)))
+    assert path.name=="xverter.exe" and path.read_bytes()==data
+    assert tm.installed("xverter",tmp_path)==str(path)

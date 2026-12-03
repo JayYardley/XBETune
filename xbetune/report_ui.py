@@ -101,18 +101,27 @@ def report_no_patch(parent,xbe):
     preview(parent,r)
 
 
-def choose_hardware(parent):
-    """Explicitly confirm actual test hardware before using shared evidence."""
-    d=W.QDialog(parent);d.setWindowTitle("Match recommendations to your hardware")
+def choose_hardware(parent,initial=None,required=False):
+    """Confirm actual hardware; every field has an explicit unknown answer."""
+    d=W.QDialog(parent);d.setWindowTitle("Target Xbox details" if required else "Match recommendations to your hardware")
     v=W.QVBoxLayout(d)
-    note=W.QLabel("Choose actual hardware, not your desired configuration. Unknown fields prevent automatic ranking. Reports are self-reported and do not guarantee compatibility.");note.setWordWrap(True);v.addWidget(note)
+    note=W.QLabel("Choose the Xbox or emulator you will actually test on. Select I don't know for any detail you are unsure of. These details are kept with every result.");note.setWordWrap(True);v.addWidget(note)
     fields=FailureFields(d)
     for widget in (fields.outcome,fields.when,fields.baseline,fields.audio,fields.signal):
         label=fields.layout().labelForField(widget)
         if label:label.hide()
         widget.hide()
-    f=W.QFormLayout();env=select(f,"Testing on",[("unknown","Unknown"),("original_xbox","Original Xbox"),("xemu","xemu")]);v.addLayout(f);v.addWidget(fields)
-    bar=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel);bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);v.addWidget(bar)
+    f=W.QFormLayout();env=select(f,"Testing on",[("unknown","I don't know"),("original_xbox","Original Xbox"),("xemu","xemu")]);v.addLayout(f);v.addWidget(fields)
+    controls={"environment":env,"ram_mb":fields.ram,"cpu_mhz":fields.cpu,**{k:getattr(fields,k) for k in ("encoder","cable","bios","region")}}
+    for k,c in controls.items():
+        for i in range(c.count()):
+            if c.itemData(i) in (None,"unknown"):c.setItemText(i,"I don't know")
+        if initial and k in initial:
+            i=c.findData(initial[k])
+            if i>=0:c.setCurrentIndex(i)
+    bar=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel)
+    bar.button(W.QDialogButtonBox.Ok).setText("Confirm target and continue" if required else "Confirm hardware")
+    bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);v.addWidget(bar)
     if d.exec()!=W.QDialog.Accepted:return None
     return {**fields.hardware(),"environment":env.currentData()}
 

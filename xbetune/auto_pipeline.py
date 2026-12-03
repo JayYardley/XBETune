@@ -8,6 +8,10 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
+PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
+
+def profile_ready(h):
+    return isinstance(h,dict) and all(k in h for k in PROFILE_FIELDS) and h["environment"] in ("original_xbox","xemu","unknown") and h["ram_mb"] in (None,64,128,256) and (h["cpu_mhz"] is None or type(h["cpu_mhz"])==int and 100<=h["cpu_mhz"]<=2000) and h["encoder"] in ("unknown","Conexant","Focus","Xcalibur") and h["cable"] in ("unknown","component","composite","s_video","hdmi") and h["bios"] in ("unknown","stock","Cerbios","Cerbios debug","other") and h["region"] in ("unknown","PAL","NTSC")
 class PipelineError(ValueError):pass
 def digest(path):return R.sha256(Path(path).read_bytes()).hexdigest()
 def atomic(path,data):
@@ -43,6 +47,7 @@ def load(folder):
     return s
 
 def create(root,source,hardware,packer="",converter=""):
+    if not profile_ready(hardware):raise PipelineError("Confirm the target Xbox details before creating a test session.")
     root=Path(root).resolve()
     if Path(source).is_symlink():raise PipelineError("Choose the actual game, not a symbolic link.")
     p=Path(source).resolve(strict=True)
@@ -55,7 +60,7 @@ def create(root,source,hardware,packer="",converter=""):
         if not match and hd.legacy(bytes(xbe.data),catalog):raise PipelineError("This is a known older patched executable. Select the original game.")
         identity=xbe.identity()
         s={"schema":SCHEMA,"id":uuid.uuid4().hex,"source":str(p),"source_sha256":xbe.sha256(),"title":identity.get("title_name") or p.name,
-           "title_id":str(identity.get("title_id","")),"hardware":dict(hardware),"phase":"baseline","history":[],"current":None,"reports":[],"message":"","target":[1280,720]}
+           "title_id":str(identity.get("title_id","")),"hardware":dict(hardware),"hardware_confirmed":True,"phase":"baseline","history":[],"current":None,"reports":[],"message":"","target":[1280,720]}
     folder=root/s["id"];folder.mkdir();save(folder,s);return folder,s
 
 def checked_source(s,xbe):
@@ -72,6 +77,7 @@ def current_manifest(folder,s):
     return p,m
 
 def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None):
+    if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before recording a result.")
     if outcome not in R.OUTCOMES or outcome in ("no_patch","unknown"):raise PipelineError("Choose a test result")
     phase=s["phase"]
     if phase=="baseline":
@@ -186,6 +192,7 @@ def select_next(candidates,s):
 
 def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False):
     """Generate only the next eligible output. Reopen original source on every attempt."""
+    if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before generating patches.")
     if s["phase"]!="prepare":raise PipelineError("Report the current test before generating another.")
     folder=Path(folder)
     with source_game(s["source"],packer,converter) as (xbe,media):
