@@ -136,6 +136,10 @@ def generated_candidates(xbe,res,s,evidence):
     try:lean=lab.memory_recovery_variants(xbe,res,target=target,ram_mb=config["ram"],cable=cable)
     except (ValueError,AttributeError,KeyError,TypeError):lean=[]
     candidates=[c for c,_ in ready]+lean
+    from .research_patch import discover
+    hypotheses=discover(xbe,res,target)
+    scores={R.plan_hash(c.recipes):score for score,c in hypotheses}
+    candidates.extend(c for _,c in hypotheses)
     # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.
     tried={h["key"]:h for h in s["history"] if h["key"]!="baseline"}
     for _ in range(3):
@@ -152,7 +156,7 @@ def generated_candidates(xbe,res,s,evidence):
         k="plan:"+R.plan_hash(c.recipes)
         if k not in unique:
             ok,bad=R.evidence_score(evidence,s["source_sha256"],s["hardware"],plan=k[5:])
-            unique[k]=Candidate(k,c.key,"generated",c,c.title,ok-bad)
+            unique[k]=Candidate(k,c.key,"generated",c,c.title,scores.get(k[5:],0)+max(-10,min(10,ok-bad)))
     return list(unique.values()),blocked,config
 
 def select_next(candidates,s):
@@ -170,10 +174,10 @@ def select_next(candidates,s):
         pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
         if not pending:
             if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
-            return None,"exhausted","The game ran but no visible improvement was reported. Further graphics research is needed."
+            pending=[c for c in candidates if c.key not in tried and c.stage.startswith("research-")]
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
-    if not pending:return None,"exhausted" if history else "blocked","No additional evidence-backed patch is available. Your reports are saved for developer investigation."
+    if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
     def priority(c):
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
             # Prefer smaller or memory-reduced changes after startup failure.
@@ -181,13 +185,14 @@ def select_next(candidates,s):
             if c.stage.startswith("display-lean"):return (3,c.score,0)
             if "-reduce-" in c.stage:return (2,c.score,-len(c.value.recipes))
             if c.stage=="display":return (1,c.score,0)
+            if c.stage.startswith("research-"):return (2 if c.stage.startswith("research-lean-") else 1,c.score,0)
             # Do not escalate to a larger untested cumulative patch after a failed baseline display.
             return (-1,c.score,0)
         if c.kind=="known":return (1,0,0)
         return (0,{"display":3,"surfaces":2,"projection":1}.get(c.stage,0),c.score)
     if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
         pending=[c for c in pending if c.kind=="known" or priority(c)[0]>=0]
-        if not pending:return None,"exhausted","The tested patch failed and no smaller or memory-reduced alternative is supported."
+        if not pending:return None,"exhausted","The tested patch failed and no further isolated or memory-reduced experiment is available."
     return max(pending,key=priority),"test",""
 
 def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False):
@@ -197,7 +202,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
     folder=Path(folder)
     with source_game(s["source"],packer,converter) as (xbe,media):
         checked_source(s,xbe)
-        progress("Checking available patches…")
+        progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
         match=hd.identify(bytes(xbe.data),hd.load_catalog())
@@ -217,7 +222,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         if stopped():return s,analysis
         # After a working display test, retain its changes when recovering a later failure.
         good=next((h for h in reversed(s["history"]) if h["key"].startswith("plan:") and h["outcome"]=="works"),None)
-        if good and s["history"][-1]["outcome"]!="works":
+        if good and s["history"][-1]["outcome"]!="works" and not s["history"][-1]["stage"].startswith("research-"):
             previous=next((c for c in candidates if c.key==good["key"]),None)
             if previous:
                 required={(v.va,v.expected,v.new) for v in previous.value.recipes}

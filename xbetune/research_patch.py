@@ -1,0 +1,153 @@
+"""Hypothesis-driven resolution experiments for unknown Xbox engines.
+
+Semantic uncertainty is expected. Byte identity, instruction integrity, mapped
+addresses, isolated changes and rollback are still mandatory. No patch database,
+symbol match or prior successful test is required.
+"""
+from collections import defaultdict
+from dataclasses import replace
+import struct
+from . import plan, test_lab as lab
+from .patch import Recipe,PatchError
+from .reports import plan_hash
+from .xbe import Xbe
+
+# Common framebuffer/video dimensions; exclude square textures and arbitrary pairs.
+MODES={(320,240),(512,384),(640,480),(640,400),(640,512),(704,480),(704,576),
+       (720,480),(720,576),(768,576),(800,600),(848,480),(854,480),(960,540),
+       (1024,576),(1024,768),(1280,720),(1920,1080)}
+MAX_HYPOTHESES=64
+
+def _safe_recipes(xbe,recipes,kind):
+    # Require exact original bytes at every site, including unchanged pair members.
+    # An unchanged width or height doesn't need a journal entry.
+    out=[];seen=set()
+    for r in recipes:
+        if not r.expected or len(r.expected)!=len(r.new) or xbe.read_va(r.va,len(r.expected))!=r.expected:return ()
+        sec=xbe.section_of_va(r.va)
+        if not sec or r.va+len(r.expected)>sec.vaddr+min(sec.vsize,sec.raw_size):return ()
+        if r.expected==r.new:continue
+        key=(r.va,r.expected,r.new)
+        if key in seen:continue
+        seen.add(key);out.append(replace(r,category=kind,confidence="speculative"))
+    if not out:return ()
+    # Each hypothesis is one indivisible mutation, not independent width/height writes.
+    group="hypothesis:"+plan_hash(out)[:20]
+    return tuple(replace(r,group=group,depends_on=[q.id for q in out if q.id!=r.id]) for r in out)
+
+def _checked_immediate(xbe,site):
+    """The site must really be an x86 immediate, never a pointer displacement."""
+    from capstone import Cs,CS_ARCH_X86,CS_MODE_32
+    from capstone.x86_const import X86_OP_IMM
+    va=site.get("insn_va");n=site.get("insn_len")
+    if type(va)!=int or type(n)!=int or not 5<=n<=15:return False
+    data=xbe.read_va(va,n)
+    if not data:return False
+    md=Cs(CS_ARCH_X86,CS_MODE_32);md.detail=True
+    ins=next(md.disasm(data,va,count=1),None)
+    return bool(ins and ins.size==n and ins.mnemonic in ("mov","push") and ins.imm_size==4 and va+ins.imm_offset==site.get("imm_va") and any(o.type==X86_OP_IMM and o.imm==site.get("imm") for o in ins.operands))
+
+def _row_pair(xbe,f,row):
+    if not f.data.get("sites"):return ()
+    sites={s["role"]:s for s in f.data["sites"]}
+    if not {"width","height"}<=sites.keys():return ()
+    if any(not _checked_immediate(xbe,sites[k]) for k in ("width","height")):return ()
+    return row.build(row.proposed)
+
+def _referenced_pairs(xbe,res):
+    """Find two-dword dimensions even when no full mode table was recognised.
+
+    Only mapped, non-executable data with decoded code references qualifies.
+    This is a new hypothesis, not proof that the pair controls display output.
+    """
+    refs=getattr(res,"xrefs",{})
+    seen=set()
+    for va in sorted(refs):
+        if va%4:continue
+        for start in (va,va-4):
+            if start in seen:continue
+            seen.add(start)
+            sec=xbe.section_of_va(start)
+            if not sec or sec.executable or start+8>sec.vaddr+min(sec.vsize,sec.raw_size):continue
+            raw=xbe.read_va(start,8)
+            if not raw or len(raw)!=8:continue
+            dims=struct.unpack("<II",raw)
+            if dims not in MODES:continue
+            callers=set(refs.get(start,()))|set(refs.get(start+4,()))
+            fns={f.va for a in callers if (f:=res.func_at(a)) is not None}
+            if not fns:continue
+            yield start,dims,fns,len(callers)
+
+def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
+    if not getattr(res,"findings",None) and not getattr(res,"xrefs",None):return []
+    # Real analyzer findings have IDs and concrete sites. Do not treat generic
+    # UI rows or incomplete findings as patchable evidence.
+    findings={f.id:f for f in res.findings if getattr(f,"id",None)}
+    if not findings and not getattr(res,"xrefs",None):return []
+    opts=plan.PlanOptions(backbuffer=target,viewport=target,internal=target,scenario="any",include_speculative=True,scale_render_targets=True,buffers=1,msaa="none")
+    rows=plan.build_plan(res,opts)
+    by_finding=defaultdict(list)
+    for row in rows:by_finding[row.finding_id].append(row)
+    output=[];seen=set()
+    graphics={f.func_va for f in findings.values() if f.func_va is not None and f.category in ("video_kernel","video_flags","d3d_callsite","d3d_symbol","viewport_setup","render_target","projection_matrix")}
+    def add(kind,score,recipes,evidence,fn=None):
+        recipes=_safe_recipes(xbe,recipes,kind)
+        if not recipes:return
+        key=plan_hash(recipes)
+        if key in seen:return
+        exp=lab.Experiment("research-"+kind+"-"+key[:16],"Experimental "+kind.replace("-"," "),
+          "Controlled, unverified resolution hypothesis. Test on the same setup as the original.","ready",
+          (evidence,),("Graphics role and hardware behavior are not proven.",),recipes,"speculative",(kind,),target)
+        if lab.preflight(xbe,res,exp)[0]:return
+        seen.add(key);output.append((score,exp,fn))
+    for f in findings.values():
+        if f.category not in ("resolution_setup","resolution_pair","viewport_setup","render_target","resolution_table"):continue
+        if f.category=="resolution_table":
+            # Test individual referenced entries; never overwrite every mode slot.
+            for row in by_finding[f.id]:
+                if row.kind!="mode-table":continue
+                sec=xbe.section_of_va(row.va)
+                if not sec or sec.executable or not f.data.get("xrefs"):continue
+                try:add("mode-table",52,row.build(row.proposed),"Referenced multi-entry video-size table; single slot experiment.")
+                except (ValueError,KeyError,PatchError):continue
+            continue
+        dims=(f.data.get("width"),f.data.get("height"))
+        if dims not in MODES or dims==target:continue
+        score=0;kind=""
+        if f.category=="resolution_setup":
+            fields=f.data.get("fields") or {}
+            score=70+min(len(fields),8)*3+(12 if f.data.get("linked") else 0)
+            kind="present-structure" if len(fields)>=2 else "size-structure"
+        elif f.category=="viewport_setup":score,kind=78,"viewport"
+        elif f.category=="render_target":score,kind=65,"render-surface"
+        else:score,kind=35,"size-arguments"
+        if f.func_va in graphics:score+=10
+        if f.data.get("guard"):score+=4
+        for row in by_finding[f.id]:
+            if row.kind not in ("backbuffer","viewport","size-pair","rt-full","rt-frac","rt-fixed"):continue
+            if f.category=="render_target" and row.kind=="rt-fixed":continue
+            try:
+                recipes=_row_pair(xbe,f,row)
+                if not recipes:continue
+                add(kind,score,recipes,f.title,f.func_va)
+                if kind=="present-structure":
+                    lean=[]
+                    for other in by_finding[f.id]:
+                        if other.kind not in ("buffers","msaa") or other.current==other.proposed:continue
+                        role="BackBufferCount" if other.kind=="buffers" else "MultiSampleType"
+                        site=next((v for v in f.data["sites"] if v["role"]==role),None)
+                        if not site or not _checked_immediate(xbe,site):continue
+                        if other.kind=="buffers" and not 1<int(other.current)<=3:continue
+                        if other.kind=="msaa" and other.current not in plan.MSAA_CODES:continue
+                        lean.extend(other.build(other.proposed))
+                    if lean:add("lean-present",score-2,list(recipes)+lean,"Same proposed dimensions with fewer identified buffers or samples.",f.func_va)
+            except (ValueError,KeyError,PatchError,TypeError):continue
+    # Also search referenced width/height variables, including a single pair.
+    if getattr(res,"xrefs",None):
+        for va,dims,fns,n in _referenced_pairs(xbe,res):
+            if dims==target:continue
+            recipes=[Recipe(f"research:data:{va:x}:{i}","Referenced dimension",va+4*i,struct.pack("<I",old),struct.pack("<I",new)) for i,(old,new) in enumerate(zip(dims,target))]
+            add("data-dimensions",46+10*bool(fns&graphics)+min(n,4),recipes,"Adjacent dimensions referenced from decoded code.")
+            if len(output)>=MAX_HYPOTHESES*3:break
+    output.sort(key=lambda v:(-v[0],v[1].key))
+    return [(score,exp) for score,exp,_ in output[:limit]]

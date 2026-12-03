@@ -163,14 +163,14 @@ class AutomaticWindow(W.QMainWindow):
             self.button("No, original game fails",lambda:self.record("crash"))
         elif phase=="prepare":
             self.step.setText(tr("3 · Automatic preparation"));self.title.setText(tr("Preparing your next test"))
-            self.description.setText(tr("XBETune selects the next patch automatically. No patch settings are required."))
+            self.description.setText(tr("XBETune develops the next experimental patch automatically. No patch settings are required."))
             self.button("Continue automatic preparation",self.advance,True)
         elif phase=="test":
             self.step.setText(tr("4 · Test and report")+"  ·  "+str(attempt));self.title.setText(tr("Your test is ready"))
             c=s["current"];p=Path(self.folder)/c["directory"];self.output.show()
             output=p/(c.get("disc") or c.get("game_folder") or "default.xbe")
             self.output.setText(str(output))
-            self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"])
+            self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"]+(("\n"+tr("Experimental hypothesis: this test investigates a possible graphics control. It is not a verified HD patch.")) if c["key"].startswith("plan:") and c["title"].startswith("Experimental ") else ""))
             if c.get("media_pending"):
                 self.title.setText(tr("Finishing test preparation"));self.description.setText(c["media_note"])
                 self.button("Retry preparing complete game",self.retry_media,True)

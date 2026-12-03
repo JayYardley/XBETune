@@ -1,0 +1,48 @@
+from pathlib import Path
+import struct,json
+from xbetune import auto_pipeline as P,research_patch as D,hd_catalog as hd,reports as R,test_lab as lab
+from xbetune.analysis import Analyzer
+from xbetune.xbe import Xbe
+from tests.synth import build,TEXT,RDATA
+from tests.test_auto_pipeline import HW
+
+def test_unknown_engine_real_analyzer_generates_patch_and_retry(tmp_path,monkeypatch):
+    monkeypatch.setattr(hd,"load_catalog",lambda:[])
+    source=tmp_path/"default.xbe";source.write_bytes(build())
+    x=Xbe.load(str(source));res=Analyzer(x,symbols=False).run()
+    assert not lab.render_evidence(res)["linked_backbuffer"]
+    candidates=D.discover(x,res,(1280,720))
+    assert candidates and any(c.key.startswith("research-present-structure") for _,c in candidates)
+    folder,s=P.create(tmp_path/"sessions",source,HW);reports=tmp_path/"reports"
+    P.report(folder,s,reports,"works")
+    s,_=P.advance(folder,s,reports,str(tmp_path/"kb.json"),analysis=res)
+    first,m=P.current_manifest(folder,s)
+    assert first.read_bytes()!=source.read_bytes() and m["stage"].startswith("research-")
+    assert m["patch_ids"] and m["plan_sha256"]
+    P.report(folder,s,reports,"black_screen")
+    s,_=P.advance(folder,s,reports,str(tmp_path/"kb.json"),analysis=res)
+    second,m2=P.current_manifest(folder,s)
+    assert m2["patched_sha256"]!=m["patched_sha256"]
+    assert second.read_bytes()!=source.read_bytes()
+    assert source.read_bytes()==build()
+
+def test_reference_pair_discovery_requires_code_reference():
+    data=bytearray(build())
+    struct.pack_into("<II",data,0x2200,640,480)
+    # Add actual decoded MOV EAX,[width] / MOV ECX,[height] to entry function before return.
+    # Use an independently discovered synthetic function with valid prologue/padding.
+    code=b"\x55\x8b\xec\xa1"+struct.pack("<I",RDATA+0x200)+b"\x8b\x0d"+struct.pack("<I",RDATA+0x204)+b"\x5d\xc3"
+    data[0x1d00:0x1d10]=b"\xcc"*16
+    data[0x1d10:0x1d10+len(code)]=code
+    x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
+    assert any(v[0]==RDATA+0x200 for v in D._referenced_pairs(x,res))
+    assert any(c.key.startswith("research-data-dimensions") for _,c in D.discover(x,res,(1280,720)))
+    res.xrefs.clear()
+    assert not list(D._referenced_pairs(x,res))
+
+def test_immediate_validation_rejects_displacement():
+    x=Xbe(build());res=Analyzer(x,symbols=False).run()
+    f=next(f for f in res.findings if f.category=="resolution_setup" and f.data.get("fields"))
+    site=next(v for v in f.data["sites"] if v["role"]=="width")
+    assert D._checked_immediate(x,site)
+    assert not D._checked_immediate(x,{**site,"imm_va":site["imm_va"]-1})

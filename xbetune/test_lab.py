@@ -172,7 +172,7 @@ def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="auto", cable
 def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[str]]:
     """Do not write on errors; return warnings separately for an explicit GUI preview."""
     if not experiment.ready or not experiment.recipes:
-        return ["Experiment has no evidence-backed, validated patch plan"], []
+        return ["Experiment has no structurally valid patch plan"], []
     session = PatchSession(Xbe(bytes(xbe.data), xbe.path), res)
     problems = session.plan(list(experiment.recipes))
     warnings = list(experiment.warnings)
