@@ -64,6 +64,8 @@ def build(records):
             # A public counter sample is only an observation; validated
             # numeric summaries allow disagreement to be detected.
             row["counts"]=clean_counts(r.get("stage_probe"))
+            from .strategy_knowledge import clean as clean_strategy
+            row["strategy"]=clean_strategy(r.get("strategy_signature"))
         except (ValueError,TypeError,KeyError,AttributeError):invalid+=1;continue
         rid=row["report_id"];previous=indexed.get(rid)
         if previous is not None:
@@ -91,6 +93,11 @@ def build(records):
         groups[key].append(r)
         if r["outcome"]=="no_patch":
             for tag in r["recognition"]:cohorts[tag].add(r["source_sha256"])
+    strategies=defaultdict(set)
+    for row in rows:
+        strategy=row["strategy"]
+        if strategy and not row["diagnostic"] and row["plan_sha256"] and row["stage"]=="research-"+strategy["kind"]+"-"+row["plan_sha256"][:16]:
+            strategies[(strategy["kind"],strategy["signature"])].add(row["source_sha256"])
     investigations=[]
     for key,members in groups.items():
         head=members[0];counts=Counter(r["outcome"] for r in members)
@@ -116,6 +123,7 @@ def build(records):
     return {"schema":"xbetune-maintainer-triage-v1","self_reported":True,"input_truncated":truncated,"invalid_reports":invalid,
             "conflicting_report_ids":sorted(conflicts),"unique_reports":len(rows),"investigations":investigations,
             "diagnostic_links":diagnostics,"structural_recognition_leads":structural,
+            "strategy_leads":[{"kind":kind,"signature":sig,"revision_count":len(revs),"revisions":sorted(revs)[:MAX_MEMBERS],"members_truncated":len(revs)>MAX_MEMBERS} for (kind,sig),revs in sorted(strategies.items())],
             "limitations":["Self-reported observations; not verified compatibility.","Structural categories do not identify shared engines or prove common causes.","Instrumented results do not count toward parent compatibility."]}
 
 def dumps(records):return json.dumps(build(records),indent=2,sort_keys=True)

@@ -55,6 +55,9 @@ def manifest_report(m,obs,hardware,identity=None):
     if heaps is not None:report["heap_inventory"]=heaps
     arenas=clean_arena_capacity(m.get("arena_capacity"))
     if arenas is not None:report["arena_capacity"]=arenas
+    from .strategy_knowledge import clean as clean_strategy
+    strategy=clean_strategy(m.get("strategy_signature"))
+    if strategy is not None and report["stage"]=="research-"+strategy["kind"]+"-"+report["plan_sha256"][:16] and report["plan_sha256"]:report["strategy_signature"]=strategy
     recovery=clean_heap_recovery(m.get("heap_recovery_evidence"))
     if (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")) and recovery is not None:report["heap_recovery_evidence"]=recovery
     return report

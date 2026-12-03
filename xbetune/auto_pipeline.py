@@ -149,7 +149,9 @@ def generated_candidates(xbe,res,s,evidence):
     candidates=[c for c,_ in ready]+lean
     from .research_patch import discover
     hypotheses=discover(xbe,res,target,ram_mb=config['ram'])
-    scores={R.plan_hash(c.recipes):score for score,c in hypotheses}
+    from .strategy_knowledge import Index,rank_hint
+    index=Index(xbe,res)
+    scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}
     candidates.extend(c for _,c in hypotheses)
     # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.
     tried={h["key"]:h for h in s["history"] if h["key"]!="baseline"}

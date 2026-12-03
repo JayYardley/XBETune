@@ -239,6 +239,9 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     manifest["heap_inventory"] = heap_summary(xbe,res)
     from .arena_capacity import summary as arena_summary
     manifest["arena_capacity"] = arena_summary(xbe,res)
+    from .strategy_knowledge import Index
+    strategy=Index(xbe,res).signature(experiment)
+    if strategy is not None:manifest["strategy_signature"]=strategy
     if experiment.estimated_color_savings_bytes is not None:
         manifest["estimated_color_savings_bytes"] = experiment.estimated_color_savings_bytes
     # Create the target exclusively. In case of any failed sidecar write, remove
