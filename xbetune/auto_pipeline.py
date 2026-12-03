@@ -184,19 +184,20 @@ def select_next(candidates,s):
         if not pending:return None,"exhausted","The tested patch failed and no smaller or memory-reduced alternative is supported."
     return max(pending,key=priority),"test",""
 
-def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None):
+def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False):
     """Generate only the next eligible output. Reopen original source on every attempt."""
     if s["phase"]!="prepare":raise PipelineError("Report the current test before generating another.")
     folder=Path(folder)
     with source_game(s["source"],packer,converter) as (xbe,media):
         checked_source(s,xbe)
         progress("Checking available patches…")
+        if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
         match=hd.identify(bytes(xbe.data),hd.load_catalog())
         config=None;blocked=[]
-        if match:
-            candidates=known_candidates(match,s,evidence)
-        else:
+        candidates=known_candidates(match,s,evidence) if match else []
+        known_next,known_phase,_=select_next(candidates,s)
+        if not match or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
                 from .kb import KnowledgeBase
@@ -204,6 +205,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 try:analysis=Analyzer(xbe,kb,False,lambda stage,fraction:progress("Analysing game… "+str(int(fraction*100))+"%"),cancel=stopped).run()
                 finally:kb.close()
             candidates,blocked,config=generated_candidates(xbe,analysis,s,evidence)
+            if match:progress("Trying independent analysis after known patch options…")
         if stopped():return s,analysis
         # After a working display test, retain its changes when recovering a later failure.
         good=next((h for h in reversed(s["history"]) if h["key"].startswith("plan:") and h["outcome"]=="works"),None)
@@ -215,9 +217,12 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         candidate,phase,message=select_next(candidates,s)
         if candidate is None:
             s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
-            if not any(h["key"]!="baseline" for h in s["history"]) and phase=="blocked":
+            if phase in ("blocked","exhausted") and (not any(h["key"]!="baseline" for h in s["history"]) or not candidates):
                 r=R.manifest_report({"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"recognition","patch_ids":[]},
                      {"outcome":"no_patch","environment":s["hardware"].get("environment"),"baseline":"yes"},s["hardware"],{"title_id":s["title_id"]})
+                if analysis is not None:
+                    from collections import Counter
+                    r["recognition_summary"]=dict(Counter(R.token(f.category,64) for f in analysis.findings if R.token(f.category,64)).most_common(24))
                 r["report_id"]=R.sha256((s["id"]+":no-patch").encode()).hexdigest()[:32]
                 if not (Path(report_dir)/(r["report_id"]+".json")).exists():R.store(report_dir,r)
                 if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
@@ -232,7 +237,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         if meta["patched_sha256"]==s["source_sha256"]:raise PipelineError("The generated test has no changes.")
         if meta["patched_sha256"] in {h["sha256"] for h in s["history"]}:raise PipelineError("The generated output duplicates an earlier test.")
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
-        s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
+        s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
         s["phase"]="test";save(folder,s)
         if media:
             prepare_media(folder,s,media,out,meta,packer,progress,stopped)
@@ -320,3 +325,18 @@ def session_reports(s,report_dir):
             if R.valid(record) and record["source_sha256"]==s["source_sha256"]:records.append(record)
         except (OSError,ValueError,TypeError):continue
     return records
+
+
+def refresh_evidence(report_dir,progress=lambda s:None):
+    """Bounded public feed refresh; offline cache is sufficient."""
+    import time
+    cache=Path(report_dir)/"shared-cache.json"
+    try:
+        if time.time()-cache.stat().st_mtime<86400:return
+    except OSError:pass
+    try:
+        progress("Checking community test results…")
+        records,_=R.fetch_shared(max_pages=2)
+        R.save_shared_cache(report_dir,R.combined_reports(records,R.load_shared_cache(report_dir)))
+    except Exception:
+        progress("Community reports unavailable; continuing locally.")

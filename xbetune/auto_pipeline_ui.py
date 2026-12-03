@@ -12,13 +12,13 @@ class PipelineWorker(C.QThread):
     progress=C.Signal(str)
     done=C.Signal(object)
     failed=C.Signal(str)
-    def __init__(self,action,args,parent=None,analysis=None):
-        super().__init__(parent);self.action=action;self.args=args;self.analysis=analysis
+    def __init__(self,action,args,parent=None,analysis=None,sync_reports=False):
+        super().__init__(parent);self.action=action;self.args=args;self.analysis=analysis;self.sync_reports=sync_reports
     def run(self):
         try:
             if self.action=="create":self.done.emit(P.create(*self.args))
             elif self.action=="media":self.done.emit((P.retry_media(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
-            else:self.done.emit(P.advance(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis))
+            else:self.done.emit(P.advance(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports))
         except Exception as e:
             self.failed.emit(str(e) or type(e).__name__)
 
@@ -48,9 +48,10 @@ class AutomaticWindow(W.QMainWindow):
         menu.addAction(tr("Testing tools…"),lambda:ToolDialog(self).exec());menu.addAction(tr("Test output folder…"),self.choose_storage)
         menu.addAction(tr("Resume saved test…"),self.pick_session);menu.addAction(tr("Advanced research tools…"),self.open_advanced)
         menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
+        sync_option=menu.addAction(tr("Use public community test results"));sync_option.setCheckable(True);sync_option.setChecked(settings().value("auto_sync_reports",True,type=bool));sync_option.toggled.connect(lambda on:settings().setValue("auto_sync_reports",bool(on)))
         share_option=menu.addAction(tr("Automatically open public report drafts"));share_option.setCheckable(True);share_option.setChecked(settings().value("auto_report_drafts",False,type=bool))
         def change_sharing(on):
-            if on and W.QMessageBox.question(self,tr("Public reporting"),tr("Open a prefilled GitHub issue in your browser after each patch result? You still review and submit it yourself. Your GitHub account is public; no game binaries or private paths are included."))!=W.QMessageBox.Yes:
+            if on and W.QMessageBox.question(self,tr("Public reporting"),tr("Review one combined public report at the end of each test session? You still review and submit it yourself. Your GitHub account is public; no game binaries or private paths are included."))!=W.QMessageBox.Yes:
                 share_option.blockSignals(True);share_option.setChecked(False);share_option.blockSignals(False);on=False
             settings().setValue("auto_report_drafts",bool(on))
         share_option.toggled.connect(change_sharing)
@@ -166,8 +167,8 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Preparing your next test" if action=="advance" else "Opening original game")
-        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None);self.worker.progress.connect(self.status.setText)
+        self.loading("Preparing your next test" if action in ("advance","media") else "Opening original game")
+        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
         self.pending_result=None;self.pending_error=None
@@ -213,7 +214,6 @@ class AutomaticWindow(W.QMainWindow):
         # Reuse analysis only inside this session; worker reopens and checks original hash.
         self.start_worker("advance",args,self.advanced_result)
     def advanced_result(self,result):
-        before=set(self.session["reports"]) if self.session else set()
         self.session,self.analysis=result;self.render()
         if self.session["phase"] in ("blocked","complete","exhausted") and self.session["reports"]:self.open_report_draft(self.session["reports"][-1])
     def retry_media(self):

@@ -144,3 +144,32 @@ def test_incomplete_media_blocks_results_and_retries_same_patch(tmp_path,source,
     s=P.retry_media(folder,s)
     assert not s["current"]["media_pending"] and s["current"]["sha256"]==previous
     assert (folder/s["current"]["directory"]/"game"/"default.xbe").is_file()
+
+
+def test_known_failure_exhaustion_falls_back_to_independent_analysis(tmp_path,source,monkeypatch):
+    known_fixture(source,monkeypatch)
+    res=fake_analysis();res.xbe=Xbe.load(str(source))
+    monkeypatch.setattr(lab,"build_plan",lambda *a:fake_rows(res.xbe))
+    monkeypatch.setattr(lab,"memory_recovery_variants",lambda *a,**k:[])
+    folder,s=P.create(tmp_path/"sessions",source,HW);root=tmp_path/"reports";kb=str(tmp_path/"kb.json")
+    P.report(folder,s,root,"works")
+    for _ in range(2):
+        s,_=P.advance(folder,s,root,kb,analysis=res)
+        assert s["current"]["key"].startswith("hd:")
+        P.report(folder,s,root,"black_screen")
+    s,_=P.advance(folder,s,root,kb,analysis=res)
+    assert s["phase"]=="test" and s["current"]["key"].startswith("plan:")
+    assert P.current_manifest(folder,s)[1]["stage"]=="display"
+
+def test_community_refresh_is_bounded_and_offline_safe(tmp_path,monkeypatch):
+    calls=[]
+    def fetch(max_pages):
+        calls.append(max_pages);return [],False
+    monkeypatch.setattr(R,"fetch_shared",fetch)
+    P.refresh_evidence(tmp_path)
+    P.refresh_evidence(tmp_path)
+    assert calls==[2]
+    assert (tmp_path/"shared-cache.json").exists()
+    def fail(max_pages):raise OSError("offline")
+    monkeypatch.setattr(R,"fetch_shared",fail)
+    P.refresh_evidence(tmp_path/"offline")
