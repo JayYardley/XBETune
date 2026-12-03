@@ -6,7 +6,7 @@ matching test conditions. File hashes do not authenticate remote observations.
 """
 import json
 from pathlib import Path
-from . import heap_comparison as C,heap_reduction,physical_pages_probe as P,stage_probe
+from . import heap_comparison as C,heap_reduction,physical_pages_probe as P,stage_probe,arena_multi
 from .analysis import Analyzer
 from .runtime_graphics import checked_session
 from .patch import PatchError
@@ -84,7 +84,20 @@ def load_pair(x,res,manifest,pair_path):
     for name,(session,d) in outputs.items():
         if Xbe.load(str(path.parent/(name+".xbe"))).sha256()!=session.xbe.sha256() or heap_reduction.load_json(path.parent/(name+".xbe.xbetune-probe.json"))!=d:
             raise ValueError("Diagnostic executable or descriptor changed")
-    return {**ids,"diagnostics":expected}
+    # Local-only signatures distinguish the two builds, whose diagnostic
+    # hook and wrapper bytes are deliberately identical.
+    m=heap_reduction.load_json(manifest)
+    arenas=[a for a,_ in arena_multi.groups(x,res)
+            if m["patch_ids"]==[f"arena-reduction-{a.call:x}-size",f"arena-reduction-{a.call:x}-end"]]
+    if len(arenas)!=1:raise ValueError("Missing unique reduced arena identity")
+    a=arenas[0];ins=res.disasm_function(a.call)
+    i=next((i for i,v in enumerate(ins) if v[0]==a.call),-1)
+    if i<1 or i+3>=len(ins):raise ValueError("Missing capacity instruction signatures")
+    spans=[(ins[j][0],ins[j][1]) for j in (i-1,i+3)]
+    signatures={name:[(va,session.xbe.read_va(va,n)) for va,n in spans] for name,(session,_) in outputs.items()}
+    if any(a[0]!=b[0] or not a[1] or not b[1] or a[1]==b[1] for a,b in zip(signatures["original"],signatures["reduced"])):
+        raise ValueError("Diagnostic role cannot be distinguished by capacity instructions")
+    return {**ids,"diagnostics":expected,"role_signatures":signatures}
 
 def sample_value(pair,name,sample):
     if name not in NAMES:raise ValueError("Invalid diagnostic role")

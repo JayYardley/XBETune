@@ -131,6 +131,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         b = W.QPushButton("Plan evidence-based heap reduction…"); b.clicked.connect(self.plan_heap_reduction); v.addWidget(b)
         b = W.QPushButton("Compare original and reduced heap tests…"); b.clicked.connect(self.compare_heap_tests); v.addWidget(b)
         b = W.QPushButton("Prepare matching memory diagnostic builds…"); b.clicked.connect(self.prepare_paired_pages); v.addWidget(b)
+        b = W.QPushButton("Run guided live heap comparison…"); b.clicked.connect(self.run_guided_heap); v.addWidget(b)
         b = W.QPushButton("Import paired checkpoint measurements…"); b.clicked.connect(self.compare_paired_pages); v.addWidget(b)
         b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
         b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
@@ -389,6 +390,22 @@ class AdaptiveGraphicsTab(W.QWidget):
             p=paired_pages.prepare(self.host.xbe,self.host.res,manifest,Path(parent)/"xbetune-heap-comparison",reviewed=True)
             self.samples.setPlainText("Matching original.xbe and reduced.xbe prepared. Run each separately at original resolution. Export checkpoint samples from Runtime debugger, then import them using Import paired checkpoint measurements.\nPair: "+str(p))
         except Exception as e:W.QMessageBox.warning(self,"Pair preparation refused",str(e))
+
+    def run_guided_heap(self):
+        from . import paired_pages,heap_comparison
+        from .guided_heap_ui import GuidedDialog
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Comparison unavailable","Scan the original XBE first.");return
+        manifest,_=W.QFileDialog.getOpenFileName(self,"Select isolated heap-only experiment","","XBETune manifest (*.xbetune-lab.json)")
+        if not manifest:return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select matching diagnostic pair.json","","JSON (*.json)")
+        if not p:return
+        try:
+            pair=paired_pages.load_pair(self.host.xbe,self.host.res,manifest,p)
+            dialog=GuidedDialog(pair,p,self)
+            if dialog.exec() and dialog.result_data:
+                self.samples.setPlainText(heap_comparison.describe(dialog.result_data)+"\n\nSaved session: "+str(dialog.path))
+        except Exception as e:W.QMessageBox.warning(self,"Guided comparison refused",str(e))
 
     def compare_paired_pages(self):
         from . import paired_pages,heap_comparison
