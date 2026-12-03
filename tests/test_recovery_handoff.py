@@ -13,7 +13,8 @@ def test_recovery_summary_privacy():
 
 def test_combined_report_terminal(tmp_path,monkeypatch):
     from tests.synth import build
-    source=tmp_path/"game.xbe";source.write_bytes(build())
+    original=tmp_path/"original";original.mkdir()
+    source=original/"game.xbe";source.write_bytes(build())
     folder,s=A.create(tmp_path/"sessions",source,HW)
     A.report(folder,s,tmp_path/"reports","works")
     output=folder/"test-recovery";output.mkdir()
