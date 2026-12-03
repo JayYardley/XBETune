@@ -1,0 +1,173 @@
+"""Native Qt workbench pages. Existing pages remain intact."""
+from PySide6 import QtWidgets as W,QtCore
+from pathlib import Path
+import json
+from . import workbench as wb
+from .bridge_xemu import build_test_xiso
+from .xemu_telemetry import run_unattended_xemu
+
+class CampaignWorker(QtCore.QThread):
+    progress=QtCore.Signal(str)
+    result=QtCore.Signal(object)
+    failed=QtCore.Signal(str)
+    def __init__(self,records,game,packer,emulator,seconds,parent=None):
+        super().__init__(parent);self.records=records;self.game=game;self.packer=packer;self.emulator=emulator;self.seconds=seconds
+    def run(self):
+        for rec in self.records:
+            if self.isInterruptionRequested():break
+            try:
+                self.progress.emit("Packing "+rec["stage"])
+                folder=Path(rec["output"]).parent
+                iso=folder/"test.iso"
+                if iso.exists():raise ValueError("Existing test ISO; create a fresh campaign")
+                build_test_xiso(self.game,rec["output"],iso,self.packer,manifest_path=rec["manifest"])
+                if self.isInterruptionRequested():break
+                self.progress.emit("Sampling "+rec["stage"])
+                observation=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder)
+                self.result.emit((rec,observation))
+            except Exception as e:self.failed.emit(f"{rec['stage']}: {e}")
+
+class WorkbenchTab(W.QWidget):
+    def __init__(self,host):
+        super().__init__();self.host=host;self.records=[];self.worker=None;self.source_sha=None
+        root=W.QVBoxLayout(self)
+        title=W.QLabel("Graphics & performance workbench");title.setStyleSheet("font-size: 19px; font-weight: 600;")
+        root.addWidget(title)
+        self.pages=W.QTabWidget();root.addWidget(self.pages,1)
+        self.make_pipeline();self.make_profiles();self.make_campaign();self.make_history();self.make_export()
+    def make_pipeline(self):
+        p=W.QWidget();v=W.QVBoxLayout(p)
+        self.engine=W.QPlainTextEdit();self.engine.setReadOnly(True);self.engine.setMaximumHeight(110);v.addWidget(self.engine)
+        self.pipeline=W.QTreeWidget();self.pipeline.setHeaderLabels(["Pipeline stage / finding","Address","Confidence"]);self.pipeline.setColumnWidth(0,400);v.addWidget(self.pipeline,1)
+        b=W.QPushButton("Open selected finding in research workspace");b.clicked.connect(self.open_finding);v.addWidget(b)
+        self.pages.addTab(p,"Engine & pipeline")
+    def make_profiles(self):
+        p=W.QWidget();v=W.QVBoxLayout(p);form=W.QFormLayout()
+        self.name=W.QLineEdit("Stock Xbox");self.ram=W.QComboBox();self.ram.addItems(["64","128","256"])
+        self.cpu=W.QSpinBox();self.cpu.setRange(100,2000);self.cpu.setValue(733)
+        self.encoder=W.QComboBox();self.encoder.addItems(["Unknown","Conexant","Focus","Xcalibur"])
+        self.bios=W.QLineEdit();self.region=W.QComboBox();self.region.addItems(["Unknown","NTSC","PAL"])
+        self.cable=W.QComboBox();self.cable.addItems(["component","composite","svideo"])
+        self.env=W.QComboBox();self.env.addItems(["original_xbox","xemu"])
+        self.target=W.QComboBox();self.target.addItem("720p",(1280,720));self.target.addItem("Anamorphic SD",(720,480))
+        for n,f in (("Profile name",self.name),("RAM (MiB)",self.ram),("CPU (MHz)",self.cpu),("Video encoder",self.encoder),("BIOS",self.bios),("Region",self.region),("Cable",self.cable),("Environment",self.env),("Experiment target",self.target)):form.addRow(n,f)
+        v.addLayout(form);self.estimate=W.QLabel();self.estimate.setWordWrap(True);v.addWidget(self.estimate)
+        for f in (self.ram,self.target):f.currentIndexChanged.connect(self.update_estimate)
+        b=W.QPushButton("Save hardware profile…");b.clicked.connect(self.save_profile);v.addWidget(b)
+        b=W.QPushButton("Load hardware profile…");b.clicked.connect(self.load_profile);v.addWidget(b);v.addStretch()
+        self.pages.addTab(p,"Hardware profiles");self.update_estimate()
+    def profile(self):
+        return wb.HardwareProfile(self.name.text(),int(self.ram.currentText()),self.cpu.value(),self.encoder.currentText(),self.bios.text(),self.cable.currentText(),self.region.currentText(),self.env.currentText())
+    def update_estimate(self,*_):
+        try:
+            w,h=self.target.currentData();p=self.profile();m=p.estimate(w,h,self.host.xbe.size_of_image if self.host.xbe else 0)
+            self.estimate.setText(f"Estimated fixed use: {m['systems'][p.ram_mb]['fixed_MB']:.2f} MiB; remaining for assets: {m['systems'][p.ram_mb]['free_for_assets_MB']:.2f} MiB. Unknown game heaps are excluded.")
+        except Exception as e:self.estimate.setText(str(e))
+    def save_profile(self):
+        try:
+            p=self.profile();path,_=W.QFileDialog.getSaveFileName(self,"Save hardware profile","","JSON (*.json)")
+            if path:
+                with open(path,"x",encoding="utf-8") as f:json.dump(p.to_json(),f,indent=2)
+        except Exception as e:W.QMessageBox.warning(self,"Profile not saved",str(e))
+    def load_profile(self):
+        try:
+            path,_=W.QFileDialog.getOpenFileName(self,"Load hardware profile","","JSON (*.json)")
+            if not path:return
+            p=wb.HardwareProfile(**json.loads(Path(path).read_text(encoding="utf-8")))
+            self.name.setText(p.name);self.ram.setCurrentText(str(p.ram_mb));self.cpu.setValue(p.cpu_mhz)
+            self.encoder.setCurrentText(p.encoder);self.bios.setText(p.bios);self.cable.setCurrentText(p.cable);self.region.setCurrentText(p.region);self.env.setCurrentText(p.environment);self.update_estimate()
+        except Exception as e:W.QMessageBox.warning(self,"Profile not loaded",str(e))
+    def make_campaign(self):
+        p=W.QWidget();v=W.QVBoxLayout(p)
+        info=W.QLabel("Generate distinct cumulative variants from the existing Test Lab. Optionally pack and sample each in xemu. A running emulator is not proof of successful gameplay.")
+        info.setWordWrap(True);v.addWidget(info)
+        self.queue=W.QTreeWidget();self.queue.setHeaderLabels(["Stage","Status","Evidence / output"]);v.addWidget(self.queue,1)
+        self.create=W.QPushButton("Generate experiment campaign…");self.create.clicked.connect(self.create_campaign);v.addWidget(self.create)
+        form=W.QFormLayout();self.game=W.QLineEdit();self.packer=W.QLineEdit();self.emulator=W.QLineEdit()
+        for label,field,folder in (("Extracted game folder",self.game,True),("XISO packer",self.packer,False),("xemu executable",self.emulator,False)):
+            row=W.QWidget();r=W.QHBoxLayout(row);r.setContentsMargins(0,0,0,0);r.addWidget(field);b=W.QPushButton("Browse…")
+            b.clicked.connect(lambda _,f=field,d=folder:self.browse(f,d));r.addWidget(b);form.addRow(label,row)
+        self.seconds=W.QSpinBox();self.seconds.setRange(1,300);self.seconds.setValue(25);form.addRow("Seconds per variant",self.seconds);v.addLayout(form)
+        self.run=W.QPushButton("Run campaign in xemu");self.run.clicked.connect(self.run_campaign);v.addWidget(self.run)
+        self.stop=W.QPushButton("Stop after current operation");self.stop.clicked.connect(self.stop_campaign);self.stop.setEnabled(False);v.addWidget(self.stop)
+        self.pages.addTab(p,"Experiment campaigns")
+    def browse(self,field,folder):
+        path=W.QFileDialog.getExistingDirectory(self,"Choose folder") if folder else W.QFileDialog.getOpenFileName(self,"Choose executable")[0]
+        if path:field.setText(path)
+    def busy(self):return self.worker is not None and self.worker.isRunning()
+    def create_campaign(self):
+        try:
+            if self.busy() or not self.host.res or not self.host.xbe:raise ValueError("Finish any active campaign and scan a game first")
+            folder=W.QFileDialog.getExistingDirectory(self,"Choose campaign output outside game directory")
+            if not folder:return
+            result=wb.create_campaign(self.host.xbe,self.host.res,self.profile(),self.target.currentData(),folder)
+            self.source_sha=result["source_sha256"];self.records=result["variants"];self.queue.clear()
+            for rec in self.records:self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],"Ready",rec["output"]]))
+            for rec in result["blocked"]:self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],"Blocked",rec["reason"]]))
+        except Exception as e:W.QMessageBox.warning(self,"Campaign refused",str(e))
+    def run_campaign(self):
+        if self.busy() or not self.records:return
+        if not all(f.text().strip() for f in (self.game,self.packer,self.emulator)):
+            return W.QMessageBox.warning(self,"Missing paths","Choose the extracted game, packer and xemu first")
+        if W.QMessageBox.question(self,"Start campaign","Pack and run each new test image sequentially? This uses disk space and launches your selected xemu executable.")!=W.QMessageBox.StandardButton.Yes:return
+        self.worker=CampaignWorker(list(self.records),self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self)
+        self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
+        self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
+        self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
+    def stop_campaign(self):
+        if self.busy():self.worker.requestInterruption()
+    def finished(self):
+        self.create.setEnabled(True);self.run.setEnabled(True);self.stop.setEnabled(False);self.host.statusBar().clearMessage()
+    def record_result(self,pair):
+        rec,obs=pair
+        try:
+            wb.record_observation(self.host.kb,self.source_sha,rec["sha256"],wb.HardwareProfile(**{**rec["profile"],"environment":"xemu"}),obs,rec["stage"])
+            self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],wb.outcome_summary(obs),str(obs.get("state",""))]))
+            self.refresh_history()
+        except Exception as e:self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],"Record error",str(e)]))
+    def make_history(self):
+        p=W.QWidget();v=W.QVBoxLayout(p)
+        self.history=W.QTreeWidget();self.history.setHeaderLabels(["Stage","Hardware","Assessment","Time"]);v.addWidget(self.history,1)
+        b=W.QPushButton("Refresh outcome history");b.clicked.connect(self.refresh_history);v.addWidget(b)
+        self.pages.addTab(p,"Outcome history")
+    def refresh_history(self):
+        self.history.clear()
+        if not self.host.xbe:return
+        for ev in self.host.kb.history(self.host.xbe.sha256()):
+            if ev.get("type")!="workbench_experiment":continue
+            p=ev.get("hardware",{})
+            self.history.addTopLevelItem(W.QTreeWidgetItem([ev.get("stage",""),f"{p.get('ram_mb','?')} MiB / {p.get('environment','?')}",ev.get("assessment",""),ev.get("ts","")]))
+    def make_export(self):
+        p=W.QWidget();v=W.QVBoxLayout(p)
+        info=W.QLabel("Export equal-length XBE differences to standard IPS or BPS for external patch managers. The JSON sidecar identifies source, target and patch hashes. No compatibility claim is implied.")
+        info.setWordWrap(True);v.addWidget(info)
+        self.modified=W.QLineEdit();row=W.QHBoxLayout();row.addWidget(self.modified);b=W.QPushButton("Browse patched XBE…");b.clicked.connect(lambda:self.browse(self.modified,False));row.addWidget(b);v.addLayout(row)
+        self.format=W.QComboBox();self.format.addItems(["BPS","IPS"]);v.addWidget(self.format)
+        b=W.QPushButton("Export portable patch…");b.clicked.connect(self.export_patch);v.addWidget(b);v.addStretch()
+        self.pages.addTab(p,"Portable patch export")
+    def export_patch(self):
+        try:
+            if not self.host.xbe or not self.host.xbe.path:raise ValueError("Load original XBE first")
+            fmt=self.format.currentText();path,_=W.QFileDialog.getSaveFileName(self,"Export portable patch","",f"{fmt} (*.{fmt.lower()})")
+            if path:wb.export_patch(self.host.xbe.path,self.modified.text(),path,fmt)
+        except Exception as e:W.QMessageBox.warning(self,"Patch export refused",str(e))
+    def refresh(self):
+        self.pipeline.clear();self.engine.clear();self.update_estimate();self.refresh_history()
+        res=self.host.res
+        if not res:self.engine.setPlainText("Scan a game to identify engine and pipeline evidence.");return
+        leads=wb.engine_leads(res)
+        self.engine.setPlainText("\n".join(f"{r['engine']} — {r['confidence']}: {', '.join(r['markers'])}" for r in leads) or "No known string markers; engine remains unidentified.")
+        for stage,items in wb.pipeline(res).items():
+            parent=W.QTreeWidgetItem([f"{stage} ({len(items)})","",""]);self.pipeline.addTopLevelItem(parent)
+            for r in items[:1000]:
+                child=W.QTreeWidgetItem([r["title"],f"{r['va']:X}",r["confidence"]]);child.setData(0,256,r["va"]);parent.addChild(child)
+        self.pipeline.expandToDepth(0)
+    def reset(self):
+        self.records=[];self.source_sha=None;self.queue.clear();self.modified.clear();self.refresh()
+    def open_finding(self):
+        items=self.pipeline.selectedItems()
+        if not items or items[0].data(0,256) is None:return
+        self.host.open_advanced(0)
+        # Existing research view is retained; show selected address in hex.
+        va=items[0].data(0,256);off=self.host.xbe.va_to_off(va)
+        if off is not None:self.host.hex.show_range(self.host.xbe,off)

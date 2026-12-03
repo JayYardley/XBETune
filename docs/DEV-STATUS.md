@@ -37,3 +37,8 @@ Repository `TroJanVirus/XBETune` was found empty. First commits initialized READ
 3. Profile one real XBE on a Windows dev machine with Capstone and compare wall time and RAM before/after.
 4. Continue improving viewport/device dependency inference, especially the stock-64-MB constraints.
 5. Test UX with real desktop interaction, then tighten layout, accessibility and keyboard navigation.
+
+
+## Graphics workbench increment
+
+Persistent sidebar preserves original pages. New workbench provides engine string/middleware leads, classified static pipeline findings, editable JSON hardware profiles (64/128/256 MiB), cumulative campaign creation and sequential xemu pack/sample worker, hardware-scoped outcome events, standard length-preserving IPS/BPS export with hash metadata, duplicate/cyclic patch validation. Existing test lab treats 256 MiB as conservative 128 MiB for readiness; actual profile is recorded. Engine strings are not confirmed engine identity; telemetry is not proof of boot. No retail XBE, physical debugger, automatic runtime dynamic-resolution implementation, or Magic Patch Desk import round-trip validated. Runtime debugger transport, advanced graphics-specific generators, automated scoring/refinement, and richer cross-game learning remain outstanding.

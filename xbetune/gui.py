@@ -668,6 +668,10 @@ class MainWindow(W.QMainWindow):
         self._set_status()
 
     def closeEvent(self, event):
+        if getattr(self,"workbench",None) and self.workbench.busy():
+            self.workbench.stop_campaign();event.ignore()
+            W.QMessageBox.information(self,"Campaign running","Stop requested. Close after the current pack or sampling operation finishes.")
+            return
         # A live QThread must finish before its parent window can be destroyed.
         if getattr(self, "test_lab", None) is not None and self.test_lab.is_packing():
             event.ignore()
@@ -925,6 +929,20 @@ class MainWindow(W.QMainWindow):
         from .adaptive_graphics_ui import AdaptiveGraphicsTab
         self.adaptive_graphics = AdaptiveGraphicsTab(self)
         self.tabs.addTab(self.adaptive_graphics, "Adaptive graphics")
+        from .workbench_ui import WorkbenchTab
+        self.workbench=WorkbenchTab(self)
+        self.tabs.addTab(self.workbench,"Graphics workbench")
+        # Preserve QTabWidget API and page indices; use persistent navigation instead.
+        shell=W.QWidget();layout=W.QHBoxLayout(shell);layout.setContentsMargins(0,0,0,0)
+        self.workspace_nav=W.QListWidget();self.workspace_nav.setMinimumWidth(150);self.workspace_nav.setMaximumWidth(195)
+        for i in range(self.tabs.count()):self.workspace_nav.addItem(self.tabs.tabText(i))
+        self.workspace_nav.setCurrentRow(self.tabs.currentIndex())
+        self.workspace_nav.currentRowChanged.connect(self.tabs.setCurrentIndex)
+        self.tabs.currentChanged.connect(self.workspace_nav.setCurrentRow)
+        self.tabs.tabBar().hide()
+        self.takeCentralWidget()
+        layout.addWidget(self.workspace_nav);layout.addWidget(self.tabs,1)
+        self.setCentralWidget(shell)
         self.status = W.QLabel(); self.statusBar().addWidget(self.status, 1)
         self.stop_btn = W.QPushButton("Stop scan")
         self.stop_btn.setToolTip("Stop after the current analysis checkpoint; completed batch results are kept")
@@ -1161,6 +1179,8 @@ class MainWindow(W.QMainWindow):
             self.load(p)
 
     def load(self, path):
+        if getattr(self,"workbench",None) and self.workbench.busy():
+            return W.QMessageBox.information(self,"Campaign running","Stop or finish the campaign before opening another XBE.")
         if getattr(self, "test_lab", None) is not None and self.test_lab.is_packing():
             W.QMessageBox.information(self, "Test disc is building", "Finish building the disc before opening another game.")
             return
@@ -1174,6 +1194,7 @@ class MainWindow(W.QMainWindow):
             return
         self.xbe = new_xbe; self.res = None
         self.adaptive_graphics.reset_context()
+        self.workbench.reset()
         self.last_fix = None
         self.q_ok.setEnabled(False); self.q_bad.setEnabled(False); self.q_btn.setEnabled(False)
         self.q_msg.setText("No patches made for this game.")
@@ -1196,6 +1217,8 @@ class MainWindow(W.QMainWindow):
         self.analyse()
 
     def open_kb(self):
+        if getattr(self,"workbench",None) and self.workbench.busy():
+            return W.QMessageBox.warning(self,"Campaign running","Finish the campaign before switching knowledge bases.")
         p, _ = W.QFileDialog.getOpenFileName(self, "Open knowledge base", "", "JSON (*.json)")
         if p:
             if (getattr(self, "worker", None) and self.worker.isRunning()) or (getattr(self, "bworker", None) and self.bworker.isRunning()):
@@ -1234,6 +1257,7 @@ class MainWindow(W.QMainWindow):
         self._last_kb_stats = None
         self.res = res; self.prog.hide()
         self.adaptive_graphics.refresh_budget()
+        if self.tabs.currentWidget() is self.workbench:self.workbench.refresh()
         if self.tabs.currentWidget() is self.adaptive_graphics:
             self.adaptive_graphics.refresh_evidence()
         self._graph_needs_refresh = True
@@ -1599,6 +1623,7 @@ class MainWindow(W.QMainWindow):
                 self.advanced.currentWidget() is getattr(self, "graph", None))
 
     def _on_workspace_tab(self, _index):
+        if getattr(self,"workbench",None) and self.tabs.currentWidget() is self.workbench:self.workbench.refresh()
         if getattr(self, 'adaptive_graphics', None) and self.tabs.currentWidget() is self.adaptive_graphics:
             self.adaptive_graphics.refresh_evidence()
         if getattr(self, "test_lab", None) and self.tabs.currentWidget() is self.test_lab:

@@ -125,6 +125,22 @@ class PatchSession:
     def plan(self, recipes: list) -> list:
         ids = {r.id for r in recipes} | set(self.applied)
         problems = []
+        if len({r.id for r in recipes})!=len(recipes):
+            problems.append("duplicate patch IDs in selection")
+        graph={r.id:set(r.depends_on) for r in recipes}
+        # Kahn traversal: reject cycles without recursion or order assumptions.
+        pending={k:{d for d in deps if d in graph and d not in self.applied} for k,deps in graph.items()}
+        reverse={k:[] for k in pending}
+        for k,deps in pending.items():
+            for d in deps:reverse[d].append(k)
+        ready=[k for k,d in pending.items() if not d]
+        visited=0
+        while ready:
+            k=ready.pop();visited+=1
+            for child in reverse[k]:
+                pending[child].discard(k)
+                if not pending[child]:ready.append(child)
+        if visited!=len(graph):problems.append("cyclic patch dependencies")
         spans = []
         for r in recipes:
             for dep in r.depends_on:
@@ -140,9 +156,11 @@ class PatchSession:
                 problems.append(str(e))
         spans += [(a["offset"], a["offset"] + len(a["new"]), i) for i, a in self.applied.items()]
         spans.sort()
-        for (s1, e1, i1), (s2, e2, i2) in zip(spans, spans[1:]):
-            if s2 < e1 and i1 != i2:
-                problems.append(f"overlap: {i1} and {i2} touch the same bytes")
+        active=None
+        for s,e,i in spans:
+            if active and s<active[1] and i!=active[2]:
+                problems.append(f"overlap: {active[2]} and {i} touch the same bytes")
+            if active is None or e>active[1]:active=(s,e,i)
         return problems
 
     # ---------- apply / rollback ----------
