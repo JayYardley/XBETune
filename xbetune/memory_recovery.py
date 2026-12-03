@@ -52,7 +52,9 @@ def observed_failure(report,history,source,hardware):
     if report.get("plan_sha256")!=history.get("key","").removeprefix("plan:"):return False
     if report.get("baseline")!="yes" or hardware_key(report)!=hardware_key({"hardware":hardware}):return False
     sample=report.get("stage_probe")
-    if not isinstance(sample,dict) or sample.get("mode")!="allocation":return False
+    if not isinstance(sample,dict) or sample.get("mode") not in ("allocation","memory_pair"):return False
+    # Legacy single-site samples predate pool support; newer samples identify the family.
+    if sample.get("allocator_ordinal",165 if sample.get("mode")=="allocation" else None) not in (165,166):return False
     a,b,c=(sample.get(k) for k in ("entered","returned","null_returns"))
     return all(type(v)==int and 0<=v<=0xffffffff for v in (a,b,c)) and 0<c<=b<=a
 

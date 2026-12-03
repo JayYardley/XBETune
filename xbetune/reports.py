@@ -79,13 +79,16 @@ def advice(r):
     if r.get("baseline")!="yes":return ["Confirm the original unpatched game works on the same hardware before attributing failure to the patch."]
     o=r.get("outcome")
     probe=r.get("stage_probe")
-    if isinstance(probe,dict) and probe.get("mode")=="allocation" and type(probe.get("null_returns"))==int and 0<probe["null_returns"]<=0xffffffff:
-        out=["A selected contiguous-memory allocation returned null. Investigate requested size, address range, alignment, available contiguous pages and earlier allocation lifetimes. This is not proof that reducing an arbitrary heap is safe."]
+    if isinstance(probe,dict) and probe.get("mode") in ("allocation","memory_pair") and type(probe.get("null_returns"))==int and 0<probe["null_returns"]<=0xffffffff:
+        out=["A selected memory allocation returned null. Investigate requested size, address range, alignment, available contiguous pages and earlier allocation lifetimes. This is not proof that reducing an arbitrary heap is safe."]
         a=clean_allocation_inventory(r.get("allocation_inventory"))
         if a and a["counts"]["surface_link"]:out.append("The original executable contains surface-linked allocation leads. Match the failing probe to its actual call before associating the failure with a surface.")
         lifetime=clean_allocation_lifetime(r.get("allocation_lifetime"))
         if lifetime and any(lifetime["counts"][k] for k in ("pool_pointer_pairs","contiguous_pointer_pairs")):out.append("Static allocation-to-release pointer-flow candidates exist. Trace actual execution and allocation lifetimes before changing heap capacity.")
+        if probe.get("mode")=="memory_pair":out.append("Compare selected allocator and release entry counts across test stages. They are not outstanding allocations or live bytes.")
         return out
+    if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
+        return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
     return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],
       "freeze":["Isolate the last working stage; investigate allocation or execution failures."],
       "crash":["Check patch boundaries, dependencies and device initialization."],
@@ -274,14 +277,16 @@ def load_shared_cache(root):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation"):return False
+    if mode not in ("counter","return","allocation","memory_pair"):return False
     def number(k):
         v=sample.get(k)
         return v if type(v)==int and 0<=v<=0xffffffff else None
     if number("entered") is None:return False
-    if mode=="allocation":
-        if any(number(k) is None for k in ("last_request_bytes","returned","null_returns")):return False
-        report["stage_probe"]={"mode":mode,**{k:number(k) for k in ("entered","returned","last_request_bytes","null_returns")}}
+    if mode in ("allocation","memory_pair"):
+        keys=("entered","returned","last_request_bytes","null_returns")+(("release_entries",) if mode=="memory_pair" else ())
+        if any(number(k) is None for k in keys):return False
+        report["stage_probe"]={"mode":mode,**{k:number(k) for k in keys}}
+        if number("allocator_ordinal") in (14,15,165,166):report["stage_probe"]["allocator_ordinal"]=number("allocator_ordinal")
         return True
     report["stage_probe"]={"mode":mode,"entered":number("entered"),"returned":number("returned") if mode=="return" else None,
                            "last_hresult":number("last_hresult") if mode=="return" and number("returned") else None}

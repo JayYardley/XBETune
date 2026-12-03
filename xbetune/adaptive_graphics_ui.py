@@ -60,7 +60,10 @@ class AdaptiveGraphicsTab(W.QWidget):
             control.setPlaceholderText("0x…"); form.addRow(label, control)
         v.addLayout(form)
         b=W.QPushButton("Suggest graphics-stage diagnostic hook…");b.clicked.connect(self.suggest_stage_probe);v.addWidget(b)
-        self.allocation_probe=W.QCheckBox("Observe contiguous memory allocations instead");v.addWidget(self.allocation_probe)
+        self.allocation_probe=W.QCheckBox("Observe pool or contiguous memory allocations instead");v.addWidget(self.allocation_probe)
+        self.paired_probe=W.QCheckBox("Also observe the recognized matching release call");self.paired_probe.setEnabled(False);v.addWidget(self.paired_probe)
+        self.allocation_probe.toggled.connect(self.paired_probe.setEnabled)
+        self.paired_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.allocation_probe.toggled.connect(lambda checked:self.return_probe.setEnabled(not checked))
         self.allocation_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.return_probe=W.QCheckBox("Also capture returned HRESULT (verified one-argument stdcall only)");v.addWidget(self.return_probe)
@@ -131,7 +134,10 @@ class AdaptiveGraphicsTab(W.QWidget):
         try:
             if not self.host.res:raise ValueError("Scan the original game first")
             if self.allocation_probe.isChecked():
-                from .allocation_probe import suggestions
+                if self.paired_probe.isChecked():
+                    from .paired_memory_probe import suggestions
+                else:
+                    from .allocation_probe import suggestions
                 candidates=suggestions(self.host.res)
             else:candidates=ag.suggest_stage_probes(self.host.res,return_status=self.return_probe.isChecked())
             if not candidates:raise ValueError("No supported named graphics call with suitable padding found")
@@ -150,8 +156,12 @@ class AdaptiveGraphicsTab(W.QWidget):
             xbe = self.host.xbe
             from . import stage_probe
             addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
-            mode="allocation" if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
-            if mode=="allocation":
+            mode=("memory_pair" if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
+            pair_info=None
+            if mode=="memory_pair":
+                from .paired_memory_probe import recipes as make_probe,layout
+                pair_info=layout(xbe,self.host.res,*addresses)[4]
+            elif mode=="allocation":
                 from .allocation_probe import recipes as make_probe
             else:make_probe=stage_probe.return_recipes if mode=="return" else ag.counter_recipes
             recipes=make_probe(xbe,self.host.res,*addresses)
@@ -167,7 +177,7 @@ class AdaptiveGraphicsTab(W.QWidget):
                     raise ValueError("Choose a new unused output path.")
                 session = rg.checked_session(xbe, recipes)
                 session.save(path)
-                desc=stage_probe.descriptor(xbe,session.xbe,path,*addresses,mode)
+                desc=stage_probe.descriptor(xbe,session.xbe,path,*addresses,mode,pair_info=pair_info)
                 with open(path+".xbetune-probe.json","x",encoding="utf-8") as stream:json.dump(desc,stream,indent=2)
                 with open(path+".xbetune-lab.json","x",encoding="utf-8") as stream:json.dump({"schema":"xbetune-lab-v1","stage":"runtime-probe","source_sha256":desc["source_sha256"],"patched_sha256":desc["patched_sha256"],"output_filename":desc["output_filename"],"target_resolution":[],"title_id":str(xbe.identity().get("title_id","")),"patch_ids":[r.id for r in recipes],"tests":[]},stream,indent=2)
                 self.diag.setPlainText("Instrumented XBE, journal and probe descriptor saved. Run this exact XBE, then use Runtime debugger > Read stage probe. Loader compatibility and hardware execution remain unverified.")

@@ -26,13 +26,18 @@ def return_recipes(xbe,analysis,call,cave,storage):
         raise PatchError("Return probe requires a named graphics initialization/allocation function")
     return hook_recipes(xbe,analysis,call,cave,return_blob(cave,target,storage),"graphics stage probe",(storage,bytes(12)))
 
-def descriptor(source,patched,filename,call,cave,storage,mode):
+def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
     d={"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
             "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
     if mode=="allocation":
         old=source.read_va(call,6)
         if not old or old[:2]!=b"\xff\x15":raise PatchError("Invalid original allocator hook")
         d["slot"]=struct.unpack_from("<I",old,2)[0];d["ordinal"]=source.kernel_imports.get(d["slot"])
+    if mode=="memory_pair":
+        if not isinstance(pair_info,dict):raise PatchError("Missing paired release identity")
+        d.update({k:pair_info[k] for k in ("release","slot","release_slot","ordinal")})
+        from .paired_memory_probe import validate
+        validate(patched,d)
     return d
 
 def validate_descriptor(path):
@@ -44,6 +49,9 @@ def validate_descriptor(path):
     call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
     mode=d.get("mode")
+    if mode=="memory_pair":
+        from .paired_memory_probe import validate
+        hook,stub,_=validate(x,d);return d,hook,stub
     if mode=="allocation":
         from .allocation_probe import validate
         hook,stub=validate(x,d);return d,hook,stub
@@ -70,9 +78,17 @@ def capture(path,monitor):
     def read(va,n):return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
     if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
         raise DebugError("Running title does not contain the exact probe hook")
+    if d["mode"]=="memory_pair":
+        from .runtime_graphics import _rel32
+        from .allocation_probe import blob
+        offset=len(blob(d["cave"],d["slot"],d["storage"],d["ordinal"]))
+        expected=b"\xe8"+_rel32(d["release"],d["cave"]+offset)+b"\x90"
+        if read(d["release"],6)!=expected:raise DebugError("Running title does not contain the exact release hook")
+        entered,last,returned,failed,releases=struct.unpack("<IIIII",read(d["storage"],20))
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_pair","allocator_ordinal":d["ordinal"],"entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"release_entries":releases,"interpretation":"Independent selected call-site counters; release entries are not completed frees, and counts cannot establish live bytes or leaks."}
     if d["mode"]=="allocation":
         entered,last,returned,failed=struct.unpack("<IIII",read(d["storage"],16))
-        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"allocation","entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"interpretation":"Independent counters; null return is observed allocation failure, not proof of low total RAM."}
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"allocation","allocator_ordinal":d["ordinal"],"entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"interpretation":"Independent counters; null return is observed allocation failure, not proof of low total RAM."}
     n=4 if d["mode"]=="counter" else 12
     raw=read(d["storage"],n)
     values=struct.unpack("<"+"I"*(n//4),raw)

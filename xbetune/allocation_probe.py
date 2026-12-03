@@ -1,4 +1,4 @@
-"""Observe exact contiguous-memory imports; never modify request parameters.
+"""Observe exact pool/contiguous-memory imports; never modify request parameters.
 
 Counters are independent snapshots, not a thread-consistent allocation log.
 The caller must explicitly verify unused runtime storage before export.
@@ -8,7 +8,7 @@ from .runtime_graphics import Code,u32,_space,_rel32
 from .engine_experiments import storage_check
 from .patch import Recipe,PatchError
 
-ORDINAL_ARGS={165:1,166:5}
+ORDINAL_ARGS={14:1,15:2,165:1,166:5}
 SAMPLE_BYTES=16
 
 def blob(cave,slot,storage,ordinal):
@@ -36,7 +36,7 @@ def import_at(xbe,analysis,call):
         raise PatchError("Not a decoded absolute indirect CALL")
     slot=struct.unpack_from("<I",old,2)[0]
     ordinal=xbe.kernel_imports.get(slot)
-    if ordinal not in ORDINAL_ARGS:raise PatchError("Not a supported contiguous-memory import")
+    if ordinal not in ORDINAL_ARGS:raise PatchError("Not a supported pool or contiguous-memory import")
     if any(call<v<call+6 for v in analysis.branch_destinations):raise PatchError("Interior branch target")
     return old,slot,ordinal
 
@@ -58,7 +58,7 @@ def suggestions(result,limit=12):
     from .engine_discovery import PlacementIndex
     from .allocation_inventory import inventory
     idx=PlacementIndex(result);out=[]
-    labels={"surface_link":"linked surface lead","graphics_context":"graphics context only","contiguous_unclassified":"ownership unknown"}
+    labels={"surface_link":"linked surface lead","graphics_context":"graphics context only","contiguous_unclassified":"ownership unknown","pool_unclassified":"pool ownership unknown"}
     leads,_=inventory(result.xbe,result)
     for lead in leads:
         call,ordinal=lead.call,lead.ordinal
