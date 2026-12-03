@@ -8,7 +8,8 @@ from tests.test_auto_pipeline import HW
 
 def test_unknown_engine_real_analyzer_generates_patch_and_retry(tmp_path,monkeypatch):
     monkeypatch.setattr(hd,"load_catalog",lambda:[])
-    source=tmp_path/"default.xbe";source.write_bytes(build())
+    original=tmp_path/"original";original.mkdir()
+    source=original/"default.xbe";source.write_bytes(build())
     x=Xbe.load(str(source));res=Analyzer(x,symbols=False).run()
     assert not lab.render_evidence(res)["linked_backbuffer"]
     candidates=D.discover(x,res,(1280,720))
@@ -62,7 +63,8 @@ def test_register_loaded_dimensions_detected_without_symbols():
     assert any(any(r.va==TEXT+7 for r in c.recipes) for _,c in D.discover(x,res,(1280,720)))
 
 def test_blocked_session_automatically_eligible_after_engine_upgrade(tmp_path):
-    source=tmp_path/"default.xbe";source.write_bytes(build())
+    original=tmp_path/"original";original.mkdir()
+    source=original/"default.xbe";source.write_bytes(build())
     folder,s=P.create(tmp_path/"sessions",source,HW)
     P.report(folder,s,tmp_path/"reports","works")
     s["phase"]="blocked";s["development_revision"]=1;P.save(folder,s)
