@@ -127,9 +127,20 @@ class PatchSession:
         problems = []
         if len({r.id for r in recipes})!=len(recipes):
             problems.append("duplicate patch IDs in selection")
-        graph={r.id:set(r.depends_on) for r in recipes}
-        # Kahn traversal: reject cycles without recursion or order assumptions.
-        pending={k:{d for d in deps if d in graph and d not in self.applied} for k,deps in graph.items()}
+        # Recipes in a named atomic group intentionally require each other.
+        # Collapse those groups before detecting inter-group dependency cycles.
+        # Missing individual members are still rejected by the checks below.
+        by_id={r.id:r for r in recipes}
+        def unit(r):
+            return ("group",r.group) if r.group else ("recipe",r.id)
+        graph={unit(r):set() for r in recipes}
+        for r in recipes:
+            for d in r.depends_on:
+                if d in by_id and d not in self.applied:
+                    target=by_id[d]
+                    if unit(r)!=unit(target) or not r.group:
+                        graph[unit(r)].add(unit(target))
+        pending={k:set(deps) for k,deps in graph.items()}
         reverse={k:[] for k in pending}
         for k,deps in pending.items():
             for d in deps:reverse[d].append(k)

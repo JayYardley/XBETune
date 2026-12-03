@@ -52,3 +52,5 @@ The native debugger page implements a bounded, local-address-only XBDM RDCP conn
 ## Guided lab redesign
 
 Four-stage lab (setup, choose patch, play test, results), reusable prior test manifests with hash checks, memory estimate, tool management, direct links to profiles, advanced graphics, campaigns and history. Evidence graph uses labelled columns, bounded cards, panning, zoom, double-click focus and F to fit. Managed downloads pinned to official xemu 0.8.139 Windows x64 and xdvdfs 0.8.3 assets; SHA-256 verified for xemu, xdvdfs upstream checksum unavailable (explicit warning, size check, hash recorded). ZIP path/size validation, private installation directory, no automatic launch. No BIOS or game files downloaded. Mock archive tests and wizard navigation tests added; real downloads and physical testing not verified.
+
+CI regression correction: mutually dependent members of a named atomic patch group are valid by design. Cycle detection now operates on collapsed groups and still rejects missing individual dependencies, duplicate IDs, and unrelated cycles. The failed prior Linux workflow is retained in history; its regression is not suppressed.

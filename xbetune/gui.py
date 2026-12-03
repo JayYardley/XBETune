@@ -204,6 +204,7 @@ class GraphView(W.QGraphicsView):
     def __init__(self):
         super().__init__()
         self._scene=W.QGraphicsScene(self);self.setScene(self._scene)
+        self.setBackgroundBrush(QtGui.QBrush(QtGui.QColor("#17212c")))
         self.setRenderHint(QtGui.QPainter.Antialiasing)
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
@@ -256,7 +257,7 @@ class GraphView(W.QGraphicsView):
                 for _,t in f.calls:
                     if t in funcs and t!=v:edges.add((key,("f",t)))
         if not nodes:
-            sc.addText("No linked graphics evidence. Scan an XBE first.");return
+            message=sc.addText("No linked graphics evidence. Scan an XBE first.");message.setDefaultTextColor(QtGui.QColor("#d4dce5"));return
         pos={};width=238;height=58;pitch=82
         for c,keys in enumerate(cols):
             x=c*340

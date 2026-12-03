@@ -48,3 +48,14 @@ def test_dependency_cycles_and_duplicates():
     b=Recipe("b","B",RDATA+0x204,x.read_va(RDATA+0x204,4),b"bbbb",depends_on=["a"])
     assert any("cyclic" in x for x in PatchSession(x).plan([a,b]))
     assert any("duplicate" in x for x in PatchSession(x).plan([a,a]))
+
+
+def test_atomic_group_is_not_a_dependency_cycle():
+    x=Xbe(build());a=Recipe("a","Width",RDATA+0x200,x.read_va(RDATA+0x200,4),b"aaaa",group="display-mode",depends_on=["b"])
+    b=Recipe("b","Height",RDATA+0x204,x.read_va(RDATA+0x204,4),b"bbbb",group="display-mode",depends_on=["a"])
+    session=PatchSession(x)
+    assert session.plan([a,b])==[]
+    assert any("requires" in s for s in session.plan([a]))
+    session.apply([a,b])
+    session.rollback_all()
+    assert x.read_va(a.va,4)==a.expected
