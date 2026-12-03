@@ -51,7 +51,17 @@ def manifest_report(m,obs,hardware,identity=None):
     if allocation is not None:report["allocation_inventory"]=allocation
     lifetime=clean_allocation_lifetime(m.get("allocation_lifetime"))
     if lifetime is not None:report["allocation_lifetime"]=lifetime
+    heaps=clean_heap_inventory(m.get("heap_inventory"))
+    if heaps is not None:report["heap_inventory"]=heaps
     return report
+
+def clean_heap_inventory(value):
+    from .heap_inventory import LIMIT,COUNT_KEYS,CONTEXTS
+    if not isinstance(value,dict) or type(value.get("truncated"))!=bool:return None
+    c=value.get("counts")
+    if not isinstance(c,dict) or any(type(c.get(k))!=int or not 0<=c[k]<=LIMIT for k in COUNT_KEYS):return None
+    if c["anchor_slots"]!=sum(c[k] for k in CONTEXTS) or c["matched_release_slots"]+c["ambiguous_slots"]>c["anchor_slots"] or c["repeated_tag_groups"]>c["tag_groups"] or c["anchor_slots"]+c["tag_groups"]>LIMIT:return None
+    return {"counts":{k:c[k] for k in COUNT_KEYS},"truncated":value["truncated"]}
 
 def clean_allocation_inventory(value):
     # Public summaries contain only fixed categories and bounded counts.
@@ -75,6 +85,8 @@ def advice(r):
         out=["Investigate missing graphics recognition and unsupported engine structures for this exact revision."]
         a=clean_allocation_inventory(r.get("allocation_inventory"))
         if a and a["counts"]["surface_link"]:out.append("Decoded surface-linked allocation leads exist; examine their layout and size constraints. Static recognition is not runtime allocation evidence.")
+        heaps=clean_heap_inventory(r.get("heap_inventory"))
+        if heaps and heaps["counts"]["anchor_slots"]:out.append("Review persistent allocation-pointer slots and matching release references as heap leads; these are not verified ownership or safe resize targets.")
         return out
     if r.get("baseline")!="yes":return ["Confirm the original unpatched game works on the same hardware before attributing failure to the patch."]
     o=r.get("outcome")

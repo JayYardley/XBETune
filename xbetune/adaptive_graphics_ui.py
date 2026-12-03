@@ -110,6 +110,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         desc = W.QLabel("Import measured free-memory samples from a debugger or other instrumentation. CSV columns: system_free_mib, graphics_free_mib, general_free_mib. Blank values are ignored.")
         desc.setWordWrap(True); v.addWidget(desc)
         b = W.QPushButton("Import memory sample CSV…"); b.clicked.connect(self.import_samples); v.addWidget(b)
+        b = W.QPushButton("Identify heap and arena leads from scanned game"); b.clicked.connect(self.inspect_heap_leads); v.addWidget(b)
         b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
         b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
         self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
@@ -271,6 +272,14 @@ class AdaptiveGraphicsTab(W.QWidget):
             self.samples.setPlainText("\n".join(f"{k}: {v:.3f} MiB minimum free" for k,v in marks.items()) or "No recognized memory measurements.")
         except Exception as exc:
             W.QMessageBox.warning(self,"Import failed",str(exc))
+
+    def inspect_heap_leads(self):
+        from . import heap_inventory
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Heap evidence unavailable","Scan a game executable first.")
+            return
+        try:self.samples.setPlainText(heap_inventory.describe(self.host.xbe,self.host.res))
+        except Exception as exc:W.QMessageBox.warning(self,"Heap evidence unavailable",str(exc))
 
     def import_fragmentation(self):
         from . import fragmentation
