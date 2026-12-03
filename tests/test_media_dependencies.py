@@ -64,7 +64,7 @@ def test_analysis_records_dependencies_and_file_call(tmp_path):
     from types import SimpleNamespace
     a=Analyzer(Xbe(sample(b"D:\\maps\\start.map")),kb=None)
     va=a.xbe.entry_point
-    a.res.funcs[va]=SimpleNamespace(fp=None,kernel_calls=[(va,202,[])])
+    a.res.funcs[va]=SimpleNamespace(va=va,fp=None,kernel_calls=[(va,202,[])])
     a.find_media_dependencies()
     assert any(f.category=="external_asset" and "start.map" in f.title for f in a.res.findings)
     assert any(f.category=="file_io" and f.title=="NtOpenFile" for f in a.res.findings)

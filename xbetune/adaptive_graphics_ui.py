@@ -266,8 +266,21 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.overlay_export=W.QPushButton("Export XBETune diagnostics overlay XBE…"); self.overlay_export.clicked.connect(self.export_overlay); v.addWidget(self.overlay_export)
         self.external_telemetry.toggled.connect(self.set_external_telemetry)
         self.set_external_telemetry(self.external_telemetry.isChecked())
-        info=W.QLabel("XBETune diagnostic strip: amber FPS and cyan minimum free MiB, with original pixel-font labels and dark backing. Optional; leave off when using Cerbios debug or an external profiler. Requires verified hook and Clear ABI. Hardware validation pending.")
+        info=W.QLabel("XBETUNE diagnostic strip: amber FPS and cyan minimum free MiB, white pixel-font labels, no opaque panel. Only glyph pixels are written; the game remains visible between them. Intended for a verified final backbuffer hook before presentation, so captured frames should include it. True alpha blending and hardware capture validation are outstanding. Optional; leave off when using Cerbios debug or another profiler.")
         info.setWordWrap(True); v.addWidget(info); v.addStretch()
+        preview=W.QLabel();preview.setToolTip("Geometry preview on a sample background, not an Xbox screenshot")
+        from PySide6 import QtGui
+        pix=QtGui.QPixmap(og.STRIP_WIDTH*3,og.STRIP_HEIGHT*3)
+        pix.fill(QtGui.QColor("#526f80"))
+        painter=QtGui.QPainter(pix)
+        for rect in og.strip_labels(0,0,3):
+            a,b,c,d=rect;painter.fillRect(a,b,c-a,d-b,QtGui.QColor("#e2e9f1"))
+        for row,values,color in ((0,(0,6,0),"#ffb347"),(1,(0,0,8),"#54d9df")):
+            for col,digit in enumerate(values):
+                for a,b,c,d in og.glyph_rects(digit,*og.digit_origin(0,0,3,row,col),3):
+                    painter.fillRect(a,b,c-a,d-b,QtGui.QColor(color))
+        painter.end();preview.setPixmap(pix)
+        v.insertWidget(v.count()-1,preview)
         tabs.addTab(p,"In-game overlay")
         from .engine_experiments_ui import EngineExperimentsTab
         self.engine_experiments=EngineExperimentsTab(self)

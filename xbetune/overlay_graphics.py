@@ -28,18 +28,34 @@ LETTERS={"X":("101","101","010","101","101"),"B":("110","101","110","101","110")
          "F":("111","100","110","100","100"),"P":("110","101","110","100","100"),"S":("011","100","010","001","110"),
          "M":("101","111","111","101","101"),"I":("111","010","010","010","111"),
          "N":("101","111","111","111","101"),"R":("110","101","110","101","101"),
-         "A":("010","101","111","101","101")}
+         "A":("010","101","111","101","101"),"E":("111","100","110","100","111"),
+         "U":("101","101","101","101","111")}
+STRIP_WIDTH=96
+STRIP_HEIGHT=22
 def label_rects(text,x,y,s):
     out=[]
     for i,ch in enumerate(text):
         for j,line in enumerate(LETTERS[ch]):
-            for k,p in enumerate(line):
-                if p=="1":out.append((x+(i*4+k)*s,y+j*s,x+(i*4+k+1)*s,y+(j+1)*s))
+            k=0
+            while k<len(line):
+                if line[k]=="0":k+=1;continue
+                start=k
+                while k<len(line) and line[k]=="1":k+=1
+                out.append((x+(i*4+start)*s,y+j*s,x+(i*4+k)*s,y+(j+1)*s))
     return out
+
+def strip_labels(x,y,scale):
+    return (label_rects("XBETUNE",x+2*scale,y+9*scale,scale)
+            +label_rects("FPS",x+34*scale,y+scale,scale)
+            +label_rects("MINRAM",x+65*scale,y+scale,scale))
+
+def digit_origin(x,y,scale,row,col):
+    return x+(34+31*row+10*col)*scale,y+8*scale
 
 def overlay_blob(cave,target,clear,qpc,qpf,state,minimum_pages,x,y,scale,flags):
     """One call per displayed frame; low tick delta modulo 2^32.
-    Branded XBT strip: amber FPS and cyan minimum free RAM in MiB.
+    Branded XBETUNE strip: amber FPS and cyan minimum free RAM in MiB.
+    Only foreground glyph pixels are drawn. Clear cannot alpha-blend a panel.
     Memory row reads verified separate telemetry, 0xffffffff displays dashes.
     """
     if not 0<flags<=0xffffffff or not 1<=scale<=4 or min(x,y)<0:
@@ -76,9 +92,8 @@ def overlay_blob(cave,target,clear,qpc,qpf,state,minimum_pages,x,y,scale,flags):
         c.emit(b"\x6a\x00\x6a\x00\x68"+u32(color)+b"\x68"+u32(flags)+b"\x68")
         static.append((len(c.data),rects));c.emit(bytes(4))
         c.emit(b"\x68"+u32(len(rects))+b"\xe8"+_rel32(cave+len(c.data)+5,clear))
-    clear_rects([(x,y,x+74*scale,y+24*scale)],0xff17212c)
-    labels=label_rects("XBT",x+2*scale,y+2*scale,scale)+label_rects("FPS",x+17*scale,y+2*scale,scale)+label_rects("MINRAM",x+45*scale,y+2*scale,scale)
-    clear_rects(labels,0xffe2e9f1)
+    # Do not clear a background rectangle: preserve the scene between glyphs.
+    clear_rects(strip_labels(x,y,scale),0xffe2e9f1)
     for row,(source,color,pages) in enumerate(((state+8,0xffffb347,False),(minimum_pages,0xff54d9df,True))):
         for col,divisor in enumerate((100,10,1)):
             tag=f"{row}_{col}"
@@ -107,14 +122,14 @@ def overlay_blob(cave,target,clear,qpc,qpf,state,minimum_pages,x,y,scale,flags):
     for off,row,col in absolute:
         struct.pack_into("<I",result,off,cave+len(result))
         for digit in range(11):
-            result.extend(glyph_entry(digit,x+(14+row*31+col*10)*scale,y+9*scale,scale))
+            result.extend(glyph_entry(digit,*digit_origin(x,y,scale,row,col),scale))
     for off,rects in static:
         struct.pack_into("<I",result,off,cave+len(result))
         result.extend(b"".join(struct.pack("<4i",*r) for r in rects))
     return bytes(result),instructions
 
 def overlay_recipes(xbe,analysis,call,cave,state,clear,minimum_pages,x,y,scale,flags,width,height):
-    if x<0 or y<0 or x+74*scale>width or y+24*scale>height:
+    if x<0 or y<0 or x+STRIP_WIDTH*scale>width or y+STRIP_HEIGHT*scale>height:
         raise PatchError("Overlay lies outside verified render target")
     imports={}
     for ordinal in (126,127):
