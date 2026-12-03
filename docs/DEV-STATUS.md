@@ -107,3 +107,5 @@ Adaptive retesting also works without a deep scan for exact original Xbox HD Pat
 ## Beta 10 release candidate
 
 Version 0.6.2-beta.10. Prior combined development commit ba64431 passed Linux and Windows tests and frozen GUI smoke test in run 47016603894. Release-specific workflow publishes only after both test/build jobs succeed, on the explicit Beta 10 release commit; main remains unchanged. Physical hardware and retail-game validation remain outstanding. See docs/BETA-10.md.
+
+Beta 10 publication recovery: run 47018792183 passed both test/build jobs but checkout cleaned the downloaded artifact from the workspace before publication. Checkout now precedes artifact download, which uses runner temporary storage and a nonempty-file check. A one-time publish-only job reuses the verified original run after checking the source SHA, successful jobs and nonexpired artifact. The release tag identifies the original verified application commit, not the publication-only fix. Main remains untouched.

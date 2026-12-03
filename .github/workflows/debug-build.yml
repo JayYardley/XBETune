@@ -34,6 +34,7 @@ concurrency:
 jobs:
   test:
     name: Python tests (Linux)
+    if: github.event_name != 'push' || github.event.head_commit.message != 'Recover Beta 10 publication from verified artifact'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -133,24 +134,68 @@ jobs:
             echo 'Use a tag like v0.6.2-debug.1'; exit 1
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           name: XBETune-Debug-windows-x64
-          path: release
-      - uses: actions/checkout@v5
+          path: ${{ runner.temp }}/xbetune-release
       - name: Publish prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ASSET="$RUNNER_TEMP/xbetune-release/XBETune-Debug-windows-x64.zip"
+          test -s "$ASSET"
           if [[ "$RELEASE_TAG" == 'v0.6.2-beta.10' ]]; then
-            gh release create "$RELEASE_TAG" release/XBETune-Debug-windows-x64.zip \
+            gh release create "$RELEASE_TAG" "$ASSET" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "XBETune Beta 10" --notes-file docs/BETA-10.md --prerelease
             exit 0
           fi
-          gh release create "$RELEASE_TAG" release/XBETune-Debug-windows-x64.zip \
+          gh release create "$RELEASE_TAG" "$ASSET" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "XBETune $RELEASE_TAG" \
             --notes "Windows x64 portable debug build. Includes the guided GUI and analysis engine. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
             --prerelease
+
+  recover-beta10:
+    name: Publish existing verified Beta 10 package
+    if: github.ref == 'refs/heads/dev/adaptive-graphics-lab' && github.event_name == 'push' && github.event.head_commit.message == 'Recover Beta 10 publication from verified artifact'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SOURCE_RUN: '47018792183'
+      SOURCE_SHA: 'f4723f415e9a90624a275c4ef99d3245b3d73a69'
+      RELEASE_TAG: v0.6.2-beta.10
+    steps:
+      - name: Verify original build provenance and successful test jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "dev/adaptive-graphics-lab" and .status == "completed"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" | jq -e '(.jobs | any(.name == "Python tests (Linux)" and .conclusion == "success")) and (.jobs | any(.name == "Windows x64 portable debug package" and .conclusion == "success"))'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts" | jq -e --arg sha "$SOURCE_SHA" '.artifacts | any(.name == "XBETune-Debug-windows-x64" and .expired == false and .workflow_run.head_sha == $sha)'
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: XBETune-Debug-windows-x64
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/xbetune-release
+      - name: Publish verified artifact as Beta 10
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ASSET="$RUNNER_TEMP/xbetune-release/XBETune-Debug-windows-x64.zip"
+          test -s "$ASSET"
+          unzip -tq "$ASSET"
+          gh release create "$RELEASE_TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "XBETune Beta 10" --notes-file docs/BETA-10.md --prerelease
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0))'
