@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=6
+DEVELOPMENT_REVISION=7
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -156,11 +156,26 @@ def generated_candidates(xbe,res,s,evidence):
                 more.extend(R.reduced_variants(c,xbe,res))
         if not more:break
         candidates=(candidates+more)[:128]
+    # Develop targeted reductions of exact failed plans, not generic heap edits.
+    # Reports may prioritize a reduction but never authorize new write locations.
+    from .memory_recovery import variants as recovery_variants,observed_failure,FAILURES
+    by_report={r.get("report_id"):r for r in evidence}
+    memory=[]
+    for c in candidates[:128]:
+        key="plan:"+R.plan_hash(c.recipes)
+        prior=tried.get(key)
+        if not prior or prior["outcome"] not in FAILURES:continue
+        measured=observed_failure(by_report.get(prior.get("report_id")),prior,s["source_sha256"],s["hardware"])
+        for strength,recovery in recovery_variants(xbe,res,c):
+            scores[R.plan_hash(recovery.recipes)]=110+strength*5+(20 if measured else 0)
+            memory.append(recovery)
+        if len(memory)>=24:break
+    candidates.extend(memory[:24])
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
         k="plan:"+R.plan_hash(c.recipes)
-        if k not in unique:
+        if k not in unique or (c.key.startswith("research-memory-recovery-") and not unique[k].stage.startswith("research-memory-recovery-")):
             ok,bad=R.evidence_score(evidence,s["source_sha256"],s["hardware"],plan=k[5:])
             unique[k]=Candidate(k,c.key,"generated",c,c.title,scores.get(k[5:],0)+max(-10,min(10,ok-bad)))
     return list(unique.values()),blocked,config
@@ -200,6 +215,7 @@ def select_next(candidates,s):
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
             # Prefer smaller or memory-reduced changes after startup failure.
             if c.kind=="known":return (0,-sum(a!=b for a,b in zip(c.value,last["key"].removeprefix("hd:"))),-c.value.count("1"))
+            if c.stage.startswith("research-memory-recovery-"):return (5,c.score,0)
             if c.stage.startswith("display-lean"):return (3,c.score,0)
             if "-reduce-" in c.stage:return (2,c.score,-len(c.value.recipes))
             if c.stage=="display":return (1,c.score,0)

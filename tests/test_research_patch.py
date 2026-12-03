@@ -220,3 +220,34 @@ def test_allocation_link_rejects_mismatch_and_unrelated_instructions():
     a=adjacent_allocation(x,res,TEXT,stores)
     assert a and not a.permits(3686400,64)
     assert not any(c.key.startswith("research-allocated-layout") for _,c in D.discover(x,res,(1280,720)))
+
+
+def test_targeted_memory_recovery_preserves_failed_plan(tmp_path):
+    from xbetune.memory_recovery import variants,observed_failure
+    from xbetune.plan import MSAA_CODES
+    data=bytearray(build())
+    # A real decoded PP-like structure with 2 buffers and 4x MSAA.
+    vals=((16,640),(20,480),(24,6),(28,2),(32,MSAA_CODES["4x"]),(48,1),(52,0x2a))
+    code=b"\x55\x8b\xec\x83\xec\x60"+b"".join(b"\xc7\x44\x24"+bytes([off])+struct.pack("<I",v) for off,v in vals)+b"\x8b\xe5\x5d\xc3"
+    data[0x1000:0x1100]=code+b"\xcc"*(0x100-len(code))
+    x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
+    parent=next(c for _,c in D.discover(x,res,(1280,720)) if c.key.startswith("research-present-structure") and any(v.va==TEXT+10 for v in c.recipes))
+    vv=variants(x,res,parent)
+    assert len(vv)==3
+    strongest=next(c for n,c in vv if n==2)
+    assert strongest.target==parent.target and strongest.recipes[:len(parent.recipes)]==parent.recipes
+    assert {struct.unpack("<I",v.new)[0] for v in strongest.recipes[len(parent.recipes):]}=={1,MSAA_CODES["none"]}
+    assert not variants(x,res,strongest)
+    out=tmp_path/"lean.xbe";lab.save_experiment(x,res,strongest,out,ram_mb=64,active_mode="auto")
+    assert bytes(x.data)==bytes(data)
+    key="plan:"+R.plan_hash(parent.recipes)
+    hist={"key":key,"sha256":"b"*64,"report_id":"r","stage":parent.key,"outcome":"black_screen"}
+    report={"report_id":"r","source_sha256":x.sha256(),"patched_sha256":"b"*64,"plan_sha256":key[5:],"baseline":"yes","hardware":HW,"stage_probe":{"mode":"allocation","entered":4,"returned":4,"null_returns":1}}
+    assert observed_failure(report,hist,x.sha256(),HW)
+    assert not observed_failure({**report,"patched_sha256":"c"*64},hist,x.sha256(),HW)
+    assert not observed_failure({**report,"stage_probe":{"mode":"allocation","entered":1,"returned":1,"null_returns":2}},hist,x.sha256(),HW)
+    state={"history":[hist],"hardware":HW,"source_sha256":x.sha256()}
+    candidates,_,_=P.generated_candidates(x,res,state,[report])
+    chosen,phase,_=P.select_next(candidates,state)
+    assert phase=="test" and chosen.stage.startswith("research-memory-recovery-")
+    assert chosen.score>=140
