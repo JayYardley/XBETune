@@ -279,3 +279,7 @@ Running a real file immediately exposed gaps the synthetic tests could not:
 ## Xbox HD Patcher integration
 
 Game-specific Xbox HD Patcher definitions by **[Mulzoffh](https://github.com/mulzoffh/xbox-hd-patcher)** are integrated with permission reported by the XBETune maintainer. The dedicated workspace identifies exact supported revisions, retains upstream options and memory notes, and checks output MD5 against the author's expected result. Imported work remains distinct from XBETune-generated patches. See [credits and provenance](docs/INDEPENDENT-DEVELOPMENT.md).
+
+## Languages
+
+XBETune detects your system UI language on launch (English, Spanish, Brazilian Portuguese). Use Settings → Language to override it, or select Automatic; restart to apply changes. Initial translations cover main navigation, guided testing and upstream patch selection. Advanced research text falls back to English where untranslated. Xbox HD Patcher option descriptions use Mulzoffh’s supplied translations.

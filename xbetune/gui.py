@@ -8,6 +8,7 @@ import re
 import sys
 
 import numpy as np
+from .localization import tr
 from PySide6 import QtCore, QtGui, QtWidgets as W
 
 from .analysis import Analyzer, ScanCancelled, lvl
@@ -538,7 +539,7 @@ class Planner(W.QWidget):
         for i, (lbl, w) in enumerate((("Back buffers", self.buf), ("V-sync", self.vs), ("MSAA", self.msaa))):
             l1.addWidget(W.QLabel(lbl), 2, i); l1.addWidget(w, 3, i)
         l1.addWidget(self.wsflag, 4, 0)
-        l1.addWidget(W.QLabel("Existing game code branch (advanced)"), 4, 1); l1.addWidget(self.scen, 4, 2)
+        l1.addWidget(W.QLabel(tr("Existing game code branch (advanced)")), 4, 1); l1.addWidget(self.scen, 4, 2)
         self.mode_info = W.QLabel(""); self.mode_info.setWordWrap(True); l1.addWidget(self.mode_info, 5, 0, 1, 3)
         v.addWidget(g1)
         g2 = W.QGroupBox("Camera / projection"); l2 = W.QGridLayout(g2)
@@ -701,11 +702,19 @@ class MainWindow(W.QMainWindow):
         self._graph_needs_refresh = True
         self._last_kb_stats = None
         self._advanced_pending = set()
+        from .localization import initialize
+        initialize()
         self._build_ui()
         # Apply the selected theme even when callers construct MainWindow
         # directly (tests, embedded launchers), rather than through main().
         apply_theme(W.QApplication.instance(), self.dark_chk.isChecked())
         self._set_status()
+
+    def change_language(self, code):
+        from .localization import set_preference, preference
+        if code==preference():return
+        set_preference(code)
+        W.QMessageBox.information(self,tr("Language"),tr("Restart XBETune to apply the new language. Your current session is unchanged."))
 
     def closeEvent(self, event):
         if getattr(self,"workbench",None) and self.workbench.busy():
@@ -734,26 +743,33 @@ class MainWindow(W.QMainWindow):
         tb = self.addToolBar("main")
         tb.setMovable(False)
         style = self.style()
-        for caption, icon, fn in (("Open game", W.QStyle.SP_DialogOpenButton, self.open_dialog),
-                                  ("Scan folder", W.QStyle.SP_DirOpenIcon, self.pick_folder),
-                                  ("Scan again", W.QStyle.SP_BrowserReload, self.analyse)):
+        for caption, icon, fn in ((tr("Open game"), W.QStyle.SP_DialogOpenButton, self.open_dialog),
+                                  (tr("Scan folder"), W.QStyle.SP_DirOpenIcon, self.pick_folder),
+                                  (tr("Scan again"), W.QStyle.SP_BrowserReload, self.analyse)):
             action = tb.addAction(style.standardIcon(icon), caption)
             action.triggered.connect(fn)
         tb.addSeparator()
-        self.low_chk = W.QCheckBox("Include speculative KB matches")
+        self.low_chk = W.QCheckBox(tr("Include speculative KB matches"))
         self.low_chk.setToolTip("Experimental patterns may be false positives. Leave this off for normal scans.")
-        self.dark_chk = W.QCheckBox("Dark appearance")
+        self.dark_chk = W.QCheckBox(tr("Dark appearance"))
         self.dark_chk.setChecked(bool(QtCore.QSettings("xbetune", "xbetune").value("dark", True, type=bool)))
         self.dark_chk.toggled.connect(self.set_dark)
         settings_menu = W.QMenu(self)
-        settings_menu.addAction("Open knowledge base…", self.open_kb)
+        settings_menu.addAction(tr("Open knowledge base…"), self.open_kb)
+        settings_menu.addSeparator()
+        from .localization import LANGUAGES, preference
+        language_menu=settings_menu.addMenu(tr("Language"))
+        language_group=QtGui.QActionGroup(language_menu);language_group.setExclusive(True)
+        for code,label in LANGUAGES.items():
+            action=language_menu.addAction(tr(label));action.setCheckable(True);action.setChecked(code==preference());language_group.addAction(action)
+            action.triggered.connect(lambda checked,code=code:self.change_language(code) if checked else None)
         settings_menu.addSeparator()
         for widget in (self.low_chk, self.dark_chk):
             item = W.QWidgetAction(settings_menu)
             item.setDefaultWidget(widget)
             settings_menu.addAction(item)
         settings = W.QToolButton(self)
-        settings.setText("Settings")
+        settings.setText(tr("Settings"))
         settings.setIcon(style.standardIcon(W.QStyle.SP_FileDialogDetailedView))
         settings.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         settings.setPopupMode(W.QToolButton.InstantPopup)
@@ -765,19 +781,19 @@ class MainWindow(W.QMainWindow):
         # ---- Guided home. The complex patch planner is deliberately NOT the start screen.
         sm = W.QWidget(); sv = W.QVBoxLayout(sm)
         sv.setContentsMargins(24, 20, 24, 20); sv.setSpacing(14)
-        title = W.QLabel("Make your Xbox games look better")
+        title = W.QLabel(tr("Make your Xbox games look better"))
         title.setObjectName("heroTitle")
         sv.addWidget(title)
-        intro = W.QLabel("Open a game, find genuinely useful 720p candidates, and test them without changing your original files.")
+        intro = W.QLabel(tr("Open a game, find genuinely useful 720p candidates, and test them without changing your original files."))
         intro.setObjectName("mutedText")
         intro.setWordWrap(True); sv.addWidget(intro)
         actions = W.QHBoxLayout()
-        for caption, handler in (("Open an Xbox game…", self.open_dialog),
-                                 ("Whole game / ISO / CCI…", self.open_whole_game),
-                                 ("Explore JMP patches…", self.open_reference)):
+        for caption, handler in ((tr("Open an Xbox game…"), self.open_dialog),
+                                 (tr("Whole game / ISO / CCI…"), self.open_whole_game),
+                                 (tr("Explore JMP patches…"), self.open_reference)):
             b = W.QPushButton(caption)
             b.setMinimumHeight(44); b.clicked.connect(handler)
-            if caption.startswith("Open an Xbox"):
+            if handler == self.open_dialog:
                 b.setObjectName("primaryButton")
             actions.addWidget(b)
         sv.addLayout(actions)
@@ -810,7 +826,7 @@ class MainWindow(W.QMainWindow):
         bottom.addWidget(raw_btn)
         bottom.addStretch(1)
         sv.addLayout(bottom)
-        self.tabs.addTab(sm, "Home")
+        self.tabs.addTab(sm, tr("Home"))
         # External patch archaeology: parse JMP+INI and compare structures
         # without touching the opened XBE or automatically promoting findings.
         from .reference_ui import ReferenceTab
@@ -819,7 +835,7 @@ class MainWindow(W.QMainWindow):
         # patch planning remains available for experienced researchers.
         from .test_lab_ui import TestLabTab
         self.test_lab = TestLabTab(self)
-        self.tabs.addTab(self.test_lab, "720p Lab")
+        self.tabs.addTab(self.test_lab, tr("720p Lab"))
         self.patch_page = W.QWidget(); pv = W.QVBoxLayout(self.patch_page)
         pv.setContentsMargins(14, 12, 14, 12)
         step = W.QLabel("Step 2 of 3  ·  Set up a test patch")
@@ -891,7 +907,7 @@ class MainWindow(W.QMainWindow):
         sp.hide()
         pv.addLayout(row)
         pv.addWidget(self.q_msg)
-        self.tabs.addTab(self.patch_page, "Manual tools")
+        self.tabs.addTab(self.patch_page, tr("Manual tools"))
 
         # ---- Batch
         bt = W.QWidget(); self.batch_page = bt; bl = W.QVBoxLayout(bt)
@@ -909,14 +925,14 @@ class MainWindow(W.QMainWindow):
         self.batch.itemDoubleClicked.connect(self.open_from_batch)
         bl.addWidget(self.batch)
         self.batch_lbl = W.QLabel("Double-click a row to open it in the other tabs."); bl.addWidget(self.batch_lbl)
-        self.tabs.addTab(bt, "Batch scan")
-        self.tabs.addTab(self.reference_tab, "Study a JMP")
+        self.tabs.addTab(bt, tr("Batch scan"))
+        self.tabs.addTab(self.reference_tab, tr("Study a JMP"))
         from .patch_catalog_ui import CommunityPatchesTab
         self.community_patches = CommunityPatchesTab(self)
-        self.tabs.addTab(self.community_patches, "Patch library")
+        self.tabs.addTab(self.community_patches, tr("Patch library"))
         self.advanced = W.QTabWidget()
         self.advanced.currentChanged.connect(self._on_workspace_tab)
-        self.tabs.addTab(self.advanced, "Research")
+        self.tabs.addTab(self.advanced, tr("Research"))
 
         # ---- Findings: grouped by confidence, then category
         fw = W.QWidget(); fv = W.QVBoxLayout(fw)
@@ -927,7 +943,7 @@ class MainWindow(W.QMainWindow):
         self.detail = W.QPlainTextEdit(readOnly=True); self.detail.setFont(MONO)
         sp2 = W.QSplitter(QtCore.Qt.Vertical); sp2.addWidget(self.ftree); sp2.addWidget(self.detail); sp2.setSizes([520, 220])
         fv.addWidget(sp2)
-        self.advanced.addTab(fw, "Findings")
+        self.advanced.addTab(fw, tr("Findings"))
 
         # ---- Functions
         self.funcs = table(["Address", "Size", "Insns", "Calls", "Name", "Fingerprint"])
@@ -945,7 +961,7 @@ class MainWindow(W.QMainWindow):
         left = W.QWidget(); lv = W.QVBoxLayout(left); lv.addWidget(self.filter)
         lv.addLayout(limitrow); lv.addWidget(self.funcs)
         sp3 = W.QSplitter(); sp3.addWidget(left); sp3.addWidget(self.dis); sp3.setSizes([500, 800])
-        self.advanced.addTab(sp3, "Functions")
+        self.advanced.addTab(sp3, tr("Functions"))
 
         # ---- Hex
         hexw = W.QWidget(); hv = W.QVBoxLayout(hexw)
@@ -954,10 +970,10 @@ class MainWindow(W.QMainWindow):
         self.advanced.addTab(hexw, "Hex")
 
         self.textures = TextureTab(); self.textures.replace_requested.connect(self.on_replace_texture)
-        self.advanced.addTab(self.textures, "Textures")
-        self.caves = table(["VA", "File off", "Size", "Section", "Note"]); self.advanced.addTab(self.caves, "Code caves")
-        self.graph = GraphView(); self.advanced.addTab(self.graph, "Evidence graph")
-        self.history = table(["#", "Time", "Type", "Detail"]); self.advanced.addTab(self.history, "KB / history")
+        self.advanced.addTab(self.textures, tr("Textures"))
+        self.caves = table(["VA", "File off", "Size", "Section", "Note"]); self.advanced.addTab(self.caves, tr("Code caves"))
+        self.graph = GraphView(); self.advanced.addTab(self.graph, tr("Evidence graph"))
+        self.history = table(["#", "Time", "Type", "Detail"]); self.advanced.addTab(self.history, tr("KB / history"))
         perf_page = W.QWidget(); perf_v = W.QVBoxLayout(perf_page)
         perf_v.addWidget(W.QLabel("Analysis timings · useful when scans feel slow"))
         self.perf_table = table(["Analysis stage", "Time (seconds)"], sortable=False)
@@ -965,15 +981,15 @@ class MainWindow(W.QMainWindow):
         btn = W.QPushButton("Copy performance diagnostics")
         btn.clicked.connect(self.copy_performance)
         perf_v.addWidget(btn)
-        self.advanced.addTab(perf_page, "Performance")
+        self.advanced.addTab(perf_page, tr("Performance"))
         from .adaptive_graphics_ui import AdaptiveGraphicsTab
         self.adaptive_graphics = AdaptiveGraphicsTab(self)
-        self.tabs.addTab(self.adaptive_graphics, "Adaptive graphics")
+        self.tabs.addTab(self.adaptive_graphics, tr("Adaptive graphics"))
         self.test_lab.external_telemetry.toggled.connect(self.adaptive_graphics.external_telemetry.setChecked)
         self.adaptive_graphics.external_telemetry.toggled.connect(self.test_lab.external_telemetry.setChecked)
         from .workbench_ui import WorkbenchTab
         self.workbench=WorkbenchTab(self)
-        self.tabs.addTab(self.workbench,"Graphics workbench")
+        self.tabs.addTab(self.workbench,tr("Graphics workbench"))
         from .hd_catalog_ui import HDPatcherTab
         self.hd_patcher=HDPatcherTab(self)
         self.tabs.addTab(self.hd_patcher,"Xbox HD Patcher")
@@ -1605,7 +1621,7 @@ class MainWindow(W.QMainWindow):
             done += info["ok"]
             if not info["ok"]:
                 fails.append(f"{r['name']}: {info['why']}")
-        W.QMessageBox.information(self, "Done", f"{done}/{len(todo)} patched into {d} using the Summary-tab options." + ("\n\n" + "\n".join(fails[:10]) if fails else ""))
+        W.QMessageBox.information(self, tr("Done"), f"{done}/{len(todo)} patched into {d} using the Summary-tab options." + ("\n\n" + "\n".join(fails[:10]) if fails else ""))
 
     # ---------------- findings / functions / misc views ----------------
     def refresh_performance(self):

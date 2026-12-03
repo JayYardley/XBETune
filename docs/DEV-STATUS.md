@@ -69,3 +69,7 @@ Overlay revision: full XBETUNE branding, horizontal foreground-only diagnostic g
 ## Credited upstream integration
 
 13 original Xbox HD Patcher definitions by Mulzoffh at 8d13f55bebbe1f8546c33e4795a5caa0589b012d; exact MD5 matching, original-span validation, growth and output verification, reversible combinations, known older builds identified without applying unsupported changes, attributed lab manifests. Separate workspace and Test Lab link. External telemetry suppresses upstream overlay. The independent generator remains separate. Actual retail output and downstream portable-format attribution remain unverified/outstanding.
+
+## Interface localization
+
+Automatic Qt system UI language detection uses the ordered system language preferences, falling back to English. English, Spanish and Brazilian Portuguese; Portuguese locales use pt-BR. Settings > Language persists an explicit override or automatic mode and applies it on restart to avoid losing the current session. Initial native translations cover navigation, guided Lab controls, workbench controls, tool manager and Xbox HD Patcher interface. The original author’s translated option labels, descriptions and memory notes are used unchanged where available. Advanced findings, disassembly, dynamically generated diagnostics, some dialogs and other research controls remain English. No translation of hashes, paths, identifiers or file data.

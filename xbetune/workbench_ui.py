@@ -1,4 +1,5 @@
 """Native Qt workbench pages. Existing pages remain intact."""
+from .localization import tr
 from PySide6 import QtWidgets as W,QtCore
 from pathlib import Path
 import json
@@ -31,18 +32,18 @@ class WorkbenchTab(W.QWidget):
     def __init__(self,host):
         super().__init__();self.host=host;self.records=[];self.worker=None;self.source_sha=None
         root=W.QVBoxLayout(self)
-        title=W.QLabel("Graphics & performance workbench");title.setStyleSheet("font-size: 19px; font-weight: 600;")
+        title=W.QLabel(tr("Graphics & performance workbench"));title.setStyleSheet("font-size: 19px; font-weight: 600;")
         root.addWidget(title)
         self.pages=W.QTabWidget();root.addWidget(self.pages,1)
         self.make_pipeline();self.make_profiles();self.make_campaign();self.make_history();self.make_export()
         from .debugger_ui import DebuggerTab
-        self.debugger=DebuggerTab(self);self.pages.addTab(self.debugger,"Runtime debugger")
+        self.debugger=DebuggerTab(self);self.pages.addTab(self.debugger,tr("Runtime debugger"))
     def make_pipeline(self):
         p=W.QWidget();v=W.QVBoxLayout(p)
         self.engine=W.QPlainTextEdit();self.engine.setReadOnly(True);self.engine.setMaximumHeight(110);v.addWidget(self.engine)
         self.pipeline=W.QTreeWidget();self.pipeline.setHeaderLabels(["Pipeline stage / finding","Address","Confidence"]);self.pipeline.setColumnWidth(0,400);v.addWidget(self.pipeline,1)
-        b=W.QPushButton("Open selected finding in research workspace");b.clicked.connect(self.open_finding);v.addWidget(b)
-        self.pages.addTab(p,"Engine & pipeline")
+        b=W.QPushButton(tr("Open selected finding in research workspace"));b.clicked.connect(self.open_finding);v.addWidget(b)
+        self.pages.addTab(p,tr("Engine & pipeline"))
     def make_profiles(self):
         p=W.QWidget();v=W.QVBoxLayout(p);form=W.QFormLayout()
         self.name=W.QLineEdit("Stock Xbox");self.ram=W.QComboBox();self.ram.addItems(["64","128","256"])
@@ -52,12 +53,12 @@ class WorkbenchTab(W.QWidget):
         self.cable=W.QComboBox();self.cable.addItems(["component","composite","svideo"])
         self.env=W.QComboBox();self.env.addItems(["original_xbox","xemu"])
         self.target=W.QComboBox();self.target.addItem("720p",(1280,720));self.target.addItem("Anamorphic SD",(720,480))
-        for n,f in (("Profile name",self.name),("RAM (MiB)",self.ram),("CPU (MHz)",self.cpu),("Video encoder",self.encoder),("BIOS",self.bios),("Region",self.region),("Cable",self.cable),("Environment",self.env),("Experiment target",self.target)):form.addRow(n,f)
+        for n,f in ((tr("Profile name"),self.name),("RAM (MiB)",self.ram),("CPU (MHz)",self.cpu),(tr("Video encoder"),self.encoder),("BIOS",self.bios),(tr("Region"),self.region),(tr("Cable"),self.cable),(tr("Environment"),self.env),(tr("Experiment target"),self.target)):form.addRow(n,f)
         v.addLayout(form);self.estimate=W.QLabel();self.estimate.setWordWrap(True);v.addWidget(self.estimate)
         for f in (self.ram,self.target):f.currentIndexChanged.connect(self.update_estimate)
-        b=W.QPushButton("Save hardware profile…");b.clicked.connect(self.save_profile);v.addWidget(b)
-        b=W.QPushButton("Load hardware profile…");b.clicked.connect(self.load_profile);v.addWidget(b);v.addStretch()
-        self.pages.addTab(p,"Hardware profiles");self.update_estimate()
+        b=W.QPushButton(tr("Save hardware profile…"));b.clicked.connect(self.save_profile);v.addWidget(b)
+        b=W.QPushButton(tr("Load hardware profile…"));b.clicked.connect(self.load_profile);v.addWidget(b);v.addStretch()
+        self.pages.addTab(p,tr("Hardware profiles"));self.update_estimate()
     def profile(self):
         return wb.HardwareProfile(self.name.text(),int(self.ram.currentText()),self.cpu.value(),self.encoder.currentText(),self.bios.text(),self.cable.currentText(),self.region.currentText(),self.env.currentText())
     def update_estimate(self,*_):
@@ -84,16 +85,16 @@ class WorkbenchTab(W.QWidget):
         info=W.QLabel("Generate distinct cumulative variants from the existing Test Lab. Optionally pack and sample each in xemu. A running emulator is not proof of successful gameplay.")
         info.setWordWrap(True);v.addWidget(info)
         self.queue=W.QTreeWidget();self.queue.setHeaderLabels(["Stage","Status","Evidence / output"]);v.addWidget(self.queue,1)
-        self.create=W.QPushButton("Generate experiment campaign…");self.create.clicked.connect(self.create_campaign);v.addWidget(self.create)
+        self.create=W.QPushButton(tr("Generate experiment campaign…"));self.create.clicked.connect(self.create_campaign);v.addWidget(self.create)
         form=W.QFormLayout();self.game=W.QLineEdit();self.packer=W.QLineEdit();self.emulator=W.QLineEdit()
         for label,field,folder in (("Extracted game folder",self.game,True),("XISO packer",self.packer,False),("xemu executable",self.emulator,False)):
-            row=W.QWidget();r=W.QHBoxLayout(row);r.setContentsMargins(0,0,0,0);r.addWidget(field);b=W.QPushButton("Browse…")
+            row=W.QWidget();r=W.QHBoxLayout(row);r.setContentsMargins(0,0,0,0);r.addWidget(field);b=W.QPushButton(tr("Browse…"))
             b.clicked.connect(lambda _,f=field,d=folder:self.browse(f,d));r.addWidget(b);form.addRow(label,row)
-        self.seconds=W.QSpinBox();self.seconds.setRange(1,300);self.seconds.setValue(25);form.addRow("Seconds per variant",self.seconds);v.addLayout(form)
-        self.run=W.QPushButton("Run campaign in xemu");self.run.clicked.connect(self.run_campaign);v.addWidget(self.run)
-        self.stop=W.QPushButton("Stop after current operation");self.stop.clicked.connect(self.stop_campaign);self.stop.setEnabled(False);v.addWidget(self.stop)
-        b=W.QPushButton("Manage / download testing tools…");b.clicked.connect(self.manage_tools);v.addWidget(b)
-        self.pages.addTab(p,"Experiment campaigns")
+        self.seconds=W.QSpinBox();self.seconds.setRange(1,300);self.seconds.setValue(25);form.addRow(tr("Seconds per variant"),self.seconds);v.addLayout(form)
+        self.run=W.QPushButton(tr("Run campaign in xemu"));self.run.clicked.connect(self.run_campaign);v.addWidget(self.run)
+        self.stop=W.QPushButton(tr("Stop after current operation"));self.stop.clicked.connect(self.stop_campaign);self.stop.setEnabled(False);v.addWidget(self.stop)
+        b=W.QPushButton(tr("Manage / download testing tools…"));b.clicked.connect(self.manage_tools);v.addWidget(b)
+        self.pages.addTab(p,tr("Experiment campaigns"))
     def browse(self,field,folder):
         path=W.QFileDialog.getExistingDirectory(self,"Choose folder") if folder else W.QFileDialog.getOpenFileName(self,"Choose executable")[0]
         if path:field.setText(path)
@@ -134,9 +135,9 @@ class WorkbenchTab(W.QWidget):
     def make_history(self):
         p=W.QWidget();v=W.QVBoxLayout(p)
         self.history=W.QTreeWidget();self.history.setHeaderLabels(["Stage","Hardware","Assessment","Time"]);v.addWidget(self.history,1)
-        b=W.QPushButton("Import a recorded Test Lab result…");b.clicked.connect(self.import_outcome);v.addWidget(b)
-        b=W.QPushButton("Refresh outcome history");b.clicked.connect(self.refresh_history);v.addWidget(b)
-        self.pages.addTab(p,"Outcome history")
+        b=W.QPushButton(tr("Import a recorded Test Lab result…"));b.clicked.connect(self.import_outcome);v.addWidget(b)
+        b=W.QPushButton(tr("Refresh outcome history"));b.clicked.connect(self.refresh_history);v.addWidget(b)
+        self.pages.addTab(p,tr("Outcome history"))
     def refresh_history(self):
         self.history.clear()
         if not self.host.xbe:return
@@ -148,10 +149,10 @@ class WorkbenchTab(W.QWidget):
         p=W.QWidget();v=W.QVBoxLayout(p)
         info=W.QLabel("Export equal-length XBE differences to standard IPS or BPS for external patch managers. The JSON sidecar identifies source, target and patch hashes. No compatibility claim is implied.")
         info.setWordWrap(True);v.addWidget(info)
-        self.modified=W.QLineEdit();row=W.QHBoxLayout();row.addWidget(self.modified);b=W.QPushButton("Browse patched XBE…");b.clicked.connect(lambda:self.browse(self.modified,False));row.addWidget(b);v.addLayout(row)
+        self.modified=W.QLineEdit();row=W.QHBoxLayout();row.addWidget(self.modified);b=W.QPushButton(tr("Browse patched XBE…"));b.clicked.connect(lambda:self.browse(self.modified,False));row.addWidget(b);v.addLayout(row)
         self.format=W.QComboBox();self.format.addItems(["BPS","IPS"]);v.addWidget(self.format)
-        b=W.QPushButton("Export portable patch…");b.clicked.connect(self.export_patch);v.addWidget(b);v.addStretch()
-        self.pages.addTab(p,"Portable patch export")
+        b=W.QPushButton(tr("Export portable patch…"));b.clicked.connect(self.export_patch);v.addWidget(b);v.addStretch()
+        self.pages.addTab(p,tr("Portable patch export"))
     def export_patch(self):
         try:
             if not self.host.xbe or not self.host.xbe.path:raise ValueError("Load original XBE first")
