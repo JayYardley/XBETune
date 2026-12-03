@@ -127,6 +127,7 @@ class AnalysisResult:
         self.symbols: dict = {}
         self.video_scope: dict = {}
         self.learn_records: list = []
+        self.computed_dimensions: list = []
 
     def func_at(self, va):
         i = bisect.bisect_right(self.starts, va) - 1
@@ -420,6 +421,10 @@ class Analyzer:
             self.func_stores[fi.va] = stores
         if hits:
             self.res_hits[fi.va] = hits
+        from .computed_dimensions import pairs, MAX_LEADS
+        if len(res.computed_dimensions)<MAX_LEADS:
+            from itertools import islice
+            res.computed_dimensions.extend((fi.va,w,h,end) for w,h,end in islice(pairs(insns),MAX_LEADS-len(res.computed_dimensions)))
 
     # ------------------------------------------------------------------ findings
     def add(self, cat, title, va, func_va, conf, evidence=None, data=None, patchable=False):

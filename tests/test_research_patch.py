@@ -106,3 +106,38 @@ def test_coordinated_hypotheses_require_no_improvement_component():
     assert P.select_next([combo,first],s)[0]==combo
     s["history"][0]["outcome"]="black_screen"
     assert P.select_next([combo,first],s)[0] is None
+
+
+def test_computed_dimensions_real_analyzer_and_writer(tmp_path,monkeypatch):
+    from xbetune.computed_dimensions import pairs
+    from xbetune.disasm import disasm
+    # 320*2=640; 120*4=480. Inverse seeds 640 and 180 for 1280*720.
+    code=(b"\x55\x8b\xec\x83\xec\x60"
+          +b"\xb8"+struct.pack("<I",320)+b"\xd1\xe0\x89\x44\x24\x10"
+          +b"\xb9"+struct.pack("<I",120)+b"\xc1\xe1\x02\x89\x4c\x24\x14"
+          +b"\x8b\xe5\x5d\xc3")
+    data=bytearray(build());data[0x1000:0x1100]=code+b"\xcc"*(0x100-len(code))
+    x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
+    pair=next((w,h) for fn,w,h,end in res.computed_dimensions if fn==TEXT)
+    assert (pair[0].value,pair[1].value)==(640,480)
+    assert pair[0].replacement(1280)==640 and pair[1].replacement(720)==180
+    assert pair[0].replacement(1279) is None
+    exp=next(c for _,c in D.discover(x,res,(1280,720)) if c.key.startswith("research-computed-dimensions"))
+    path=tmp_path/"computed.xbe"
+    lab.save_experiment(x,res,exp,path,ram_mb=64,active_mode="auto")
+    patched=Xbe.load(str(path))
+    check=list(pairs(disasm(patched.read_va(TEXT,len(code)),TEXT)))
+    assert any((w.value,h.value)==(1280,720) for w,h,_ in check)
+    assert bytes(x.data)==bytes(data)
+    assert all(len(v.expected)==len(v.new)==4 for v in exp.recipes)
+
+def test_computed_refuses_unknown_arithmetic_or_branch():
+    from xbetune.computed_dimensions import pairs
+    from xbetune.disasm import disasm
+    chain=b"\xb8"+struct.pack("<I",320)+b"\xd1\xe0\x89\x44\x24\x10"
+    second=b"\xb9"+struct.pack("<I",120)+b"\xc1\xe1\x02\x89\x4c\x24\x14"
+    assert list(pairs(disasm(chain+second,TEXT)))
+    assert not list(pairs(disasm(chain+b"\x75\x00"+second,TEXT)))
+    assert not list(pairs(disasm(chain.replace(b"\xd1\xe0",b"\x31\xc0")+second,TEXT)))
+    # A different register used as the destination base is not a fixed structure.
+    assert not list(pairs(disasm(chain+second.replace(b"\x89\x4c\x24\x14",b"\x89\x48\x14"),TEXT)))

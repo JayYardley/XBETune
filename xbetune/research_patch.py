@@ -79,11 +79,11 @@ def _referenced_pairs(xbe,res):
             yield start,dims,fns,len(callers)
 
 def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
-    if not getattr(res,"findings",None) and not getattr(res,"xrefs",None):return []
+    if not (getattr(res,"findings",None) or getattr(res,"xrefs",None) or getattr(res,"computed_dimensions",None)):return []
     # Real analyzer findings have IDs and concrete sites. Do not treat generic
     # UI rows or incomplete findings as patchable evidence.
     findings={f.id:f for f in res.findings if getattr(f,"id",None)}
-    if not findings and not getattr(res,"xrefs",None):return []
+    if not findings and not getattr(res,"xrefs",None) and not getattr(res,"computed_dimensions",None):return []
     opts=plan.PlanOptions(backbuffer=target,viewport=target,internal=target,scenario="any",include_speculative=True,scale_render_targets=True,buffers=1,msaa="none")
     rows=plan.build_plan(res,opts)
     by_finding=defaultdict(list)
@@ -142,6 +142,23 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
                         lean.extend(other.build(other.proposed))
                     if lean:add("lean-present",score-2,list(recipes)+lean,"Same proposed dimensions with fewer identified buffers or samples.",f.func_va,dims)
             except (ValueError,KeyError,PatchError,TypeError):continue
+    # Arithmetic-derived dimensions, collected from decoded straight-line chains
+    # in the normal analyzer sweep. Validate both original immediate encodings
+    # and all final branch targets before proposing the solved seeds.
+    from .computed_dimensions import seed_site
+    from bisect import bisect_right
+    branch_targets=sorted(getattr(res,"branch_destinations",()))
+    for fn,w,h,end in getattr(res,"computed_dimensions",()):
+        dims=(w.value,h.value)
+        if dims not in MODES or dims==target:continue
+        i=bisect_right(branch_targets,w.seed_va)
+        if i<len(branch_targets) and branch_targets[i]<end:continue
+        if not all(_checked_immediate(xbe,seed_site(c)) for c in (w,h)):continue
+        seeds=[c.replacement(v) for c,v in zip((w,h),target)]
+        if any(v is None for v in seeds):continue
+        recipes=[Recipe(f"research:computed:{c.seed_va:x}","Calculated dimension seed",seed_site(c)["imm_va"],struct.pack("<I",c.seed),struct.pack("<I",v)) for c,v in zip((w,h),seeds)]
+        add("computed-dimensions",72+10*(fn in graphics),recipes,
+            "Adjacent dimension stores computed through bounded reversible arithmetic; exact replacement seeds solved without changing instruction lengths.",fn,dims)
     # Also search referenced width/height variables, including a single pair.
     if getattr(res,"xrefs",None):
         for va,dims,fns,n in _referenced_pairs(xbe,res):
@@ -157,7 +174,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
     for score,display,fn,dims in seeds:
         if not fn or not dims or display.touched[0] not in ("present-structure","lean-present"):continue
         for other_score,surface,other_fn,other_dims in seeds:
-            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure"):continue
+            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure","computed-dimensions"):continue
             related=fn==other_fn or fn in getattr(res,"callers",{}).get(other_fn,()) or other_fn in getattr(res,"callers",{}).get(fn,())
             if not related:continue
             # Never merge two interpretations of the same bytes, even if equal.
