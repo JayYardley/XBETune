@@ -1,10 +1,16 @@
+# XBETune Beta 10
+
+**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug.exe`. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 10 release notes](docs/BETA-10.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
+
+---
+
 ## Whole-game xemu coverage (new experimental capability)
 
 **Home → Whole game / ISO / CCI…** or **720p Lab → Game coverage & unattended checks…** now inventories **every** `.xbe` in complete game media, not just `default.xbe`. It maps embedded references to other XBEs (with confidence labels), reports missing targets, and optionally attempts each executable in an isolated temporary XISO and time-limited xemu instance. The source game is never modified. `xdvdfs` is required for ISO extraction and repacking; CCI additionally requires a user-provided `xverter` converter. `-display none` NV2A traces are experimental, and target-sized surfaces **do not prove** native 720p scene rendering. See [Game coverage and headless tracing](docs/GAME-COVERAGE-HEADLESS.md) for commands, safety, and limitations.
 
 # XBETune v0.6.2 — Guided usability preview
 
-**For ordinary users:** On Windows, extract the archive, then double-click **Start XBETune.bat**. On first launch it will run **Setup XBETune.bat** to create a local Python environment and install the requirements. This is a *source edition*, **not** a prebuilt Windows executable. The GitHub Actions workflow is prepared to build a portable Windows x64 debug EXE **once the source is pushed to the repository**. Python 3.11 and internet access are necessary for first-time source setup.
+**For source-edition users only:** On Windows, extract the source archive, then double-click **Start XBETune.bat**. On first launch it will run **Setup XBETune.bat** to create a local Python environment and install the requirements. This is a *source edition*, **not** a prebuilt Windows executable. The GitHub Actions workflow is prepared to build a portable Windows x64 debug EXE **once the source is pushed to the repository**. Python 3.11 and internet access are necessary for first-time source setup.
 
 ## Everyday workflow
 
