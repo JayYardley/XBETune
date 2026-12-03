@@ -195,9 +195,17 @@ class AutomaticWindow(W.QMainWindow):
             if good and good.get("directory"):
                 self.button("Open last working test",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/good["directory"]))),True)
             if P.can_resume_development(s):self.button("Continue developing patches",self.retry_development,True)
+            from .recovery_workspace import eligible
+            if eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+    def recover_memory(self):
+        if self.busy() or not self.session:return
+        from .recovery_workspace_ui import RecoveryDialog
+        d=RecoveryDialog(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self)
+        d.exec()
+
     def retry_development(self):
         try:P.resume_development(self.folder,self.session);self.analysis=None;self.render();C.QTimer.singleShot(0,self.advance)
         except Exception as e:self.error(str(e))

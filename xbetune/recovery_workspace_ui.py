@@ -1,0 +1,106 @@
+"""Single workspace and next-action interface for memory recovery."""
+from PySide6 import QtWidgets as W,QtCore
+from . import recovery_workspace as R,heap_reduction as H,stage_probe,heap_comparison
+from .xbdm_reader import Monitor,address
+from .guided_heap_ui import GuidedDialog
+
+class Worker(QtCore.QThread):
+    done=QtCore.Signal(object);failed=QtCore.Signal(str)
+    def __init__(self,action,parent=None):
+        super().__init__(parent);self.action=action
+    def run(self):
+        try:self.done.emit(self.action())
+        except Exception as e:self.failed.emit(str(e))
+
+class RecoveryDialog(W.QDialog):
+    def __init__(self,folder,session,packer="",converter="",parent=None):
+        super().__init__(parent);self.ws=None;self.worker=None;self.handler=None
+        self.setWindowTitle("XBETune — Memory recovery investigation");self.resize(720,490)
+        v=W.QVBoxLayout(self)
+        self.heading=W.QLabel("Preparing isolated investigation…");v.addWidget(self.heading)
+        self.info=W.QLabel("No game files are changed. These are experimental XBE-only builds; copy each into an isolated game folder for testing. A compatible debug monitor is required.");self.info.setWordWrap(True);v.addWidget(self.info)
+        self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4 address");v.addWidget(self.host)
+        self.progress=W.QProgressBar();self.progress.setRange(0,5);v.addWidget(self.progress)
+        self.out=W.QPlainTextEdit(readOnly=True);v.addWidget(self.out,1)
+        self.next=W.QPushButton("Continue");self.next.clicked.connect(self.next_step);v.addWidget(self.next)
+        self.close_btn=W.QPushButton("Close — progress is saved");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn)
+        self.start(lambda:R.Workspace(folder,session,packer,converter),self.loaded)
+    def busy(self):return self.worker is not None
+    def start(self,fn,handler):
+        if self.busy():return
+        self.handler=handler;self.next.setEnabled(False);self.close_btn.setEnabled(False)
+        self.worker=Worker(fn,self);self.worker.done.connect(self.completed);self.worker.failed.connect(self.error)
+        self.worker.finished.connect(self.ready);self.worker.start()
+    @QtCore.Slot(object)
+    def completed(self,result):
+        try:self.handler(result)
+        except Exception as e:self.error(str(e))
+    @QtCore.Slot(str)
+    def error(self,message):self.out.appendPlainText("Refused: "+message)
+    @QtCore.Slot()
+    def ready(self):
+        w=self.worker;self.worker=None;w.deleteLater();self.close_btn.setEnabled(True)
+        self.refresh()
+    def loaded(self,ws):
+        self.ws=ws
+        # A partial arena run cannot be assumed uninterrupted after reopening.
+        ws.reset_partial()
+    def refresh(self):
+        if self.busy():return
+        self.next.setEnabled(self.ws is not None)
+        if not self.ws:return
+        try:phase=self.ws.phase()
+        except Exception as e:self.error(str(e));self.next.setEnabled(False);return
+        order=("prepare","capture","reduce","pair","compare","review")
+        self.progress.setValue(order.index(phase))
+        labels={"prepare":"Prepare arena diagnostic","capture":"Capture next gameplay checkpoint",
+                "reduce":"Review and export isolated heap reduction","pair":"Prepare matched memory comparison builds",
+                "compare":"Run or resume guided memory comparison","review":"Combined 720p experiment exported"}
+        self.heading.setText(labels[phase]);self.next.setText(labels[phase]);self.next.setEnabled(phase!="review")
+        if phase=="capture":
+            count=len(self.ws.samples());self.info.setText("Run "+str(self.ws.root/"arena.xbe")+" at original resolution. Keep this run uninterrupted. Reach "+H.STAGES[count].replace("_"," ")+", then capture.")
+        elif phase=="compare":self.info.setText("Run both matched diagnostic builds at original resolution. The guided session saves progress and verifies the running build. After a successful completed session, choose the saved session to export a combined experiment.")
+        elif phase=="review":self.info.setText(str(self.ws.combined)+" — UNVERIFIED, test separately. Original game unchanged.")
+    def confirm(self,title,text):
+        return W.QMessageBox.question(self,title,text)==W.QMessageBox.Yes
+    def next_step(self):
+        if not self.ws or self.busy():return
+        try:
+            ws=self.ws;phase=ws.phase()
+            if phase=="prepare":
+                if self.confirm("Expert diagnostic approval","Confirm unused executable/writable storage and single-owner arena context for the selected recognized diagnostic. Use isolated game copies and backed-up saves."):
+                    self.start(lambda:ws.prepare_arena(reviewed=True),lambda r:self.out.appendPlainText("Arena diagnostic prepared: "+str(ws.root/"arena.xbe")))
+            elif phase=="capture":
+                host=address(self.host.text());stage=H.STAGES[len(ws.samples())]
+                if not self.confirm("Capture checkpoint","Confirm this exact arena diagnostic is running at the indicated checkpoint in the same uninterrupted run."):return
+                def capture():
+                    with Monitor(host) as m:s=stage_probe.capture(ws.descriptor,m)
+                    ws.record(stage,s);return s
+                self.start(capture,lambda r:self.out.appendPlainText("Checkpoint saved: "+stage))
+            elif phase=="reduce":
+                # The initial budget assumes one 32-bit color and depth buffer,
+                # no MSAA; actual combined export independently recomputes cost.
+                if not self.confirm("Review heap experiment","Use 32-bit colour/depth, one backbuffer and no MSAA for the initial conservative trial estimate. Independently review all capacity consumers, failure handling and arena resets. Confirm the four checkpoints were captured in one uninterrupted original-mode run. Export only a separate experimental heap-only XBE?"):return
+                self.start(lambda:ws.reduce(reviewed=True),lambda r:self.out.appendPlainText("Isolated reduction exported: "+r["output"]))
+            elif phase=="pair":
+                if self.confirm("Expert diagnostic approval","Confirm matching unused code/data storage and single-owner existing statistics buffer in both builds."):
+                    self.start(lambda:ws.prepare_pair(reviewed=True),lambda r:self.out.appendPlainText("Matching diagnostic pair prepared."))
+            elif phase=="compare":
+                mode,ok=W.QInputDialog.getItem(self,"Next action","Choose",["Run / resume guided comparison","Export combined 720p from completed session"],0,False)
+                if not ok:return
+                if mode.startswith("Run"):
+                    pair=ws.verified_pair()
+                    d=GuidedDialog(pair,ws.pair,self);d.host.setText(self.host.text())
+                    if d.exec() and d.result_data:
+                        self.out.setPlainText(heap_comparison.describe(d.result_data))
+                else:
+                    path,_=W.QFileDialog.getOpenFileName(self,"Select completed guided session",str(ws.pair.parent),"Guided session (guided-session-*.json)")
+                    if path and self.confirm("Approve isolated HD test","Confirm original-mode testing was on the same Xbox in 480p, component connection, 720p enabled. Export a separate UNVERIFIED combined XBE?"):
+                        self.start(lambda:ws.export_hd(path,approved=True),lambda r:self.out.appendPlainText("Combined test exported: "+r["output"]))
+        except Exception as e:self.error(str(e))
+        self.refresh()
+    def reject(self):
+        if not self.busy():super().reject()
+    def closeEvent(self,event):
+        if self.busy():event.ignore()
+        else:super().closeEvent(event)
