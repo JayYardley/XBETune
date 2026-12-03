@@ -33,3 +33,27 @@ def test_report_sample_hash_and_privacy():
     s["patched_sha256"]="a"*64
     assert reports.add_probe_sample(r,s)
     assert r["stage_probe"]=={"mode":"return","entered":4,"returned":3,"last_hresult":0x80004005}
+
+
+def test_capture_checks_remote_hook_and_records_status(tmp_path):
+    from tests.test_engine_experiments import fixture
+    from tests.synth import DATA
+    from xbetune.runtime_graphics import checked_session
+    import json,struct
+    x,analysis,call,cave=fixture("CreateDevice")
+    storage=DATA+0xf00;off=x.va_to_off(storage);x.data[off:off+12]=bytes(12)
+    recipes=stage_probe.return_recipes(x,analysis,call,cave,storage)
+    session=checked_session(x,recipes)
+    output=tmp_path/"probe.xbe";output.write_bytes(session.xbe.data)
+    desc=stage_probe.descriptor(x,session.xbe,output,call,cave,storage,"return")
+    path=tmp_path/"probe.xbe.xbetune-probe.json";path.write_text(json.dumps(desc))
+    class FakeMonitor:
+        def readable_regions(self):return []
+        def read_probe_bytes(self,va,n,regions):
+            if va==storage:return struct.pack("<III",5,4,0x80004005)
+            return session.xbe.read_va(va,n)
+    result=stage_probe.capture(path,FakeMonitor())
+    assert result["entered"]==5 and result["returned"]==4 and result["last_hresult"]==0x80004005
+    class Wrong(FakeMonitor):
+        def read_probe_bytes(self,va,n,regions):return bytes(n)
+    with pytest.raises(DebugError,match="exact probe"):stage_probe.capture(path,Wrong())

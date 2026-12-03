@@ -296,3 +296,7 @@ If no automatic patch is available, the dialog explains why and provides access 
 ## Report a failed patch
 
 In Test Lab choose Report test result / failure, identify what happened, confirm whether the original works, and select your actual hardware. Keep the report local or preview and submit it to the public GitHub report inbox. The Results page offers diagnostic alternatives. [Shared report inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22). Do not include game files, BIOS, private paths or personal information. The maintainer can retrieve structured reports with `python -m tools.report_dashboard`.
+
+### Adaptive refinement and runtime evidence
+
+After refreshing the Test reports workspace, use community/local recommendations in the patch dialog and confirm actual test hardware. Graphics workbench > Experiment campaigns supports baseline-first adaptive retesting (up to 12 xemu runs), including exact credited upstream combinations and preflighted generated variants. Adaptive graphics > Runtime diagnostics exports a probe XBE and a matching descriptor; the runtime debugger can read counters from a compatible debug-enabled Xbox and the test report includes hash-matched numeric evidence. These are experimental diagnostics, not proof of working gameplay or native rendering.

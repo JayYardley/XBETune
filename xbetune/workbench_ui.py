@@ -15,14 +15,17 @@ class CampaignWorker(QtCore.QThread):
         super().__init__(parent);self.records=records;self.game=game;self.packer=packer;self.emulator=emulator;self.seconds=seconds;self.adaptive=adaptive
     def run(self):
         if self.adaptive:
-            from .refinement import refine
+            from .refinement import refine,refine_known
             def evaluate(rec):
                 folder=Path(rec["output"]).parent;iso=folder/"test.iso"
                 build_test_xiso(self.game,rec["output"],iso,self.packer,manifest_path=rec["manifest"])
                 if self.isInterruptionRequested():return {"state":"cancelled","exited_before_timeout":True}
                 obs=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer,headless=False)
                 self.result.emit((rec,obs));return obs
-            try:refine(*self.adaptive,evaluate,budget=12,stopped=self.isInterruptionRequested,progress=self.progress.emit)
+            try:
+                kind,args,external=self.adaptive
+                if kind=="known":refine_known(*args,evaluate,external=external,budget=12,stopped=self.isInterruptionRequested,progress=self.progress.emit)
+                else:refine(*args,evaluate,budget=12,stopped=self.isInterruptionRequested,progress=self.progress.emit)
             except Exception as e:self.failed.emit(str(e))
             return
         for rec in self.records:
@@ -137,7 +140,14 @@ class WorkbenchTab(W.QWidget):
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
     def run_adaptive(self):
-        if self.busy() or not self.host.xbe or not self.host.res:return
+        if self.busy() or not self.host.xbe:return
+        from . import hd_catalog as hd
+        try:match=hd.identify(bytes(self.host.xbe.data),hd.load_catalog())
+        except Exception as exc:W.QMessageBox.warning(self,"Catalog unavailable",str(exc));return
+        if match and bytes(self.host.xbe.data)!=match.original:
+            W.QMessageBox.warning(self,"Original required","Open the original retail XBE before baseline-first retesting.");return
+        if not match and not self.host.res:
+            W.QMessageBox.information(self,"Analysis required","Scan the original game first.");return
         from .tool_manager_ui import configured
         if not self.packer.text().strip():self.packer.setText(configured("xdvdfs"))
         if not self.emulator.text().strip():self.emulator.setText(configured("xemu"))
@@ -147,7 +157,9 @@ class WorkbenchTab(W.QWidget):
         if not folder:return
         if W.QMessageBox.question(self,"Adaptive retest","Run the baseline first, then up to 11 preflighted variants. Each creates a separate disc and runs xemu. Target-size trace evidence is not gameplay proof. Continue?")!=W.QMessageBox.Yes:return
         self.source_sha=self.host.xbe.sha256();self.baseline_trace=None;self.queue.clear()
-        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=(self.host.xbe,self.host.res,self.profile(),tuple(self.target.currentData()),folder))
+        args=(self.host.xbe,match if match else self.host.res,self.profile(),tuple(self.target.currentData()),folder)
+        external=QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool)
+        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=("known" if match else "generated",args,external))
         self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.iterate.setEnabled(False);self.stop.setEnabled(True);self.worker.start()

@@ -116,9 +116,10 @@ class BeginnerPatchDialog(W.QDialog):
             keys=R.rank_known(self.match.game,self.selected_key(),evidence_records(),hd.sha256(self.match.original),hw,hd.REVISION,self.external)
             if keys:
                 ok,bad=R.evidence_score(evidence_records(),hd.sha256(self.match.original),hw,option=keys[0],revision=hd.REVISION)
-                if ok or bad:
+                old_ok,old_bad=R.evidence_score(evidence_records(),hd.sha256(self.match.original),hw,option=self.selected_key(),revision=hd.REVISION)
+                if ok or bad or old_bad>old_ok:
                     for box,bit in zip(self.boxes,keys[0]):box.setChecked(bit=="1")
-                    self.info.setText(f"Suggested combination: {ok} reported successes / {bad} failures on matching hardware. Not verified.")
+                    self.info.setText(f"Suggested combination: {ok} reported successes / {bad} failures on matching hardware. Zero reports means untested; not verified.")
                 else:self.info.setText("No matching community evidence; current options retained.")
         else:
             i=self.ram.findData(hw.get("ram_mb"))

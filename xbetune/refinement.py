@@ -62,3 +62,49 @@ def refine(xbe,res,profile,target,folder,evaluate,*,budget=12,stopped=lambda:Fal
         reason="cancelled" if stopped() else "budget exhausted" if len(history)>=budget else "no further eligible variants"
         return history
     finally:persist()
+
+
+def refine_known(xbe,match,profile,target,folder,evaluate,*,external=False,budget=12,stopped=lambda:False,progress=lambda s:None):
+    """Test only exact upstream supported combinations, with verified retail baseline."""
+    from . import hd_catalog as hd
+    from .beginner_patch import recommended_key
+    if not 2<=budget<=30:raise ValueError("Retest budget must be 2–30")
+    if bytes(xbe.data)!=match.original:raise ValueError("Open the original retail XBE for baseline-first retesting")
+    folder=Path(folder).resolve(strict=True)
+    if xbe.path:
+        src=Path(xbe.path).resolve()
+        if folder==src.parent or src.parent in folder.parents:raise ValueError("Use a folder outside original media")
+        if src.read_bytes()!=match.original:raise ValueError("Original file changed")
+    session=Path(tempfile.mkdtemp(prefix="refinement-hd-",dir=folder))
+    history=[];best=None;best_score=-1;seen=set();reason="starting"
+    g=match.game;base_key="0"*len(g["options"])
+    eligible=lambda k: k in g["combos"] and (not external or all(o["id"]!="overlay" or bit=="0" for o,bit in zip(g["options"],k)))
+    def persist():
+        (session/"refinement.json").write_text(json.dumps({"schema":"xbetune-refinement-v1","source_sha256":xbe.sha256(),"author":hd.AUTHOR,"source_revision":hd.REVISION,"history":history,"best":best[1]["output"] if best else None,"status":reason,"gameplay_verified":False},indent=2),encoding="utf-8")
+    def run(key):
+        sub=Path(tempfile.mkdtemp(prefix="variant-",dir=session));out=sub/"default.xbe"
+        meta=hd.export(match,key,out)
+        rec={"stage":"baseline" if key==base_key else "mulzoffh-"+key,"output":str(out),"manifest":str(out)+".xbetune-lab.json","sha256":meta["patched_sha256"],"profile":profile.to_json(),"target":list(target)}
+        progress(rec["stage"])
+        try:obs=evaluate(rec)
+        except Exception as e:obs={"state":"test_error","error":str(e),"exited_before_timeout":True}
+        history.append({"record":rec,"observation":obs,"score":trace_score(obs),"option_key":key});persist()
+        return rec,trace_score(obs)
+    try:
+        if stopped():reason="cancelled";return history
+        _,score=run(base_key);seen.add(base_key)
+        if score is None:reason="baseline inconclusive; no automatic comparison";return history
+        preferred=recommended_key(match,external)
+        queue=([preferred] if eligible(preferred) and preferred!=base_key else [])+[k for k in g["combos"] if k!=base_key and eligible(k)]
+        while queue and len(history)<budget and not stopped():
+            key=queue.pop(0)
+            if key in seen:continue
+            seen.add(key)
+            rec,score=run(key)
+            if score is not None and (score>best_score or score==best_score and best and key.count("1")<best[0].count("1")):
+                best=(key,rec);best_score=score
+                if score==2:queue=[k for k,_ in reports.known_alternatives(g,key,external) if k not in seen]+queue
+            persist()
+        reason="cancelled" if stopped() else "budget exhausted" if len(history)>=budget else "no further supported combinations"
+        return history
+    finally:persist()

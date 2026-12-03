@@ -31,3 +31,17 @@ def test_refinement_baseline_and_bounded_runs(tmp_path,monkeypatch):
     other=tmp_path/"other";other.mkdir()
     history=refinement.refine(x,res,workbench.HardwareProfile(),(1280,720),other,lambda r:{"state":"no_nv2a_surface_events"},budget=5)
     assert len(history)==1
+
+
+def test_upstream_adaptive_retest_only_known_combinations(tmp_path):
+    from xbetune import hd_catalog as hd
+    original=bytes(build());x=Xbe(original)
+    a=bytearray(original);a[-4:]=b"TEST"
+    both=bytearray(a);both[-8:-4]=b"MORE"
+    g={"id":"synthetic","name":"Synthetic","size":len(original),"md5":hd.md5(original),"options":[{"id":"hd","label":"HD","default":True},{"id":"overlay","label":"Overlay","default":True}],
+       "sizes":[len(original),len(original)],"groups":[{"needs":[0],"runs":[[len(original)-4,original[-4:].hex(),"54455354"]]},{"needs":[1],"runs":[[len(original)-8,original[-8:-4].hex(),"4d4f5245"]]}],
+       "combos":{"00":hd.md5(original),"10":hd.md5(a),"11":hd.md5(both)}}
+    match=hd.identify(original,[g]);assert match
+    history=refinement.refine_known(x,match,workbench.HardwareProfile(),(1280,720),tmp_path,lambda rec:{"state":"target_sized_surface_observed"},external=True,budget=5)
+    assert [v["option_key"] for v in history]==["00","10"]
+    assert Path(history[1]["record"]["output"]).read_bytes()==a
