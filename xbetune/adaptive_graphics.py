@@ -108,8 +108,9 @@ def counter_recipes(xbe, analysis, call_va, cave_va, counter_va):
     for va, size in ((cave_va, len(stub)), (counter_va, 4)):
         if any(va < f.va + f.size and f.va < va + size for f in analysis.funcs.values()):
             raise PatchError("Storage intersects a discovered function")
-        if any(va <= ref < va+size for ref in analysis.xrefs):
-            raise PatchError("Storage has a known cross-reference")
+        if (any(va <= ref < va+size for ref in analysis.xrefs) or any(va<=ref<va+size for ref in getattr(analysis,"branch_destinations",()))
+                or any(va<slot+4 and slot<va+size for slot in xbe.kernel_imports) or va<=xbe.entry_point<va+size):
+            raise PatchError("Storage overlaps known branch, cross-reference, import or entry point")
     if target in range(cave_va, cave_va+len(stub)):
         raise PatchError("Storage overlaps original callee")
     prefix = f"counter-{call_va:x}"
@@ -173,3 +174,26 @@ def static_mode_recipes(result, row):
     if not recs:
         raise PatchError("No analyzer-backed patch recipes found")
     return recs
+
+
+def suggest_stage_probes(result,limit=20):
+    """Find decoded call sites and candidate padding; no automatic runtime safety claim."""
+    from .engine_discovery import PlacementIndex
+    index=PlacementIndex(result);out=[]
+    for f in result.funcs.values():
+        for call,target in f.calls:
+            callee=result.funcs.get(target)
+            name=(callee.name or "") if callee else ""
+            n=name.lower().replace("_","")
+            stage=("device initialization" if "createdevice" in n else "frame presentation" if "d3d" in n and any(x in n for x in ("present","swap")) else "surface allocation" if any(x in n for x in ("createrendertarget","createdepthstencilsurface")) else None)
+            if not stage:continue
+            avoid=[(call,call+5),(target,target+1)]
+            caves=index.find(14,executable=True,exclude=avoid,limit=3)
+            for cave in caves:
+                data=index.find(4,writable=True,exclude=avoid+[(cave,cave+14)],limit=1)
+                if not data:continue
+                try:counter_recipes(result.xbe,result,call,cave,data[0])
+                except (ValueError,PatchError):continue
+                out.append((stage,name,call,cave,data[0]));break
+            if len(out)>=limit:return out
+    return out

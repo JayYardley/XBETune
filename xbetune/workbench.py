@@ -85,7 +85,7 @@ def campaign_variants(result,profile,target=(1280,720)):
     # gate, and the campaign records actual hardware separately.
     return test_lab.experiments(result,target=target,ram_mb=min(profile.ram_mb,128),cable=profile.cable)
 
-def create_campaign(xbe,result,profile,target,folder):
+def create_campaign(xbe,result,profile,target,folder,*,baseline=False,recovery=False):
     """Export all ready unique cumulative variants. Never write inside source folder."""
     dest=Path(folder).resolve(strict=True)
     if not dest.is_dir():raise ValueError("Choose an existing output folder")
@@ -95,6 +95,20 @@ def create_campaign(xbe,result,profile,target,folder):
         if dest==src or src in dest.parents:raise PatchError("Choose a folder outside the original game directory")
     created=[];blocked=[];seen=set()
     variants=campaign_variants(result,profile,target)
+    if recovery:
+        from .reports import reduced_variants
+        variants+=test_lab.memory_recovery_variants(xbe,result,target=target,ram_mb=min(profile.ram_mb,128),cable=profile.cable)
+        parent=next((v for v in reversed(variants[:3]) if v.ready),None)
+        if parent:variants+=reduced_variants(parent,xbe,result)[:8]
+    if baseline:
+        import tempfile
+        sub=Path(tempfile.mkdtemp(prefix="baseline-",dir=dest))
+        out=sub/"default.xbe";out.write_bytes(bytes(xbe.data))
+        manifest=sub/"default.xbe.xbetune-lab.json";h=xbe.sha256()
+        manifest.write_text(json.dumps({"schema":"xbetune-lab-v1","stage":"baseline","source_sha256":h,"patched_sha256":h,
+            "output_filename":"default.xbe","target_resolution":list(target),"title_id":str(xbe.identity().get("title_id","")),
+            "patch_ids":[],"tests":[],"quality":"UNMODIFIED_BASELINE"},indent=2),encoding="utf-8")
+        created.append({"stage":"baseline","output":str(out),"manifest":str(manifest),"sha256":h,"profile":profile.to_json(),"target":list(target)})
     for v in variants:
         if not v.ready:
             blocked.append({"stage":v.key,"reason":"; ".join(v.evidence+v.warnings)});continue

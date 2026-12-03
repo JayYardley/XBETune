@@ -318,3 +318,37 @@ def record_test(manifest_path: str | Path, *, environment: str,
     finally:
         Path(tmp).unlink(missing_ok=True)
     return evidence
+
+
+def memory_recovery_variants(xbe,res,*,target=(1280,720),ram_mb=64,cable="component",active_mode="auto"):
+    """Add only known, linked and selected PP memory fields to a display plan."""
+    from dataclasses import replace
+    from .plan import MSAA_CODES
+    base=experiments(res,target=target,ram_mb=ram_mb,cable=cable,active_mode=active_mode)[0]
+    if not base.ready or preflight(xbe,res,base)[0]:return []
+    linked={f.id for f in res.findings if f.category=="resolution_setup" and f.data.get("linked")}
+    opts=PlanOptions(backbuffer=target,viewport=target,scenario=active_mode,buffers=1,msaa="none")
+    rows=build_plan(res,opts)
+    active={r.finding_id for r in rows if r.kind=="backbuffer" and r.include and r.finding_id in linked}
+    additions={}
+    for row in rows:
+        if row.finding_id not in active or not row.include or row.confidence=="speculative":continue
+        if row.kind=="buffers":
+            try:
+                if int(row.current)<=1:continue
+            except ValueError:continue
+        elif row.kind=="msaa":
+            # Do not reinterpret undocumented sample codes.
+            if row.current not in MSAA_CODES or row.current=="none":continue
+        else:continue
+        additions.setdefault(row.kind,[]).extend(row.recipes())
+    variants=[]
+    for kinds in (("buffers",),("msaa",),("buffers","msaa")):
+        if not all(k in additions for k in kinds):continue
+        extra=tuple(r for k in kinds for r in additions[k] if r.expected!=r.new)
+        if not extra:continue
+        c=replace(base,key="display-lean-"+"-".join(kinds),title="720p diagnostic · "+("one backbuffer" if kinds==("buffers",) else "no MSAA" if kinds==("msaa",) else "one backbuffer + no MSAA"),
+                  description="Try lowering identified framebuffer memory requirements. This does not prove a memory shortage.",
+                  recipes=base.recipes+extra,touched=tuple(sorted(set(base.touched)|set(kinds))))
+        if not preflight(xbe,res,c)[0]:variants.append(c)
+    return variants

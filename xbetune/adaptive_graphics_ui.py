@@ -59,6 +59,7 @@ class AdaptiveGraphicsTab(W.QWidget):
                                ("Unused writable counter VA (hex)", self.counter)):
             control.setPlaceholderText("0x…"); form.addRow(label, control)
         v.addLayout(form)
+        b=W.QPushButton("Suggest graphics-stage diagnostic hook…");b.clicked.connect(self.suggest_stage_probe);v.addWidget(b)
         self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime and the call is an appropriate measurement point.")
         v.addWidget(self.confirm)
         b = W.QPushButton("Export instrumented XBE copy…"); b.clicked.connect(self.export_counter); v.addWidget(b)
@@ -121,6 +122,19 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.engine_experiments.reset()
         for field in (self.mem_call,self.mem_cave,self.mem_data,self.scalar_va,self.scalar_old,self.scalar_new): field.clear()
         self.diag.setPlainText('Select and verify a direct CALL and two unused storage locations.')
+    def suggest_stage_probe(self):
+        try:
+            if not self.host.res:raise ValueError("Scan the original game first")
+            candidates=ag.suggest_stage_probes(self.host.res)
+            if not candidates:raise ValueError("No supported named graphics call with suitable padding found")
+            labels=[f"{stage} · {name} · 0x{call:X}" for stage,name,call,cave,data in candidates]
+            label,ok=W.QInputDialog.getItem(self,"Stage diagnostic","Count calls even without video output",labels,0,False)
+            if not ok:return
+            stage,name,call,cave,data=candidates[labels.index(label)]
+            self.call.setText(hex(call));self.cave.setText(hex(cave));self.counter.setText(hex(data));self.confirm.setChecked(False)
+            self.diag.setPlainText("Candidate: "+stage+". Verify storage before exporting. A nonzero count proves the selected hook ran, not that the graphics call succeeded. Read the counter using a compatible external debugger.")
+        except Exception as exc:W.QMessageBox.warning(self,"Probe unavailable",str(exc))
+
     def export_counter(self):
         try:
             if not self.host.xbe or not self.host.res or not self.confirm.isChecked():

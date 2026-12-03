@@ -697,7 +697,7 @@ class TestLabTab(W.QWidget):
         try:
             import json
             from . import reports as R,hd_catalog as hd
-            from .test_lab import experiments,preflight,save_experiment
+            from .test_lab import experiments,preflight,save_experiment,memory_recovery_variants
             if not self.last_manifest:raise ValueError("Open or create a test first")
             m=json.loads(Path(self.last_manifest).read_text(encoding="utf-8"))
             if not self.xbe:raise ValueError("Open the original game")
@@ -713,6 +713,7 @@ class TestLabTab(W.QWidget):
                 variants=experiments(self.analysis,target=tuple(m["target_resolution"]),ram_mb=m["ram_mb"],cable=m["av_cable"],active_mode=m["active_mode"])
                 current=next((c for c in variants if c.key==m["stage"]),None)
                 if current:variants+=R.reduced_variants(current,self.xbe,self.analysis)
+                variants+=memory_recovery_variants(self.xbe,self.analysis,target=tuple(m["target_resolution"]),ram_mb=m["ram_mb"],cable=m["av_cable"],active_mode=m["active_mode"])
                 options=[(c.title,c) for c in variants if c.key!=m["stage"] and c.ready and not preflight(self.xbe,self.analysis,c)[0]]
             if not options:raise ValueError("No additional dependency-safe variants; developer investigation required")
             # Order local evidence for the same exact source and explicitly reported hardware.

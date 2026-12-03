@@ -49,6 +49,7 @@ def manifest_report(m,obs,hardware,identity=None):
         v=obs.get(k);report[k]=v if type(v) in (int,float) and 0<=v<=maxval else None
     return report
 def advice(r):
+    if r.get("outcome")=="no_patch":return ["Investigate missing graphics recognition and unsupported engine structures for this exact revision."]
     if r.get("baseline")!="yes":return ["Confirm the original unpatched game works on the same hardware before attributing failure to the patch."]
     o=r.get("outcome")
     return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],

@@ -42,3 +42,17 @@ def test_exact_plan_ranking(monkeypatch):
     assert R.rank_candidates(pairs,[r],x.sha256(),{**hw,"ram_mb":64})==pairs
     r["plan_sha256"]="0"*64
     assert R.rank_candidates(pairs,[r],x.sha256(),hw)==pairs
+
+
+def test_baseline_campaign_does_not_modify_original(monkeypatch,tmp_path):
+    from xbetune import workbench,test_lab
+    from xbetune.xbe import Xbe
+    from tests.synth import build
+    game=tmp_path/"game";game.mkdir();p=game/"default.xbe";p.write_bytes(build())
+    dest=tmp_path/"tests";dest.mkdir();x=Xbe.load(str(p))
+    monkeypatch.setattr(workbench,"campaign_variants",lambda *a:[])
+    result=workbench.create_campaign(x,fake_analysis(),workbench.HardwareProfile(),(1280,720),dest,baseline=True)
+    r=result["variants"][0]
+    from pathlib import Path
+    assert r["stage"]=="baseline" and Path(r["output"]).read_bytes()==p.read_bytes()
+    assert json.loads(Path(r["manifest"]).read_text())["source_sha256"]==x.sha256()

@@ -85,6 +85,8 @@ class WorkbenchTab(W.QWidget):
         info=W.QLabel("Generate distinct cumulative variants from the existing Test Lab. Optionally pack and sample each in xemu. A running emulator is not proof of successful gameplay.")
         info.setWordWrap(True);v.addWidget(info)
         self.queue=W.QTreeWidget();self.queue.setHeaderLabels(["Stage","Status","Evidence / output"]);v.addWidget(self.queue,1)
+        self.baseline=W.QCheckBox("Include original game baseline first");self.baseline.setChecked(True);v.addWidget(self.baseline)
+        self.recovery=W.QCheckBox("Include dependency-safe diagnostic alternatives");v.addWidget(self.recovery)
         self.create=W.QPushButton(tr("Generate experiment campaign…"));self.create.clicked.connect(self.create_campaign);v.addWidget(self.create)
         form=W.QFormLayout();self.game=W.QLineEdit();self.packer=W.QLineEdit();self.emulator=W.QLineEdit()
         for label,field,folder in (("Extracted game folder",self.game,True),("XISO packer",self.packer,False),("xemu executable",self.emulator,False)):
@@ -104,7 +106,8 @@ class WorkbenchTab(W.QWidget):
             if self.busy() or not self.host.res or not self.host.xbe:raise ValueError("Finish any active campaign and scan a game first")
             folder=W.QFileDialog.getExistingDirectory(self,"Choose campaign output outside game directory")
             if not folder:return
-            result=wb.create_campaign(self.host.xbe,self.host.res,self.profile(),self.target.currentData(),folder)
+            result=wb.create_campaign(self.host.xbe,self.host.res,self.profile(),self.target.currentData(),folder,baseline=self.baseline.isChecked(),recovery=self.recovery.isChecked())
+            self.baseline_trace=None
             self.source_sha=result["source_sha256"];self.records=result["variants"];self.queue.clear()
             for rec in self.records:self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],"Ready",rec["output"]]))
             for rec in result["blocked"]:self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],"Blocked",rec["reason"]]))
@@ -130,6 +133,16 @@ class WorkbenchTab(W.QWidget):
         try:
             wb.record_observation(self.host.kb,self.source_sha,rec["sha256"],wb.HardwareProfile(**{**rec["profile"],"environment":"xemu"}),obs,rec["stage"])
             self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],wb.outcome_summary(obs),str(obs.get("state",""))]))
+            if rec["stage"]=="baseline":self.baseline_trace=obs.get("state")
+            from . import reports as R
+            from .report_ui import report_root
+            m=json.loads(Path(rec["manifest"]).read_text(encoding="utf-8"))
+            # A configured campaign profile does not prove the emulator's hardware.
+            report=R.manifest_report(m,{"outcome":"unknown","environment":"xemu"},{},{"title_id":m.get("title_id","")})
+            report["trace_state"]=R.token(obs.get("state",""))
+            report["baseline_trace_state"]=R.token(getattr(self,"baseline_trace",None))
+            report["emulator_exited_early"]=bool(obs.get("exited_before_timeout"))
+            R.store(report_root(),report)
             self.refresh_history()
         except Exception as e:self.queue.addTopLevelItem(W.QTreeWidgetItem([rec["stage"],"Record error",str(e)]))
     def make_history(self):
