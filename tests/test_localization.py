@@ -1,8 +1,14 @@
 from xbetune.localization import resolve,upstream_text
 def test_system_language_resolution():
     assert resolve("auto",["es-MX","en-US"])=="es"
-    assert resolve("auto",["fr-FR","pt-BR","en-US"])=="pt"
-    assert resolve("auto",["ja-JP"])=="en"
+    # French and Japanese are now supported; preserve preference order.
+    assert resolve("auto",["fr-FR","pt-BR","en-US"])=="fr"
+    assert resolve("auto",["ja-JP"])=="ja"
+    assert resolve("auto",["pt-BR","fr-FR","en-US"])=="pt"
+    # Use actually unsupported locales to exercise the fallback path.
+    assert resolve("auto",["is-IS","pt-BR","en-US"])=="pt"
+    assert resolve("auto",["is-IS"])=="en"
+    assert resolve("auto",[])=="en"
     assert resolve("en",["es-ES"])=="en"
     assert resolve("pt",["en-NZ"])=="pt"
 def test_upstream_translation_preserves_option_ids():

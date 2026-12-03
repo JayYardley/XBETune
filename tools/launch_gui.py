@@ -13,6 +13,17 @@ def _self_test() -> None:
     from PySide6 import QtWidgets as W
     app = W.QApplication.instance() or W.QApplication([])
     from xbetune.gui import MainWindow
+    from xbetune.localization import LANGUAGES, load_catalog
+    from xbetune.hd_catalog import load_catalog as load_hd_catalog
+    # Validate frozen data assets, not just that the English GUI launches.
+    for code in LANGUAGES:
+        if code in ("auto", "en"):
+            continue
+        catalog = load_catalog(code)
+        if not all(catalog.get(k) for k in ("Home", "Settings", "Graphics Test Lab")):
+            raise RuntimeError(f"Missing packaged translation catalog: {code}")
+    if not load_hd_catalog():
+        raise RuntimeError("Missing packaged Xbox HD Patcher definitions")
     with tempfile.TemporaryDirectory(prefix="xbetune-smoke-") as tmp:
         window = MainWindow(os.path.join(tmp, "xbetune-kb.json"))
         app.processEvents()
