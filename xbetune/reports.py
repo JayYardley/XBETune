@@ -110,7 +110,9 @@ def advice(r):
     if r.get("baseline")!="yes":return ["Confirm the original unpatched game works on the same hardware before attributing failure to the patch."]
     o=r.get("outcome")
     probe=r.get("stage_probe")
-    if isinstance(probe,dict) and probe.get("mode") in ("allocation","memory_pair") and type(probe.get("null_returns"))==int and 0<probe["null_returns"]<=0xffffffff:
+    from .failure_diagnosis import classify,clean_counts
+    counts=clean_counts(probe)
+    if counts and counts.get("mode") in ("allocation","memory_pair") and counts.get("null_returns",0)>0:
         out=["A selected memory allocation returned null. Investigate requested size, address range, alignment, available contiguous pages and earlier allocation lifetimes. This is not proof that reducing an arbitrary heap is safe."]
         a=clean_allocation_inventory(r.get("allocation_inventory"))
         if a and a["counts"]["surface_link"]:out.append("The original executable contains surface-linked allocation leads. Match the failing probe to its actual call before associating the failure with a surface.")
@@ -153,6 +155,9 @@ def advice(r):
         if trace["null_returns"]:out.append("The observed allocator returned null; inspect its actual allocation constraints.")
         if trace["observed_peak_requested_bytes"] is None:out.append("Trace overflow or inconsistent pointer matching: current and peak totals were withheld.")
         return out
+    diagnosis=classify(r)
+    if diagnosis["code"] not in ("inconclusive","no_failure_evidence"):
+        return [diagnosis["observation"],diagnosis["next_action"]]
     return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],
       "freeze":["Isolate the last working stage; investigate allocation or execution failures."],
       "crash":["Check patch boundaries, dependencies and device initialization."],
@@ -478,16 +483,10 @@ def add_probe_sample(report,sample):
         if trace is None:return False
         report["stage_probe"]=trace
         return True
-    def number(k):
-        v=sample.get(k)
-        return v if type(v)==int and 0<=v<=0xffffffff else None
-    if number("entered") is None:return False
-    if mode in ("allocation","memory_pair"):
-        keys=("entered","returned","last_request_bytes","null_returns")+(("release_entries",) if mode=="memory_pair" else ())
-        if any(number(k) is None for k in keys):return False
-        report["stage_probe"]={"mode":mode,**{k:number(k) for k in keys}}
-        if number("allocator_ordinal") in (14,15,165,166):report["stage_probe"]["allocator_ordinal"]=number("allocator_ordinal")
-        return True
-    report["stage_probe"]={"mode":mode,"entered":number("entered"),"returned":number("returned") if mode=="return" else None,
-                           "last_hresult":number("last_hresult") if mode=="return" and number("returned") else None}
+    from .failure_diagnosis import clean_counts
+    counts=clean_counts(sample)
+    if counts is None:return False
+    report["stage_probe"]=counts
     return True
+
+

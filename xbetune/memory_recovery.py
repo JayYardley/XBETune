@@ -46,17 +46,9 @@ def _effective_fields(xbe,fields,sites,recipes):
 
 def observed_failure(report,history,source,hardware):
     """Only a sample tied to the exact local test identity is a priority hint."""
-    from .reports import hardware_key
-    if not isinstance(report,dict) or report.get("report_id")!=history.get("report_id"):return False
-    if report.get("source_sha256")!=source or report.get("patched_sha256")!=history.get("sha256"):return False
-    if report.get("plan_sha256")!=history.get("key","").removeprefix("plan:"):return False
-    if report.get("baseline")!="yes" or hardware_key(report)!=hardware_key({"hardware":hardware}):return False
-    sample=report.get("stage_probe")
-    if not isinstance(sample,dict) or sample.get("mode") not in ("allocation","memory_pair"):return False
-    # Legacy single-site samples predate pool support; newer samples identify the family.
-    if sample.get("allocator_ordinal",165 if sample.get("mode")=="allocation" else None) not in (165,166):return False
-    a,b,c=(sample.get(k) for k in ("entered","returned","null_returns"))
-    return all(type(v)==int and 0<=v<=0xffffffff for v in (a,b,c)) and 0<c<=b<=a
+    from .failure_diagnosis import matched
+    diagnosis=matched(report,history,source,hardware)
+    return bool(diagnosis and diagnosis["memory_priority"])
 
 def _site_recipe(xbe,site,new,label,parent):
     if not site or not _checked_immediate(xbe,site):return None

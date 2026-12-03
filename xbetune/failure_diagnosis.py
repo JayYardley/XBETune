@@ -1,0 +1,86 @@
+"""Conservative diagnostic routing; observations are not proof of cause.
+
+Only exact locally associated reports may influence candidate ordering.
+No inferred failure stage from missing observations or zero counters.
+"""
+from . import reports as R
+
+def uint(v):return type(v)==int and 0<=v<=0xffffffff
+
+def clean_counts(sample):
+    if not isinstance(sample,dict):return None
+    mode=sample.get("mode")
+    entered=sample.get("entered")
+    if not uint(entered):return None
+    if mode=="counter":return {"mode":mode,"entered":entered,"returned":None,"last_hresult":None}
+    returned=sample.get("returned")
+    if not uint(returned) or returned>entered:return None
+    if mode=="return":
+        hr=sample.get("last_hresult")
+        if returned and not uint(hr):return None
+        if not returned and hr is not None:return None
+        return {"mode":mode,"entered":entered,"returned":returned,"last_hresult":hr}
+    if mode not in ("allocation","memory_pair"):return None
+    null=sample.get("null_returns");size=sample.get("last_request_bytes")
+    if not uint(null) or null>returned or not uint(size):return None
+    ordinal=sample.get("allocator_ordinal")
+    if ordinal is None and mode=="allocation" and "allocator_ordinal" not in sample:pass # legacy, family unknown
+    elif type(ordinal)!=int or ordinal not in (14,15,165,166):return None
+    result={"mode":mode,"entered":entered,"returned":returned,"null_returns":null,"last_request_bytes":size}
+    if ordinal is not None:result["allocator_ordinal"]=ordinal
+    if mode=="memory_pair":
+        releases=sample.get("release_entries")
+        if not uint(releases):return None
+        result["release_entries"]=releases
+    return result
+
+def classify(report):
+    def result(code,observation,next_action,memory=False):
+        return {"code":code,"observation":observation,"next_action":next_action,"memory_priority":memory}
+    if report.get("baseline")!="yes":
+        return result("baseline_unknown","Original compatibility not established.","Confirm the unmodified game first.")
+    if report.get("outcome") in ("works","no_patch","unknown"):
+        return result("no_failure_evidence","No failed patched test established.","Continue normal verification.")
+    probe=report.get("stage_probe")
+    c=clean_counts(probe)
+    if c and c["mode"] in ("allocation","memory_pair") and c["null_returns"]:
+        ordinal=c.get("allocator_ordinal")
+        return result("contiguous_allocation_failure" if ordinal in (165,166) else "allocation_failure",
+                      "A selected allocator returned null; the cause is not established.",
+                      "Inspect allocation constraints and try recognized lower graphics memory costs.",ordinal in (165,166))
+    pressure=R.clean_allocation_pressure(probe)
+    if pressure and pressure["failure_observed"]:
+        cls=pressure["classification"]
+        if cls=="post_failure_aggregate_shortfall":
+            return result("post_failure_shortfall","After a null allocation, available pages were below the rounded request.","Prioritize recognized graphics memory reductions; inspect allocation timing.",True)
+        if cls=="aggregate_sufficient_cause_unknown":
+            return result("contiguous_constraints_unknown","After a null allocation, aggregate pages could cover the request.","Inspect physical bounds, alignment and contiguous availability before further heap changes.")
+        return result("contiguous_allocation_failure","A contiguous allocation returned null; usable statistics are unavailable.","Inspect the exact allocation request and constraints.")
+    ledger=R.clean_memory_ledger(probe)
+    trace=R.clean_memory_trace(probe)
+    for sample in (ledger,trace):
+        if sample and sample["null_returns"] and not sample.get("fault_flags") and not sample.get("overflow"):
+            return result("allocation_failure","Selected allocation return observations include null.","Review allocator lifetime and constraints; do not infer a safe heap size.",sample["allocator_ordinal"] in (165,166))
+    if c and c["mode"]=="return" and c["returned"] and c["last_hresult"]&0x80000000:
+        return result("graphics_call_error","Selected graphics call returned a failing HRESULT.","Inspect presentation arguments, formats, dimensions and caller error handling.")
+    if c and c["mode"]=="return" and c["returned"]:
+        return result("graphics_call_returned","The latest selected graphics call returned a non-failing HRESULT.","Investigate subsequent rendering and presentation; this is not proof of successful initialization.")
+    if c and c["entered"] and c["mode"]=="return" and not c["returned"]:
+        return result("entered_no_return_observed","Selected call entered but no return was observed.","Repeat capture; inspect the selected call, not a proven hang.")
+    if report.get("outcome")=="black_screen" and report.get("audio")=="yes":
+        return result("audio_without_picture","Tester reported audio with no picture.","Investigate output mode, presentation and viewport; memory failure is not established.")
+    if report.get("outcome") in ("distorted","hud","no_improvement"):
+        return result("rendering_symptom","Tester reported incorrect or unchanged rendering.","Inspect internal surface dimensions, pitch, viewport and projection.")
+    if report.get("outcome")=="fmv":
+        return result("cinematic_symptom","Tester reported menu or cinematic trouble.","Inspect video surfaces, decoder buffers and stage-specific memory use.")
+    if report.get("outcome")=="slow":
+        return result("performance_symptom","Tester reported poor performance.","Investigate multisampling, framebuffer costs and frame pacing.")
+    return result("inconclusive","Failure reported; no decisive selected-call observation.","Collect signal, audio and failure timing or a matched diagnostic capture.")
+
+def matched(report,history,source,hardware):
+    if not isinstance(report,dict) or not R.valid(report) or report.get("report_id")!=history.get("report_id"):return None
+    if report.get("source_sha256")!=source or report.get("patched_sha256")!=history.get("sha256"):return None
+    key=history.get("key","")
+    if not key.startswith("plan:") or not R.hashval(key[5:]) or report.get("plan_sha256")!=key[5:]:return None
+    if report.get("baseline")!="yes" or report.get("outcome")!=history.get("outcome") or R.hardware_key(report)!=R.hardware_key({"hardware":hardware}):return None
+    return classify(report)

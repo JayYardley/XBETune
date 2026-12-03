@@ -105,6 +105,8 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     else:R.store(report_dir,r)
     s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else ""})
     s["reports"].append(r["report_id"]);s["current"]=None
+    from .failure_diagnosis import classify
+    s["last_diagnosis"]=classify(r)
     if phase=="test" and (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")):
         s["phase"]="complete" if outcome=="works" else "exhausted"
         s["message"]="Combined experiment passed the reported test; further gameplay and native-resolution checks remain." if outcome=="works" else "Combined experiment did not pass. Evidence saved for developer investigation."
@@ -172,7 +174,9 @@ def generated_candidates(xbe,res,s,evidence):
     # Develop targeted reductions of exact failed plans, not generic heap edits.
     # Reports may prioritize a reduction but never authorize new write locations.
     from .memory_recovery import variants as recovery_variants,observed_failure,FAILURES
-    by_report={r.get("report_id"):r for r in evidence}
+    # Only local session reports can prioritize observed allocation failure.
+    # Community reports remain separate compatibility-ranking evidence.
+    by_report={r.get("report_id"):r for r in evidence if not r.get("issue")}
     memory={}
     # Traverse the actual failed attempts newest first, not discovery order.
     # Retain the best score for duplicate variants, without spending extra slots.

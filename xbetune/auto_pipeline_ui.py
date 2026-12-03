@@ -211,6 +211,9 @@ class AutomaticWindow(W.QMainWindow):
             elif eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
+        diagnosis=s.get("last_diagnosis")
+        if isinstance(diagnosis,dict) and diagnosis.get("code") not in ("no_failure_evidence","baseline_unknown",None) and phase in ("test","blocked","exhausted"):
+            self.description.setText(self.description.text()+"\n\n"+tr("Previous test observation: ")+str(diagnosis.get("observation",""))+"\n"+str(diagnosis.get("next_action","")))
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
     def deploy_xbox(self):
         if self.busy() or not self.session or self.session["phase"]!="test":return

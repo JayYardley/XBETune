@@ -294,3 +294,8 @@ Adds explicitly approved FTP greeting discovery over a selected connected privat
 ### Bounded combined recovery refinement (milestone 33)
 
 Adds a lean combined follow-up action for failed combined 720p tests. Replays the original hardware evidence and verifies the failed parent output, then retains exact heap and display recipes, trying only recognized reductions in backbuffer count or multisampling. Original and reduced scans must agree; staged and direct output hashes must agree and recognized arena evidence must remain unchanged. Single changes first, combined reductions only after both single changes fail; maximum three follow-ups. Normal test media and reports retained, report bundle bound increased to 20. No additional heap shrink, proven failure cause, or automatic hardware validation. Regression tests cover selection and eligibility; full export fixture and CI pending.
+
+
+### Failure observation routing (milestone 34)
+
+Adds conservative diagnosis codes for selected allocation null returns, post-failure aggregate shortfall vs sufficient aggregate pages, failed/non-failed graphics HRESULT, entry without observed return, audio without picture and later rendering/performance/cinematic symptoms. Missing probes are inconclusive. Counter ingestion rejects impossible counts and invalid ordinals; legacy unspecified allocation family is not assumed contiguous. Exact report/source/output/plan/outcome/hardware match required for memory-priority bonus. UI shows previous test observation and next investigation; no new write sites authorized. Existing diagnostic capture mechanisms unchanged. New routing and validation regression tests; no physical hardware verification.
