@@ -123,6 +123,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         b = W.QPushButton("Import memory sample CSV…"); b.clicked.connect(self.import_samples); v.addWidget(b)
         b = W.QPushButton("Identify heap and arena leads from scanned game"); b.clicked.connect(self.inspect_heap_leads); v.addWidget(b)
         b = W.QPushButton("Plan evidence-based heap reduction…"); b.clicked.connect(self.plan_heap_reduction); v.addWidget(b)
+        b = W.QPushButton("Compare original and reduced heap tests…"); b.clicked.connect(self.compare_heap_tests); v.addWidget(b)
         b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
         b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
         self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
@@ -339,6 +340,25 @@ class AdaptiveGraphicsTab(W.QWidget):
             result=arena_resize.export(self.host.xbe,self.host.res,desc,samples,output,reviewed=True,attested=True,**settings)
             self.samples.setPlainText(heap_reduction.describe(p)+"\n\nExported isolated UNVERIFIED original-mode test:\n"+result["output"]+"\nRollback journal and lab manifest saved.")
         except Exception as exc:W.QMessageBox.warning(self,"Heap planning or export refused",str(exc))
+
+    def compare_heap_tests(self):
+        from . import heap_comparison
+        from .heap_comparison_ui import ComparisonDialog
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Comparison unavailable","Scan the original XBE first.")
+            return
+        path,_=W.QFileDialog.getOpenFileName(self,"Select isolated heap-only test manifest","","XBETune manifest (*.xbetune-lab.json)")
+        if not path:return
+        try:
+            identity=heap_comparison.identity(self.host.xbe,self.host.res,path)
+            dialog=ComparisonDialog(identity,self)
+            if not dialog.exec():return
+            comparison=dialog.result_data
+            self.samples.setPlainText(heap_comparison.describe(comparison))
+            output,_=W.QFileDialog.getSaveFileName(self,"Save comparison evidence","heap-comparison.json","JSON (*.json)")
+            if output:
+                with open(output,"x",encoding="utf-8") as f:json.dump(comparison,f,indent=2)
+        except Exception as exc:W.QMessageBox.warning(self,"Heap comparison refused",str(exc))
 
     def import_fragmentation(self):
         from . import fragmentation
