@@ -132,6 +132,10 @@ def build_test_xiso_from_image(source_iso: str | Path, patched_xbe: str | Path,
                 raise DiscBuildError('Test XBE changed while staging it')
             if iso.stat().st_size != source_stat.st_size or iso.stat().st_mtime_ns != source_stat.st_mtime_ns:
                 raise DiscBuildError('Source ISO changed during extraction; refusing the result')
+            from .media_dependencies import require, DependencyError
+            status('Checking external game dependencies',0,1)
+            try: dependency_report=require(unpacked)
+            except DependencyError as exc:raise DiscBuildError(str(exc)) from exc
             image = tmp / 'prepared.iso'
             status('Repacking your test disc', 0, 1)
             _run([str(executable), 'pack', str(unpacked), str(image)], tmp, 'XISO packing')

@@ -115,6 +115,8 @@ def run_game_suite(source: str | Path, *, xemu: str | Path, xdvdfs: str,
                         shutil.copyfile(entry_file,boot)
                     if _digest(boot) != entry.sha256:
                         raise GameSourceError('Boot candidate hash changed after staging')
+                    from .media_dependencies import require
+                    test['dependency_preflight']=require(staging)
                     packed = workspace/f'candidate-{index:04}.iso'
                     _external([str(packer),'pack',str(staging),str(packed)],'Packing candidate')
                     if not packed.exists() or packed.stat().st_size < 2048:
@@ -124,7 +126,7 @@ def run_game_suite(source: str | Path, *, xemu: str | Path, xdvdfs: str,
                     if not readback.is_file() or _digest(readback) != entry.sha256:
                         raise GameSourceError('Packed XBE does not match the intended entry')
                     notify('Running xemu: '+entry.path,index,len(entries))
-                    telemetry = run_unattended_xemu(xemu, packed, seconds=seconds, headless=headless)
+                    telemetry = run_unattended_xemu(xemu, packed, seconds=seconds, headless=headless, xdvdfs=str(packer))
                     test.update({'status':'attempted','media_hash_verified':True,'telemetry':telemetry,
                                  'note':('Alternate XBE forced to disc root; may require '
                                          'original launcher to initialize assets and launch parameters.'

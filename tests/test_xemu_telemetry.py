@@ -35,6 +35,8 @@ def test_unattended_launch_uses_snapshot_and_trace_and_inconclusive_on_early_exi
         returncode=2
         def __init__(self,args,**kw):calls.append(args)
         def wait(self,timeout):return 2
+    from xbetune import media_dependencies as md
+    monkeypatch.setattr(md,'require_image',lambda *args:{'ready':True})
     monkeypatch.setattr(t.subprocess,'Popen',Fake)
     got=t.run_unattended_xemu(binary,iso,seconds=1,output_dir=tmp_path)
     assert got['state']=='emulator_exited_before_sampling_window'
@@ -57,6 +59,8 @@ def test_unattended_timeout_terminates_properly(monkeypatch,tmp_path):
                 raise subprocess.TimeoutExpired('xemu',timeout)
             return -15
         def terminate(self): self.killed=True
+    from xbetune import media_dependencies as md
+    monkeypatch.setattr(md,'require_image',lambda *args:{'ready':True})
     monkeypatch.setattr(t.subprocess,'Popen',Fake)
     got=t.run_unattended_xemu(binary,disc,seconds=1,headless=False)
     assert not got['exited_before_timeout']
@@ -71,3 +75,13 @@ def test_unattended_invalid_arguments(tmp_path):
         t.run_unattended_xemu(binary,iso,seconds=0)
     with pytest.raises(t.XemuTraceError,match='disc|ISO|XISO'):
         t.run_unattended_xemu(binary,tmp_path/'anything.cci')
+
+
+def test_missing_media_never_launches(monkeypatch,tmp_path):
+    from xbetune import media_dependencies as md
+    binary=tmp_path/"xemu";binary.write_bytes(b"fake")
+    image=tmp_path/"test.iso";image.write_bytes(b"fake")
+    def refuse(*args):raise md.DependencyError("Missing media")
+    monkeypatch.setattr(md,"require_image",refuse)
+    monkeypatch.setattr(t.subprocess,"Popen",lambda *a,**k:pytest.fail("Emulator must not launch"))
+    with pytest.raises(t.XemuTraceError,match="Missing media"):t.run_unattended_xemu(binary,image)

@@ -212,6 +212,10 @@ class TestLabTab(W.QWidget):
         self.hint.setWordWrap(True)
         setup.addWidget(self.hint)
         self.ram_hint=W.QLabel();self.ram_hint.setWordWrap(True);setup.addWidget(self.ram_hint)
+        self.external_telemetry=W.QCheckBox("I can measure FPS / RAM myself (Cerbios debug, XBDM, etc.)")
+        self.external_telemetry.setChecked(QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool))
+        self.external_telemetry.toggled.connect(lambda on:QtCore.QSettings("xbetune","xbetune").setValue("external_telemetry",on));setup.addWidget(self.external_telemetry)
+        self.dependency_hint=W.QLabel("Media dependencies checked before creating a disc.");self.dependency_hint.setWordWrap(True);setup.addWidget(self.dependency_hint)
         b=W.QPushButton("Manage testing tools…");b.clicked.connect(self.manage_tools);setup.addWidget(b)
         b=W.QPushButton("Hardware profiles…");b.clicked.connect(lambda:self.open_workbench(1));setup.addWidget(b)
         setup.addStretch()
@@ -317,6 +321,7 @@ class TestLabTab(W.QWidget):
     def refresh(self, *_):
         self._dirty = False
         self.refresh_ram_hint()
+        self.refresh_dependency_hint()
         self.list.blockSignals(True)
         self.list.clear()
         self.candidates = []
@@ -638,3 +643,10 @@ class TestLabTab(W.QWidget):
             if self.xbe and self.xbe.sha256()!=m["source_sha256"]:raise ValueError("Test belongs to a different original XBE")
             self.last_manifest=path;self._last_iso=None;self.test_file.setText("Selected test: "+str(xbe))
         except Exception as e:W.QMessageBox.warning(self,"Test not opened",str(e))
+
+    def refresh_dependency_hint(self):
+        report=getattr(self.analysis,"stats",{}).get("media_dependencies",{}) if self.analysis else {}
+        if not report:self.dependency_hint.setText("Scan a game to identify external file dependencies.");return
+        required=[r["text"] for r in report["references"] if r["required"]]
+        calls=report.get("file_imports",[])
+        self.dependency_hint.setText(f"{len(required)} candidate media dependencies; {len(calls)} file API imports. "+("Examples: "+", ".join(required[:3])+". " if required else "")+"Missing detected files block packaging and unattended xemu tests. Dynamic paths may remain unresolved.")

@@ -23,7 +23,7 @@ class CampaignWorker(QtCore.QThread):
                 build_test_xiso(self.game,rec["output"],iso,self.packer,manifest_path=rec["manifest"])
                 if self.isInterruptionRequested():break
                 self.progress.emit("Sampling "+rec["stage"])
-                observation=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder)
+                observation=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer)
                 self.result.emit((rec,observation))
             except Exception as e:self.failed.emit(f"{rec['stage']}: {e}")
 

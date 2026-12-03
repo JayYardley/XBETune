@@ -1,7 +1,7 @@
 """Opt-in adaptive graphics research workspace."""
 import csv
 import json
-from PySide6 import QtWidgets as W
+from PySide6 import QtWidgets as W, QtCore
 from . import adaptive_graphics as ag
 from . import runtime_graphics as rg
 from . import overlay_graphics as og
@@ -245,6 +245,9 @@ class AdaptiveGraphicsTab(W.QWidget):
         info.setWordWrap(True); v.addWidget(info); v.addStretch()
         tabs.addTab(p,"Expert tuning")
         p=W.QWidget(); v=W.QVBoxLayout(p); form=W.QFormLayout()
+        self.external_telemetry=W.QCheckBox("I can measure FPS / RAM myself (Cerbios debug, XBDM or other tools)")
+        self.external_telemetry.setChecked(QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool))
+        v.addWidget(self.external_telemetry)
         self.ov_fields={}
         for key,label in (("call","Before-present direct CALL VA"),("cave","Large executable padding VA"),
                           ("state","16-byte writable zero storage VA"),("clear","Verified Clear function VA"),
@@ -260,8 +263,10 @@ class AdaptiveGraphicsTab(W.QWidget):
         v.addLayout(form)
         self.ov_confirm=W.QCheckBox("Verified single-threaded once-per-frame hook, no live floating-point state, colour-only Clear ABI, render target and telemetry storage.")
         v.addWidget(self.ov_confirm)
-        b=W.QPushButton("Export experimental in-game overlay XBE…"); b.clicked.connect(self.export_overlay); v.addWidget(b)
-        info=W.QLabel("Green: measured call rate (FPS if once per frame). Blue: minimum free physical RAM in MiB from an existing probe. Requires kernel counter/frequency imports and a verified six-argument stdcall Clear. About 8 KiB of code/geometry storage. Xbox validation pending.")
+        self.overlay_export=W.QPushButton("Export XBETune diagnostics overlay XBE…"); self.overlay_export.clicked.connect(self.export_overlay); v.addWidget(self.overlay_export)
+        self.external_telemetry.toggled.connect(self.set_external_telemetry)
+        self.set_external_telemetry(self.external_telemetry.isChecked())
+        info=W.QLabel("XBETune diagnostic strip: amber FPS and cyan minimum free MiB, with original pixel-font labels and dark backing. Optional; leave off when using Cerbios debug or an external profiler. Requires verified hook and Clear ABI. Hardware validation pending.")
         info.setWordWrap(True); v.addWidget(info); v.addStretch()
         tabs.addTab(p,"In-game overlay")
         from .engine_experiments_ui import EngineExperimentsTab
@@ -318,6 +323,7 @@ class AdaptiveGraphicsTab(W.QWidget):
 
     def export_overlay(self):
         try:
+            if self.external_telemetry.isChecked():raise ValueError("External telemetry selected; no overlay injection required")
             if not self.host.xbe or not self.host.res or not self.ov_confirm.isChecked():
                 raise ValueError("Scan a game and verify overlay prerequisites first")
             recs=og.overlay_recipes(self.host.xbe,self.host.res,
@@ -329,3 +335,8 @@ class AdaptiveGraphicsTab(W.QWidget):
             if path:session.save(path)
         except Exception as exc:
             W.QMessageBox.warning(self,"Overlay refused",str(exc))
+
+    def set_external_telemetry(self,on):
+        QtCore.QSettings("xbetune","xbetune").setValue("external_telemetry",bool(on))
+        self.overlay_export.setEnabled(not on)
+        if on:self.ov_confirm.setChecked(False)

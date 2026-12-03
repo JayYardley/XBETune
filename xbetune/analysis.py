@@ -1133,6 +1133,19 @@ class Analyzer:
             self.find_libs(); self.find_resolution(); self.find_projection()
             self.apply_symbols(); self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
+            from .media_dependencies import scan, FILE_ORDINALS
+            dependencies=scan(self.xbe,self.res)
+            self.res.stats["media_dependencies"]=dependencies
+            for ref in dependencies["references"]:
+                if ref["va"] is not None:
+                    self.add("external_asset",ref["text"],ref["va"],None,"probable" if ref["required"] else "speculative",
+                             [ref["scope"],ref["evidence"],"Static file reference, not proof of runtime access"],ref)
+            for f in self.res.funcs.values():
+                for va,ordinal,args in f.kernel_calls:
+                    if ordinal in FILE_ORDINALS:
+                        self.add("file_io",FILE_ORDINALS[ordinal],va,f.va,"probable",
+                                 ["Decoded kernel file API call",f"Traced arguments: {args}"],
+                                 {"ordinal":ordinal,"args":[v if isinstance(v,int) else str(v) for v in args]})
         stage("graphics_analysis", graphics)
         self.progress("textures", 0.84)
         def textures():

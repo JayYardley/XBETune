@@ -6,6 +6,7 @@ KERNEL_NAMES = {
     99: "KeDelayExecutionThread", 126: "KeQueryPerformanceCounter", 127: "KeQueryPerformanceFrequency",
     165: "MmAllocateContiguousMemory", 166: "MmAllocateContiguousMemoryEx", 181: "MmQueryStatistics",
     184: "NtAllocateVirtualMemory",
+    190: "NtCreateFile", 202: "NtOpenFile", 207: "NtQueryDirectoryFile", 219: "NtReadFile",
     322: "XboxHardwareInfo", 324: "XboxKrnlVersion",
 }
 VIDEO_RELEVANT = {"AvGetSavedDataAddress", "AvSendTVEncoderOption", "AvSetDisplayMode", "AvSetSavedDataAddress",

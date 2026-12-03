@@ -66,7 +66,7 @@ def interpret_trace(log: str, target: tuple[int,int] = (1280,720)) -> dict:
 def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: int = 25,
                         target: tuple[int,int] = (1280,720),
                         headless: bool = True,
-                        output_dir: str | Path | None = None) -> dict:
+                        output_dir: str | Path | None = None, xdvdfs: str | None = None) -> dict:
     """Run a bounded, independent xemu process with a read-only HDD snapshot.
 
     -display none is best-effort and can prevent host rendering. No run is a
@@ -85,6 +85,9 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
         raise XemuTraceError('Unreasonable target resolution')
     if output_dir is not None and not Path(output_dir).is_dir():
         raise XemuTraceError('Report folder does not exist')
+    from .media_dependencies import require_image
+    try:dependency_report=require_image(disc,xdvdfs)
+    except (ValueError,OSError) as exc:raise XemuTraceError(str(exc)) from exc
     with tempfile.TemporaryDirectory(prefix='xbetune-xemu-') as work:
         event_file=Path(work)/'gpu-events.txt'
         event_file.write_text('\n'.join(_EVENTS)+'\n',encoding='utf-8')
@@ -110,7 +113,7 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
         elapsed=round(time.monotonic()-started,2)
         raw=log_file.read_bytes()[-_MAX_TRACE_READ:]
         result=interpret_trace(raw.decode('utf-8','replace'),target)
-        result.update({'created_utc':datetime.now(timezone.utc).isoformat(),
+        result.update({'dependency_preflight':dependency_report,'created_utc':datetime.now(timezone.utc).isoformat(),
                        'image':str(disc), 'run_seconds':elapsed, 'headless':headless,
                        'exited_before_timeout':not timed_out,'exit_code':proc.returncode,
                        'launch_succeeded':timed_out or proc.returncode == 0,

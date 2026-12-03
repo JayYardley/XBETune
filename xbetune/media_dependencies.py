@@ -1,0 +1,165 @@
+"""Static media dependency evidence and mandatory preflight for test images.
+
+Disc paths are distinct from save/cache paths. Strings and call references are
+not a complete runtime filesystem trace. No arbitrary basename matching.
+"""
+from __future__ import annotations
+from dataclasses import dataclass,asdict
+from pathlib import Path
+import os,re,struct,shutil
+from .xbe import Xbe
+
+FILE_ORDINALS={190:"NtCreateFile",202:"NtOpenFile",207:"NtQueryDirectoryFile",219:"NtReadFile"}
+OPEN_ORDINALS={190,202,207}
+EXTS=frozenset("xbe xpr xmv bink bik wmv wav wma ogg mp3 adx sfd pak pck dat bin map bsp wad zip arc big cab tga dds png jpg bmp ini cfg xml txt lua str xsb xwb xwb vob afs fsb rws dff txd col lvl loc pss mus sfx".split())
+ASCII=re.compile(rb"[\x20-\x7e]{2,260}(?=\x00)")
+WIDE=re.compile(rb"(?:[\x20-\x7e]\x00){2,260}(?=\x00\x00)")
+PATH=re.compile(r"^[A-Za-z0-9_ .!()+@&%$~,'#\-\[\]/\\:*?]+$")
+class DependencyError(ValueError):pass
+
+@dataclass(frozen=True)
+class Reference:
+    text:str
+    path:str
+    scope:str
+    evidence:str
+    offset:int
+    va:int|None
+    required:bool
+    directory:bool=False
+
+def classify(text):
+    text=text.strip().strip('"')
+    if not PATH.fullmatch(text) or len(text)>240:return None
+    n=text.replace("\\","/")
+    lower=n.lower()
+    explicit=False
+    if lower.startswith("/device/cdrom0/"):
+        n=n[len("/device/cdrom0/"):];explicit=True
+    elif re.match(r"^d:/",lower):n=n[3:];explicit=True
+    elif lower.startswith("/??/d:/"):n=n[7:];explicit=True
+    elif re.match(r"^[a-z]:/",lower) or lower.startswith(("/device/","/??/")):
+        return n,"system_or_external",False,False
+    elif n.startswith("/"):return None
+    directory=n.endswith("/") or n.endswith("/*") or n.endswith("/*.*")
+    if directory:n=n.rstrip("/").removesuffix("/*.*").removesuffix("/*").rstrip("/")
+    if not n or any(p in ("",".","..") for p in n.split("/")):return None
+    if any(c in n for c in "%*?"):return n,"dynamic_media",False,False
+    ext=n.rsplit(".",1)[-1].casefold() if "." in n.rsplit("/",1)[-1] else ""
+    if not explicit and not directory and ext not in EXTS:return None
+    if not explicit and directory and "/" not in text and "\\" not in text:return None
+    if not explicit and (n.startswith(("http","www.")) or n.startswith("..")):return None
+    return n,"disc_absolute" if explicit else "relative",explicit or directory or "/" in n or ext=="xbe",directory
+
+def scan(xbe,analysis=None,limit=4096):
+    refs={};truncated=False
+    code_buffers=[xbe.section_bytes(s) for s in xbe.sections if s.executable and s.raw_size]
+    # Scan mapped sections, not certificate strings or trailing debug overlays.
+    # A raw string alone is weaker evidence than a decoded xref.
+    for sec in xbe.sections:
+        if not sec.raw_size:continue
+        raw=xbe.section_bytes(sec)
+        for regex,enc in ((ASCII,"ascii"),(WIDE,"utf-16le")):
+            for m in regex.finditer(raw):
+                text=m.group().decode(enc).strip()
+                c=classify(text)
+                if not c:continue
+                path,scope,strong,directory=c
+                offset=sec.raw_addr+m.start();va=xbe.off_to_va(offset)
+                referenced=bool(analysis is not None and va in analysis.xrefs)
+                # Bare asset names can be archive member names; only require them
+                # when code references the actual literal. Standalone preflight
+                # finds conservative push/mov immediate pointer evidence below.
+                if not strong and scope=="relative" and va is not None and not referenced:
+                    needle=struct.pack("<I",va)
+                    for data in code_buffers:
+                        idx=data.find(needle)
+                        if idx>0 and data[idx-1] in (0x68,*range(0xb8,0xc0)):
+                            referenced=True;break
+                required=scope in ("disc_absolute","relative") and (strong or referenced)
+                ref=Reference(text,path,scope,"code_reference" if referenced else "literal_path",offset,va,required,directory)
+                key=(scope,path.casefold())
+                prev=refs.get(key)
+                if prev is None or (ref.required,referenced)>(prev.required,prev.evidence=="code_reference"):refs[key]=ref
+                if len(refs)>=limit:truncated=True;break
+            if truncated:break
+        if truncated:break
+    imports=[name for ordinal,name in FILE_ORDINALS.items() if ordinal in xbe.kernel_imports.values()]
+    return {"references":[asdict(r) for r in refs.values()],"file_imports":imports,"truncated":truncated,
+            "limitations":"Static references cannot prove runtime necessity or detect every dynamically constructed filename."}
+
+def inventory(root):
+    root=Path(root);paths={};dirs=set()
+    for base,sub,files in os.walk(root,followlinks=False):
+        for n in sub+files:
+            p=Path(base)/n
+            if p.is_symlink():raise DependencyError("Linked game asset: "+str(p))
+            rel=p.relative_to(root).as_posix().casefold()
+            if p.is_dir():dirs.add(rel)
+            elif p.is_file():paths[rel]=p
+            else:raise DependencyError("Special game asset: "+str(p))
+            if len(paths)+len(dirs)>200000:raise DependencyError("Media inventory exceeds safety limit")
+    return paths,dirs
+
+def check(root,entry="default.xbe"):
+    """Check root boot executable plus transitively referenced local XBEs.
+    Relative references may resolve from root or the original entry directory.
+    Non-disc paths are reported, not mistaken for missing disc assets.
+    """
+    root=Path(root)
+    if not root.is_dir():raise DependencyError("Provide complete extracted game media")
+    paths,dirs=inventory(root)
+    start=entry.replace("\\","/").casefold()
+    if start not in paths:raise DependencyError("Missing boot executable: "+entry)
+    todo=[start];visited=set();missing=[];warnings=[];reports=[]
+    while todo:
+        rel=todo.pop()
+        if rel in visited:continue
+        if len(visited)>=256:raise DependencyError("Too many linked executables to verify")
+        visited.add(rel)
+        if paths[rel].stat().st_size>256*1024*1024:raise DependencyError("Executable too large to verify: "+rel)
+        try:x=Xbe.load(str(paths[rel]))
+        except Exception as e:raise DependencyError("Cannot inspect "+rel+": "+str(e)) from e
+        report=scan(x);report["entry"]=rel;reports.append(report)
+        if report["truncated"]:missing.append(rel+": dependency scan exceeded limit")
+        for r in report["references"]:
+            if r["scope"]=="system_or_external":
+                warnings.append(rel+": non-disc path "+r["text"]);continue
+            if r["scope"]=="dynamic_media":
+                warnings.append(rel+": dynamically constructed path "+r["text"])
+                # If a literal directory prefix exists, enforce it even when
+                # a filename is formatted dynamically.
+                prefix=r["path"].rsplit("/",1)[0] if "/" in r["path"] else ""
+                if prefix and not any(c in prefix for c in "%*?"):
+                    if prefix.casefold() not in dirs:missing.append(rel+" -> "+prefix+"/ (dynamic path directory)")
+                continue
+            if not r["required"]:continue
+            name=r["path"].casefold()
+            candidates=[name]
+            parent=rel.rpartition("/")[0]
+            if r["scope"]=="relative" and parent:candidates.insert(0,parent+"/"+name)
+            matches=[p for p in candidates if p in (dirs if r["directory"] else paths)]
+            if not matches:missing.append(rel+" -> "+r["text"])
+            elif not r["directory"] and matches[0].endswith(".xbe"):todo.append(matches[0])
+        # Standalone executables with no file-opening imports can legitimately
+        # contain no supplementary data. An unresolved open/enumeration path
+        # on a lone XBE is not safe to treat as self-contained.
+        if len(paths)==1 and any(o in x.kernel_imports.values() for o in OPEN_ORDINALS):
+            refs=report["references"]
+            if not refs or any(r["scope"]=="dynamic_media" for r in refs) or not any(r["scope"]=="system_or_external" or r["required"] for r in refs):
+                missing.append(rel+": file-open imports with unresolved paths; supply complete original media")
+        if report["file_imports"]:warnings.append(rel+": runtime file calls may construct additional paths")
+    return {"ready":not missing,"missing":sorted(set(missing)),"warnings":sorted(set(warnings)),"executables":reports,
+            "assurance":"static_dependency_preflight_only"}
+
+def require(root,entry="default.xbe"):
+    report=check(root,entry)
+    if not report["ready"]:raise DependencyError("Missing or unresolved game dependencies; packaging/testing blocked:\n"+"\n".join(report["missing"][:20]))
+    return report
+
+def require_image(image,xdvdfs=None,cci_converter=None):
+    """Inspect actual disc content, not merely a prior sidecar or filename."""
+    from .game_coverage import staged_game
+    tool=xdvdfs or shutil.which("xdvdfs") or shutil.which("xdvdfs-cli")
+    if not tool:raise DependencyError("Install/configure xdvdfs to verify media dependencies before unattended testing")
+    with staged_game(image,xdvdfs=tool,cci_converter=cci_converter) as root:return require(root)

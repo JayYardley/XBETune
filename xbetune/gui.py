@@ -969,6 +969,8 @@ class MainWindow(W.QMainWindow):
         from .adaptive_graphics_ui import AdaptiveGraphicsTab
         self.adaptive_graphics = AdaptiveGraphicsTab(self)
         self.tabs.addTab(self.adaptive_graphics, "Adaptive graphics")
+        self.test_lab.external_telemetry.toggled.connect(self.adaptive_graphics.external_telemetry.setChecked)
+        self.adaptive_graphics.external_telemetry.toggled.connect(self.test_lab.external_telemetry.setChecked)
         from .workbench_ui import WorkbenchTab
         self.workbench=WorkbenchTab(self)
         self.tabs.addTab(self.workbench,"Graphics workbench")

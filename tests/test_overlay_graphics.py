@@ -12,13 +12,15 @@ def test_generated_glyph_geometry():
 def test_overlay_code_and_geometry_layout():
     base=0x100000; target=0x110000; clear=0x120000
     data,n=overlay_blob(base,target,clear,0x130000,0x130004,0x140000,0x140100,16,16,2,0xf0)
-    assert len(data)==n+6*11*ENTRY
+    from xbetune.overlay_graphics import label_rects
+    count=1+sum(len(label_rects(s,0,0,2)) for s in ("XBT","FPS","MINRAM"))
+    assert len(data)==n+6*11*ENTRY+count*16
     ins=list(Cs(CS_ARCH_X86,CS_MODE_32).disasm(data[:n],base))
     assert sum(i.size for i in ins)==n
     assert ins[-1].mnemonic=="jmp" and int(ins[-1].op_str,16)==target
     addresses={i.address for i in ins}
     assert all(int(i.op_str,16) in addresses for i in ins[:-1] if i.mnemonic.startswith("j"))
-    assert sum(i.mnemonic=="call" and i.op_str==hex(clear) for i in ins)==6
+    assert sum(i.mnemonic=="call" and i.op_str==hex(clear) for i in ins)==8
     assert struct.unpack_from("<I",data,n)[0]==6
 
 

@@ -45,6 +45,7 @@ STAGES={
  "Viewport and screen space":{"viewport_setup","screen_constant"},
  "Render targets and textures":{"render_target","texture"},
  "Memory and allocations":{"memory_alloc"},
+ "External files and I/O":{"external_asset","file_io"},
  "Graphics API symbols":{"d3d_symbol"},
 }
 def pipeline(result):

@@ -42,7 +42,7 @@ class CoverageWorker(QtCore.QThread):
                                    cancel=self.cancel_event.is_set)
             else:
                 out=run_unattended_xemu(self.xemu,self.source,seconds=self.seconds,
-                                        headless=self.headless,
+                                        headless=self.headless,xdvdfs=self.xdvdfs,
                                         output_dir=str(self.report) if self.report else None)
             self.succeeded.emit(out)
         except Exception as exc:

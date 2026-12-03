@@ -183,6 +183,10 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
             status("Preparing extracted game files", completed, total_bytes)
             if manifest and _file_hash(staging / "default.xbe") != manifest["patched_sha256"].lower():
                 raise DiscBuildError("Staged test XBE failed its hash check; input changed during copying")
+            from .media_dependencies import require, DependencyError
+            status("Checking external game dependencies",0,1)
+            try: dependency_report=require(staging)
+            except DependencyError as exc:raise DiscBuildError(str(exc)) from exc
             tmp_iso = tmp / "test.iso"
             if kind == "xdvdfs":
                 argv = [str(packer), "pack", str(staging), str(tmp_iso)]
