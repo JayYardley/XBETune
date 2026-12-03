@@ -160,6 +160,9 @@ def test_known_failure_exhaustion_falls_back_to_independent_analysis(tmp_path,so
     s,_=P.advance(folder,s,root,kb,analysis=res)
     assert s["phase"]=="test" and s["current"]["key"].startswith("plan:")
     assert P.current_manifest(folder,s)[1]["stage"]=="display"
+    P.report(folder,s,root,"no_improvement")
+    s,_=P.advance(folder,s,root,kb,analysis=res)
+    assert P.current_manifest(folder,s)[1]["stage"]=="surfaces"
 
 def test_community_refresh_is_bounded_and_offline_safe(tmp_path,monkeypatch):
     calls=[]

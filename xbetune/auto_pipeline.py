@@ -197,7 +197,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         config=None;blocked=[]
         candidates=known_candidates(match,s,evidence) if match else []
         known_next,known_phase,_=select_next(candidates,s)
-        if not match or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
+        in_generated=any(h["key"].startswith("plan:") for h in s["history"])
+        if not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
                 from .kb import KnowledgeBase
@@ -215,6 +216,27 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 required={(v.va,v.expected,v.new) for v in previous.value.recipes}
                 candidates=[c for c in candidates if c.kind!="generated" or required.issubset({(v.va,v.expected,v.new) for v in c.value.recipes})]
         candidate,phase,message=select_next(candidates,s)
+        # Do not ask users to test a byte-identical output twice. Failed writer
+        # validation is a candidate rejection, not a gameplay observation.
+        from .patch import PatchError
+        import shutil
+        while candidate is not None:
+            if stopped():return s,analysis
+            progress("Creating your next test…")
+            directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
+            try:
+                if candidate.kind=="known":meta=hd.export(match,candidate.value,out)
+                else:
+                    lab.save_experiment(xbe,analysis,candidate.value,out,ram_mb=config["ram"],active_mode="auto",cable=config["cable"])
+                    meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
+                if meta["patched_sha256"] in ({s["source_sha256"]}|{h["sha256"] for h in s["history"]}):raise PatchError("Output duplicates an earlier test or the original")
+                break
+            except (hd.CatalogError,PatchError) as exc:
+                # Source identity failures must stop, not silently skip candidates.
+                if xbe.path and digest(xbe.path)!=s["source_sha256"]:raise PipelineError("The original executable changed.") from exc
+                shutil.rmtree(directory)
+                blocked.append(candidate.title+": "+str(exc));candidates=[c for c in candidates if c.key!=candidate.key]
+                candidate,phase,message=select_next(candidates,s)
         if candidate is None:
             s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
             if phase in ("blocked","exhausted") and (not any(h["key"]!="baseline" for h in s["history"]) or not candidates):
@@ -227,15 +249,6 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 if not (Path(report_dir)/(r["report_id"]+".json")).exists():R.store(report_dir,r)
                 if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
             save(folder,s);return s,analysis
-        progress("Creating your next test…")
-        directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
-        if candidate.kind=="known":
-            meta=hd.export(match,candidate.value,out)
-        else:
-            lab.save_experiment(xbe,analysis,candidate.value,out,ram_mb=config["ram"],active_mode="auto",cable=config["cable"])
-            meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
-        if meta["patched_sha256"]==s["source_sha256"]:raise PipelineError("The generated test has no changes.")
-        if meta["patched_sha256"] in {h["sha256"] for h in s["history"]}:raise PipelineError("The generated output duplicates an earlier test.")
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
         s["phase"]="test";save(folder,s)
