@@ -7,7 +7,7 @@ from . import beginner_patch as bp,hd_catalog as hd,test_lab,video_goal
 class BeginnerPatchDialog(W.QDialog):
     def __init__(self,host,match=None,catalog_error=""):
         super().__init__(host);self.host=host;self.xbe=host.xbe;self.match=match;self.catalog_error=catalog_error
-        self.saved=None;self.next_page=None;self.ready=[];self.boxes=[]
+        self.saved=None;self.next_page=None;self.ready=[];self.boxes=[];self.evidence_hw=None
         self.setWindowTitle(tr("Patch this game"));self.resize(700,560)
         v=W.QVBoxLayout(self)
         title=W.QLabel(tr("Choose a patch and save a new XBE"));title.setStyleSheet("font-size:20px;font-weight:600");v.addWidget(title)
@@ -17,6 +17,7 @@ class BeginnerPatchDialog(W.QDialog):
         if match:self.source.addItem("Xbox HD Patcher — Mulzoffh","known")
         self.source.addItem(tr("XBETune experimental patches"),"generated")
         v.addWidget(self.source)
+        evidence=W.QPushButton("Use community and local test recommendations…");evidence.clicked.connect(self.choose_evidence);v.addWidget(evidence)
         self.panel=W.QStackedWidget();v.addWidget(self.panel)
         known=W.QWidget();kv=W.QVBoxLayout(known)
         credit=W.QLabel('<a href="https://github.com/mulzoffh/xbox-hd-patcher">Xbox HD Patcher — Mulzoffh</a>');credit.setOpenExternalLinks(True);kv.addWidget(credit)
@@ -80,6 +81,10 @@ class BeginnerPatchDialog(W.QDialog):
         try:
             self.ready,blocked=bp.available(self.xbe,self.host.res,target=self.target.currentData(),ram=self.ram.currentData(),cable=self.cable.currentData(),mode=self.host.test_lab.mode.currentData())
         except Exception as exc:blocked=[str(exc)]
+        if self.evidence_hw:
+            from .report_ui import evidence_records
+            from .reports import rank_candidates
+            if self.evidence_hw.get("ram_mb")==self.ram.currentData() and self.evidence_hw.get("cable")==self.cable.currentData():self.ready=rank_candidates(self.ready,evidence_records(),self.xbe.sha256(),self.evidence_hw)
         for c,warnings in self.ready:self.variants.addItem(c.title)
         self.variants.blockSignals(False)
         self.blocked=blocked
@@ -90,11 +95,37 @@ class BeginnerPatchDialog(W.QDialog):
         if 0<=i<len(self.ready):
             c,warnings=self.ready[i];self.save.setEnabled(True)
             self.info.setText(tr("Experimental patch available. Save a separate XBE and test it before relying on it."))
-            self.details.setPlainText(c.description+"\n\n"+f"{len(c.recipes)} byte edits\n\n"+"\n".join(warnings))
+            extra=""
+            if self.evidence_hw and self.evidence_hw.get("ram_mb")==self.ram.currentData() and self.evidence_hw.get("cable")==self.cable.currentData():
+                from .report_ui import evidence_records
+                from .reports import evidence_score,plan_hash
+                ok,bad=evidence_score(evidence_records(),self.xbe.sha256(),self.evidence_hw,plan=plan_hash(c.recipes))
+                extra=f"\nMatching hardware reports: {ok} success / {bad} failure (self-reported).\n"
+            self.details.setPlainText(c.description+"\n\n"+f"{len(c.recipes)} byte edits\n"+extra+"\n"+"\n".join(warnings))
         else:
             self.save.setEnabled(False)
             self.info.setText(tr("No validated automatic patch is available for this executable."))
             self.details.setPlainText("\n\n".join(([self.catalog_error] if self.catalog_error else [])+self.blocked) or tr("No supported patch or eligible analysis findings."))
+    def choose_evidence(self):
+        from .report_ui import choose_hardware,evidence_records
+        from . import reports as R
+        hw=choose_hardware(self)
+        if hw is None:return
+        self.evidence_hw=hw
+        if self.source.currentData()=="known" and self.match:
+            keys=R.rank_known(self.match.game,self.selected_key(),evidence_records(),hd.sha256(self.match.original),hw,hd.REVISION,self.external)
+            if keys:
+                ok,bad=R.evidence_score(evidence_records(),hd.sha256(self.match.original),hw,option=keys[0],revision=hd.REVISION)
+                if ok or bad:
+                    for box,bit in zip(self.boxes,keys[0]):box.setChecked(bit=="1")
+                    self.info.setText(f"Suggested combination: {ok} reported successes / {bad} failures on matching hardware. Not verified.")
+                else:self.info.setText("No matching community evidence; current options retained.")
+        else:
+            i=self.ram.findData(hw.get("ram_mb"))
+            if i>=0:self.ram.setCurrentIndex(i)
+            i=self.cable.findData(hw.get("cable"))
+            if i>=0:self.cable.setCurrentIndex(i)
+            self.refresh_generated()
     def report_no_patch(self):
         from .report_ui import report_no_patch
         try:report_no_patch(self,self.xbe)

@@ -151,8 +151,8 @@ def rank_candidates(candidates,reports,source,hardware):
     if any(v is None or v=="unknown" for v in h):return candidates
     def score(item):
         c=item[0]
-        relevant=[r for r in reports if r["source_sha256"]==source and hardware_key(r)==h and r.get("plan_sha256")==plan_hash(c.recipes) and r.get("baseline")=="yes"]
-        return sum(1 if r["outcome"]=="works" else -1 if r["outcome"] in ("black_screen","freeze","crash") else 0 for r in relevant)
+        ok,bad=evidence_score(reports,source,hardware,plan=plan_hash(c.recipes))
+        return ok-bad
     return sorted(candidates,key=score,reverse=True)
 def reduced_variants(experiment,xbe,res):
     from dataclasses import replace
@@ -174,3 +174,47 @@ def reduced_variants(experiment,xbe,res):
                   description="Controlled removal experiment, not a complete HD patch. Compare with the original and the failed parent variant.")
         if not preflight(xbe,res,c)[0]:out.append(c)
     return out[:24]
+
+
+def combined_reports(local,shared):
+    # Local observations take precedence over copied public issues with same ID.
+    return list({v["report_id"]:v for v in list(shared)+list(local) if valid(v)}.values())
+
+def evidence_score(reports,source,hardware,*,plan=None,option=None,revision=None):
+    h=hardware_key({"hardware":hardware})
+    if any(v is None or v=="unknown" for v in h):return (0,0)
+    passed=failed=0
+    for r in combined_reports(reports,[]):
+        if r["source_sha256"]!=source or hardware_key(r)!=h or r.get("baseline")!="yes":continue
+        if plan:
+            if r.get("plan_sha256")!=plan or r.get("author")!="XBETune":continue
+        elif option is not None:
+            if r.get("author")!="Mulzoffh" or r.get("option_key")!=option or r.get("source_revision")!=revision:continue
+        else:continue
+        if r["outcome"]=="works":passed+=1
+        elif r["outcome"] in ("black_screen","freeze","crash"):failed+=1
+    return passed,failed
+
+def rank_known(game,default,reports,source,hardware,revision,external=False):
+    choices=[k for k in game["combos"] if "1" in k and (not external or all(o["id"]!="overlay" or bit=="0" for o,bit in zip(game["options"],k)))]
+    def score(k):
+        ok,bad=evidence_score(reports,source,hardware,option=k,revision=revision)
+        return (ok-bad,k==default)
+    return sorted(choices,key=score,reverse=True)
+
+def save_shared_cache(root,reports):
+    import os,tempfile
+    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(dir=root,prefix="shared-")
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump([v for v in reports if valid(v)][:1000],f)
+        os.replace(tmp,root/"shared-cache.json")
+    finally:Path(tmp).unlink(missing_ok=True)
+
+def load_shared_cache(root):
+    try:
+        p=Path(root)/"shared-cache.json"
+        if p.stat().st_size>32*1024*1024:return []
+        data=json.loads(p.read_text(encoding="utf-8"))
+        return [v for v in data[:1000] if valid(v)] if isinstance(data,list) else []
+    except (OSError,ValueError,TypeError):return []

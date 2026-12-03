@@ -1,0 +1,62 @@
+"""Bounded, baseline-gated adaptive retesting. Trace evidence is not a gameplay oracle."""
+from dataclasses import replace
+from pathlib import Path
+import json,tempfile
+from . import test_lab,reports
+
+def trace_score(obs):
+    if obs.get("exited_before_timeout") or obs.get("log_truncated"):return None
+    state=obs.get("state")
+    return {"only_smaller_surfaces_observed":1,"target_sized_surface_observed":2}.get(state)
+
+def refine(xbe,res,profile,target,folder,evaluate,*,budget=12,stopped=lambda:False,progress=lambda s:None):
+    """Run baseline, then evidence-backed variants, then dependency-safe minimisation.
+    evaluate(record) packs and runs a test; it returns the actual trace observation.
+    Only target-surface observations are optimised; no automatic gameplay success.
+    """
+    from .workbench import create_campaign
+    if not 2<=budget<=30:raise ValueError("Retest budget must be 2–30")
+    folder=Path(folder).resolve(strict=True)
+    if xbe.path:
+        source=Path(xbe.path).resolve().parent
+        if folder==source or source in folder.parents:raise ValueError("Use a folder outside original media")
+        if xbe.sha256()!=reports.sha256(Path(xbe.path).read_bytes()).hexdigest():raise ValueError("Source XBE changed")
+    session=Path(tempfile.mkdtemp(prefix="refinement-",dir=folder))
+    history=[];seen=set();best=None;best_score=-1;reason="budget exhausted"
+    config=dict(target=target,ram_mb=min(profile.ram_mb,128),cable=profile.cable,active_mode="auto")
+    def persist():
+        (session/"refinement.json").write_text(json.dumps({"schema":"xbetune-refinement-v1","source_sha256":xbe.sha256(),"history":history,"best":best[1]["output"] if best else None,"status":reason,"gameplay_verified":False},indent=2),encoding="utf-8")
+    def run(record):
+        progress(record["stage"])
+        try:obs=evaluate(record)
+        except Exception as e:obs={"state":"test_error","error":str(e),"exited_before_timeout":True}
+        history.append({"record":record,"observation":obs,"score":trace_score(obs)})
+        persist()
+        return obs
+    try:
+        base=create_campaign(xbe,res,profile,target,session,baseline=True)["variants"][0]
+        if stopped():reason="cancelled";return history
+        baseline=run(base)
+        if trace_score(baseline) is None:
+            reason="baseline inconclusive; no automatic comparison";return history
+        queue=list(test_lab.experiments(res,**config))
+        queue+=test_lab.memory_recovery_variants(xbe,res,**config)
+        queue=[c for c in queue if c.ready]
+        while queue and len(history)<budget and not stopped():
+            candidate=queue.pop(0);key=reports.plan_hash(candidate.recipes)
+            if key in seen:continue
+            seen.add(key)
+            if test_lab.preflight(xbe,res,candidate)[0]:continue
+            sub=Path(tempfile.mkdtemp(prefix="variant-",dir=session))
+            record=test_lab.save_experiment(xbe,res,candidate,sub/"default.xbe",ram_mb=config["ram_mb"],active_mode="auto",cable=profile.cable)
+            record.update(stage=candidate.key,profile=profile.to_json(),target=list(target))
+            obs=run(record);score=trace_score(obs)
+            if score is not None and (score>best_score or score==best_score and best and len(candidate.recipes)<len(best[0].recipes)):
+                best=(candidate,record);best_score=score
+                if score==2:
+                    # Try smaller plans only after target-size events; retain atomic dependencies.
+                    queue=reports.reduced_variants(candidate,xbe,res)+queue
+            persist()
+        reason="cancelled" if stopped() else "budget exhausted" if len(history)>=budget else "no further eligible variants"
+        return history
+    finally:persist()

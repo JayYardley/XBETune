@@ -717,12 +717,18 @@ class TestLabTab(W.QWidget):
                 options=[(c.title,c) for c in variants if c.key!=m["stage"] and c.ready and not preflight(self.xbe,self.analysis,c)[0]]
             if not options:raise ValueError("No additional dependency-safe variants; developer investigation required")
             # Order local evidence for the same exact source and explicitly reported hardware.
-            from .report_ui import report_root
+            from .report_ui import report_root,evidence_records
             local=R.read_reports(report_root())
+            all_reports=evidence_records()
             recent=next((v for v in reversed(sorted(local,key=lambda r:r.get("utc",""))) if v["patched_sha256"]==m["patched_sha256"]),None)
             if not known and recent:
-                ranked=R.rank_candidates([(c,[]) for _,c in options],local,m["source_sha256"],recent["hardware"])
+                ranked=R.rank_candidates([(c,[]) for _,c in options],all_reports,m["source_sha256"],recent["hardware"])
                 options=[(c.title,c) for c,_ in ranked]
+            if known and recent:
+                def score(item):
+                    ok,bad=R.evidence_score(all_reports,m["source_sha256"],recent["hardware"],option=item[1],revision=hd.REVISION)
+                    return ok-bad
+                options.sort(key=score,reverse=True)
             labels=[label for label,_ in options]
             label,ok=W.QInputDialog.getItem(self,"Diagnostic alternatives","Choose one change to investigate (unverified)",labels,0,False)
             if not ok:return

@@ -6,6 +6,9 @@ from . import reports as R
 def report_root():
     return Path(QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.AppLocalDataLocation))/"reports"
 
+def evidence_records():
+    return R.combined_reports(R.read_reports(report_root()),R.load_shared_cache(report_root()))
+
 def select(form,label,values):
     c=W.QComboBox()
     for key,text in values:c.addItem(text,key)
@@ -52,7 +55,7 @@ class SharedWorker(QtCore.QThread):
 
 class ReportDashboard(W.QWidget):
     def __init__(self,host):
-        super().__init__();self.host=host;self.worker=None;self.shared=[];v=W.QVBoxLayout(self)
+        super().__init__();self.host=host;self.worker=None;self.shared=R.load_shared_cache(report_root());v=W.QVBoxLayout(self)
         self.summary=W.QLabel();v.addWidget(self.summary)
         self.table=W.QTreeWidget();self.table.setHeaderLabels(["Outcome","Stage","Revision","RAM","Environment","Issue"]);v.addWidget(self.table,1)
         self.table.itemSelectionChanged.connect(self.detail)
@@ -78,7 +81,10 @@ class ReportDashboard(W.QWidget):
         if self.busy():return
         self.sync_btn.setEnabled(False);self.worker=SharedWorker(self);self.worker.done.connect(self.synced);self.worker.failed.connect(lambda e:W.QMessageBox.warning(self,"Reports unavailable",e));self.worker.finished.connect(lambda:self.sync_btn.setEnabled(True));self.worker.start()
     def synced(self,pair):
-        self.shared,truncated=pair;self.refresh()
+        self.shared,truncated=pair
+        try:R.save_shared_cache(report_root(),self.shared)
+        except OSError as e:W.QMessageBox.warning(self,"Cache not saved",str(e))
+        self.refresh()
         if truncated:self.summary.setText(self.summary.text()+" · newest 1000 issues only")
     def detail(self):
         i=self.table.currentItem()
@@ -93,3 +99,19 @@ def report_no_patch(parent,xbe):
         {"outcome":"no_patch","environment":"unknown"},{},identity)
     R.store(report_root(),r)
     preview(parent,r)
+
+
+def choose_hardware(parent):
+    """Explicitly confirm actual test hardware before using shared evidence."""
+    d=W.QDialog(parent);d.setWindowTitle("Match recommendations to your hardware")
+    v=W.QVBoxLayout(d)
+    note=W.QLabel("Choose actual hardware, not your desired configuration. Unknown fields prevent automatic ranking. Reports are self-reported and do not guarantee compatibility.");note.setWordWrap(True);v.addWidget(note)
+    fields=FailureFields(d)
+    for widget in (fields.outcome,fields.when,fields.baseline,fields.audio,fields.signal):
+        label=fields.layout().labelForField(widget)
+        if label:label.hide()
+        widget.hide()
+    f=W.QFormLayout();env=select(f,"Testing on",[("unknown","Unknown"),("original_xbox","Original Xbox"),("xemu","xemu")]);v.addLayout(f);v.addWidget(fields)
+    bar=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel);bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);v.addWidget(bar)
+    if d.exec()!=W.QDialog.Accepted:return None
+    return {**fields.hardware(),"environment":env.currentData()}

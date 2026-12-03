@@ -11,9 +11,20 @@ class CampaignWorker(QtCore.QThread):
     progress=QtCore.Signal(str)
     result=QtCore.Signal(object)
     failed=QtCore.Signal(str)
-    def __init__(self,records,game,packer,emulator,seconds,parent=None):
-        super().__init__(parent);self.records=records;self.game=game;self.packer=packer;self.emulator=emulator;self.seconds=seconds
+    def __init__(self,records,game,packer,emulator,seconds,parent=None,adaptive=None):
+        super().__init__(parent);self.records=records;self.game=game;self.packer=packer;self.emulator=emulator;self.seconds=seconds;self.adaptive=adaptive
     def run(self):
+        if self.adaptive:
+            from .refinement import refine
+            def evaluate(rec):
+                folder=Path(rec["output"]).parent;iso=folder/"test.iso"
+                build_test_xiso(self.game,rec["output"],iso,self.packer,manifest_path=rec["manifest"])
+                if self.isInterruptionRequested():return {"state":"cancelled","exited_before_timeout":True}
+                obs=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer,headless=False)
+                self.result.emit((rec,obs));return obs
+            try:refine(*self.adaptive,evaluate,budget=12,stopped=self.isInterruptionRequested,progress=self.progress.emit)
+            except Exception as e:self.failed.emit(str(e))
+            return
         for rec in self.records:
             if self.isInterruptionRequested():break
             try:
@@ -94,6 +105,7 @@ class WorkbenchTab(W.QWidget):
             b.clicked.connect(lambda _,f=field,d=folder:self.browse(f,d));r.addWidget(b);form.addRow(label,row)
         self.seconds=W.QSpinBox();self.seconds.setRange(1,300);self.seconds.setValue(25);form.addRow(tr("Seconds per variant"),self.seconds);v.addLayout(form)
         self.run=W.QPushButton(tr("Run campaign in xemu"));self.run.clicked.connect(self.run_campaign);v.addWidget(self.run)
+        self.iterate=W.QPushButton("Automatically refine and retest (up to 12 runs)…");self.iterate.clicked.connect(self.run_adaptive);v.addWidget(self.iterate)
         self.stop=W.QPushButton(tr("Stop after current operation"));self.stop.clicked.connect(self.stop_campaign);self.stop.setEnabled(False);v.addWidget(self.stop)
         b=W.QPushButton(tr("Manage / download testing tools…"));b.clicked.connect(self.manage_tools);v.addWidget(b)
         self.pages.addTab(p,tr("Experiment campaigns"))
@@ -124,10 +136,26 @@ class WorkbenchTab(W.QWidget):
         self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
+    def run_adaptive(self):
+        if self.busy() or not self.host.xbe or not self.host.res:return
+        from .tool_manager_ui import configured
+        if not self.packer.text().strip():self.packer.setText(configured("xdvdfs"))
+        if not self.emulator.text().strip():self.emulator.setText(configured("xemu"))
+        if not all(f.text().strip() for f in (self.game,self.packer,self.emulator)):
+            W.QMessageBox.warning(self,"Missing paths","Choose complete extracted media, packer and xemu first");return
+        folder=W.QFileDialog.getExistingDirectory(self,"Choose output outside game folder")
+        if not folder:return
+        if W.QMessageBox.question(self,"Adaptive retest","Run the baseline first, then up to 11 preflighted variants. Each creates a separate disc and runs xemu. Target-size trace evidence is not gameplay proof. Continue?")!=W.QMessageBox.Yes:return
+        self.source_sha=self.host.xbe.sha256();self.baseline_trace=None;self.queue.clear()
+        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=(self.host.xbe,self.host.res,self.profile(),tuple(self.target.currentData()),folder))
+        self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
+        self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
+        self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.iterate.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
+
     def stop_campaign(self):
         if self.worker is not None and self.worker.isRunning():self.worker.requestInterruption()
     def finished(self):
-        self.create.setEnabled(True);self.run.setEnabled(True);self.stop.setEnabled(False);self.host.statusBar().clearMessage()
+        self.create.setEnabled(True);self.run.setEnabled(True);self.iterate.setEnabled(True);self.stop.setEnabled(False);self.host.statusBar().clearMessage()
     def record_result(self,pair):
         rec,obs=pair
         try:
