@@ -42,6 +42,11 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         d.update({k:pair_info[k] for k in ("release","slot","release_slot","ordinal")})
         from .paired_memory_probe import validate
         validate(patched,d)
+    if mode=="arena_multi":
+        if not isinstance(pair_info,dict):raise PatchError("Missing multi-writer arena identity")
+        d.update({k:pair_info[k] for k in ("base","cursor","end","capacity","writers","padding")})
+        from .arena_multi import validate
+        validate(patched,d)
     if mode=="arena_highwater":
         if not isinstance(pair_info,dict):raise PatchError("Missing arena identity")
         d.update({k:pair_info[k] for k in ("base","cursor","end","capacity","bump")})
@@ -60,6 +65,9 @@ def validate_descriptor(path):
     mode=d.get("mode")
     if mode in ("memory_pair","memory_trace","memory_ledger"):
         from .paired_memory_probe import validate
+        hook,stub,_=validate(x,d);return d,hook,stub
+    if mode=="arena_multi":
+        from .arena_multi import validate
         hook,stub,_=validate(x,d);return d,hook,stub
     if mode=="arena_highwater":
         from .arena_highwater import validate
@@ -108,6 +116,13 @@ def capture(path,monitor):
             return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_trace","allocator_ordinal":d["ordinal"],**capture_trace(read,d["storage"])}
         entered,last,returned,failed,releases=struct.unpack("<IIIII",read(d["storage"],20))
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_pair","allocator_ordinal":d["ordinal"],"entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"release_entries":releases,"interpretation":"Independent selected call-site counters; release entries are not completed frees, and counts cannot establish live bytes or leaks."}
+    if d["mode"]=="arena_multi":
+        from .arena_multi import capture as capture_multi,validate
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,sig=validate(x,d)
+        if any(read(va,len(raw))!=raw for va,raw in sig):raise DebugError("Running multi-writer arena code does not match")
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"arena_multi",**capture_multi(read,d["storage"],d["capacity"],len(d["writers"]))}
     if d["mode"]=="arena_highwater":
         from .arena_highwater import capture as capture_highwater,validate
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))

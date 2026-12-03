@@ -19,7 +19,7 @@ from .xbdm_reader import DebugError
 SAMPLE_BYTES=20
 FAULT_MASK=15
 
-def blob(cave,store,storage,base,cursor,end,capacity):
+def blob(cave,store,storage,base,cursor,end,capacity,writer_counter=None):
     c=Code(cave)
     c.emit(b"\xa3"+u32(cursor)) # replay original MOV without modifying flags
     c.emit(b"\x9c\x60\x89\xc7") # preserve GPRs/flags; EDI = stored cursor
@@ -53,6 +53,7 @@ def blob(cave,store,storage,base,cursor,end,capacity):
     c.jump(b"\x0f\x86","count")
     c.emit(b"\x89\x3d"+u32(storage+12))
     c.label("count")
+    if writer_counter is not None:c.emit(b"\xff\x05"+u32(writer_counter))
     c.emit(b"\xff\x05"+u32(storage+8))
     c.jump(b"\xe9","unlock")
     for label,flag in (("invalid",2),("changed",4),("saturated",8)):

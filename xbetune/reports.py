@@ -111,6 +111,10 @@ def advice(r):
         return out
     if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
         return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
+    multi=clean_arena_multi(probe)
+    if multi is not None:
+        if multi["fault_flags"]:return ["Multi-writer observation was invalidated; restart the instrumented game."]
+        return [f"{multi['observed_writers']} of {multi['writer_count']} selected checked writers ran. Shared peak is evidence only for those paths, not a safe smaller capacity."]
     highwater=clean_arena_highwater(probe)
     if highwater is not None:
         if highwater["fault_flags"]:return ["The selected arena writer observation was invalidated. Restart the instrumented title before collecting new evidence."]
@@ -396,6 +400,16 @@ def clean_memory_trace(sample):
     elif type(current)!=int or type(peak)!=int or not 0<=current<=peak<=CAPACITY*0xffffffff:return None
     return {"mode":"memory_trace","allocator_ordinal":ordinal,"overflow":overflow,**c,"observed_current_requested_bytes":current,"observed_peak_requested_bytes":peak}
 
+def clean_arena_multi(sample):
+    from .arena_multi import MAX_WRITERS
+    if not isinstance(sample,dict) or sample.get("mode")!="arena_multi":return None
+    core=clean_arena_highwater({**sample,"mode":"arena_highwater"})
+    if core is None:return None
+    n,counts,seen=(sample.get(k) for k in ("writer_count","writer_observations","observed_writers"))
+    if type(n)!=int or not 2<=n<=MAX_WRITERS or not isinstance(counts,list) or len(counts)!=n or any(type(v)!=int or not 0<=v<=0xffffffff for v in counts):return None
+    if sum(counts)!=core["observations"] or type(seen)!=int or seen!=sum(v>0 for v in counts):return None
+    return {**core,"mode":"arena_multi","writer_count":n,"writer_observations":list(counts),"observed_writers":seen}
+
 def clean_arena_highwater(sample):
     from .arena_capacity import MAX_CAPACITY
     from .arena_highwater import FAULT_MASK
@@ -424,7 +438,12 @@ def clean_arena_usage(sample):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","arena_usage","arena_highwater"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","arena_usage","arena_highwater","arena_multi"):return False
+    if mode=="arena_multi":
+        multi=clean_arena_multi(sample)
+        if multi is None:return False
+        report["stage_probe"]=multi
+        return True
     if mode=="arena_highwater":
         result=clean_arena_highwater(sample)
         if result is None:return False
