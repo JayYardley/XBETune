@@ -209,12 +209,26 @@ class AutomaticWindow(W.QMainWindow):
             from .combined_refinement import eligible as can_refine
             if can_refine(s):self.button("Try a leaner combined patch…",self.refine_recovery,True)
             elif eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
+            from .diagnostic_retest import eligible as can_diagnose
+            if can_diagnose(s):self.button("Investigate failed patch…",self.diagnostic_retest,True)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         diagnosis=s.get("last_diagnosis")
         if isinstance(diagnosis,dict) and diagnosis.get("code") not in ("no_failure_evidence","baseline_unknown",None) and phase in ("test","blocked","exhausted"):
             self.description.setText(self.description.text()+"\n\n"+tr("Previous test observation: ")+str(diagnosis.get("observation",""))+"\n"+str(diagnosis.get("next_action","")))
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+    def diagnostic_retest(self):
+        if self.busy() or not self.session:return
+        from .diagnostic_retest_ui import RetestDialog
+        from .failure_diagnosis import classify
+        d=RetestDialog(self.folder,copy.deepcopy(self.session),self.report_dir,configured("xdvdfs"),configured("xverter"),self)
+        if d.exec() and d.result_data:
+            r=d.result_data
+            if r["report_id"] not in self.session["reports"]:self.session["reports"].append(r["report_id"])
+            P.save(self.folder,self.session);self.render()
+            diagnosis=classify(r)
+            self.status.setText("Separate diagnostic result: "+diagnosis["observation"]+" "+diagnosis["next_action"])
+
     def deploy_xbox(self):
         if self.busy() or not self.session or self.session["phase"]!="test":return
         from .xbox_deploy_ui import DeployDialog

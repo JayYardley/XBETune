@@ -1,0 +1,154 @@
+"""Separate diagnostic retest of a failed, reproducible generated plan.
+
+No new kernel calls, automatic heap changes, or conflation of instrumented
+outcomes with the parent patch. Only fixed-length journalled experiments
+with bounded, independently reconstructed edits are supported.
+"""
+import json,re,uuid,shutil
+from pathlib import Path
+from . import auto_pipeline as A,reports as R,allocation_probe,adaptive_graphics as G,stage_probe
+from .analysis import Analyzer
+from .patch import Recipe,PatchError
+from .runtime_graphics import checked_session
+from .xbe import Xbe
+
+FAILURES=("black_screen","freeze","crash","slow","fmv","distorted","hud","no_improvement")
+MAX_EDITS=128
+
+def eligible(s):
+    history=s.get("history",[])
+    last=history[-1] if history else {}
+    return (s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") is True
+            and s.get("hardware",{}).get("environment")=="original_xbox"
+            and any(h.get("key")=="baseline" and h.get("outcome")=="works" for h in history)
+            and str(last.get("key","")).startswith("plan:") and last.get("outcome") in FAILURES
+            and len(s.get("reports",[]))<20)
+
+def bounded_json(path):
+    path=Path(path)
+    if path.stat().st_size>512*1024:raise PatchError("Diagnostic input exceeds supported size")
+    obj=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj,dict):raise PatchError("Invalid diagnostic input")
+    return obj
+
+def recover_parent(original,parent,journal,plan):
+    if journal.get("xbetune_journal")!=1 or journal.get("source_sha256")!=original.sha256() or journal.get("patched_sha256")!=parent.sha256():
+        raise PatchError("Failed patch journal identity mismatch")
+    rows=journal.get("applied")
+    if not isinstance(rows,list) or not 1<=len(rows)<=MAX_EDITS+32:raise PatchError("Unsupported parent journal length")
+    recipes=[];spans=[]
+    for row in rows:
+        if not isinstance(row,dict):raise PatchError("Invalid journal entry")
+        if row.get("category")=="section integrity":continue
+        va=row.get("va");before=row.get("original");after=row.get("new")
+        if type(va)!=int or not all(isinstance(v,str) and re.fullmatch(r"[0-9a-fA-F]{2,128}",v) and len(v)%2==0 for v in (before,after)):
+            raise PatchError("Only small fixed-length journal edits are supported")
+        old,new=bytes.fromhex(before),bytes.fromhex(after)
+        sec=original.section_of_va(va)
+        if len(old)!=len(new) or not sec or not sec.flags&2 or va+len(old)>sec.vaddr+min(sec.vsize,sec.raw_size) or original.read_va(va,len(old))!=old or parent.read_va(va,len(new))!=new:
+            raise PatchError("Parent edit is not a reproducible preloaded section change")
+        if any(va<b+len(raw) and b<va+len(new) for b,raw in spans):raise PatchError("Overlapping parent edits")
+        recipes.append(Recipe(str(row.get("id")),"Reproduce failed parent",va,old,new))
+        spans.append((va,new))
+    if not 1<=len(recipes)<=MAX_EDITS or R.plan_hash(recipes)!=plan or checked_session(original,recipes).xbe.sha256()!=parent.sha256():
+        raise PatchError("Could not reproduce exact failed parent")
+    if not any(original.read_va(va,len(raw))!=raw for va,raw in spans):raise PatchError("No changed parent instructions")
+    return spans
+
+def select_probe(original,parent,res,spans,prefer_graphics=False):
+    modes=("return","counter","allocation") if prefer_graphics else ("allocation","return","counter")
+    for mode in modes:
+        if mode=="allocation":suggestions=allocation_probe.suggestions(res);make=allocation_probe.recipes
+        else:
+            suggestions=G.suggest_stage_probes(res,return_status=mode=="return")
+            make=stage_probe.return_recipes if mode=="return" else G.counter_recipes
+        for stage,name,call,cave,storage in suggestions:
+            try:
+                recipes=make(parent,res,call,cave,storage)
+                trial=checked_session(parent,recipes)
+                size={"return":12,"counter":4,"allocation":16}[mode]
+                occupied=[(r.va,len(r.new)) for r in recipes]+[(storage,size)]
+                for va,n in occupied:
+                    sec=parent.section_of_va(va)
+                    if not sec or not sec.flags&2 or original.read_va(va,n)!=parent.read_va(va,n) or any(va<b+len(raw) and b<va+n for b,raw in spans):raise PatchError("Diagnostic overlaps parent modifications")
+                if any(trial.xbe.read_va(va,len(raw))!=raw for va,raw in spans):continue
+                return mode,stage,name,(call,cave,storage),trial
+            except (PatchError,ValueError):continue
+    raise PatchError("No supported non-overlapping diagnostic placement")
+
+class Retest:
+    def __init__(self,folder,s,packer="",converter=""):
+        if not eligible(s):raise PatchError("No eligible failed generated test")
+        self.folder=Path(folder);self.s=s;self.packer=packer;self.converter=converter
+        h=s["history"][-1];directory=h.get("directory","")
+        if Path(directory).name!=directory or not directory.startswith("test-"):raise PatchError("Invalid failed test directory")
+        p=self.folder/directory/"default.xbe";self.parent=Xbe.load(str(p))
+        m=bounded_json(str(p)+".xbetune-lab.json");j=bounded_json(str(p)+".xbetune-patch.json")
+        if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=s["source_sha256"] or m.get("patched_sha256")!=h["sha256"] or self.parent.sha256()!=h["sha256"] or m.get("plan_sha256")!=h["key"][5:]:
+            raise PatchError("Failed test identity changed")
+        self.parent_manifest=m
+        with A.source_game(s["source"],packer,converter) as (x,_):
+            A.checked_source(s,x);self.spans=recover_parent(x,self.parent,j,h["key"][5:])
+            res=Analyzer(self.parent,symbols=False).run()
+            prefer=s.get("last_diagnosis",{}).get("code") in ("audio_without_picture","graphics_call_error","graphics_call_returned","rendering_symptom")
+            self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer)
+        self.root=self.folder/("diagnostic-"+self.parent.sha256()[:16])
+        self.out=self.root/"default.xbe";self.desc=Path(str(self.out)+".xbetune-probe.json")
+        self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses,self.mode)
+        self.meta={"schema":"xbetune-lab-v1","stage":"diagnostic-retest","source_sha256":s["source_sha256"],
+                   "patched_sha256":self.trial.xbe.sha256(),"target_resolution":m.get("target_resolution",[]),
+                   "patch_ids":[],"quality":"UNVERIFIED","diagnostic_parent_sha256":self.parent.sha256(),"diagnostic_mode":self.mode}
+    def prepare(self,*,reviewed=False):
+        if reviewed is not True:raise PatchError("Expert review of unused storage and call ABI required")
+        if not self.root.exists():
+            self.root.mkdir()
+            try:
+                with self.out.open("xb") as f:f.write(self.trial.xbe.data)
+                for p,obj in ((self.desc,self.d),(Path(str(self.out)+".xbetune-patch.json"),self.trial.journal()),(Path(str(self.out)+".xbetune-lab.json"),self.meta)):
+                    with p.open("x",encoding="utf-8") as f:json.dump(obj,f,indent=2)
+                stage_probe.validate_descriptor(self.desc)
+            except Exception:
+                shutil.rmtree(self.root);raise
+        self.verify_local()
+        with A.source_game(self.s["source"],self.packer,self.converter) as (x,media):
+            A.checked_source(self.s,x)
+            if media is not None and not (self.root/"game").exists():
+                A.prepare_game_copy(media,self.out,self.root/"game",self.meta)
+        if (self.root/"game").exists() and A.digest(self.root/"game"/"default.xbe")!=self.meta["patched_sha256"]:raise PatchError("Prepared diagnostic game changed")
+        return self.root/"game" if (self.root/"game").is_dir() else self.out
+    def verify_local(self):
+        if A.digest(self.out)!=self.d["patched_sha256"] or bounded_json(self.desc)!=self.d or bounded_json(str(self.out)+".xbetune-lab.json")!=self.meta:
+            raise PatchError("Diagnostic output or descriptor changed")
+        return stage_probe.validate_descriptor(self.desc)
+    def capture(self,monitor):
+        self.verify_local()
+        def verify():
+            regions=monitor.readable_regions()
+            for va,raw in self.spans:
+                if monitor.read_probe_bytes(va,len(raw),regions)!=raw:raise PatchError("Running title does not match failed parent edits")
+        verify()
+        first=stage_probe.capture(self.desc,monitor)
+        second=stage_probe.capture(self.desc,monitor)
+        verify()
+        if {k:v for k,v in first.items() if k!="utc"}!={k:v for k,v in second.items() if k!="utc"}:raise PatchError("Counters changed during capture; retry at a stable checkpoint")
+        report=R.manifest_report(self.meta,{"outcome":"unknown","baseline":"yes","environment":"original_xbox"},self.s["hardware"])
+        if not R.add_probe_sample(report,second):raise PatchError("Invalid diagnostic counters")
+        return second
+    def report(self,report_dir,outcome,sample):
+        if outcome not in (*FAILURES,"works"):raise PatchError("Select observed diagnostic outcome")
+        self.verify_local()
+        r=R.manifest_report(self.meta,{"outcome":outcome,"baseline":"yes","environment":"original_xbox"},self.s["hardware"],{"title_id":self.s["title_id"]})
+        if sample is not None and not R.add_probe_sample(r,sample):raise PatchError("Invalid diagnostic sample")
+        r["diagnostic_parent_sha256"]=self.parent.sha256()
+        r["diagnostic_mode"]=self.mode
+        # One separately identified retest per parent. Never replace the
+        # parent report or include this as a normal candidate result.
+        r["report_id"]=R.sha256((self.s["id"]+":diagnostic:"+self.parent.sha256()).encode()).hexdigest()[:32]
+        path=Path(report_dir)/(r["report_id"]+".json")
+        if path.exists():
+            old=bounded_json(path)
+            if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("source_sha256","patched_sha256","diagnostic_parent_sha256","outcome","stage_probe")):
+                raise PatchError("A different diagnostic result already exists for this parent")
+            r=old
+        else:R.store(report_dir,r)
+        return r
