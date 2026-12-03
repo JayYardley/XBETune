@@ -323,13 +323,22 @@ class AdaptiveGraphicsTab(W.QWidget):
                 samples[stage]=heap_reduction.load_json(path)
             if W.QMessageBox.question(self,"Confirm test evidence",
                 "Confirm these four captures were made in order during one uninterrupted diagnostic run, on the same console, with each named checkpoint actually exercised. The selected RAM and graphics formats in Hardware & fallback must match the intended test. One back buffer is assumed. This creates a review-only estimate, not a patch.")!=W.QMessageBox.Yes:return
-            p=heap_reduction.plan(identity,samples,attested=True,ram_mib=int(self.ram.currentText()),
-                color_bpp=[4,2][self.color.currentIndex()],depth_bpp=[4,2,0][self.depth.currentIndex()],msaa=int(self.msaa.currentText()))
+            settings={"ram_mib":int(self.ram.currentText()),"color_bpp":[4,2][self.color.currentIndex()],
+                      "depth_bpp":[4,2,0][self.depth.currentIndex()],"msaa":int(self.msaa.currentText())}
+            p=heap_reduction.plan(identity,samples,attested=True,**settings)
             self.samples.setPlainText(heap_reduction.describe(p))
             path,_=W.QFileDialog.getSaveFileName(self,"Optional: save review-only plan","heap-reduction-plan.json","JSON (*.json)")
             if path:
                 with open(path,"x",encoding="utf-8") as f:json.dump(p,f,indent=2)
-        except Exception as exc:W.QMessageBox.warning(self,"Heap planning refused",str(exc))
+            if p["status"]!="review_only":return
+            if W.QMessageBox.question(self,"Optional expert-only original-mode experiment",
+                "Export a separate heap-only test XBE? Only proceed after independently reviewing all known capacity consumers, including other size constants, arena resets and failure handling. Untested paths may still crash or corrupt memory. Use an isolated game copy, backed-up saves and identical hardware at original resolution. No 720p changes will be included.")!=W.QMessageBox.Yes:return
+            output,_=W.QFileDialog.getSaveFileName(self,"Export isolated heap-only test XBE","","Xbox executable (*.xbe)")
+            if not output:return
+            from . import arena_resize
+            result=arena_resize.export(self.host.xbe,self.host.res,desc,samples,output,reviewed=True,attested=True,**settings)
+            self.samples.setPlainText(heap_reduction.describe(p)+"\n\nExported isolated UNVERIFIED original-mode test:\n"+result["output"]+"\nRollback journal and lab manifest saved.")
+        except Exception as exc:W.QMessageBox.warning(self,"Heap planning or export refused",str(exc))
 
     def import_fragmentation(self):
         from . import fragmentation

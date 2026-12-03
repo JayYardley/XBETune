@@ -46,7 +46,8 @@ def source_identity(x,res,descriptor_path):
     if generated.sha256()!=actual.sha256() or actual.sha256()!=d.get("patched_sha256"):
         raise ValueError("Instrumented executable differs from the reproducible diagnostic")
     return {"source_sha256":x.sha256(),"patched_sha256":actual.sha256(),
-            "capacity_bytes":info["capacity"],"writer_count":len(info["writers"])}
+            "capacity_bytes":info["capacity"],"writer_count":len(info["writers"]),
+            "first_writer":call}
 
 def _utc(value):
     if not isinstance(value,str) or len(value)>64:raise ValueError("Missing capture time")
