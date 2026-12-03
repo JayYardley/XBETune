@@ -45,9 +45,9 @@ class PipelineWorker(C.QThread):
                 elif session["hardware"].get("environment")=="xemu" and source.is_dir():
                     args[pi]=args[pi] or self.tool("xdvdfs")
                 if self.isInterruptionRequested():raise ValueError("Preparation cancelled.")
-                if self.action=="recovery":
+                if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
-                    self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                    self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
                 else:self.done.emit(P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports))
         except Exception as e:self.failed.emit(str(e) or type(e).__name__)
@@ -206,7 +206,9 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Open last working test",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/good["directory"]))),True)
             if P.can_resume_development(s):self.button("Continue developing patches",self.retry_development,True)
             from .recovery_workspace import eligible
-            if eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
+            from .combined_refinement import eligible as can_refine
+            if can_refine(s):self.button("Try a leaner combined patch…",self.refine_recovery,True)
+            elif eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
@@ -224,6 +226,13 @@ class AutomaticWindow(W.QMainWindow):
         if result["patched_sha256"]!=c["sha256"]:raise P.PipelineError("Deployment does not match current test")
         c["deployment"]=result;P.save(self.folder,self.session);self.render()
         self.status.setText("All "+str(result["files_verified"])+" files verified. Launch default.xbe using the Xbox dashboard file manager.")
+
+    def refine_recovery(self):
+        if self.busy() or not self.session:return
+        root=Path(self.folder)/"memory-recovery"/"pair"
+        path,_=W.QFileDialog.getOpenFileName(self,tr("Select completed guided session"),str(root),"Guided session (guided-session-*.json)")
+        if path and W.QMessageBox.question(self,tr("Prepare lean combined test"),tr("Retain the same heap capacity and 720p dimensions. Try a smaller recognized graphics allocation setting as a separate unverified test?"))==W.QMessageBox.Yes:
+            self.start_worker("refine_recovery",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),path),self.advanced_result)
 
     def recover_memory(self):
         if self.busy() or not self.session:return
@@ -246,7 +255,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery") else "Opening original game")
+        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))

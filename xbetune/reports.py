@@ -56,7 +56,7 @@ def manifest_report(m,obs,hardware,identity=None):
     arenas=clean_arena_capacity(m.get("arena_capacity"))
     if arenas is not None:report["arena_capacity"]=arenas
     recovery=clean_heap_recovery(m.get("heap_recovery_evidence"))
-    if m.get("stage")=="arena-reduction-display-720p" and recovery is not None:report["heap_recovery_evidence"]=recovery
+    if (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")) and recovery is not None:report["heap_recovery_evidence"]=recovery
     return report
 
 def clean_heap_recovery(value):
@@ -216,7 +216,7 @@ def issue_url(r):
     if len(url)>7800:raise ValueError("Report too large for browser URL; copy the JSON into a new issue instead.")
     return url
 def session_issue(records):
-    if not records or len(records)>14 or any(not valid(v) for v in records):raise ValueError("Invalid test session")
+    if not records or len(records)>20 or any(not valid(v) for v in records):raise ValueError("Invalid test session")
     if len({v["source_sha256"] for v in records})!=1:raise ValueError("Reports must belong to the same game revision")
     title="[Test report] Session "+records[0]["source_sha256"][:12]
     body="XBETune automatic test session (self-reported; not independently verified).\n\n"+chr(96)*3+"json\n"+json.dumps({"schema":"xbetune-session-report-v1","reports":records},ensure_ascii=True,separators=(",",":"))+"\n"+chr(96)*3
@@ -231,7 +231,7 @@ def parse_issue_reports(issue):
     except ValueError:return []
     if isinstance(data,dict) and data.get("schema")=="xbetune-session-report-v1":
         records=data.get("reports")
-        if not isinstance(records,list) or not 1<=len(records)<=14 or not all(valid(v) for v in records):return []
+        if not isinstance(records,list) or not 1<=len(records)<=20 or not all(valid(v) for v in records):return []
         if len({v["source_sha256"] for v in records})!=1:return []
     else:records=[data] if valid(data) else []
     return [{**v,"issue":issue.get("number"),"state":issue.get("state")} for v in records]

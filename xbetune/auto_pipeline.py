@@ -105,7 +105,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     else:R.store(report_dir,r)
     s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else ""})
     s["reports"].append(r["report_id"]);s["current"]=None
-    if phase=="test" and m.get("stage")=="arena-reduction-display-720p":
+    if phase=="test" and (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")):
         s["phase"]="complete" if outcome=="works" else "exhausted"
         s["message"]="Combined experiment passed the reported test; further gameplay and native-resolution checks remain." if outcome=="works" else "Combined experiment did not pass. Evidence saved for developer investigation."
     elif phase=="baseline" and outcome!="works":

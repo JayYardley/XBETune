@@ -102,7 +102,7 @@ class Workspace:
         return "prepare"
 
 
-def promote(folder,s,session_path,packer="",converter="",*,progress=lambda t:None,stopped=lambda:False):
+def promote(folder,s,session_path,packer="",converter="",*,refine=False,progress=lambda t:None,stopped=lambda:False):
     """Recompute the approved combined experiment and queue one normal test.
 
     The workspace is not itself trusted as an executable source. Reopen
@@ -110,7 +110,8 @@ def promote(folder,s,session_path,packer="",converter="",*,progress=lambda t:Non
     """
     import shutil,tempfile
     from . import guided_heap,test_lab,reports
-    if not eligible(s):raise A.PipelineError("Memory recovery is not eligible for this session")
+    from . import combined_refinement as F
+    if not (F.eligible(s) if refine else eligible(s)):raise A.PipelineError("Memory recovery is not eligible for this session")
     folder=Path(folder).resolve()
     root=folder/"memory-recovery"
     manifest=root/"reduced.xbe.xbetune-lab.json"
@@ -128,6 +129,16 @@ def promote(folder,s,session_path,packer="",converter="",*,progress=lambda t:Non
         key="plan:"+reports.plan_hash(exp.recipes)
         sha=checked_session(x,exp.recipes).xbe.sha256()
         if sha!=A.digest(expected):raise A.PipelineError("Combined output differs from the reviewed workspace experiment")
+        if refine:
+            parent=next((h for h in s["history"] if h.get("stage")==F.BASE and h.get("key")==key and h.get("sha256")==sha and h.get("outcome") in F.FAILURES),None)
+            if parent is None:raise A.PipelineError("No matching failed combined parent in test history")
+            directory=parent.get("directory","")
+            if Path(directory).name!=directory or not directory.startswith("test-") or A.digest(folder/directory/"default.xbe")!=sha:
+                raise A.PipelineError("Previously tested combined executable changed")
+            exp=F.choose(F.variants(x,res,manifest,exp,ram),s["history"])
+            if exp is None:raise A.PipelineError("No additional validated lean combined variant is available")
+            key="plan:"+reports.plan_hash(exp.recipes)
+            sha=checked_session(x,exp.recipes).xbe.sha256()
         if any(h.get("key")==key or h.get("sha256")==sha for h in s["history"]):
             raise A.PipelineError("This exact combined candidate was already tested")
         directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder))
