@@ -153,7 +153,9 @@ def check(root,entry="default.xbe"):
             candidates=[name]
             parent=rel.rpartition("/")[0]
             if r["scope"]=="relative" and parent:candidates.insert(0,parent+"/"+name)
-            matches=[p for p in candidates if p in (dirs if r["directory"] else paths)]
+            # An extensionless absolute path may name either a file or a directory.
+            extensionless="." not in name.rsplit("/",1)[-1]
+            matches=[p for p in candidates if p in (dirs if r["directory"] else paths) or (extensionless and p in dirs)]
             if not matches:missing.append(rel+" -> "+r["text"])
             elif not r["directory"] and matches[0].endswith(".xbe"):todo.append(matches[0])
         # Standalone executables with no file-opening imports can legitimately

@@ -46,7 +46,7 @@ def test_progress_stages_monotonic_without_external_disassembler(monkeypatch):
     a = Analyzer(SimpleNamespace(kernel_imports={}), progress=lambda stage, percent: progress.append((stage, percent)))
     for stage in ("discover", "sweep", "find_libs", "find_resolution", "find_projection",
                   "apply_symbols", "find_floats", "find_kernel", "find_video_flags",
-                  "find_caves", "analyze_modes", "analyze_role"):
+                  "find_caves", "analyze_modes", "analyze_role", "find_media_dependencies"):
         monkeypatch.setattr(a, stage, lambda: None)
     monkeypatch.setattr(analysis.texmod, "scan_xbe", lambda xbe: [])
     result = a.run()

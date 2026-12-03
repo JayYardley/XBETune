@@ -56,3 +56,22 @@ def test_pack_refuses_missing_asset_before_packer_runs(tmp_path,monkeypatch):
     with pytest.raises(DiscBuildError,match="Missing or unresolved game dependencies"):
         build_test_xiso(root,patched,tmp_path/"test.iso",sys.executable,backend="xdvdfs")
     assert not (tmp_path/"test.iso").exists()
+
+
+def test_analysis_records_dependencies_and_file_call(tmp_path):
+    from xbetune.xbe import Xbe
+    from xbetune.analysis import Analyzer
+    from types import SimpleNamespace
+    a=Analyzer(Xbe(sample(b"D:\\maps\\start.map")),kb=None)
+    va=a.xbe.entry_point
+    a.res.funcs[va]=SimpleNamespace(fp=None,kernel_calls=[(va,202,[])])
+    a.find_media_dependencies()
+    assert any(f.category=="external_asset" and "start.map" in f.title for f in a.res.findings)
+    assert any(f.category=="file_io" and f.title=="NtOpenFile" for f in a.res.findings)
+    assert a.res.stats["media_dependencies"]["references"]
+
+def test_extensionless_media_directory(tmp_path):
+    (tmp_path/"default.xbe").write_bytes(sample(b"D:\\Media"))
+    assert not check(tmp_path)["ready"]
+    (tmp_path/"media").mkdir()
+    assert check(tmp_path)["ready"]

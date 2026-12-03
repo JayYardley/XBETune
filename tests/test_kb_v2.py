@@ -249,7 +249,7 @@ def test_analysis_reports_stage_timings_even_without_disassembler(monkeypatch):
     analyzer = analysis.Analyzer(SimpleNamespace(kernel_imports={}), kb=None)
     for stage in ("discover", "sweep", "find_libs", "find_resolution", "find_projection",
                   "apply_symbols", "find_floats", "find_kernel", "find_video_flags",
-                  "find_caves", "analyze_modes", "analyze_role"):
+                  "find_caves", "analyze_modes", "analyze_role", "find_media_dependencies"):
         monkeypatch.setattr(analyzer, stage, lambda: None)
     monkeypatch.setattr(analysis.texmod, "scan_xbe", lambda _: [])
     result = analyzer.run()
