@@ -46,3 +46,28 @@ def test_immediate_validation_rejects_displacement():
     site=next(v for v in f.data["sites"] if v["role"]=="width")
     assert D._checked_immediate(x,site)
     assert not D._checked_immediate(x,{**site,"imm_va":site["imm_va"]-1})
+
+
+def test_register_loaded_dimensions_detected_without_symbols():
+    data=bytearray(build())
+    code=(b"\x55\x8b\xec\x83\xec\x60"
+          +b"\xb8"+struct.pack("<I",640)+b"\x89\x44\x24\x10"
+          +b"\xb9"+struct.pack("<I",480)+b"\x89\x4c\x24\x14"
+          +b"\xc7\x44\x24\x18"+struct.pack("<I",6)
+          +b"\xc7\x44\x24\x1c"+struct.pack("<I",1)
+          +b"\x8b\xe5\x5d\xc3")
+    data[0x1000:0x1100]=code+b"\xcc"*(0x100-len(code))
+    x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
+    assert any(f.category=="resolution_setup" and f.func_va==TEXT and f.data.get("width")==640 for f in res.findings)
+    assert any(any(r.va==TEXT+7 for r in c.recipes) for _,c in D.discover(x,res,(1280,720)))
+
+def test_blocked_session_automatically_eligible_after_engine_upgrade(tmp_path):
+    source=tmp_path/"default.xbe";source.write_bytes(build())
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    P.report(folder,s,tmp_path/"reports","works")
+    s["phase"]="blocked";s["development_revision"]=1;P.save(folder,s)
+    assert P.can_resume_development(s)
+    P.resume_development(folder,s)
+    assert P.load(folder)["phase"]=="prepare" and len(s["history"])==1
+    s["phase"]="blocked";s["development_revision"]=P.DEVELOPMENT_REVISION
+    assert not P.can_resume_development(s)

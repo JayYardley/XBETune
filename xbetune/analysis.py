@@ -376,6 +376,15 @@ class Analyzer:
                         if xbe.in_image(v) and v > xbe.base + xbe.size_of_headers:
                             res.xrefs[v].append(addr)
             if imm is None:
+                # Constant register loads followed by adjacent structure stores.
+                if mn=="mov" and len(parts)==2 and "dword" in parts[0] and "[" in parts[0] and i>0:
+                    pa,psz,pmn,pops=insns[i-1];pp=split_ops(pops)
+                    mem=parse_mem(parts[0])
+                    if pmn=="mov" and len(pp)==2 and pp[0]==parts[1] and pp[0] in ("eax","ebx","ecx","edx","esi","edi") and mem and mem[1] is None:
+                        value=parse_imm(pp[1])
+                        if value in WIDTHS or value in HEIGHTS:
+                            if self._site("dimension",pa,psz,value):
+                                stores.append((pa,psz,mem[0] or "abs",mem[3],value,i,cur_sp,cur_ep))
                 continue
             first = parts[0] if parts else ""
             if mn == "mov" and len(parts) == 2 and "[" in first:

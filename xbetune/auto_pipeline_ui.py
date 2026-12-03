@@ -123,6 +123,7 @@ class AutomaticWindow(W.QMainWindow):
         s=P.load(folder)
         if s["phase"]=="test":P.current_manifest(folder,s)
         self.lock_folder(folder);self.folder=Path(folder);self.session=s;self.analysis=None
+        if P.can_resume_development(s):P.resume_development(folder,s)
         settings().setValue("auto_last_session",str(self.folder));self.render()
         if s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
     def confirm_session(self):
@@ -131,7 +132,9 @@ class AutomaticWindow(W.QMainWindow):
         if h is None:return
         if self.session["history"] and h!=self.session["hardware"]:
             self.error("Hardware differs from the previous test. Start a new session.");return
-        self.session["hardware"]=h;self.session["hardware_confirmed"]=True;P.save(self.folder,self.session);self.render()
+        self.session["hardware"]=h;self.session["hardware_confirmed"]=True;P.save(self.folder,self.session)
+        if P.can_resume_development(self.session):P.resume_development(self.folder,self.session)
+        self.render()
         if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
     def pick_session(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Resume saved test"),str(self.root),"Session (session.json)")
@@ -191,9 +194,13 @@ class AutomaticWindow(W.QMainWindow):
             good=next((h for h in reversed(s["history"]) if h["key"]!="baseline" and h["outcome"]=="works"),None)
             if good and good.get("directory"):
                 self.button("Open last working test",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/good["directory"]))),True)
+            if P.can_resume_development(s):self.button("Continue developing patches",self.retry_development,True)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+    def retry_development(self):
+        try:P.resume_development(self.folder,self.session);self.analysis=None;self.render();C.QTimer.singleShot(0,self.advance)
+        except Exception as e:self.error(str(e))
     def loading(self,title):
         self.clear_actions();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False)

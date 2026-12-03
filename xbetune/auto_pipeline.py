@@ -8,6 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
+DEVELOPMENT_REVISION=2
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -195,6 +196,13 @@ def select_next(candidates,s):
         if not pending:return None,"exhausted","The tested patch failed and no further isolated or memory-reduced experiment is available."
     return max(pending,key=priority),"test",""
 
+def can_resume_development(s):
+    return s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") and bool(s.get("history")) and s["history"][0].get("key")=="baseline" and s["history"][0].get("outcome")=="works" and len(s["history"])-1<MAX_TESTS and s.get("development_revision",0)<DEVELOPMENT_REVISION
+
+def resume_development(folder,s):
+    if not can_resume_development(s):raise PipelineError("No new development methods are available for this session.")
+    s["phase"]="prepare";s["message"]="";s["current"]=None;save(folder,s)
+
 def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False):
     """Generate only the next eligible output. Reopen original source on every attempt."""
     if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before generating patches.")
@@ -250,6 +258,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 blocked.append(candidate.title+": "+str(exc));candidates=[c for c in candidates if c.key!=candidate.key]
                 candidate,phase,message=select_next(candidates,s)
         if candidate is None:
+            s["development_revision"]=DEVELOPMENT_REVISION
             s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
             if phase in ("blocked","exhausted") and (not any(h["key"]!="baseline" for h in s["history"]) or not candidates):
                 r=R.manifest_report({"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"recognition","patch_ids":[]},
@@ -263,7 +272,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s);return s,analysis
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
-        s["phase"]="test";save(folder,s)
+        s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)
         if media:
             prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return s,analysis
