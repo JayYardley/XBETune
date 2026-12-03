@@ -14,6 +14,7 @@ class TraceDialog(W.QDialog):
         note=W.QLabel("Capture 64 selected presentation call-entry timestamps after a fixed number of calls. This is a finite startup-relative trace, not a display FPS measurement. Expert storage review and isolated game copy required.");note.setWordWrap(True);v.addWidget(note)
         f=W.QFormLayout()
         self.skip=W.QComboBox();self.skip.addItems([str(n) for n in T.SKIPS]);f.addRow("Calls to skip",self.skip)
+        self.correlated=W.QCheckBox("Also observe a unique graphics allocation call");f.addRow(self.correlated)
         self.host=W.QLineEdit();f.addRow("Xbox debugger IPv4",self.host)
         self.hz=W.QLineEdit();self.hz.setPlaceholderText("Optional independently measured TSC Hz");f.addRow("TSC frequency (Hz)",self.hz);v.addLayout(f)
         self.log=W.QPlainTextEdit(readOnly=True);v.addWidget(self.log,1)
@@ -22,7 +23,7 @@ class TraceDialog(W.QDialog):
         self.close_btn=W.QPushButton("Close");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn);self.refresh()
     def refresh(self):
         busy=self.worker is not None
-        self.prepare.setEnabled(not busy and self.trace is None);self.skip.setEnabled(not busy and self.trace is None)
+        self.prepare.setEnabled(not busy and self.trace is None);self.skip.setEnabled(not busy and self.trace is None);self.correlated.setEnabled(not busy and self.trace is None)
         self.capture.setEnabled(not busy and self.trace is not None);self.close_btn.setEnabled(not busy)
     def start(self,fn,handler):
         self.handler=handler;self.worker=Worker(fn,self);self.worker.done.connect(self.completed);self.worker.failed.connect(self.failed);self.worker.finished.connect(self.ready);self.refresh();self.worker.start()
@@ -39,9 +40,9 @@ class TraceDialog(W.QDialog):
         folder=W.QFileDialog.getExistingDirectory(self,"Select parent of new isolated trace directory")
         if not folder:return
         if W.QMessageBox.question(self,"Expert review","Confirm unused preloaded storage, selected call semantics, RDTSC support and backed-up saves. Prepare diagnostic build?")!=W.QMessageBox.Yes:return
-        skip=int(self.skip.currentText())
+        skip=int(self.skip.currentText());correlated=self.correlated.isChecked()
         def run(stopped):
-            t=T.Trace(x,res,skip);t.prepare(Path(folder)/("presentation-trace-"+uuid.uuid4().hex[:12]),approved=True);return t
+            t=T.Trace(x,res,skip,correlated=correlated);t.prepare(Path(folder)/("presentation-trace-"+uuid.uuid4().hex[:12]),approved=True);return t
         self.start(run,self.prepared)
     def prepared(self,t):
         self.trace=t;self.log.appendPlainText("Prepared "+str(t.root)+". Use the XBE with a separate complete game copy. Launch it and reach at least "+str(t.skip+T.CAPACITY)+" presentation calls, then read the trace.")
@@ -53,7 +54,7 @@ class TraceDialog(W.QDialog):
         self.start(run,self.captured)
     def captured(self,result):
         with (self.trace.root/("timestamps-"+uuid.uuid4().hex[:8]+".json")).open("x",encoding="utf-8") as f:json.dump(result,f,indent=2)
-        self.log.appendPlainText(json.dumps({k:v for k,v in result.items() if k!="interval_ticks"},indent=2))
+        self.log.appendPlainText(json.dumps({k:v for k,v in result.items() if k not in ("interval_ticks","intervals")},indent=2))
     def reject(self):
         if not self.worker:super().reject()
     def closeEvent(self,event):
