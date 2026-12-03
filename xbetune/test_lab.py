@@ -239,6 +239,9 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     manifest["heap_inventory"] = heap_summary(xbe,res)
     from .arena_capacity import summary as arena_summary
     manifest["arena_capacity"] = arena_summary(xbe,res)
+    from .frame_analysis import summary as timing_summary
+    timing=timing_summary(res)
+    if timing is not None:manifest["timing_inventory"]=timing
     from .strategy_knowledge import Index
     strategy=Index(xbe,res).signature(experiment)
     if strategy is not None:manifest["strategy_signature"]=strategy

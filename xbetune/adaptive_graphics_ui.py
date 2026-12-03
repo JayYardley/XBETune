@@ -114,7 +114,9 @@ class AdaptiveGraphicsTab(W.QWidget):
             form.addRow(label, widget)
         v.addLayout(form); b = W.QPushButton("Calculate measurement"); b.clicked.connect(self.measure); v.addWidget(b)
         self.measurement = W.QLabel("Read counter samples from your debugger. A call rate is FPS only if the selected call occurs once per displayed frame.")
-        self.measurement.setWordWrap(True); v.addWidget(self.measurement); v.addStretch()
+        self.measurement.setWordWrap(True); v.addWidget(self.measurement)
+        b=W.QPushButton("Inspect automatic frame-rate and timing analysis");b.clicked.connect(self.inspect_timing);v.addWidget(b)
+        self.timing_details=W.QPlainTextEdit(readOnly=True);v.addWidget(self.timing_details,1)
         tabs.addTab(p, "Timing & calibration")
         p = W.QWidget(); v = W.QVBoxLayout(p)
         desc = W.QLabel("Compare normalized function fingerprints from two scanned executable revisions. Matching functions are leads, not permission to relocate patches automatically.")
@@ -254,6 +256,10 @@ class AdaptiveGraphicsTab(W.QWidget):
                 self.diag.setPlainText("Instrumented XBE, journal and probe descriptor saved. Run this exact XBE, then use Runtime debugger > Read stage probe. Loader compatibility and hardware execution remain unverified.")
         except Exception as exc:
             W.QMessageBox.warning(self, "Diagnostic recipe refused", str(exc))
+    def inspect_timing(self):
+        from .frame_analysis import describe
+        self.timing_details.setPlainText(describe(self.host.res))
+
     def measure(self):
         try:
             hz = float(self.clock.text())*1e6 if self.clock.text().strip() else None

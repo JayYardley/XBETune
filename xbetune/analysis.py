@@ -127,6 +127,8 @@ class AnalysisResult:
         self.symbols: dict = {}
         self.video_scope: dict = {}
         self.learn_records: list = []
+        from .frame_analysis import Inventory
+        self.timing_inventory = Inventory()
         self.computed_dimensions: list = []
         self.surface_layouts: list = []
 
@@ -318,6 +320,7 @@ class Analyzer:
             fi.n_insn = len(insns)
             stats["insns"] += len(insns)
             self._process(fi, insns)
+            self.res.timing_inventory.instructions(xbe,fi,insns)
             fi.fp = fingerprint(insns, in_image, self.kslots)
         res.stats.update(stats)
 
@@ -1196,6 +1199,7 @@ class Analyzer:
             self.apply_symbols(); self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
             self.find_media_dependencies()
+            self.res.timing_inventory.finish(self.xbe,self.res)
         stage("graphics_analysis", graphics)
         self.progress("textures", 0.84)
         def textures():

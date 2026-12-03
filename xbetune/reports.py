@@ -55,6 +55,9 @@ def manifest_report(m,obs,hardware,identity=None):
     if heaps is not None:report["heap_inventory"]=heaps
     arenas=clean_arena_capacity(m.get("arena_capacity"))
     if arenas is not None:report["arena_capacity"]=arenas
+    from .frame_analysis import clean as clean_timing
+    timing=clean_timing(m.get("timing_inventory"))
+    if timing is not None:report["timing_inventory"]=timing
     from .strategy_knowledge import clean as clean_strategy
     strategy=clean_strategy(m.get("strategy_signature"))
     if strategy is not None and report["stage"]=="research-"+strategy["kind"]+"-"+report["plan_sha256"][:16] and report["plan_sha256"]:report["strategy_signature"]=strategy
