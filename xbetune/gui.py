@@ -827,7 +827,7 @@ class MainWindow(W.QMainWindow):
         raw_btn.clicked.connect(lambda: self.open_advanced(0))
         bottom.addWidget(raw_btn)
         bottom.addStretch(1)
-        sv.addLayout(bottom)
+        sv.insertLayout(5,bottom)
         self.tabs.addTab(sm, tr("Home"))
         # External patch archaeology: parse JMP+INI and compare structures
         # without touching the opened XBE or automatically promoting findings.
@@ -1281,7 +1281,12 @@ class MainWindow(W.QMainWindow):
         self.sum_text.setPlainText("Analysing…")
         self.tabs.setCurrentIndex(0)
         self.check_beginner_patch()
-        self.analyse()
+        if self._beginner_match is not None:
+            self.test_lab.set_analysis(self.xbe,None)
+            self.scan_state.setText(tr("Known game revision. Ready to patch. Use Scan again for deeper research."))
+            self.sum_text.setPlainText(tr("A matching patch is available from Xbox HD Patcher by Mulzoffh. You do not need to scan the game to apply it."))
+            self.guided_findings.clear();self.guided_findings.addItem(tr("Optional: scan the game to investigate new patches."))
+        else:self.analyse()
 
     def open_kb(self):
         if getattr(self,"workbench",None) and self.workbench.busy():
@@ -1432,7 +1437,9 @@ class MainWindow(W.QMainWindow):
         dialog=BeginnerPatchDialog(self,getattr(self,"_beginner_match",None),getattr(self,"_beginner_catalog_error",""))
         if dialog.exec()!=W.QDialog.Accepted:return
         if dialog.next_page=="test":
-            self.test_lab.select_saved_test(dialog.saved)
+            try:self.test_lab.select_saved_test(dialog.saved)
+            except Exception as exc:
+                W.QMessageBox.warning(self,tr("Patched XBE saved"),str(exc));return
             self.tabs.setCurrentWidget(self.test_lab)
             self.test_lab.stack.setCurrentIndex(2)
             self.patch_hint.setText(tr("Patched XBE saved. Open the Test Lab to build a disc or record results."))

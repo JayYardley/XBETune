@@ -111,6 +111,7 @@ class BeginnerPatchDialog(W.QDialog):
             if known:
                 key=self.selected_key()
                 if key==self.match.key:raise ValueError("No changes selected")
+                if self.external and any(o["id"]=="overlay" and bit=="1" for o,bit in zip(self.match.game["options"],key)):raise ValueError("External telemetry selected; disable overlay")
                 hd.export(self.match,key,p)
                 manifest=str(p)+".xbetune-lab.json"
             else:

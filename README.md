@@ -287,7 +287,7 @@ XBETune detects your system UI language on launch. Supported languages: English,
 ## Quick start: patch a game
 
 1. Open your original game XBE from Home.
-2. Select **Patch this game…** after analysis finishes (or stop analysis for an exact Xbox HD Patcher match).
+2. Select **Patch this game…**. Exact Xbox HD Patcher matches are ready immediately; other games require analysis.
 3. Choose Mulzoffh's supported combination, or an evidence-backed XBETune experimental variant. Save a new XBE.
 4. XBETune opens the saved test in the Test Lab. Build a disc from complete original media, or test on your Xbox. Record the result.
 
