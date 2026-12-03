@@ -130,6 +130,8 @@ class AdaptiveGraphicsTab(W.QWidget):
         b = W.QPushButton("Identify heap and arena leads from scanned game"); b.clicked.connect(self.inspect_heap_leads); v.addWidget(b)
         b = W.QPushButton("Plan evidence-based heap reduction…"); b.clicked.connect(self.plan_heap_reduction); v.addWidget(b)
         b = W.QPushButton("Compare original and reduced heap tests…"); b.clicked.connect(self.compare_heap_tests); v.addWidget(b)
+        b = W.QPushButton("Prepare matching memory diagnostic builds…"); b.clicked.connect(self.prepare_paired_pages); v.addWidget(b)
+        b = W.QPushButton("Import paired checkpoint measurements…"); b.clicked.connect(self.compare_paired_pages); v.addWidget(b)
         b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
         b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
         self.samples = W.QPlainTextEdit(readOnly=True); v.addWidget(self.samples,1)
@@ -372,6 +374,40 @@ class AdaptiveGraphicsTab(W.QWidget):
             if output:
                 with open(output,"x",encoding="utf-8") as f:json.dump(comparison,f,indent=2)
         except Exception as exc:W.QMessageBox.warning(self,"Heap comparison refused",str(exc))
+
+    def prepare_paired_pages(self):
+        from . import paired_pages
+        from pathlib import Path
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Diagnostics unavailable","Scan the original XBE first.");return
+        manifest,_=W.QFileDialog.getOpenFileName(self,"Select isolated heap-only experiment","","XBETune manifest (*.xbetune-lab.json)")
+        if not manifest:return
+        parent=W.QFileDialog.getExistingDirectory(self,"Choose parent folder for a new diagnostic pair")
+        if not parent:return
+        if W.QMessageBox.question(self,"Expert diagnostic approval","Confirm the matching executable and writable padding are unused at runtime and the existing statistics buffer has a single owner in both builds. No new kernel queries will be made. Use isolated game copies and backed-up saves.")!=W.QMessageBox.Yes:return
+        try:
+            p=paired_pages.prepare(self.host.xbe,self.host.res,manifest,Path(parent)/"xbetune-heap-comparison",reviewed=True)
+            self.samples.setPlainText("Matching original.xbe and reduced.xbe prepared. Run each separately at original resolution. Export checkpoint samples from Runtime debugger, then import them using Import paired checkpoint measurements.\nPair: "+str(p))
+        except Exception as e:W.QMessageBox.warning(self,"Pair preparation refused",str(e))
+
+    def compare_paired_pages(self):
+        from . import paired_pages,heap_comparison
+        from .paired_pages_ui import PairedDialog
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Comparison unavailable","Scan the original XBE first.");return
+        manifest,_=W.QFileDialog.getOpenFileName(self,"Select isolated heap-only experiment","","XBETune manifest (*.xbetune-lab.json)")
+        if not manifest:return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select matching diagnostic pair.json","","JSON (*.json)")
+        if not p:return
+        try:
+            pair=paired_pages.load_pair(self.host.xbe,self.host.res,manifest,p)
+            dialog=PairedDialog(pair,self)
+            if not dialog.exec():return
+            self.samples.setPlainText(heap_comparison.describe(dialog.result_data))
+            out,_=W.QFileDialog.getSaveFileName(self,"Save paired comparison","heap-comparison.json","JSON (*.json)")
+            if out:
+                with open(out,"x",encoding="utf-8") as f:json.dump(dialog.result_data,f,indent=2)
+        except Exception as e:W.QMessageBox.warning(self,"Paired comparison refused",str(e))
 
     def import_fragmentation(self):
         from . import fragmentation
