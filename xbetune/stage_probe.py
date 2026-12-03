@@ -29,10 +29,14 @@ def return_recipes(xbe,analysis,call,cave,storage):
 def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
     d={"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
             "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
-    if mode=="allocation":
+    if mode in ("allocation","allocation_pressure"):
         old=source.read_va(call,6)
         if not old or old[:2]!=b"\xff\x15":raise PatchError("Invalid original allocator hook")
         d["slot"]=struct.unpack_from("<I",old,2)[0];d["ordinal"]=source.kernel_imports.get(d["slot"])
+    if mode=="allocation_pressure":
+        from .allocation_pressure import stats_slot,validate
+        d["stats_slot"]=stats_slot(source)
+        validate(patched,d)
     if mode in ("memory_pair","memory_trace","memory_ledger"):
         if not isinstance(pair_info,dict):raise PatchError("Missing paired release identity")
         d.update({k:pair_info[k] for k in ("release","slot","release_slot","ordinal")})
@@ -52,6 +56,9 @@ def validate_descriptor(path):
     if mode in ("memory_pair","memory_trace","memory_ledger"):
         from .paired_memory_probe import validate
         hook,stub,_=validate(x,d);return d,hook,stub
+    if mode=="allocation_pressure":
+        from .allocation_pressure import validate
+        hook,stub=validate(x,d);return d,hook,stub
     if mode=="allocation":
         from .allocation_probe import validate
         hook,stub=validate(x,d);return d,hook,stub
@@ -93,6 +100,9 @@ def capture(path,monitor):
             return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_trace","allocator_ordinal":d["ordinal"],**capture_trace(read,d["storage"])}
         entered,last,returned,failed,releases=struct.unpack("<IIIII",read(d["storage"],20))
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"memory_pair","allocator_ordinal":d["ordinal"],"entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"release_entries":releases,"interpretation":"Independent selected call-site counters; release entries are not completed frees, and counts cannot establish live bytes or leaks."}
+    if d["mode"]=="allocation_pressure":
+        from .allocation_pressure import capture as capture_pressure
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"allocation_pressure","allocator_ordinal":d["ordinal"],**capture_pressure(read,d["storage"],d["ordinal"])}
     if d["mode"]=="allocation":
         entered,last,returned,failed=struct.unpack("<IIII",read(d["storage"],16))
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"allocation","allocator_ordinal":d["ordinal"],"entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"interpretation":"Independent counters; null return is observed allocation failure, not proof of low total RAM."}

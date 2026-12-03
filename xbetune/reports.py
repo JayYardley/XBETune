@@ -89,6 +89,15 @@ def advice(r):
         return out
     if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
         return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
+    pressure=clean_allocation_pressure(probe)
+    if pressure is not None:
+        if not pressure["failure_observed"]:return ["No null return was captured at the selected contiguous allocation site; this does not establish that other allocations succeeded."]
+        out=["A contiguous allocation returned null. Page statistics were collected afterward, not before the allocation."]
+        if pressure["classification"]=="post_failure_aggregate_shortfall":out.append("Post-failure available pages are fewer than the page-rounded request. Investigate memory pressure; this does not establish the pre-call state.")
+        elif pressure["classification"]=="aggregate_sufficient_cause_unknown":out.append("Post-failure aggregate free pages could cover the request. Investigate physical bounds, alignment, fragmentation or other allocator restrictions; the cause is unknown.")
+        elif pressure["classification"]=="statistics_unavailable":out.append("The kernel statistics query failed; available pages are unknown.")
+        else:out.append("The request size was zero; investigate the original caller.")
+        return out
     ledger=clean_memory_ledger(probe)
     if ledger is not None:
         out=["Review continuous selected-call-site requested bytes and completed allocation lifetime in TSC ticks; these are not total RAM or calibrated seconds."]
@@ -286,6 +295,42 @@ def load_shared_cache(root):
     except (OSError,ValueError,TypeError):return []
 
 
+def clean_allocation_pressure(sample):
+    from .allocation_pressure import MAX_PAGES,classify
+    if not isinstance(sample,dict) or sample.get("mode")!="allocation_pressure":return None
+    ordinal=sample.get("allocator_ordinal")
+    observed=sample.get("failure_observed")
+    if type(ordinal)!=int or ordinal not in (165,166) or type(observed)!=bool:return None
+    out={"mode":"allocation_pressure","allocator_ordinal":ordinal,"failure_observed":observed}
+    if not observed:return out
+    def uint(v):return type(v)==int and 0<=v<=0xffffffff
+    size=sample.get("requested_bytes");status=sample.get("statistics_status")
+    if not uint(size) or not uint(status):return None
+    keys=("total_pages","available_pages","cache_pages","pool_pages","stack_pages","image_pages")
+    pages={k:sample.get(k) for k in keys}
+    if status==0:
+        if any(not uint(v) for v in pages.values()) or not 0<pages["total_pages"]<=MAX_PAGES or any(v>pages["total_pages"] for v in pages.values()):return None
+    elif any(v is not None for v in pages.values()):return None
+    result=classify(size,pages["available_pages"],status)
+    if sample.get("classification")!=result:return None
+    alignment=sample.get("alignment_bytes")
+    if ordinal==166:
+        if not uint(alignment):return None
+        # Local samples have exact bounds. Sanitized reports retain only their
+        # span, so advice can revalidate without reintroducing addresses.
+        low=sample.get("lowest_physical");high=sample.get("highest_physical")
+        if low is not None or high is not None:
+            if not uint(low) or not uint(high):return None
+            window=max(0,high-low+1)
+        else:
+            window=sample.get("physical_window_bytes")
+            if type(window)!=int or not 0<=window<=0x100000000:return None
+    else:
+        if alignment is not None:return None
+        window=None
+    return {**out,"requested_bytes":size,"statistics_status":status,**pages,
+            "alignment_bytes":alignment,"physical_window_bytes":window,"classification":result}
+
 def clean_memory_ledger(sample):
     from .memory_ledger import CAPACITY,FAULTS
     if not isinstance(sample,dict) or sample.get("mode")!="memory_ledger":return None
@@ -324,7 +369,12 @@ def clean_memory_trace(sample):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure"):return False
+    if mode=="allocation_pressure":
+        pressure=clean_allocation_pressure(sample)
+        if pressure is None:return False
+        report["stage_probe"]=pressure
+        return True
     if mode=="memory_ledger":
         ledger=clean_memory_ledger(sample)
         if ledger is None:return False

@@ -73,12 +73,18 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.ledger_probe.toggled.connect(lambda checked:self.trace_probe.setChecked(False) if checked else None)
         self.ledger_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.trace_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
+        self.pressure_probe=W.QCheckBox("Capture physical page counts after first contiguous allocation failure");self.pressure_probe.setEnabled(False);v.addWidget(self.pressure_probe)
+        self.allocation_probe.toggled.connect(self.pressure_probe.setEnabled)
+        self.pressure_probe.toggled.connect(lambda checked:self.paired_probe.setChecked(False) if checked else None)
+        self.paired_probe.toggled.connect(lambda checked:self.pressure_probe.setChecked(False) if checked else None)
+        self.pressure_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
+        self.pressure_probe.setToolTip("Requires existing MmQueryStatistics import; explicitly verify safe kernel-call context. Aggregate pages are not a physical free-range map.")
         self.paired_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.allocation_probe.toggled.connect(lambda checked:self.return_probe.setEnabled(not checked))
         self.allocation_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.return_probe=W.QCheckBox("Also capture returned HRESULT (verified one-argument stdcall only)");v.addWidget(self.return_probe)
         self.return_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
-        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, and any selected return probe has the exact stdcall HRESULT ABI.")
+        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, any selected return probe has the exact stdcall HRESULT ABI, and any pressure probe is safe to call MmQueryStatistics in this context.")
         v.addWidget(self.confirm)
         b = W.QPushButton("Export instrumented XBE copy…"); b.clicked.connect(self.export_counter); v.addWidget(b)
         self.diag = W.QPlainTextEdit(readOnly=True); self.diag.setPlainText("Counts executions of a selected direct CALL, using a 32-bit counter readable with an external debugger. No in-game overlay or automatic FPS hook identification yet."); v.addWidget(self.diag, 1)
@@ -146,7 +152,10 @@ class AdaptiveGraphicsTab(W.QWidget):
         try:
             if not self.host.res:raise ValueError("Scan the original game first")
             if self.allocation_probe.isChecked():
-                if self.paired_probe.isChecked():
+                if self.pressure_probe.isChecked():
+                    from .allocation_pressure import suggestions
+                    candidates=suggestions(self.host.res)
+                elif self.paired_probe.isChecked():
                     from .paired_memory_probe import suggestions
                     candidates=suggestions(self.host.res,trace="ledger" if self.ledger_probe.isChecked() else self.trace_probe.isChecked())
                 else:
@@ -170,8 +179,11 @@ class AdaptiveGraphicsTab(W.QWidget):
             from . import stage_probe
             addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
             mode=(("memory_ledger" if self.ledger_probe.isChecked() else "memory_trace" if self.trace_probe.isChecked() else "memory_pair") if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
+            if self.allocation_probe.isChecked() and self.pressure_probe.isChecked():mode="allocation_pressure"
             pair_info=None
-            if mode in ("memory_pair","memory_trace","memory_ledger"):
+            if mode=="allocation_pressure":
+                from .allocation_pressure import recipes as make_probe
+            elif mode in ("memory_pair","memory_trace","memory_ledger"):
                 from .paired_memory_probe import recipes as paired_recipes,layout
                 trace="ledger" if mode=="memory_ledger" else mode=="memory_trace"
                 pair_info=layout(xbe,self.host.res,*addresses,trace=trace)[4]
