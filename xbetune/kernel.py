@@ -2,12 +2,12 @@
 Ordinals recalled from XDK/xboxdev headers - verify against your own kernel export list before trusting."""
 KERNEL_NAMES = {
     1: "AvGetSavedDataAddress", 2: "AvSendTVEncoderOption", 3: "AvSetDisplayMode", 4: "AvSetSavedDataAddress",
-    14: "ExAllocatePool", 15: "ExAllocatePoolWithTag",
+    14: "ExAllocatePool", 15: "ExAllocatePoolWithTag", 17: "ExFreePool",
     24: "ExQueryNonVolatileSetting", 29: "ExSaveNonVolatileSetting",
     99: "KeDelayExecutionThread", 126: "KeQueryPerformanceCounter", 127: "KeQueryPerformanceFrequency",
-    165: "MmAllocateContiguousMemory", 166: "MmAllocateContiguousMemoryEx", 181: "MmQueryStatistics",
+    165: "MmAllocateContiguousMemory", 166: "MmAllocateContiguousMemoryEx", 171: "MmFreeContiguousMemory", 181: "MmQueryStatistics",
     184: "NtAllocateVirtualMemory",
-    190: "NtCreateFile", 202: "NtOpenFile", 207: "NtQueryDirectoryFile", 219: "NtReadFile",
+    190: "NtCreateFile", 199: "NtFreeVirtualMemory", 202: "NtOpenFile", 207: "NtQueryDirectoryFile", 219: "NtReadFile",
     322: "XboxHardwareInfo", 324: "XboxKrnlVersion",
 }
 VIDEO_RELEVANT = {"AvGetSavedDataAddress", "AvSendTVEncoderOption", "AvSetDisplayMode", "AvSetSavedDataAddress",
@@ -22,6 +22,8 @@ def kname(ordinal: int) -> str:
 KERNEL_ARGS = {
     "ExAllocatePool": ["NumberOfBytes"],
     "ExAllocatePoolWithTag": ["NumberOfBytes", "Tag"],
+    "ExFreePool": ["BaseAddress"],
+    "MmFreeContiguousMemory": ["BaseAddress"],
     "MmAllocateContiguousMemory": ["NumberOfBytes"],
     "MmAllocateContiguousMemoryEx": ["NumberOfBytes", "LowestAcceptableAddress", "HighestAcceptableAddress", "Alignment", "ProtectionType"],
     "AvSetDisplayMode": ["RegisterBase", "Step", "DisplayMode", "SourceColorFormat", "Pitch", "FrameBuffer"],

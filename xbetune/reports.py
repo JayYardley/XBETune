@@ -49,6 +49,8 @@ def manifest_report(m,obs,hardware,identity=None):
         v=obs.get(k);report[k]=v if type(v) in (int,float) and 0<=v<=maxval else None
     allocation=clean_allocation_inventory(m.get("allocation_inventory"))
     if allocation is not None:report["allocation_inventory"]=allocation
+    lifetime=clean_allocation_lifetime(m.get("allocation_lifetime"))
+    if lifetime is not None:report["allocation_lifetime"]=lifetime
     return report
 
 def clean_allocation_inventory(value):
@@ -59,6 +61,14 @@ def clean_allocation_inventory(value):
     if not isinstance(counts,dict) or any(type(counts.get(k))!=int or not 0<=counts[k]<=LIMIT for k in KINDS):return None
     if sum(counts[k] for k in KINDS)>LIMIT:return None
     return {"counts":{k:counts[k] for k in KINDS},"truncated":value["truncated"]}
+
+def clean_allocation_lifetime(value):
+    from .allocation_lifetime import COUNT_KEYS,LIMIT
+    if not isinstance(value,dict) or type(value.get("truncated"))!=bool:return None
+    c=value.get("counts")
+    if not isinstance(c,dict) or any(type(c.get(k))!=int or not 0<=c[k]<=LIMIT for k in COUNT_KEYS):return None
+    if sum(c[k] for k in COUNT_KEYS[:3])>LIMIT or sum(c[k] for k in COUNT_KEYS[3:])>LIMIT:return None
+    return {"counts":{k:c[k] for k in COUNT_KEYS},"truncated":value["truncated"]}
 
 def advice(r):
     if r.get("outcome")=="no_patch":
@@ -73,6 +83,8 @@ def advice(r):
         out=["A selected contiguous-memory allocation returned null. Investigate requested size, address range, alignment, available contiguous pages and earlier allocation lifetimes. This is not proof that reducing an arbitrary heap is safe."]
         a=clean_allocation_inventory(r.get("allocation_inventory"))
         if a and a["counts"]["surface_link"]:out.append("The original executable contains surface-linked allocation leads. Match the failing probe to its actual call before associating the failure with a surface.")
+        lifetime=clean_allocation_lifetime(r.get("allocation_lifetime"))
+        if lifetime and any(lifetime["counts"][k] for k in ("pool_pointer_pairs","contiguous_pointer_pairs")):out.append("Static allocation-to-release pointer-flow candidates exist. Trace actual execution and allocation lifetimes before changing heap capacity.")
         return out
     return {"black_screen":["Check TV signal and audio; investigate presentation/viewport if audio continues.","Try a simpler patch and lower framebuffer memory requirements."],
       "freeze":["Isolate the last working stage; investigate allocation or execution failures."],

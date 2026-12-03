@@ -233,6 +233,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     }
     from .allocation_inventory import summary as allocation_summary
     manifest["allocation_inventory"] = allocation_summary(xbe,res)
+    from .allocation_lifetime import summary as lifetime_summary
+    manifest["allocation_lifetime"] = lifetime_summary(xbe,res)
     if experiment.estimated_color_savings_bytes is not None:
         manifest["estimated_color_savings_bytes"] = experiment.estimated_color_savings_bytes
     # Create the target exclusively. In case of any failed sidecar write, remove
