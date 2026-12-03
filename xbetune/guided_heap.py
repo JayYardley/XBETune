@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 from datetime import datetime,timezone
-from . import paired_pages as P,heap_comparison as C,stage_probe
+from . import paired_pages as P,heap_comparison as C,stage_probe,heap_reduction
 from .xbdm_reader import DebugError
 from .xbe import Xbe
 
@@ -82,6 +82,73 @@ class Session:
         return {"schema":"xbetune-guided-heap-session-v1","position":self.position,
                 "complete":self.current is None,"comparison":self.result(),
                 "captures":[{"row":i,"role":role,"sample":s} for (i,role),s in sorted(self.captures.items())]}
+    @classmethod
+    def restore(cls,pair,path):
+        """Rebuild the session from bounded evidence, not saved verdicts.
+
+        Every recorded checkpoint is replayed through record(), including
+        skipped tails after failures. Reject altered progress and summaries.
+        """
+        data=heap_reduction.load_json(path)
+        if data.get("schema")!="xbetune-guided-heap-session-v1":
+            raise ValueError("Not a guided heap session")
+        pos=data.get("position");comparison=data.get("comparison");items=data.get("captures")
+        if type(pos)!=int or not 0<=pos<=len(ORDER) or type(data.get("complete"))!=bool or data["complete"]!=(pos==len(ORDER)):
+            raise ValueError("Invalid saved session progress")
+        if not isinstance(comparison,dict) or not isinstance(items,list) or len(items)>len(ORDER):
+            raise ValueError("Invalid saved evidence")
+        rows=comparison.get("rows")
+        if not isinstance(rows,list) or len(rows)!=len(C.STAGES)*C.RUNS:
+            raise ValueError("Invalid saved checkpoints")
+        captures={}
+        for item in items:
+            if not isinstance(item,dict) or set(item)!={"row","role","sample"} or type(item["row"])!=int or not 0<=item["row"]<len(rows) or item["role"] not in P.NAMES:
+                raise ValueError("Invalid saved capture position")
+            key=(item["row"],item["role"])
+            if key in captures:raise ValueError("Duplicate saved capture")
+            captures[key]=item["sample"]
+        s=cls(pair,comparison.get("environment"))
+        while s.position<pos:
+            i,role=s.current
+            row=rows[i]
+            if not isinstance(row,dict):raise ValueError("Invalid saved checkpoint")
+            s.record(row.get(role+"_outcome"),captures.get((i,role)))
+        if s.position!=pos or s.captures!=captures or s.result()!=comparison:
+            raise ValueError("Saved session evidence or identity does not match reconstructed result")
+        return s
+
+    def restart_interrupted_run(self):
+        """Return a new session retaining only completed build/run groups.
+
+        Never assume the title is still in the same uninterrupted run.
+        Keep the old file separately as an audit record.
+        """
+        keep=self.position-self.position%len(C.STAGES)
+        s=Session(self.pair,self.environment)
+        while s.position<keep:
+            i,role=s.current
+            s.record(self.rows[i][role+"_outcome"],self.captures.get((i,role)))
+        if s.position!=keep:raise ValueError("Invalid completed run boundary")
+        return s
+
+    def record_saved(self,path,outcome,sample=None):
+        # Persist before accepting progress in the active session.
+        old=(self.rows,self.captures,self.position)
+        self.record(outcome,sample)
+        try:self.save(path)
+        except Exception:
+            self.rows,self.captures,self.position=old
+            raise
+
+    def save_new(self,path):
+        path=Path(path)
+        with path.open("x",encoding="utf-8") as f:
+            try:
+                json.dump(self.snapshot(),f,indent=2)
+                f.flush();os.fsync(f.fileno())
+            except Exception:
+                f.close();path.unlink(missing_ok=True);raise
+
     def save(self,path):
         path=Path(path)
         fd,tmp=tempfile.mkstemp(prefix=path.name+".",suffix=".tmp",dir=path.parent)

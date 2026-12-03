@@ -25,7 +25,10 @@ class GuidedDialog(W.QDialog):
         self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4 address");v.addWidget(self.host)
         self.env=W.QComboBox();self.env.addItems(["original_xbox","xemu"]);v.addWidget(self.env)
         self.attest=W.QCheckBox("I will use the exact indicated build, matching hardware and checkpoints, restarting for every run.");v.addWidget(self.attest)
-        self.start=W.QPushButton("Start guided test");self.start.clicked.connect(self.begin);v.addWidget(self.start)
+        row=W.QHBoxLayout()
+        self.start=W.QPushButton("Start new guided test");self.start.clicked.connect(self.begin);row.addWidget(self.start)
+        self.resume=W.QPushButton("Resume saved test…");self.resume.clicked.connect(self.resume_test);row.addWidget(self.resume)
+        v.addLayout(row)
         self.progress=W.QProgressBar();self.progress.setRange(0,len(G.ORDER));v.addWidget(self.progress)
         self.step=W.QLabel("");self.step.setWordWrap(True);v.addWidget(self.step)
         self.status=W.QLabel("");self.status.setWordWrap(True);v.addWidget(self.status)
@@ -45,42 +48,65 @@ class GuidedDialog(W.QDialog):
             if self.session.current:
                 i,role=self.session.current;stage=self.session.rows[i]["stage"]
                 start=i%len(C.STAGES)==0
-                self.step.setText(f"Run {self.session.rows[i]['run']} — {role}.xbe\\n"+("Restart and launch this build. " if start else "")+"Reach: "+stage.replace("_"," "))
+                self.step.setText(f"Run {self.session.rows[i]['run']} — {role}.xbe\n"+("Restart and launch this build. " if start else "")+"Reach: "+stage.replace("_"," "))
             else:self.step.setText("All scheduled checkpoints complete. Show results.")
     def begin(self):
         if not self.attest.isChecked():W.QMessageBox.warning(self,"Confirm test conditions","Confirm matched conditions first.");return
         try:
             self.host.setText(address(self.host.text()))
             self.session=G.Session(self.pair,self.env.currentText())
-            with self.path.open("x",encoding="utf-8") as f:pass
-            self.session.save(self.path)
+            self.session.save_new(self.path)
         except Exception as e:self.session=None;W.QMessageBox.warning(self,"Session unavailable",str(e));return
-        for w in (self.start,self.host,self.env,self.attest):w.setEnabled(False)
-        self.status.setText("Progress saved automatically in one local session file.")
-        self.refresh()
+        self.activate("Progress saved automatically in one local session file.")
+
+    def activate(self,message):
+        for w in (self.start,self.resume,self.host,self.env,self.attest):w.setEnabled(False)
+        self.status.setText(message);self.refresh()
+
+    def resume_test(self):
+        if self.session is not None:return
+        if not self.attest.isChecked():
+            W.QMessageBox.warning(self,"Confirm test conditions","Confirm matching hardware and test conditions first.");return
+        path,_=W.QFileDialog.getOpenFileName(self,"Select saved guided session",str(self.root),"Guided session (guided-session-*.json);;JSON (*.json)")
+        if not path:return
+        try:
+            restored=G.Session.restore(self.pair,path)
+            if restored.current is None:
+                self.session=restored;self.path=Path(path);self.env.setCurrentText(restored.environment)
+                self.activate("Completed session revalidated. Show results.");return
+            self.host.setText(address(self.host.text()))
+            resumed=restored.restart_interrupted_run()
+            if W.QMessageBox.question(self,"Resume at safe checkpoint",
+                f"Retain {resumed.position} of {len(G.ORDER)} scheduled checkpoints. Any interrupted run will restart from its first checkpoint. "
+                "Use the same hardware and equivalent game state. The old session remains unchanged.")!=W.QMessageBox.Yes:return
+            resumed.save_new(self.path)
+            self.session=resumed;self.env.setCurrentText(resumed.environment)
+            self.activate("Resumed in a new session file. Restart the indicated build before continuing.")
+        except Exception as e:W.QMessageBox.warning(self,"Session refused",str(e))
     def capture_now(self):
         if not self.session or not self.session.current or self.busy():return
         _,role=self.session.current
         self.worker=CaptureWorker(self.host.text(),self.pair,role,self.root/(role+".xbe.xbetune-probe.json"),self)
-        self.worker.success.connect(lambda sample:self.record("works",sample))
+        self.worker.success.connect(self.capture_succeeded)
         self.worker.failure.connect(self.status.setText)
         self.worker.finished.connect(self.refresh)
         self.worker.start();self.refresh()
         self.status.setText("Checking running build and waiting for a fresh existing memory query…")
+    @QtCore.Slot(object)
+    def capture_succeeded(self,sample):self.record("works",sample)
     def fail(self):
         if self.busy():return
         outcome,ok=W.QInputDialog.getItem(self,"Record failure","What happened?",list(C.RESULTS[1:-1]),0,False)
         if ok:self.record(outcome)
     def record(self,outcome,sample=None):
         try:
-            self.session.record(outcome,sample)
-            self.session.save(self.path)
+            self.session.record_saved(self.path,outcome,sample)
             self.status.setText("Checkpoint recorded and saved.")
         except Exception as e:self.status.setText("Checkpoint or save refused: "+str(e))
         self.refresh()
     def done_test(self):
         if self.busy() or not self.session:return
-        try:self.session.save(self.path);self.result_data=self.session.result()
+        try:self.result_data=self.session.result()
         except Exception as e:W.QMessageBox.warning(self,"Save failed",str(e));return
         self.accept()
     def reject(self):
