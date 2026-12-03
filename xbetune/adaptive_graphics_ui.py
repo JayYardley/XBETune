@@ -132,6 +132,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         b = W.QPushButton("Compare original and reduced heap tests…"); b.clicked.connect(self.compare_heap_tests); v.addWidget(b)
         b = W.QPushButton("Prepare matching memory diagnostic builds…"); b.clicked.connect(self.prepare_paired_pages); v.addWidget(b)
         b = W.QPushButton("Run guided live heap comparison…"); b.clicked.connect(self.run_guided_heap); v.addWidget(b)
+        b = W.QPushButton("Prepare combined 720p experiment from completed tests…"); b.clicked.connect(self.export_combined_hd); v.addWidget(b)
         b = W.QPushButton("Import paired checkpoint measurements…"); b.clicked.connect(self.compare_paired_pages); v.addWidget(b)
         b = W.QPushButton("Analyze physical free-page snapshot (JSON)…"); b.clicked.connect(self.import_fragmentation); v.addWidget(b)
         b = W.QPushButton("Save physical snapshot example…"); b.clicked.connect(self.save_fragmentation_example); v.addWidget(b)
@@ -406,6 +407,27 @@ class AdaptiveGraphicsTab(W.QWidget):
             if dialog.exec() and dialog.result_data:
                 self.samples.setPlainText(heap_comparison.describe(dialog.result_data)+"\n\nSaved session: "+str(dialog.path))
         except Exception as e:W.QMessageBox.warning(self,"Guided comparison refused",str(e))
+
+    def export_combined_hd(self):
+        from . import combined_hd
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Combined experiment unavailable","Scan the original XBE first.");return
+        manifest,_=W.QFileDialog.getOpenFileName(self,"Select isolated heap-only experiment","","XBETune manifest (*.xbetune-lab.json)")
+        if not manifest:return
+        pair,_=W.QFileDialog.getOpenFileName(self,"Select matching diagnostic pair.json","","JSON (*.json)")
+        if not pair:return
+        session,_=W.QFileDialog.getOpenFileName(self,"Select completed guided session","","Guided session (guided-session-*.json);;JSON (*.json)")
+        if not session:return
+        try:
+            exp,ram=combined_hd.prepare(self.host.xbe,self.host.res,manifest,pair,session)
+            self.samples.setPlainText("\n".join(exp.evidence+exp.warnings))
+            if W.QMessageBox.question(self,"Approve isolated combined test",
+                "The evidence gates passed. Confirm the original Xbox test conditions used 480p, with 720p enabled and a compatible component connection. Use an isolated game copy and backed-up saves. This combined output is UNVERIFIED and may still crash; test it separately.")!=W.QMessageBox.Yes:return
+            out,_=W.QFileDialog.getSaveFileName(self,"Save new combined 720p test XBE","","Xbox executable (*.xbe)")
+            if not out:return
+            result=combined_hd.export(self.host.xbe,self.host.res,manifest,pair,session,out,approved=True)
+            self.samples.appendPlainText("\nExported: "+result["output"]+"\nRollback journal and test manifest saved.")
+        except Exception as e:W.QMessageBox.warning(self,"Combined experiment refused",str(e))
 
     def compare_paired_pages(self):
         from . import paired_pages,heap_comparison

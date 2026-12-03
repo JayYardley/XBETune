@@ -17,7 +17,7 @@ PAGE=4096
 RESULTS=("works","black_screen","freeze","crash","distorted","slow","hud","fmv","unknown")
 METHODS=("kernel_physical_pages","external_physical_pages")
 
-def identity(x,res,manifest_path):
+def identity(x,res,manifest_path,*,with_recipes=False):
     p=Path(manifest_path);m=heap_reduction.load_json(p)
     if res.xbe.sha256()!=x.sha256() or m.get("schema")!="xbetune-lab-v1" or m.get("stage")!="arena-reduction-only" or m.get("source_sha256")!=x.sha256() or m.get("target_resolution")!=[] or m.get("active_mode")!="original":
         raise ValueError("Select the isolated heap-only manifest for the scanned original")
@@ -47,12 +47,13 @@ def identity(x,res,manifest_path):
         if x.read_va(size_va,5)!=b"\x68"+old or x.read_va(extent_va,6)!=b"\x8d\x88"+old:continue
         recipes=[Recipe(key+"-size","Reduce contiguous backing request",size_va+1,old,replacement,category="arena reduction experiment",group=key,depends_on=[key+"-end"]),
                  Recipe(key+"-end","Reduce matching exclusive-end extent",extent_va+2,old,replacement,category="arena reduction experiment",group=key,depends_on=[key+"-size"])]
-        if reports.plan_hash(recipes)==m.get("plan_sha256") and checked_session(x,recipes).xbe.sha256()==reduced.sha256():candidates.append(a)
+        if reports.plan_hash(recipes)==m.get("plan_sha256") and checked_session(x,recipes).xbe.sha256()==reduced.sha256():candidates.append((a,recipes))
     if len(candidates)!=1:raise ValueError("Reduced executable cannot be reproduced as the exact isolated two-site change")
     delta=plan.get("estimated_extra_video_bytes")
     if type(delta)!=int or not 0<delta<=256*1048576:raise ValueError("Invalid estimated video cost")
-    return {"source_sha256":x.sha256(),"patched_sha256":reduced.sha256(),"ram_mib":ram,
+    ids={"source_sha256":x.sha256(),"patched_sha256":reduced.sha256(),"ram_mib":ram,
             "nominal_reduction_bytes":nominal,"estimated_extra_video_bytes":delta}
+    return (ids,reduced,tuple(candidates[0][1])) if with_recipes else ids
 
 def compare(ids,rows,*,method,environment,attested=False):
     if attested is not True:raise ValueError("Confirm matching hardware, original video mode, game state, measurement method and repeated runs")
