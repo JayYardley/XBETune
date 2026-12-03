@@ -1,0 +1,71 @@
+"""Local stage-probe descriptors and bounded read-only capture."""
+from pathlib import Path
+import json,struct
+from hashlib import sha256
+from datetime import datetime,timezone
+from .xbe import Xbe
+from .patch import PatchError
+from .xbdm_reader import DebugError
+
+def return_blob(cave,target,storage):
+    """Explicitly confirmed stdcall HRESULT fn(one DWORD), preserve returned EAX/flags."""
+    from .adaptive_graphics import _rel32
+    from .runtime_graphics import u32
+    b=b"\x9c\xf0\xff\x05"+u32(storage)+b"\x9d" # count entry, preserve flags
+    b+=b"\xff\x74\x24\x04" # copy original argument for nested stdcall
+    b+=b"\xe8"+_rel32(cave+len(b),target)
+    b+=b"\x9c\xf0\xff\x05"+u32(storage+4)+b"\xa3"+u32(storage+8)+b"\x9d\xc2\x04\x00"
+    return b
+
+def return_recipes(xbe,analysis,call,cave,storage):
+    from .engine_experiments import direct_target,stack_abi,hook_recipes
+    if storage%4:raise PatchError("Probe storage must be aligned")
+    _,target=direct_target(xbe,analysis,call);stack_abi(analysis,target,4)
+    name=(analysis.funcs[target].name or "").lower().replace("_","")
+    if not any(n in name for n in ("createdevice","resetdevice","d3ddevicereset","createrendertarget","createdepthstencilsurface")):
+        raise PatchError("Return probe requires a named graphics initialization/allocation function")
+    return hook_recipes(xbe,analysis,call,cave,return_blob(cave,target,storage),"graphics stage probe",(storage,bytes(12)))
+
+def descriptor(source,patched,filename,call,cave,storage,mode):
+    return {"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
+            "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
+
+def validate_descriptor(path):
+    p=Path(path);d=json.loads(p.read_text(encoding="utf-8"))
+    name=d.get("output_filename","")
+    if d.get("schema")!="xbetune-stage-probe-v1" or not name or Path(name).name!=name:raise DebugError("Invalid probe descriptor")
+    x=Xbe.load(str(p.with_name(name)))
+    if x.sha256()!=d.get("patched_sha256"):raise DebugError("Instrumented XBE does not match descriptor")
+    call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
+    if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
+    mode=d.get("mode")
+    if mode not in ("counter","return"):raise DebugError("Unsupported probe type")
+    hook=x.read_va(call,5)
+    if not hook or hook[:1]!=b"\xe8" or call+5+struct.unpack_from("<i",hook,1)[0]!=cave:raise DebugError("Hook bytes do not identify the probe")
+    n=14 if mode=="counter" else len(return_blob(cave,cave,storage))
+    stub=x.read_va(cave,n);data=x.read_va(storage,4 if mode=="counter" else 12)
+    for va,size,executable in ((call,5,True),(cave,n,True),(storage,len(data or b""),False)):
+        sec=x.section_of_va(va)
+        if not sec or not size or va+size>sec.vaddr+min(sec.vsize,sec.raw_size) or (not sec.executable if executable else not sec.writable):raise DebugError("Invalid probe section")
+    prefix=b"\x9c\xf0\xff\x05"+struct.pack("<I",storage)+b"\x9d"
+    if not stub or not stub.startswith(prefix) or data!=bytes(len(data or b"")):raise DebugError("Probe code/storage does not match descriptor")
+    if mode=="counter":
+        if stub[9:10]!=b"\xe9":raise DebugError("Invalid counter trampoline")
+    else:
+        target=cave+18+struct.unpack_from("<i",stub,14)[0]
+        if stub!=return_blob(cave,target,storage):raise DebugError("Invalid return probe wrapper")
+    return d,hook,stub
+
+def capture(path,monitor):
+    d,hook,stub=validate_descriptor(path)
+    regions=monitor.readable_regions()
+    if monitor.read_probe_bytes(d["call"],len(hook),regions)!=hook or monitor.read_probe_bytes(d["cave"],len(stub),regions)!=stub:
+        raise DebugError("Running title does not contain the exact probe hook")
+    n=4 if d["mode"]=="counter" else 12
+    raw=monitor.read_probe_bytes(d["storage"],n,regions)
+    values=struct.unpack("<"+"I"*(n//4),raw)
+    result={"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),
+            "mode":d["mode"],"entered":values[0],"returned":values[1] if n==12 else None,
+            "last_hresult":values[2] if n==12 and values[1] else None,
+            "interpretation":"Call reached" if values[0] else "No observed call; not proof of boot failure"}
+    return result

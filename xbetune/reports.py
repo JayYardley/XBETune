@@ -218,3 +218,16 @@ def load_shared_cache(root):
         data=json.loads(p.read_text(encoding="utf-8"))
         return [v for v in data[:1000] if valid(v)] if isinstance(data,list) else []
     except (OSError,ValueError,TypeError):return []
+
+
+def add_probe_sample(report,sample):
+    if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
+    mode=sample.get("mode")
+    if mode not in ("counter","return"):return False
+    def number(k):
+        v=sample.get(k)
+        return v if type(v)==int and 0<=v<=0xffffffff else None
+    if number("entered") is None:return False
+    report["stage_probe"]={"mode":mode,"entered":number("entered"),"returned":number("returned") if mode=="return" else None,
+                           "last_hresult":number("last_hresult") if mode=="return" and number("returned") else None}
+    return True

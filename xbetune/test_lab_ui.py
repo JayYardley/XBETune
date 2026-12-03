@@ -463,6 +463,10 @@ class TestLabTab(W.QWidget):
             import json
             m=json.loads(Path(path).read_text(encoding="utf-8"))
             report=R.manifest_report(m,observation,dialog.failure.hardware(),{"title_id":m.get("title_id","")})
+            sample=Path(str(path).removesuffix(".xbetune-lab.json")+".xbetune-probe-sample.json")
+            if sample.is_file() and sample.stat().st_size<16384:
+                try:R.add_probe_sample(report,json.loads(sample.read_text(encoding="utf-8")))
+                except (OSError,ValueError):pass
             R.store(report_root(),report)
             host=self.window()
             if hasattr(host,"kb") and not host._scan_running():

@@ -60,7 +60,9 @@ class AdaptiveGraphicsTab(W.QWidget):
             control.setPlaceholderText("0x…"); form.addRow(label, control)
         v.addLayout(form)
         b=W.QPushButton("Suggest graphics-stage diagnostic hook…");b.clicked.connect(self.suggest_stage_probe);v.addWidget(b)
-        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime and the call is an appropriate measurement point.")
+        self.return_probe=W.QCheckBox("Also capture returned HRESULT (verified one-argument stdcall only)");v.addWidget(self.return_probe)
+        self.return_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
+        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, and any selected return probe has the exact stdcall HRESULT ABI.")
         v.addWidget(self.confirm)
         b = W.QPushButton("Export instrumented XBE copy…"); b.clicked.connect(self.export_counter); v.addWidget(b)
         self.diag = W.QPlainTextEdit(readOnly=True); self.diag.setPlainText("Counts executions of a selected direct CALL, using a 32-bit counter readable with an external debugger. No in-game overlay or automatic FPS hook identification yet."); v.addWidget(self.diag, 1)
@@ -125,7 +127,7 @@ class AdaptiveGraphicsTab(W.QWidget):
     def suggest_stage_probe(self):
         try:
             if not self.host.res:raise ValueError("Scan the original game first")
-            candidates=ag.suggest_stage_probes(self.host.res)
+            candidates=ag.suggest_stage_probes(self.host.res,return_status=self.return_probe.isChecked())
             if not candidates:raise ValueError("No supported named graphics call with suitable padding found")
             labels=[f"{stage} · {name} · 0x{call:X}" for stage,name,call,cave,data in candidates]
             label,ok=W.QInputDialog.getItem(self,"Stage diagnostic","Count calls even without video output",labels,0,False)
@@ -140,7 +142,10 @@ class AdaptiveGraphicsTab(W.QWidget):
             if not self.host.xbe or not self.host.res or not self.confirm.isChecked():
                 raise ValueError("Complete an XBE scan and explicitly verify the two storage spans first.")
             xbe = self.host.xbe
-            recipes = ag.counter_recipes(xbe, self.host.res, *(int(f.text(), 16) for f in (self.call,self.cave,self.counter)))
+            from . import stage_probe
+            addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
+            mode="return" if self.return_probe.isChecked() else "counter"
+            recipes=(stage_probe.return_recipes if mode=="return" else ag.counter_recipes)(xbe,self.host.res,*addresses)
             # Dry run on a separate XBE, preserving the loaded original.
             copy = Xbe(bytes(xbe.data))
             PatchSession(copy).apply(recipes)
@@ -149,11 +154,14 @@ class AdaptiveGraphicsTab(W.QWidget):
                 from pathlib import Path
                 if xbe.path and Path(path).resolve() == Path(xbe.path).resolve():
                     raise ValueError("Choose a different file; original XBE will not be overwritten.")
-                if Path(path).exists() or Path(path+".xbetune-patch.json").exists():
+                if any(Path(path+s).exists() for s in ("",".xbetune-patch.json",".xbetune-probe.json",".xbetune-lab.json")):
                     raise ValueError("Choose a new unused output path.")
                 session = rg.checked_session(xbe, recipes)
                 session.save(path)
-                self.diag.setPlainText("Instrumented test copy and rollback journal saved. Counter VA: " + self.counter.text() + ". Loader compatibility and hardware execution remain unverified.")
+                desc=stage_probe.descriptor(xbe,session.xbe,path,*addresses,mode)
+                with open(path+".xbetune-probe.json","x",encoding="utf-8") as stream:json.dump(desc,stream,indent=2)
+                with open(path+".xbetune-lab.json","x",encoding="utf-8") as stream:json.dump({"schema":"xbetune-lab-v1","stage":"runtime-probe","source_sha256":desc["source_sha256"],"patched_sha256":desc["patched_sha256"],"output_filename":desc["output_filename"],"target_resolution":[],"title_id":str(xbe.identity().get("title_id","")),"patch_ids":[r.id for r in recipes],"tests":[]},stream,indent=2)
+                self.diag.setPlainText("Instrumented XBE, journal and probe descriptor saved. Run this exact XBE, then use Runtime debugger > Read stage probe. Loader compatibility and hardware execution remain unverified.")
         except Exception as exc:
             W.QMessageBox.warning(self, "Diagnostic recipe refused", str(exc))
     def measure(self):

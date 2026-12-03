@@ -14,7 +14,6 @@ def refine(xbe,res,profile,target,folder,evaluate,*,budget=12,stopped=lambda:Fal
     evaluate(record) packs and runs a test; it returns the actual trace observation.
     Only target-surface observations are optimised; no automatic gameplay success.
     """
-    from .workbench import create_campaign
     if not 2<=budget<=30:raise ValueError("Retest budget must be 2–30")
     folder=Path(folder).resolve(strict=True)
     if xbe.path:
@@ -34,7 +33,10 @@ def refine(xbe,res,profile,target,folder,evaluate,*,budget=12,stopped=lambda:Fal
         persist()
         return obs
     try:
-        base=create_campaign(xbe,res,profile,target,session,baseline=True)["variants"][0]
+        base_dir=session/"baseline";base_dir.mkdir();out=base_dir/"default.xbe";out.write_bytes(bytes(xbe.data))
+        h=xbe.sha256();manifest=base_dir/"default.xbe.xbetune-lab.json"
+        manifest.write_text(json.dumps({"schema":"xbetune-lab-v1","stage":"baseline","source_sha256":h,"patched_sha256":h,"output_filename":out.name,"target_resolution":list(target),"tests":[]},indent=2),encoding="utf-8")
+        base={"stage":"baseline","output":str(out),"manifest":str(manifest),"sha256":h,"profile":profile.to_json(),"target":list(target)}
         if stopped():reason="cancelled";return history
         baseline=run(base)
         if trace_score(baseline) is None:

@@ -176,7 +176,7 @@ def static_mode_recipes(result, row):
     return recs
 
 
-def suggest_stage_probes(result,limit=20):
+def suggest_stage_probes(result,limit=20,return_status=False):
     """Find decoded call sites and candidate padding; no automatic runtime safety claim."""
     from .engine_discovery import PlacementIndex
     index=PlacementIndex(result);out=[]
@@ -188,11 +188,16 @@ def suggest_stage_probes(result,limit=20):
             stage=("device initialization" if "createdevice" in n else "frame presentation" if "d3d" in n and any(x in n for x in ("present","swap")) else "surface allocation" if any(x in n for x in ("createrendertarget","createdepthstencilsurface")) else None)
             if not stage:continue
             avoid=[(call,call+5),(target,target+1)]
-            caves=index.find(14,executable=True,exclude=avoid,limit=3)
+            from . import stage_probe
+            if return_status and stage=="frame presentation":continue
+            size=len(stage_probe.return_blob(call,target,call)) if return_status else 14
+            caves=index.find(size,executable=True,exclude=avoid,limit=3)
             for cave in caves:
-                data=index.find(4,writable=True,exclude=avoid+[(cave,cave+14)],limit=1)
+                data=index.find(12 if return_status else 4,writable=True,exclude=avoid+[(cave,cave+size)],limit=1)
                 if not data:continue
-                try:counter_recipes(result.xbe,result,call,cave,data[0])
+                try:
+                    if return_status:stage_probe.return_recipes(result.xbe,result,call,cave,data[0])
+                    else:counter_recipes(result.xbe,result,call,cave,data[0])
                 except (ValueError,PatchError):continue
                 out.append((stage,name,call,cave,data[0]));break
             if len(out)>=limit:return out

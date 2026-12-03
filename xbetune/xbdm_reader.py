@@ -66,3 +66,37 @@ class Monitor:
                 # A framing/timeout error may desynchronize the stream; stop.
                 break
         return out
+
+
+    def read_probe_bytes(self,va,length,regions):
+        """Only bounded title-space reads after explicit mapped-region validation.
+
+        getmem uses RDCP multiline hexadecimal replies. Unsupported monitors,
+        inaccessible pages, invalid replies or short reads fail closed.
+        """
+        if type(va)!=int or type(length)!=int or not 0x10000<=va<0x80000000 or not 1<=length<=64 or va+length>0x80000000:
+            raise DebugError("Invalid bounded title memory read")
+        if not any(base<=va and va+length<=base+size and protect&0xff in (2,4,8,0x20,0x40,0x80) and not protect&0x100 for base,size,protect in regions):
+            raise DebugError("Probe address is not in a confirmed readable mapping")
+        self.sock.sendall(f"getmem addr=0x{va:08x} length=0x{length:08x}\r\n".encode("ascii"))
+        code,msg=self.status()
+        if code!=202:raise DebugError(f"Unsupported or refused memory read ({code})")
+        data=bytearray()
+        for _ in range(65):
+            line=self.line()
+            if line==".":
+                if len(data)!=length:raise DebugError("Short probe read")
+                return bytes(data)
+            raw="".join(line.split())
+            if not raw or len(raw)%2 or not re.fullmatch("[0-9a-fA-F]+",raw):raise DebugError("Unreadable or unsupported memory response")
+            data.extend(bytes.fromhex(raw))
+            if len(data)>length:raise DebugError("Oversized probe read")
+        raise DebugError("Too many response lines")
+
+    def readable_regions(self):
+        out=[]
+        for line in self.query("walkmem"):
+            fields={k.lower():int(v,16) for k,v in re.findall(r"\b(base|size|protect)=0x([0-9a-f]+)",line,re.I)}
+            if fields.keys()>={"base","size","protect"} and fields["size"]>0:out.append((fields["base"],fields["size"],fields["protect"]))
+        if not out:raise DebugError("Monitor did not provide recognised readable mappings")
+        return out
