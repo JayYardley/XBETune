@@ -56,7 +56,7 @@ class Session:
         self.pair=pair;self.environment=environment
         self.rows=[{"run":i//len(C.STAGES)+1,"stage":s,"original_outcome":"unknown","reduced_outcome":"unknown"}
                    for i,s in enumerate(C.STAGES*C.RUNS)]
-        self.captures={};self.position=0
+        self.captures={};self.position=0;self.decisions=[]
     @property
     def current(self):
         return ORDER[self.position] if self.position<len(ORDER) else None
@@ -70,6 +70,7 @@ class Session:
         if sample is not None:captures[i,role]=sample
         # Revalidate accumulated evidence before changing the session.
         P.compare(self.pair,proposed,captures,environment=self.environment,attested=True)
+        self.decisions=self.decisions+[{"row":i,"role":role,"outcome":outcome}]
         self.rows=proposed;self.captures=captures;self.position+=1
         # A failed run cannot supply later comparable checkpoints. Preserve
         # unknowns and continue with the next independent build/run.
@@ -79,7 +80,7 @@ class Session:
     def result(self):
         return P.compare(self.pair,self.rows,self.captures,environment=self.environment,attested=True)
     def snapshot(self):
-        return {"schema":"xbetune-guided-heap-session-v1","position":self.position,
+        return {"schema":"xbetune-guided-heap-session-v2","position":self.position,"decisions":self.decisions,
                 "complete":self.current is None,"comparison":self.result(),
                 "captures":[{"row":i,"role":role,"sample":s} for (i,role),s in sorted(self.captures.items())]}
     @classmethod
@@ -90,7 +91,7 @@ class Session:
         skipped tails after failures. Reject altered progress and summaries.
         """
         data=heap_reduction.load_json(path)
-        if data.get("schema")!="xbetune-guided-heap-session-v1":
+        if data.get("schema") not in ("xbetune-guided-heap-session-v1","xbetune-guided-heap-session-v2"):
             raise ValueError("Not a guided heap session")
         pos=data.get("position");comparison=data.get("comparison");items=data.get("captures")
         if type(pos)!=int or not 0<=pos<=len(ORDER) or type(data.get("complete"))!=bool or data["complete"]!=(pos==len(ORDER)):
@@ -108,11 +109,22 @@ class Session:
             if key in captures:raise ValueError("Duplicate saved capture")
             captures[key]=item["sample"]
         s=cls(pair,comparison.get("environment"))
-        while s.position<pos:
-            i,role=s.current
-            row=rows[i]
-            if not isinstance(row,dict):raise ValueError("Invalid saved checkpoint")
-            s.record(row.get(role+"_outcome"),captures.get((i,role)))
+        decisions=data.get("decisions")
+        if data["schema"]=="xbetune-guided-heap-session-v1":
+            # Legacy files cannot distinguish explicitly skipped checkpoints
+            # from unvisited ones. Only replay unambiguous decisions.
+            while s.position<pos:
+                i,role=s.current
+                row=rows[i]
+                if not isinstance(row,dict) or row.get(role+"_outcome") in (None,"unknown"):
+                    raise ValueError("Legacy session has ambiguous skip history; restart the affected test")
+                s.record(row[role+"_outcome"],captures.get((i,role)))
+        else:
+            if not isinstance(decisions,list) or len(decisions)>len(ORDER):raise ValueError("Invalid checkpoint decision log")
+            for entry in decisions:
+                if not isinstance(entry,dict) or set(entry)!={"row","role","outcome"} or type(entry["row"])!=int or s.current!=(entry["row"],entry["role"]):
+                    raise ValueError("Checkpoint decision does not match scheduled position")
+                s.record(entry["outcome"],captures.get(s.current))
         if s.position!=pos or s.captures!=captures or s.result()!=comparison:
             raise ValueError("Saved session evidence or identity does not match reconstructed result")
         return s
@@ -133,11 +145,11 @@ class Session:
 
     def record_saved(self,path,outcome,sample=None):
         # Persist before accepting progress in the active session.
-        old=(self.rows,self.captures,self.position)
+        old=(self.rows,self.captures,self.position,self.decisions)
         self.record(outcome,sample)
         try:self.save(path)
         except Exception:
-            self.rows,self.captures,self.position=old
+            self.rows,self.captures,self.position,self.decisions=old
             raise
 
     def save_new(self,path):

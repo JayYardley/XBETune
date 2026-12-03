@@ -100,3 +100,54 @@ class Workspace:
         if self.descriptor.exists():
             return "reduce" if len(self.samples())==len(H.STAGES) else "capture"
         return "prepare"
+
+
+def promote(folder,s,session_path,packer="",converter="",*,progress=lambda t:None,stopped=lambda:False):
+    """Recompute the approved combined experiment and queue one normal test.
+
+    The workspace is not itself trusted as an executable source. Reopen
+    original media, replay the guided session, and reproduce the output.
+    """
+    import shutil,tempfile
+    from . import guided_heap,test_lab,reports
+    if not eligible(s):raise A.PipelineError("Memory recovery is not eligible for this session")
+    folder=Path(folder).resolve()
+    root=folder/"memory-recovery"
+    manifest=root/"reduced.xbe.xbetune-lab.json"
+    pair_path=root/"pair"/"pair.json"
+    expected=root/"combined-720p.xbe"
+    if not expected.is_file():raise A.PipelineError("Export the approved combined experiment first")
+    with A.source_game(s["source"],packer,converter) as (x,media):
+        A.checked_source(s,x)
+        progress("Revalidating memory recovery evidence…")
+        res=Analyzer(x,symbols=False).run()
+        exp,ram=combined_hd.prepare(x,res,manifest,pair_path,session_path)
+        if ram!=s["hardware"]["ram_mb"]:raise A.PipelineError("RAM differs from the automatic session")
+        comparison=guided_heap.Session.restore(paired_pages.load_pair(x,res,manifest,pair_path),session_path).result()
+        if stopped():return s,res
+        key="plan:"+reports.plan_hash(exp.recipes)
+        sha=checked_session(x,exp.recipes).xbe.sha256()
+        if sha!=A.digest(expected):raise A.PipelineError("Combined output differs from the reviewed workspace experiment")
+        if any(h.get("key")==key or h.get("sha256")==sha for h in s["history"]):
+            raise A.PipelineError("This exact combined candidate was already tested")
+        directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder))
+        out=directory/"default.xbe"
+        try:
+            test_lab.save_experiment(x,res,exp,out,ram_mb=ram,active_mode="480p",cable="component")
+            mp=Path(str(out)+".xbetune-lab.json");meta=H.load_json(mp)
+            if meta["patched_sha256"]!=sha or A.digest(out)!=sha:raise A.PipelineError("Combined export changed")
+            meta["heap_recovery_evidence"]={
+                "heap_sha256":comparison["patched_sha256"],
+                "minimum_observed_delta_bytes":comparison["minimum_observed_delta_bytes"],
+                "maximum_observed_delta_bytes":comparison["maximum_observed_delta_bytes"],
+                "nominal_reduction_bytes":comparison["nominal_reduction_bytes"],
+                "checkpoint_pairs":len(comparison["rows"])}
+            A.atomic(mp,meta)
+            if stopped():shutil.rmtree(directory);return s,res
+        except Exception:
+            shutil.rmtree(directory);raise
+        s["current"]={"directory":directory.name,"key":key,"sha256":sha,"title":exp.title,"author":"XBETune","disc":"",
+                      "media_pending":bool(media),"media_note":"XBE-only test: use an isolated copy of the complete original game."}
+        s["phase"]="test";s["message"]="";A.save(folder,s)
+        if media:A.prepare_media(folder,s,media,out,meta,packer,progress,stopped)
+        return s,res

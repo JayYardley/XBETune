@@ -42,7 +42,10 @@ class PipelineWorker(C.QThread):
                 elif session["hardware"].get("environment")=="xemu" and source.is_dir():
                     args[pi]=args[pi] or self.tool("xdvdfs")
                 if self.isInterruptionRequested():raise ValueError("Preparation cancelled.")
-                if self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
+                if self.action=="recovery":
+                    from .recovery_workspace import promote
+                    self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
                 else:self.done.emit(P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports))
         except Exception as e:self.failed.emit(str(e) or type(e).__name__)
 
@@ -205,6 +208,10 @@ class AutomaticWindow(W.QMainWindow):
         from .recovery_workspace_ui import RecoveryDialog
         d=RecoveryDialog(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self)
         d.exec()
+        root=Path(self.folder)/"memory-recovery"
+        if (root/"combined-720p.xbe").is_file() and W.QMessageBox.question(self,tr("Prepare combined test"),tr("Prepare the approved combined experiment as the next regular test? The original game is unchanged."))==W.QMessageBox.Yes:
+            path,_=W.QFileDialog.getOpenFileName(self,tr("Select completed guided session"),str(root/"pair"),"Guided session (guided-session-*.json)")
+            if path:self.start_worker("recovery",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),path),self.advanced_result)
 
     def retry_development(self):
         try:P.resume_development(self.folder,self.session);self.analysis=None;self.render();C.QTimer.singleShot(0,self.advance)
@@ -217,7 +224,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Preparing your next test" if action in ("advance","media") else "Opening original game")
+        self.loading("Preparing your next test" if action in ("advance","media","recovery") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))

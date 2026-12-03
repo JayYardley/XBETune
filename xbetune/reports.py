@@ -55,7 +55,16 @@ def manifest_report(m,obs,hardware,identity=None):
     if heaps is not None:report["heap_inventory"]=heaps
     arenas=clean_arena_capacity(m.get("arena_capacity"))
     if arenas is not None:report["arena_capacity"]=arenas
+    recovery=clean_heap_recovery(m.get("heap_recovery_evidence"))
+    if m.get("stage")=="arena-reduction-display-720p" and recovery is not None:report["heap_recovery_evidence"]=recovery
     return report
+
+def clean_heap_recovery(value):
+    if not isinstance(value,dict) or not hashval(value.get("heap_sha256")):return None
+    keys=("minimum_observed_delta_bytes","maximum_observed_delta_bytes","nominal_reduction_bytes")
+    if any(type(value.get(k))!=int or not 0<value[k]<=256*1048576 or value[k]%4096 for k in keys):return None
+    if value[keys[0]]>value[keys[1]] or type(value.get("checkpoint_pairs"))!=int or value["checkpoint_pairs"]!=8:return None
+    return {"heap_sha256":value["heap_sha256"],**{k:value[k] for k in keys},"checkpoint_pairs":8}
 
 def clean_arena_capacity(value):
     from .arena_capacity import LIMIT,COUNT_KEYS

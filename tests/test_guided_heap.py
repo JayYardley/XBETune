@@ -77,3 +77,12 @@ def test_failed_save_does_not_advance(tmp_path,monkeypatch):
     monkeypatch.setattr(s,"save",fail)
     with pytest.raises(OSError):s.record_saved(path,"works",captures()[0,"original"])
     assert s.position==0 and not s.captures and path.read_bytes()==before
+
+
+def test_explicit_skip_and_legacy_ambiguity(tmp_path):
+    s=G.Session(PAIR);s.record("unknown")
+    p=tmp_path/"skip.json";s.save_new(p)
+    assert G.Session.restore(PAIR,p).position==1
+    data=s.snapshot();data["schema"]="xbetune-guided-heap-session-v1";data.pop("decisions")
+    p.write_text(json.dumps(data))
+    with pytest.raises(ValueError,match="ambiguous"):G.Session.restore(PAIR,p)
