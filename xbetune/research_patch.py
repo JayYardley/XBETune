@@ -90,7 +90,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
     for row in rows:by_finding[row.finding_id].append(row)
     output=[];seen=set()
     graphics={f.func_va for f in findings.values() if f.func_va is not None and f.category in ("video_kernel","video_flags","d3d_callsite","d3d_symbol","viewport_setup","render_target","projection_matrix")}
-    def add(kind,score,recipes,evidence,fn=None):
+    def add(kind,score,recipes,evidence,fn=None,dims=None):
         recipes=_safe_recipes(xbe,recipes,kind)
         if not recipes:return
         key=plan_hash(recipes)
@@ -99,7 +99,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
           "Controlled, unverified resolution hypothesis. Test on the same setup as the original.","ready",
           (evidence,),("Graphics role and hardware behavior are not proven.",),recipes,"speculative",(kind,),target)
         if lab.preflight(xbe,res,exp)[0]:return
-        seen.add(key);output.append((score,exp,fn))
+        seen.add(key);output.append((score,exp,fn,dims))
     for f in findings.values():
         if f.category not in ("resolution_setup","resolution_pair","viewport_setup","render_target","resolution_table"):continue
         if f.category=="resolution_table":
@@ -129,7 +129,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
             try:
                 recipes=_row_pair(xbe,f,row)
                 if not recipes:continue
-                add(kind,score,recipes,f.title,f.func_va)
+                add(kind,score,recipes,f.title,f.func_va,dims)
                 if kind=="present-structure":
                     lean=[]
                     for other in by_finding[f.id]:
@@ -140,7 +140,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
                         if other.kind=="buffers" and not 1<int(other.current)<=3:continue
                         if other.kind=="msaa" and other.current not in plan.MSAA_CODES:continue
                         lean.extend(other.build(other.proposed))
-                    if lean:add("lean-present",score-2,list(recipes)+lean,"Same proposed dimensions with fewer identified buffers or samples.",f.func_va)
+                    if lean:add("lean-present",score-2,list(recipes)+lean,"Same proposed dimensions with fewer identified buffers or samples.",f.func_va,dims)
             except (ValueError,KeyError,PatchError,TypeError):continue
     # Also search referenced width/height variables, including a single pair.
     if getattr(res,"xrefs",None):
@@ -149,5 +149,28 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES):
             recipes=[Recipe(f"research:data:{va:x}:{i}","Referenced dimension",va+4*i,struct.pack("<I",old),struct.pack("<I",new)) for i,(old,new) in enumerate(zip(dims,target))]
             add("data-dimensions",46+10*bool(fns&graphics)+min(n,4),recipes,"Adjacent dimensions referenced from decoded code.")
             if len(output)>=MAX_HYPOTHESES*3:break
+    # Combine distinct presentation and surface/viewport hypotheses only where
+    # the original dimensions match and the decoded function relationship is direct.
+    # Keep the component experiments available independently for fault isolation.
+    seeds=sorted(output,key=lambda v:(-v[0],v[1].key))[:48]
+    pairs=0
+    for score,display,fn,dims in seeds:
+        if not fn or not dims or display.touched[0] not in ("present-structure","lean-present"):continue
+        for other_score,surface,other_fn,other_dims in seeds:
+            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure"):continue
+            related=fn==other_fn or fn in getattr(res,"callers",{}).get(other_fn,()) or other_fn in getattr(res,"callers",{}).get(fn,())
+            if not related:continue
+            # Never merge two interpretations of the same bytes, even if equal.
+            if any(a.va<b.va+len(b.new) and b.va<a.va+len(a.new) for a in display.recipes for b in surface.recipes):continue
+            before=len(output)
+            add("coordinated",min(score,other_score)-8,display.recipes+surface.recipes,
+                "Matching original dimensions in directly related presentation and surface/viewport structures; test together only after isolated hypotheses.",fn,dims)
+            pairs+=len(output)-before
+            if pairs>=12:break
+        if pairs>=12:break
     output.sort(key=lambda v:(-v[0],v[1].key))
-    return [(score,exp) for score,exp,_ in output[:limit]]
+    # Reserve room for coherent combinations even in games with many isolated leads.
+    isolated=[v for v in output if v[1].touched[0]!="coordinated"]
+    coordinated=[v for v in output if v[1].touched[0]=="coordinated"]
+    chosen=isolated[:max(0,limit-min(len(coordinated),limit//4))]+coordinated[:limit//4]
+    return [(score,exp) for score,exp,_,_ in chosen[:limit]]

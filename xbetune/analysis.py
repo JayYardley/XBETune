@@ -314,11 +314,37 @@ class Analyzer:
         regimp: dict = {}                    # reg -> kernel ordinal (reg loaded from an import slot: mov esi,[slot])
         fst_, fptan, floads = [], [], []
         sps = compute_sp(insns)
+        dimension_regs = {}
+        gprs = {"eax","ebx","ecx","edx","esi","edi","ebp"}
+        incoming = {v for _,_,m,o in insns if (v:=branch_target(m,o)) is not None}
         for i, (addr, size, mn, ops) in enumerate(insns):
+            if addr in incoming or addr in res.branch_destinations:dimension_regs.clear()
             if mn == ".byte":
+                dimension_regs.clear()
                 continue
             cur_sp, cur_ep = sps[i]
             parts = split_ops(ops)
+            # A bounded straight-line provenance pass. Unknown operations, calls and
+            # branches kill state; partial registers and stack/base changes are not traced.
+            dimension_regs = {k:v for k,v in dimension_regs.items() if i-v[3]<=12}
+            if mn=="mov" and len(parts)==2:
+                dst,src=parts
+                if dst in gprs:
+                    prior=dimension_regs.get(src)
+                    value=parse_imm(src)
+                    dimension_regs.pop(dst,None)
+                    if value in WIDTHS or value in HEIGHTS:
+                        if self._site("dimension",addr,size,value):dimension_regs[dst]=(addr,size,value,i)
+                    elif prior:dimension_regs[dst]=prior
+                    # Changing a frame pointer may invalidate the destination structure.
+                    if dst=="ebp":dimension_regs.clear()
+                elif "dword" in dst and "[" in dst:
+                    mem=parse_mem(dst);prior=dimension_regs.get(src)
+                    if prior and mem and mem[1] is None and mem[0]!=src:
+                        pa,psz,value,_=prior
+                        stores.append((pa,psz,mem[0] or "abs",mem[3],value,i,cur_sp,cur_ep))
+                else:dimension_regs.clear()
+            elif mn!="nop":dimension_regs.clear()
             if parts and parts[0] in ("eax", "ecx", "edx", "ebx", "esi", "edi", "ebp") and mn not in ("cmp", "test", "push", "call", "jmp"):
                 regimp.pop(parts[0], None)                                    # overwritten
                 if mn == "mov" and len(parts) == 2 and "[" in parts[1]:
@@ -376,15 +402,6 @@ class Analyzer:
                         if xbe.in_image(v) and v > xbe.base + xbe.size_of_headers:
                             res.xrefs[v].append(addr)
             if imm is None:
-                # Constant register loads followed by adjacent structure stores.
-                if mn=="mov" and len(parts)==2 and "dword" in parts[0] and "[" in parts[0] and i>0:
-                    pa,psz,pmn,pops=insns[i-1];pp=split_ops(pops)
-                    mem=parse_mem(parts[0])
-                    if pmn=="mov" and len(pp)==2 and pp[0]==parts[1] and pp[0] in ("eax","ebx","ecx","edx","esi","edi") and mem and mem[1] is None:
-                        value=parse_imm(pp[1])
-                        if value in WIDTHS or value in HEIGHTS:
-                            if self._site("dimension",pa,psz,value):
-                                stores.append((pa,psz,mem[0] or "abs",mem[3],value,i,cur_sp,cur_ep))
                 continue
             first = parts[0] if parts else ""
             if mn == "mov" and len(parts) == 2 and "[" in first:

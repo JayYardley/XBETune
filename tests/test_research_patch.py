@@ -73,3 +73,36 @@ def test_blocked_session_automatically_eligible_after_engine_upgrade(tmp_path):
     assert P.load(folder)["phase"]=="prepare" and len(s["history"])==1
     s["phase"]="blocked";s["development_revision"]=P.DEVELOPMENT_REVISION
     assert not P.can_resume_development(s)
+
+
+def test_delayed_register_stores_and_copy_detected_without_symbols():
+    data=bytearray(build())
+    # Width and height definitions are interleaved and copied before stores;
+    # there is no immediate in either actual dimension store.
+    code=(b"\x55\x8b\xec\x83\xec\x60"
+          +b"\xb8"+struct.pack("<I",640)
+          +b"\xb9"+struct.pack("<I",480)
+          +b"\x89\xc2\x90\x89\x54\x24\x10\x89\x4c\x24\x14"
+          +b"\xc7\x44\x24\x18"+struct.pack("<I",6)
+          +b"\xc7\x44\x24\x1c"+struct.pack("<I",1)
+          +b"\x8b\xe5\x5d\xc3")
+    data[0x1000:0x1100]=code+b"\xcc"*(0x100-len(code))
+    x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
+    f=next(f for f in res.findings if f.category=="resolution_setup" and f.func_va==TEXT and f.data.get("width")==640)
+    sites={v["role"]:v["imm_va"] for v in f.data["sites"]}
+    assert sites["width"]==TEXT+7 and sites["height"]==TEXT+12
+    assert any({TEXT+7,TEXT+12}<={r.va for r in c.recipes} for _,c in D.discover(x,res,(1280,720)))
+
+def test_coordinated_hypotheses_require_no_improvement_component():
+    from types import SimpleNamespace
+    from xbetune.patch import Recipe
+    w=Recipe("w","width",0x10000,b"\x01",b"\x02")
+    h=Recipe("h","height",0x10004,b"\x01",b"\x02")
+    first=P.Candidate("plan:a","research-present-structure-a","generated",SimpleNamespace(recipes=(w,)),"first",70)
+    combo=P.Candidate("plan:b","research-coordinated-b","generated",SimpleNamespace(recipes=(w,h)),"combo",80)
+    s={"history":[]}
+    assert P.select_next([combo,first],s)[0]==first
+    s["history"]=[{"key":first.key,"outcome":"no_improvement","stage":first.stage}]
+    assert P.select_next([combo,first],s)[0]==combo
+    s["history"][0]["outcome"]="black_screen"
+    assert P.select_next([combo,first],s)[0] is None

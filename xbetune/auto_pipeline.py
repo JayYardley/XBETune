@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=2
+DEVELOPMENT_REVISION=3
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -179,7 +179,19 @@ def select_next(candidates,s):
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
     if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
+    # Coordinated mutations are escalation, not first-line black-screen recovery.
+    # Only unlock a combined plan after an exact component ran but did not improve video.
+    if any(c.stage.startswith("research-coordinated-") for c in pending):
+        usable=[h for h in history if h["outcome"]=="no_improvement"]
+        tested={h["key"] for h in usable}
+        components=[c for c in candidates if c.kind=="generated" and c.key in tested and not c.stage.startswith("research-coordinated-")]
+        def supported(c):
+            combined={(r.va,r.expected,r.new) for r in c.value.recipes}
+            return any({(r.va,r.expected,r.new) for r in x.value.recipes}<combined for x in components)
+        pending=[c for c in pending if not c.stage.startswith("research-coordinated-") or supported(c)]
     def priority(c):
+        if c.stage.startswith("research-coordinated-"):
+            return (4,c.score,0) if last and last["outcome"]=="no_improvement" else (-2,c.score,0)
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
             # Prefer smaller or memory-reduced changes after startup failure.
             if c.kind=="known":return (0,-sum(a!=b for a,b in zip(c.value,last["key"].removeprefix("hd:"))),-c.value.count("1"))
@@ -194,6 +206,7 @@ def select_next(candidates,s):
     if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
         pending=[c for c in pending if c.kind=="known" or priority(c)[0]>=0]
         if not pending:return None,"exhausted","The tested patch failed and no further isolated or memory-reduced experiment is available."
+    if not pending:return None,"exhausted" if history else "blocked","No additional eligible isolated experiment is available."
     return max(pending,key=priority),"test",""
 
 def can_resume_development(s):
