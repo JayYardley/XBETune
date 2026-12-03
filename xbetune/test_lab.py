@@ -216,7 +216,9 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     from .runtime_graphics import digest_recipes
     session.apply(digest_recipes(xbe,session.xbe))
     journal = session.journal()
+    from .reports import plan_hash
     manifest = {
+        "plan_sha256":plan_hash(experiment.recipes),
         "schema": "xbetune-lab-v1", "created_utc": datetime.now(timezone.utc).isoformat(),
         "source_sha256": journal["source_sha256"], "patched_sha256": journal["patched_sha256"],
         "output_filename": output.name,

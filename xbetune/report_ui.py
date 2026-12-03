@@ -43,20 +43,53 @@ def preview(parent,r):
     b=W.QPushButton("Open GitHub submission (public)…");b.clicked.connect(submit);v.addWidget(b)
     b=W.QPushButton("Keep local only / close");b.clicked.connect(d.accept);v.addWidget(b);d.exec()
 
+class SharedWorker(QtCore.QThread):
+    done=QtCore.Signal(object)
+    failed=QtCore.Signal(str)
+    def run(self):
+        try:self.done.emit(R.fetch_shared())
+        except Exception as e:self.failed.emit(str(e))
+
 class ReportDashboard(W.QWidget):
     def __init__(self,host):
-        super().__init__();self.host=host;v=W.QVBoxLayout(self)
+        super().__init__();self.host=host;self.worker=None;self.shared=[];v=W.QVBoxLayout(self)
         self.summary=W.QLabel();v.addWidget(self.summary)
-        self.table=W.QTreeWidget();self.table.setHeaderLabels(["Outcome","Stage","Revision","RAM","Environment"]);v.addWidget(self.table,1)
+        self.table=W.QTreeWidget();self.table.setHeaderLabels(["Outcome","Stage","Revision","RAM","Environment","Issue"]);v.addWidget(self.table,1)
+        self.table.itemSelectionChanged.connect(self.detail)
+        self.details=W.QPlainTextEdit();self.details.setReadOnly(True);self.details.setMaximumHeight(160);v.addWidget(self.details)
+        self.sync_btn=W.QPushButton("Refresh shared GitHub reports");self.sync_btn.clicked.connect(self.sync);v.addWidget(self.sync_btn)
         b=W.QPushButton("Refresh local reports");b.clicked.connect(self.refresh);v.addWidget(b)
         b=W.QPushButton("Open shared developer report inbox");b.clicked.connect(lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl(R.REPO+"/issues?q=is%3Aissue+%22%5BTest+report%5D%22")));v.addWidget(b)
         b=W.QPushButton("Review / submit selected local report");b.clicked.connect(self.share);v.addWidget(b)
         self.refresh()
     def refresh(self):
-        self.records=R.read_reports(report_root());self.table.clear()
-        a=R.aggregate(self.records);self.summary.setText(str(a["total"])+" local reports · "+", ".join(f"{k}: {v}" for k,v in a["outcomes"].items()))
+        local=R.read_reports(report_root());self.records=list({r["report_id"]:r for r in local+self.shared}.values());self.table.clear()
+        a=R.aggregate(self.records);self.summary.setText(str(a["total"])+" local / shared reports · "+", ".join(f"{k}: {v}" for k,v in a["outcomes"].items()))
         for i,r in enumerate(self.records):
-            item=W.QTreeWidgetItem([r["outcome"],r["stage"],r["source_sha256"][:12],str(r["hardware"].get("ram_mb") or "?"),r["hardware"].get("environment","unknown")]);item.setData(0,256,i);self.table.addTopLevelItem(item)
+            item=W.QTreeWidgetItem([r["outcome"],r["stage"],r["source_sha256"][:12],str(r["hardware"].get("ram_mb") or "?"),r["hardware"].get("environment","unknown"),str(r.get("issue",""))]);item.setData(0,256,i);self.table.addTopLevelItem(item)
     def share(self):
         i=self.table.currentItem()
-        if i is not None:preview(self,self.records[i.data(0,256)])
+        if i is not None:
+            r=self.records[i.data(0,256)]
+            if isinstance(r.get("issue"),int):QtGui.QDesktopServices.openUrl(QtCore.QUrl(R.REPO+"/issues/"+str(r["issue"])))
+            else:preview(self,r)
+    def busy(self):return self.worker is not None and self.worker.isRunning()
+    def sync(self):
+        if self.busy():return
+        self.sync_btn.setEnabled(False);self.worker=SharedWorker(self);self.worker.done.connect(self.synced);self.worker.failed.connect(lambda e:W.QMessageBox.warning(self,"Reports unavailable",e));self.worker.finished.connect(lambda:self.sync_btn.setEnabled(True));self.worker.start()
+    def synced(self,pair):
+        self.shared,truncated=pair;self.refresh()
+        if truncated:self.summary.setText(self.summary.text()+" · newest 1000 issues only")
+    def detail(self):
+        i=self.table.currentItem()
+        if i is None:self.details.clear();return
+        r=self.records[i.data(0,256)]
+        self.details.setPlainText("\n".join(R.advice(r))+"\n\n"+json.dumps(r,indent=2))
+
+
+def report_no_patch(parent,xbe):
+    identity=xbe.identity();h=xbe.sha256()
+    r=R.manifest_report({"source_sha256":h,"patched_sha256":h,"stage":"recognition","patch_ids":[]},
+        {"outcome":"no_patch","environment":"unknown"},{},identity)
+    R.store(report_root(),r)
+    preview(parent,r)

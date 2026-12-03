@@ -35,6 +35,8 @@ def manifest_report(m,obs,hardware,identity=None):
             "version":__version__,"source_sha256":source,"patched_sha256":patched,
             "title_id":token(str(identity.get("title_id",""))),
             "stage":token(m.get("stage","")),"target":target,"patch_ids":ids,"patch_count":len(m.get("patch_ids",[])),
+            "plan_sha256":hashval(m.get("plan_sha256")),
+            "techniques":sorted(set(token(v.get("category","")) for v in m.get("patch_groups",[])[:128] if isinstance(v,dict) and token(v.get("category","")))),
             "author":"Mulzoffh" if m.get("author")=="Mulzoffh" else "XBETune",
             "source_revision":token(m.get("source_revision","")),"option_key":token(m.get("option_key","")),"options":options,
             "hardware":h,"outcome":enum(obs.get("outcome"),OUTCOMES),"when":enum(obs.get("when"),STAGES),
@@ -73,7 +75,37 @@ def read_reports(root):
         except (OSError,ValueError,TypeError):continue
     return out
 def valid(r):
-    return isinstance(r,dict) and r.get("schema")==SCHEMA and bool(re.fullmatch("[a-f0-9]{32}",str(r.get("report_id","")))) and bool(hashval(r.get("source_sha256"))) and bool(hashval(r.get("patched_sha256"))) and r.get("outcome") in OUTCOMES and isinstance(r.get("hardware"),dict)
+    if not isinstance(r,dict) or r.get("schema")!=SCHEMA or not re.fullmatch("[a-f0-9]{32}",str(r.get("report_id",""))) or not hashval(r.get("source_sha256")) or not hashval(r.get("patched_sha256")) or r.get("outcome") not in OUTCOMES:return False
+    h=r.get("hardware")
+    if not isinstance(h,dict):return False
+    if h.get("ram_mb") not in (None,64,128,256) or (h.get("cpu_mhz") is not None and (type(h["cpu_mhz"])!=int or not 100<=h["cpu_mhz"]<=2000)):return False
+    if any(not isinstance(h.get(k),str) for k in ("environment","encoder","cable","bios","region")):return False
+    if not isinstance(r.get("stage"),str) or len(r["stage"])>120:return False
+    if not isinstance(r.get("patch_ids"),list) or len(r["patch_ids"])>128 or any(not isinstance(i,str) or len(i)>120 for i in r["patch_ids"]):return False
+    return True
+
+def plan_hash(recipes):
+    # Hash actual modifications, not merely a finding ID or stage label.
+    items=sorted((r.va,r.expected.hex(),r.new.hex()) for r in recipes)
+    return sha256(json.dumps(items,separators=(",",":")).encode()).hexdigest()
+
+def fetch_shared(max_pages=10):
+    import urllib.request
+    reports=[]
+    for page in range(1,max_pages+1):
+        url=f"https://api.github.com/repos/JayYardley/XBETune/issues?state=all&per_page=100&page={page}"
+        req=urllib.request.Request(url,headers={"Accept":"application/vnd.github+json","User-Agent":"XBETune-reports"})
+        with urllib.request.urlopen(req,timeout=10) as f:
+            data=f.read(8*1024*1024+1)
+        if len(data)>8*1024*1024:raise ValueError("Report page exceeds limit")
+        items=json.loads(data)
+        if not isinstance(items,list):raise ValueError("GitHub did not return issues")
+        for item in items:
+            if "pull_request" in item:continue
+            report=parse_issue(item)
+            if report:reports.append(report)
+        if len(items)<100:return reports,False
+    return reports,True
 def issue_url(r):
     if not valid(r):raise ValueError("Invalid report")
     body="XBETune structured test report (self-reported; not independently verified).\n\n"+chr(96)*3+"json\n"+json.dumps(r,ensure_ascii=True,separators=(",",":"))+"\n"+chr(96)*3
@@ -118,7 +150,7 @@ def rank_candidates(candidates,reports,source,hardware):
     if any(v is None or v=="unknown" for v in h):return candidates
     def score(item):
         c=item[0]
-        relevant=[r for r in reports if r["source_sha256"]==source and hardware_key(r)==h and r.get("stage")==c.key and r.get("patch_count")==len(c.recipes) and set(r.get("patch_ids",[]))=={x.id for x in c.recipes} and r.get("baseline")=="yes"]
+        relevant=[r for r in reports if r["source_sha256"]==source and hardware_key(r)==h and r.get("plan_sha256")==plan_hash(c.recipes) and r.get("baseline")=="yes"]
         return sum(1 if r["outcome"]=="works" else -1 if r["outcome"] in ("black_screen","freeze","crash") else 0 for r in relevant)
     return sorted(candidates,key=score,reverse=True)
 def reduced_variants(experiment,xbe,res):
@@ -137,6 +169,7 @@ def reduced_variants(experiment,xbe,res):
             if len(remove)==old:break
         recs=tuple(r for r in experiment.recipes if r.id not in remove)
         if not recs:continue
-        c=replace(experiment,key=experiment.key+"-reduce-"+str(i),title="Diagnostic: omit "+name,recipes=recs)
+        c=replace(experiment,key=experiment.key+"-reduce-"+str(i),title="Diagnostic: omit "+name,recipes=recs,
+                  description="Controlled removal experiment, not a complete HD patch. Compare with the original and the failed parent variant.")
         if not preflight(xbe,res,c)[0]:out.append(c)
     return out[:24]

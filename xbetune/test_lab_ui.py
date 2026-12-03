@@ -42,8 +42,9 @@ class TestReportDialog(W.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("What happened when you tested it?")
-        self.resize(700, 850)
-        v = W.QVBoxLayout(self)
+        self.resize(700, 730)
+        outer=W.QVBoxLayout(self);scroll=W.QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll)
+        content=W.QWidget();scroll.setWidget(content);v=W.QVBoxLayout(content)
         v.setSpacing(12)
         title = W.QLabel(tr("Record your observations"))
         title.setObjectName("heading")
@@ -100,7 +101,7 @@ class TestReportDialog(W.QDialog):
         bar = W.QDialogButtonBox(W.QDialogButtonBox.Save | W.QDialogButtonBox.Cancel)
         bar.accepted.connect(self.accept)
         bar.rejected.connect(self.reject)
-        v.addWidget(bar)
+        outer.addWidget(bar)
 
 
 class ScreenshotDialog(W.QDialog):
@@ -255,6 +256,7 @@ class TestLabTab(W.QWidget):
         results.addWidget(self.report_btn)
         quick_report=W.QPushButton("Report test result / failure…");quick_report.clicked.connect(self.record_result);play.addWidget(quick_report)
         retry=W.QPushButton("Generate diagnostic alternatives…");retry.clicked.connect(self.recovery_variants);results.addWidget(retry)
+        probe=W.QPushButton("Advanced runtime diagnostics…");probe.clicked.connect(self.open_adaptive);results.addWidget(probe)
         self.disc_btn = W.QPushButton(tr("Build test disc from ISO / folder…"))
         self.disc_btn.setToolTip("Choose an original XISO or an extracted game folder.\n"
                                  "The source stays untouched; packing runs in the background.\n"
@@ -462,6 +464,9 @@ class TestLabTab(W.QWidget):
             m=json.loads(Path(path).read_text(encoding="utf-8"))
             report=R.manifest_report(m,observation,dialog.failure.hardware(),{"title_id":m.get("title_id","")})
             R.store(report_root(),report)
+            host=self.window()
+            if hasattr(host,"kb") and not host._scan_running():
+                host.kb.add_event("structured_test_report",sha=report["source_sha256"],report=report);host.kb.save()
             self.last_manifest=path
             self.status.setText("Report saved. "+ " ".join(R.advice(report)))
             if W.QMessageBox.question(self,"Share report?","Local report saved. Review an optional public GitHub report?")==W.QMessageBox.StandardButton.Yes:preview(self,report)
@@ -710,6 +715,13 @@ class TestLabTab(W.QWidget):
                 if current:variants+=R.reduced_variants(current,self.xbe,self.analysis)
                 options=[(c.title,c) for c in variants if c.key!=m["stage"] and c.ready and not preflight(self.xbe,self.analysis,c)[0]]
             if not options:raise ValueError("No additional dependency-safe variants; developer investigation required")
+            # Order local evidence for the same exact source and explicitly reported hardware.
+            from .report_ui import report_root
+            local=R.read_reports(report_root())
+            recent=next((v for v in reversed(sorted(local,key=lambda r:r.get("utc",""))) if v["patched_sha256"]==m["patched_sha256"]),None)
+            if not known and recent:
+                ranked=R.rank_candidates([(c,[]) for _,c in options],local,m["source_sha256"],recent["hardware"])
+                options=[(c.title,c) for c,_ in ranked]
             labels=[label for label,_ in options]
             label,ok=W.QInputDialog.getItem(self,"Diagnostic alternatives","Choose one change to investigate (unverified)",labels,0,False)
             if not ok:return

@@ -717,6 +717,8 @@ class MainWindow(W.QMainWindow):
         W.QMessageBox.information(self,tr("Language"),tr("Restart XBETune to apply the new language. Your current session is unchanged."))
 
     def closeEvent(self, event):
+        if getattr(self,"report_dashboard",None) and self.report_dashboard.busy():
+            event.ignore();W.QMessageBox.information(self,"Report refresh","Finish refreshing shared reports before closing.");return
         if getattr(self,"workbench",None) and self.workbench.busy():
             self.workbench.stop_campaign();event.ignore()
             W.QMessageBox.information(self,"Campaign running","Stop requested. Close after the current pack or sampling operation finishes.")

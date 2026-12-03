@@ -41,6 +41,7 @@ class BeginnerPatchDialog(W.QDialog):
         self.variants=W.QComboBox();ev.addWidget(self.variants);self.panel.addWidget(experimental)
         self.details=W.QPlainTextEdit();self.details.setReadOnly(True);v.addWidget(self.details,1)
         row=W.QHBoxLayout();self.save=W.QPushButton(tr("Save patched XBE…"));self.save.setObjectName("primaryButton");self.save.setMinimumHeight(44);self.save.clicked.connect(self.export);row.addWidget(self.save,1)
+        self.no_patch=W.QPushButton("Report no usable patch…");self.no_patch.clicked.connect(self.report_no_patch);row.addWidget(self.no_patch)
         research=W.QPushButton(tr("Explore research tools…"));research.clicked.connect(self.research);row.addWidget(research)
         cancel=W.QPushButton(tr("Cancel"));cancel.clicked.connect(self.reject);row.addWidget(cancel);v.addLayout(row)
         self.source.currentIndexChanged.connect(self.refresh)
@@ -94,6 +95,10 @@ class BeginnerPatchDialog(W.QDialog):
             self.save.setEnabled(False)
             self.info.setText(tr("No validated automatic patch is available for this executable."))
             self.details.setPlainText("\n\n".join(([self.catalog_error] if self.catalog_error else [])+self.blocked) or tr("No supported patch or eligible analysis findings."))
+    def report_no_patch(self):
+        from .report_ui import report_no_patch
+        try:report_no_patch(self,self.xbe)
+        except Exception as e:W.QMessageBox.warning(self,"Report not saved",str(e))
     def research(self):
         self.next_page="lab";self.accept()
     def export(self):

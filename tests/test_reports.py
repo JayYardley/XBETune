@@ -26,3 +26,19 @@ def test_minimization_preserves_dependencies(monkeypatch,tmp_path):
     variants=R.reduced_variants(c,x,res)
     assert variants
     assert all(not test_lab.preflight(x,res,v)[0] and len(v.recipes)<len(c.recipes) for v in variants)
+
+
+def test_exact_plan_ranking(monkeypatch):
+    from xbetune import test_lab
+    from xbetune.xbe import Xbe
+    from tests.synth import build
+    x=Xbe(build());res=fake_analysis()
+    monkeypatch.setattr(test_lab,"build_plan",lambda *a:fake_rows(x))
+    cs=test_lab.experiments(res,ram_mb=128)
+    hw={"environment":"original_xbox","ram_mb":128,"cpu_mhz":733,"encoder":"Focus","cable":"component","bios":"Cerbios","region":"NTSC"}
+    r=R.manifest_report({"source_sha256":x.sha256(),"patched_sha256":"b"*64,"stage":cs[0].key,"plan_sha256":R.plan_hash(cs[0].recipes),"patch_ids":[v.id for v in cs[0].recipes]},{"outcome":"black_screen","baseline":"yes","environment":"original_xbox"},hw)
+    pairs=[(v,[]) for v in cs]
+    assert R.rank_candidates(pairs,[r],x.sha256(),hw)[-1][0].key==cs[0].key
+    assert R.rank_candidates(pairs,[r],x.sha256(),{**hw,"ram_mb":64})==pairs
+    r["plan_sha256"]="0"*64
+    assert R.rank_candidates(pairs,[r],x.sha256(),hw)==pairs
