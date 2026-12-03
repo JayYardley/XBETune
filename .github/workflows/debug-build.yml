@@ -113,7 +113,7 @@ jobs:
   prerelease:
     name: Publish verified Windows debug prerelease
     needs: debug-windows
-    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.ref == 'refs/heads/dev/adaptive-graphics-lab' && github.event_name == 'push' && github.event.head_commit.message == 'Release XBETune Beta 10')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,10 +124,6 @@ jobs:
           USER_TAG: ${{ inputs.debug_tag }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          if [[ "$GITHUB_REF" == 'refs/heads/dev/adaptive-graphics-lab' ]]; then
-            echo 'RELEASE_TAG=v0.6.2-beta.10' >> "$GITHUB_ENV"
-            exit 0
-          fi
           TAG="${USER_TAG:-v0.6.2-debug.$RUN_NUMBER}"
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-debug\.[0-9]+$ ]]; then
             echo 'Use a tag like v0.6.2-debug.1'; exit 1
@@ -137,18 +133,11 @@ jobs:
         with:
           name: XBETune-Debug-windows-x64
           path: release
-      - uses: actions/checkout@v5
       - name: Publish prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ "$RELEASE_TAG" == 'v0.6.2-beta.10' ]]; then
-            gh release create "$RELEASE_TAG" release/XBETune-Debug-windows-x64.zip \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune Beta 10" --notes-file docs/BETA-10.md --prerelease
-            exit 0
-          fi
           gh release create "$RELEASE_TAG" release/XBETune-Debug-windows-x64.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "XBETune $RELEASE_TAG" \
