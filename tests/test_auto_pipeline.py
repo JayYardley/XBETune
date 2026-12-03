@@ -112,3 +112,35 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     assert w.session["phase"]=="test" and "ready" in w.title.text().lower()
     assert not w.findChildren(W.QTabWidget)
     w.close()
+
+
+def test_session_bundle_and_legacy_compatibility(tmp_path,source,monkeypatch):
+    known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    root=tmp_path/"reports"
+    P.report(folder,s,root,"works")
+    s,_=P.advance(folder,s,root,str(tmp_path/"kb.json"))
+    P.report(folder,s,root,"black_screen")
+    records=P.session_reports(s,root)
+    title,body=R.session_issue(records)
+    found=R.parse_issue_reports({"title":title,"body":body,"number":7})
+    assert len(found)==2 and all(r["issue"]==7 for r in found)
+    assert R.parse_issue({"title":title,"body":body})["outcome"]=="works"
+    assert str(source) not in body
+
+def test_incomplete_media_blocks_results_and_retries_same_patch(tmp_path,source,monkeypatch):
+    import xbetune.media_dependencies as deps
+    known_fixture(source,monkeypatch)
+    def blocked(path):raise deps.DependencyError("Missing data")
+    monkeypatch.setattr(deps,"require",blocked)
+    folder,s=P.create(tmp_path/"sessions",source.parent,HW)
+    root=tmp_path/"reports"
+    P.report(folder,s,root,"works")
+    s,_=P.advance(folder,s,root,str(tmp_path/"kb.json"))
+    assert s["current"]["media_pending"]
+    with pytest.raises(P.PipelineError,match="unfinished"):P.report(folder,s,root,"works")
+    previous=s["current"]["sha256"]
+    monkeypatch.setattr(deps,"require",lambda path:{"ready":True})
+    s=P.retry_media(folder,s)
+    assert not s["current"]["media_pending"] and s["current"]["sha256"]==previous
+    assert (folder/s["current"]["directory"]/"game"/"default.xbe").is_file()

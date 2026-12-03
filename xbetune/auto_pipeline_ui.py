@@ -17,6 +17,7 @@ class PipelineWorker(C.QThread):
     def run(self):
         try:
             if self.action=="create":self.done.emit(P.create(*self.args))
+            elif self.action=="media":self.done.emit((P.retry_media(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
             else:self.done.emit(P.advance(*self.args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis))
         except Exception as e:
             self.failed.emit(str(e) or type(e).__name__)
@@ -71,14 +72,14 @@ class AutomaticWindow(W.QMainWindow):
         self.body.addStretch()
         footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
-        self.share_btn=W.QPushButton(tr("Share latest report…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
+        self.share_btn=W.QPushButton(tr("Share test session…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
         self.render()
         if resume:
             last=str(settings().value("auto_last_session",""))
             if last:
                 try:self.resume_session(Path(last))
                 except Exception as e:self.status.setText(tr("Could not resume saved test: ")+str(e))
-    def busy(self):return self.worker is not None and self.worker.isRunning()
+    def busy(self):return self.worker is not None
     def clear_actions(self):
         while self.actions.count():
             i=self.actions.takeAt(0)
@@ -118,7 +119,12 @@ class AutomaticWindow(W.QMainWindow):
         if phase=="baseline":
             self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))
             self.description.setText(tr("Test the unmodified game on the Xbox or emulator you intend to use. If you already know it works on that setup, confirm below."))
-            self.button("Yes, original game works",lambda:self.record("works"),True);self.button("No, original game fails",lambda:self.record("crash"))
+            if s["hardware"].get("environment") in ("original_xbox","xemu"):
+                self.button("Yes, original game works",lambda:self.record("works"),True)
+            else:
+                self.button("Original works on my Xbox",lambda:self.record("works",environment="original_xbox"),True)
+                self.button("Original works in xemu",lambda:self.record("works",environment="xemu"))
+            self.button("No, original game fails",lambda:self.record("crash"))
         elif phase=="prepare":
             self.step.setText(tr("3 · Automatic preparation"));self.title.setText(tr("Preparing your next test"))
             self.description.setText(tr("XBETune selects the next patch automatically. No patch settings are required."))
@@ -129,7 +135,11 @@ class AutomaticWindow(W.QMainWindow):
             output=p/(c.get("disc") or c.get("game_folder") or "default.xbe")
             self.output.setText(str(output))
             self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"])
-            self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p))),True)
+            if c.get("media_pending"):
+                self.title.setText(tr("Finishing test preparation"));self.description.setText(c["media_note"])
+                self.button("Retry preparing complete game",self.retry_media,True)
+                self.status.setText(tr("No result can be recorded until the complete test is ready."));return
+            self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu)
             self.button("Works — picture and gameplay look right",lambda:self.record("works"))
             self.button("Black screen",lambda:self.record("black_screen"))
@@ -157,7 +167,7 @@ class AutomaticWindow(W.QMainWindow):
     def start_worker(self,action,args,callback):
         if self.busy():return
         self.loading("Preparing your next test" if action=="advance" else "Opening original game")
-        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action=="advance" else None);self.worker.progress.connect(self.status.setText)
+        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None);self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
         self.pending_result=None;self.pending_error=None
@@ -205,14 +215,21 @@ class AutomaticWindow(W.QMainWindow):
     def advanced_result(self,result):
         before=set(self.session["reports"]) if self.session else set()
         self.session,self.analysis=result;self.render()
-        if self.session["phase"]=="blocked" and set(self.session["reports"])-before:self.open_report_draft(self.session["reports"][-1])
-    def record(self,outcome,*,audio="unknown"):
+        if self.session["phase"] in ("blocked","complete","exhausted") and self.session["reports"]:self.open_report_draft(self.session["reports"][-1])
+    def retry_media(self):
+        if self.busy() or not self.session:return
+        packer=configured("xdvdfs")
+        if self.session["hardware"].get("environment")=="xemu" and not packer:
+            ToolDialog(self,"xdvdfs").exec();packer=configured("xdvdfs")
+            if not packer:return
+        self.start_worker("media",(self.folder,copy.deepcopy(self.session),packer,shutil.which("xverter") or ""),self.advanced_result)
+    def record(self,outcome,*,audio="unknown",environment=None):
         if self.busy() or not self.session:return
         try:
             was_patch=self.session["phase"]=="test"
-            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio)
+            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment)
             self.render()
-            if was_patch:self.open_report_draft(r["report_id"])
+            if was_patch and self.session["phase"]!="prepare":self.open_report_draft(r["report_id"])
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
         except Exception as e:
             try:self.session=P.load(self.folder)
@@ -221,20 +238,19 @@ class AutomaticWindow(W.QMainWindow):
     def open_report_draft(self,rid):
         if not settings().value("auto_report_drafts",False,type=bool):return
         try:
-            from .reports import issue_url
-            r=json.loads((self.report_dir/(rid+".json")).read_text(encoding="utf-8"));url=issue_url(r)
-            G.QDesktopServices.openUrl(C.QUrl(url))
+            self.share()
         except Exception:self.status.setText(tr("Report saved locally. Use Share latest report to submit it."))
     def share(self):
         if not self.session or not self.session["reports"]:return
         try:
-            rid=self.session["reports"][-1];r=json.loads((self.report_dir/(rid+".json")).read_text(encoding="utf-8"))
-            preview(self,r)
+            records=P.session_reports(self.session,self.report_dir)
+            from .report_ui import preview_session
+            preview_session(self,records)
         except Exception as e:self.error(str(e))
     def launch_xemu(self):
         if not self.session or self.session["phase"]!="test":return
         try:
-            P.current_manifest(self.folder,self.session)
+            P.current_manifest(self.folder,self.session);P.validate_test_media(self.folder,self.session)
             c=self.session["current"];disc=Path(self.folder)/c["directory"]/c["disc"]
             if not disc.is_file():raise ValueError("Test disc missing")
             exe=configured("xemu")

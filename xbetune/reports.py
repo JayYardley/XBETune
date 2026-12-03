@@ -104,8 +104,7 @@ def fetch_shared(max_pages=10):
         if not isinstance(items,list):raise ValueError("GitHub did not return issues")
         for item in items:
             if "pull_request" in item:continue
-            report=parse_issue(item)
-            if report:reports.append(report)
+            reports.extend(parse_issue_reports(item))
         if len(items)<100:return reports,False
     return reports,True
 def issue_url(r):
@@ -115,14 +114,29 @@ def issue_url(r):
     url=REPO+"/issues/new?"+urllib.parse.urlencode({"title":"[Test report] "+r["outcome"]+" "+r["source_sha256"][:12],"body":body})
     if len(url)>7800:raise ValueError("Report too large for browser URL; copy the JSON into a new issue instead.")
     return url
-def parse_issue(issue):
+def session_issue(records):
+    if not records or len(records)>14 or any(not valid(v) for v in records):raise ValueError("Invalid test session")
+    if len({v["source_sha256"] for v in records})!=1:raise ValueError("Reports must belong to the same game revision")
+    title="[Test report] Session "+records[0]["source_sha256"][:12]
+    body="XBETune automatic test session (self-reported; not independently verified).\n\n"+chr(96)*3+"json\n"+json.dumps({"schema":"xbetune-session-report-v1","reports":records},ensure_ascii=True,separators=(",",":"))+"\n"+chr(96)*3
+    if len(body)>60000:raise ValueError("Session report exceeds GitHub's issue body limit")
+    return title,body
+def parse_issue_reports(issue):
     body=issue.get("body") or ""
-    if not str(issue.get("title","")).startswith("[Test report]") or len(body)>65536:return None
+    if not isinstance(body,str) or not str(issue.get("title","")).startswith("[Test report]") or len(body)>65536:return []
     m=re.search(r"\x60{3}json\s*(.*?)\s*\x60{3}",body,re.S)
-    if not m:return None
-    try:r=json.loads(m.group(1))
-    except ValueError:return None
-    return {**r,"issue":issue.get("number"),"state":issue.get("state")} if valid(r) else None
+    if not m:return []
+    try:data=json.loads(m.group(1))
+    except ValueError:return []
+    if isinstance(data,dict) and data.get("schema")=="xbetune-session-report-v1":
+        records=data.get("reports")
+        if not isinstance(records,list) or not 1<=len(records)<=14 or not all(valid(v) for v in records):return []
+        if len({v["source_sha256"] for v in records})!=1:return []
+    else:records=[data] if valid(data) else []
+    return [{**v,"issue":issue.get("number"),"state":issue.get("state")} for v in records]
+def parse_issue(issue):
+    records=parse_issue_reports(issue)
+    return records[0] if records else None
 def hardware_key(r):
     h=r.get("hardware",{})
     return tuple(h.get(k) for k in ("environment","ram_mb","cpu_mhz","encoder","cable","bios","region"))

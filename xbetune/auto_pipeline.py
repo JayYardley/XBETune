@@ -71,14 +71,15 @@ def current_manifest(folder,s):
     if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=s["source_sha256"] or m.get("patched_sha256")!=c["sha256"] or digest(p)!=c["sha256"]:raise PipelineError("Test executable changed or does not belong to this session.")
     return p,m
 
-def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown"):
+def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None):
     if outcome not in R.OUTCOMES or outcome in ("no_patch","unknown"):raise PipelineError("Choose a test result")
     phase=s["phase"]
     if phase=="baseline":
+        if environment in ("original_xbox","xemu"):s["hardware"]["environment"]=environment
         m={"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"baseline","target_resolution":[]}
         key="baseline"
     elif phase=="test":
-        _,m=current_manifest(folder,s);key=s["current"]["key"]
+        _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
@@ -87,7 +88,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     dest=Path(report_dir)/ (r["report_id"]+".json")
     if dest.exists():
         prior=json.loads(dest.read_text(encoding="utf-8"))
-        if prior.get("outcome")!=outcome:raise PipelineError("A result already exists; resume with that result.")
+        if not R.valid(prior) or prior.get("outcome")!=outcome or prior.get("patched_sha256")!=m["patched_sha256"]:raise PipelineError("A conflicting result already exists; restore the saved session.")
         r=prior
     else:R.store(report_dir,r)
     s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else ""})
@@ -170,7 +171,7 @@ def select_next(candidates,s):
     def priority(c):
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
             # Prefer smaller or memory-reduced changes after startup failure.
-            if c.kind=="known":return (0, -c.value.count("1"),c.score)
+            if c.kind=="known":return (0,-sum(a!=b for a,b in zip(c.value,last["key"].removeprefix("hd:"))),-c.value.count("1"))
             if c.stage.startswith("display-lean"):return (3,c.score,0)
             if "-reduce-" in c.stage:return (2,c.score,-len(c.value.recipes))
             if c.stage=="display":return (1,c.score,0)
@@ -204,6 +205,13 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 finally:kb.close()
             candidates,blocked,config=generated_candidates(xbe,analysis,s,evidence)
         if stopped():return s,analysis
+        # After a working display test, retain its changes when recovering a later failure.
+        good=next((h for h in reversed(s["history"]) if h["key"].startswith("plan:") and h["outcome"]=="works"),None)
+        if good and s["history"][-1]["outcome"]!="works":
+            previous=next((c for c in candidates if c.key==good["key"]),None)
+            if previous:
+                required={(v.va,v.expected,v.new) for v in previous.value.recipes}
+                candidates=[c for c in candidates if c.kind!="generated" or required.issubset({(v.va,v.expected,v.new) for v in c.value.recipes})]
         candidate,phase,message=select_next(candidates,s)
         if candidate is None:
             s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
@@ -226,20 +234,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
         s["phase"]="test";save(folder,s)
-        if media and not stopped() and (packer or Path(s["source"]).is_dir() or Path(s["source"]).suffix.lower() in (".iso",".xiso",".cci")):
-            progress("Preparing a test disc…")
-            try:
-                if packer:
-                    from .bridge_xemu import build_test_xiso
-                    disc=directory/"test.iso"
-                    build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress("Preparing test disc…"))
-                    s["current"]["disc"]="test.iso";s["current"]["media_note"]="Test disc created from your original game."
-                else:
-                    prepare_game_copy(media,out,directory/"game",meta,progress,stopped)
-                    s["current"]["game_folder"]="game";s["current"]["media_note"]="Complete test game folder. Transfer this folder to your Xbox without replacing your original game."
-            except Exception as e:
-                s["current"]["media_note"]="Complete game preparation was blocked. The patched XBE is available, but is not a standalone game. Details: "+str(e)
-            save(folder,s)
+        if media:
+            prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return s,analysis
 
 
@@ -269,3 +265,58 @@ def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lam
         temp.rename(dest)
     finally:
         if temp.exists():shutil.rmtree(temp)
+
+
+def validate_test_media(folder,s):
+    c=s["current"];directory=Path(folder)/c["directory"]
+    if c.get("game_folder")=="game":
+        if digest(directory/"game"/"default.xbe")!=c["sha256"]:raise PipelineError("The prepared game executable changed. Restore the test output.")
+    if c.get("disc")=="test.iso":
+        st=(directory/"test.iso").stat()
+        stamp=c.get("disc_stamp")
+        if stamp and stamp!=[st.st_size,st.st_mtime_ns]:raise PipelineError("The prepared disc changed. Restore the test output.")
+    if c.get("media_pending"):raise PipelineError("Complete game preparation is unfinished. Retry before reporting.")
+
+def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
+    """A folder is preferred for hardware, an independently checked disc for xemu."""
+    c=s["current"];directory=Path(out).parent
+    c["media_pending"]=True;save(folder,s)
+    errors=[]
+    if packer and s["hardware"].get("environment")!="original_xbox" and not stopped():
+        try:
+            progress("Preparing test disc…")
+            from .bridge_xemu import build_test_xiso
+            disc=directory/"test.iso"
+            info=build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress(stage))
+            if not info.get("xbe_readback_verified"):raise PipelineError("Disc contents were not independently verified.")
+            st=disc.stat();c["disc"]="test.iso";c["disc_stamp"]=[st.st_size,st.st_mtime_ns]
+            c["media_note"]="Complete test disc. Open it in xemu.";c["media_pending"]=False;save(folder,s);return
+        except Exception as e:errors.append(str(e))
+    if not stopped() and s["hardware"].get("environment")!="xemu":
+        try:
+            progress("Preparing complete game folder…")
+            prepare_game_copy(media,out,directory/"game",meta,progress,stopped)
+            c["game_folder"]="game";c["media_note"]="Complete test game folder. Transfer it to your Xbox without replacing your original game.";c["media_pending"]=False;save(folder,s);return
+        except Exception as e:errors.append(str(e))
+    c["media_note"]="Complete test preparation is unfinished. "+(" ".join(errors) if errors else "Required disc tools or complete game files are unavailable.")
+    save(folder,s)
+
+def retry_media(folder,s,packer="",converter="",progress=lambda s:None,stopped=lambda:False):
+    if s["phase"]!="test":raise PipelineError("No current test.")
+    out,meta=current_manifest(folder,s)
+    if not s["current"].get("media_pending"):return s
+    with source_game(s["source"],packer,converter) as (xbe,media):
+        checked_source(s,xbe)
+        if media is None:raise PipelineError("The complete original game is required.")
+        prepare_media(folder,s,media,out,meta,packer,progress,stopped)
+    return s
+
+def session_reports(s,report_dir):
+    records=[]
+    for rid in s["reports"]:
+        if not isinstance(rid,str) or len(rid)!=32 or any(c not in "0123456789abcdef" for c in rid):continue
+        try:
+            record=json.loads((Path(report_dir)/(rid+".json")).read_text(encoding="utf-8"))
+            if R.valid(record) and record["source_sha256"]==s["source_sha256"]:records.append(record)
+        except (OSError,ValueError,TypeError):continue
+    return records

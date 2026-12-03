@@ -115,3 +115,20 @@ def choose_hardware(parent):
     bar=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel);bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);v.addWidget(bar)
     if d.exec()!=W.QDialog.Accepted:return None
     return {**fields.hardware(),"environment":env.currentData()}
+
+
+def preview_session(parent,records):
+    import urllib.parse
+    title,body=R.session_issue(records)
+    d=W.QDialog(parent);d.setWindowTitle("Share test session");d.resize(660,480);v=W.QVBoxLayout(d)
+    label=W.QLabel(f"{len(records)} test results in one public GitHub report. No game files or local paths are included. Review before submitting.");label.setWordWrap(True);v.addWidget(label)
+    p=W.QPlainTextEdit(body);p.setReadOnly(True);v.addWidget(p)
+    def open_draft():
+        url=R.REPO+"/issues/new?"+urllib.parse.urlencode({"title":title,"body":body})
+        if len(url)>7800:
+            W.QApplication.clipboard().setText(body)
+            url=R.REPO+"/issues/new?"+urllib.parse.urlencode({"title":title})
+            W.QMessageBox.information(d,"Report copied","The complete report is on your clipboard. Paste it into the GitHub issue body, then submit.")
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(url));d.accept()
+    b=W.QPushButton("Open report draft");b.clicked.connect(open_draft);v.addWidget(b)
+    b=W.QPushButton("Keep local only");b.clicked.connect(d.reject);v.addWidget(b);d.exec()
