@@ -841,7 +841,7 @@ class Analyzer:
                 elif name in MEMORY_RELEVANT:
                     self.add("memory_alloc", f"Call to {name}", call_va, fi.va, "probable",
                              [f"call via kernel import ordinal {o}", f"traced pushed args: {args}"],
-                             {"ordinal": o, "name": name, "args": [a if isinstance(a, int) else str(a) for a in args]})
+                             {"ordinal": o, "name": name, "args": [a if isinstance(a, int) else str(a) for a in args], "labelled": lab})
 
     def find_video_flags(self):
         res = self.res

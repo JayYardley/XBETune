@@ -174,3 +174,49 @@ def test_layout_rejects_ambiguous_pitch_and_wrong_byte_count():
     # 1920*1080*4 exceeds the conservative 8 MiB? It is 7.91 MiB,
     # so test ambiguity instead of incorrectly claiming an over-budget result.
     assert targets_for(stores,bpp,alignments,(2048,1080),64) is None
+
+
+def _allocation_fixture(size=1228800,highest=0xffffffff,ordinal=166,intervening=b""):
+    vals=(640,480,2560,1228800)
+    code=b"\x55\x8b\xec\x83\xec\x60"+b"".join(b"\xc7\x44\x24"+bytes([16+4*i])+struct.pack("<I",v) for i,v in enumerate(vals))
+    code+=intervening+b"\x6a\x04\x6a\x00\x68"+struct.pack("<I",highest)+b"\x6a\x00\x68"+struct.pack("<I",size)+b"\xff\x15"+struct.pack("<I",RDATA+8)+b"\x8b\xe5\x5d\xc3"
+    data=bytearray(build())
+    struct.pack_into("<I",data,0x2008,0x80000000|ordinal)
+    data[0x1000:0x1100]=code+b"\xcc"*(0x100-len(code))
+    return Xbe(bytes(data)),code
+
+def test_allocated_layout_actual_binary_and_boundaries(tmp_path):
+    from xbetune.allocation_layout import adjacent_allocation
+    x,code=_allocation_fixture()
+    res=Analyzer(x,symbols=False).run()
+    linked=next((stores for fn,stores,_,_,_ in res.surface_layouts if fn==TEXT),None)
+    assert linked is not None
+    a=adjacent_allocation(x,res,TEXT,linked)
+    assert a and a.ordinal==166 and a.args==(1228800,0,0xffffffff,0,4)
+    assert a.permits(3686400,64)
+    assert not a.permits(9*1024*1024,64)
+    exp=next(c for _,c in D.discover(x,res,(1280,720)) if c.key.startswith("research-allocated-layout"))
+    assert len(exp.recipes)==5 and len({v.group for v in exp.recipes})==1
+    assert not any(c.key.startswith("research-linear-layout") and any(v.va==a.site["imm_va"] for v in c.recipes) for _,c in D.discover(x,res,(1280,720)))
+    out=tmp_path/"allocated.xbe"
+    lab.save_experiment(x,res,exp,out,ram_mb=64,active_mode="auto")
+    patched=Xbe.load(str(out))
+    assert struct.unpack("<I",patched.read_va(a.site["imm_va"],4))[0]==3686400
+    newres=Analyzer(patched,symbols=False).run()
+    stores=next(stores for fn,stores,_,_,_ in newres.surface_layouts if fn==TEXT)
+    new=adjacent_allocation(patched,newres,TEXT,stores)
+    assert new and new.args[0]==3686400 and new.args[1:]==a.args[1:]
+    assert bytes(x.data)==bytes(_allocation_fixture()[0].data)
+
+def test_allocation_link_rejects_mismatch_and_unrelated_instructions():
+    from xbetune.allocation_layout import adjacent_allocation
+    for x,code in (_allocation_fixture(size=123456),_allocation_fixture(ordinal=24),_allocation_fixture(intervening=b"\x31\xc0")):
+        res=Analyzer(x,symbols=False).run()
+        stores=next(stores for fn,stores,_,_,_ in res.surface_layouts if fn==TEXT)
+        assert adjacent_allocation(x,res,TEXT,stores) is None
+    x,_=_allocation_fixture(highest=0x1fffff)
+    res=Analyzer(x,symbols=False).run()
+    stores=next(stores for fn,stores,_,_,_ in res.surface_layouts if fn==TEXT)
+    a=adjacent_allocation(x,res,TEXT,stores)
+    assert a and not a.permits(3686400,64)
+    assert not any(c.key.startswith("research-allocated-layout") for _,c in D.discover(x,res,(1280,720)))

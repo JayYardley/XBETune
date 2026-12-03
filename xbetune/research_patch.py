@@ -101,7 +101,8 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
         if lab.preflight(xbe,res,exp)[0]:return
         seen.add(key);output.append((score,exp,fn,dims))
     # Complete linear descriptor experiments before isolated width/height rows.
-    from .surface_layout import targets_for
+    from .surface_layout import targets_for,align
+    from .allocation_layout import adjacent_allocation
     from bisect import bisect_right
     layout_sites=set()
     branch_targets=sorted(getattr(res,"branch_destinations",()))
@@ -117,7 +118,17 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
         layout_sites.update(v.site["imm_va"] for v in stores[:2])
         if values is None:continue
         recipes=[Recipe(f"research:layout:{v.site['imm_va']:x}",label,v.site["imm_va"],struct.pack("<I",v.site["imm"]),struct.pack("<I",n)) for v,n,label in zip(stores,values,("Surface width","Surface height","Linear row pitch","Surface byte count"))]
-        add("linear-layout",91+10*(fn in graphics),recipes,"Four adjacent dimension/pitch/byte-count stores satisfy a unique linear pixel-width relation. Adjusted together; not proof of allocator behavior or tiled layout.",fn,dims)
+        allocation=adjacent_allocation(xbe,res,fn,stores)
+        if allocation:
+            new_pitch=next(iter({align(target[0]*bpp,v) for v in alignments}))
+            new_bytes=new_pitch*target[1]
+            if not _checked_immediate(xbe,allocation.site) or not allocation.permits(new_bytes,ram_mb):continue
+            site=allocation.site
+            recipes.append(Recipe(f"research:alloc:{site['imm_va']:x}","Contiguous allocation byte count",site["imm_va"],struct.pack("<I",site["imm"]),struct.pack("<I",new_bytes)))
+            add("allocated-layout",101+10*(fn in graphics),recipes,
+                f"Matching linear descriptor and immediately following kernel allocation ordinal {allocation.ordinal}: {site['imm']} -> {new_bytes} bytes; address range, alignment and protection unchanged. Ownership and available RAM not proven.",fn,dims)
+        else:
+            add("linear-layout",91+10*(fn in graphics),recipes,"Four adjacent dimension/pitch/byte-count stores satisfy a unique linear pixel-width relation. Adjusted together; not proof of allocator behavior or tiled layout.",fn,dims)
     for f in findings.values():
         if f.category not in ("resolution_setup","resolution_pair","viewport_setup","render_target","resolution_table"):continue
         if f.category=="resolution_table":
@@ -193,7 +204,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
     for score,display,fn,dims in seeds:
         if not fn or not dims or display.touched[0] not in ("present-structure","lean-present"):continue
         for other_score,surface,other_fn,other_dims in seeds:
-            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure","computed-dimensions","linear-layout"):continue
+            if not other_fn or dims!=other_dims or surface.touched[0] not in ("viewport","render-surface","size-structure","computed-dimensions","linear-layout","allocated-layout"):continue
             related=fn==other_fn or fn in getattr(res,"callers",{}).get(other_fn,()) or other_fn in getattr(res,"callers",{}).get(fn,())
             if not related:continue
             # Never merge two interpretations of the same bytes, even if equal.

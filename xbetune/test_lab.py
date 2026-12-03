@@ -228,7 +228,7 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         "patch_ids": [r.id for r in experiment.recipes],
         "title_id": str(xbe.identity().get("title_id","")),
         "patch_groups": [{"id":r.id,"group":r.group,"category":r.category,"fingerprint":r.fp} for r in experiment.recipes],
-        "warnings": warnings, "quality": "UNVERIFIED", "tests": [],
+        "warnings": warnings, "evidence": list(experiment.evidence), "quality": "UNVERIFIED", "tests": [],
     }
     # Create the target exclusively. In case of any failed sidecar write, remove
     # only files created by this operation; never delete a preexisting file.

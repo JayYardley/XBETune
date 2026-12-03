@@ -19,6 +19,8 @@ def kname(ordinal: int) -> str:
 
 # parameter names from the XDK-style header (xbox.h) for stack-arg labelling of kernel calls
 KERNEL_ARGS = {
+    "MmAllocateContiguousMemory": ["NumberOfBytes"],
+    "MmAllocateContiguousMemoryEx": ["NumberOfBytes", "LowestAcceptableAddress", "HighestAcceptableAddress", "Alignment", "ProtectionType"],
     "AvSetDisplayMode": ["RegisterBase", "Step", "DisplayMode", "SourceColorFormat", "Pitch", "FrameBuffer"],
     "AvSendTVEncoderOption": ["RegisterBase", "Option", "Param", "Result"],
     "ExQueryNonVolatileSetting": ["ValueIndex", "Type", "Value", "ValueLength", "ResultLength"],
