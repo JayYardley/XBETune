@@ -92,11 +92,17 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.highwater_probe.toggled.connect(lambda checked:self.return_probe.setChecked(False) if checked else None)
         self.allocation_probe.toggled.connect(lambda checked:self.highwater_probe.setChecked(False) if checked else None)
         self.return_probe.toggled.connect(lambda checked:self.highwater_probe.setChecked(False) if checked else None)
-        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, any selected return probe has the exact stdcall HRESULT ABI, any pressure probe is safe to call MmQueryStatistics in this context, and any arena writer has a verified single-owner runtime context.")
+        self.pages_probe=W.QCheckBox("Observe existing physical-memory statistics calls");v.addWidget(self.pages_probe)
+        self.pages_probe.setToolTip("Exact existing MmQueryStatistics calls only. Verify the static statistics buffer has a single owner.")
+        for other in (self.highwater_probe,self.return_probe,self.allocation_probe):
+            other.toggled.connect(lambda checked:self.pages_probe.setChecked(False) if checked else None)
+            self.pages_probe.toggled.connect(lambda checked,other=other:other.setChecked(False) if checked else None)
+        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, any selected return probe has the exact stdcall HRESULT ABI, any pressure probe is safe to call MmQueryStatistics in this context, and any arena writer or statistics buffer has a verified single-owner runtime context.")
         v.addWidget(self.confirm)
         for field in (self.call,self.cave,self.counter):field.textChanged.connect(lambda:self.confirm.setChecked(False))
         self.highwater_probe.toggled.connect(lambda:self.confirm.setChecked(False))
         self.multi_probe.toggled.connect(lambda:self.confirm.setChecked(False))
+        self.pages_probe.toggled.connect(lambda:self.confirm.setChecked(False))
         b = W.QPushButton("Export instrumented XBE copy…"); b.clicked.connect(self.export_counter); v.addWidget(b)
         self.diag = W.QPlainTextEdit(readOnly=True); self.diag.setPlainText("Counts executions of a selected direct CALL, using a 32-bit counter readable with an external debugger. No in-game overlay or automatic FPS hook identification yet."); v.addWidget(self.diag, 1)
         tabs.addTab(p, "Runtime diagnostics")
@@ -165,7 +171,10 @@ class AdaptiveGraphicsTab(W.QWidget):
     def suggest_stage_probe(self):
         try:
             if not self.host.res:raise ValueError("Scan the original game first")
-            if self.highwater_probe.isChecked():
+            if self.pages_probe.isChecked():
+                from .physical_pages_probe import suggestions
+                candidates=suggestions(self.host.res)
+            elif self.highwater_probe.isChecked():
                 if self.multi_probe.isChecked():
                     from .arena_multi import suggestions
                 else:
@@ -201,8 +210,12 @@ class AdaptiveGraphicsTab(W.QWidget):
             mode=(("memory_ledger" if self.ledger_probe.isChecked() else "memory_trace" if self.trace_probe.isChecked() else "memory_pair") if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
             if self.allocation_probe.isChecked() and self.pressure_probe.isChecked():mode="allocation_pressure"
             if self.highwater_probe.isChecked():mode="arena_multi" if self.multi_probe.isChecked() else "arena_highwater"
+            if self.pages_probe.isChecked():mode="physical_pages"
             pair_info=None
-            if mode=="arena_multi":
+            if mode=="physical_pages":
+                from .physical_pages_probe import recipes as make_probe,layout
+                pair_info=layout(xbe,self.host.res,*addresses)[3]
+            elif mode=="arena_multi":
                 from .arena_multi import recipes as make_probe,layout
                 pair_info=layout(xbe,self.host.res,*addresses)[3]
             elif mode=="arena_highwater":
