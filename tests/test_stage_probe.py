@@ -57,3 +57,44 @@ def test_capture_checks_remote_hook_and_records_status(tmp_path):
     class Wrong(FakeMonitor):
         def read_probe_bytes(self,va,n,regions):return bytes(n)
     with pytest.raises(DebugError,match="exact probe"):stage_probe.capture(path,Wrong())
+
+
+def test_allocator_probe_machine_code_and_capture(tmp_path):
+    from xbetune import allocation_probe as A
+    from xbetune.xbe import Xbe
+    from tests.synth import build,TEXT,RDATA,DATA
+    from xbetune.runtime_graphics import checked_session
+    from tests.test_engine_experiments import instructions
+    import json,struct
+    x=Xbe(build());call=TEXT+0xe10;cave=TEXT+0xe30;storage=DATA+0xf00;slot=RDATA+8
+    off=x.va_to_off(call);x.data[off:off+6]=b"\xff\x15"+struct.pack("<I",slot)
+    off=x.va_to_off(cave);x.data[off:off+200]=bytes(200)
+    off=x.va_to_off(storage);x.data[off:off+16]=bytes(16)
+    f=SimpleNamespace(va=call,size=6,calls=[],kernel_calls=[(call,166,[])])
+    a=SimpleNamespace(xbe=x,funcs={call:f},xrefs={},branch_destinations=set(),disasm_function=lambda va:[(call,6,"call",f"dword ptr [{slot:#x}]")])
+    payload=A.blob(cave,slot,storage,166)
+    ins=instructions(payload,cave)
+    assert sum(i.mnemonic=="push" and i.op_str=="dword ptr [esp + 0x14]" for i in ins)==5
+    assert ins[-1].mnemonic=="ret" and int(ins[-1].op_str,0)==20
+    assert A.blob(cave,slot,storage,165).endswith(b"\xc2\x04\x00")
+    recs=A.recipes(x,a,call,cave,storage)
+    session=checked_session(x,recs)
+    out=tmp_path/"alloc.xbe";out.write_bytes(session.xbe.data)
+    desc=stage_probe.descriptor(x,session.xbe,out,call,cave,storage,"allocation")
+    path=tmp_path/"alloc.xbe.xbetune-probe.json";path.write_text(json.dumps(desc))
+    class Fake:
+        def readable_regions(self):return []
+        def read_probe_bytes(self,va,n,regions):
+            assert n<=64
+            if va==storage:return struct.pack("<IIII",5,3686400,5,1)
+            return session.xbe.read_va(va,n)
+    sample=stage_probe.capture(path,Fake())
+    assert sample["null_returns"]==1 and sample["last_request_bytes"]==3686400
+    report={"patched_sha256":sample["patched_sha256"],"baseline":"yes","outcome":"black_screen"}
+    assert reports.add_probe_sample(report,{**sample,"pointer":0x12345678})
+    assert "pointer" not in report["stage_probe"]
+    assert "returned null" in reports.advice(report)[0]
+    a.branch_destinations.add(call+2)
+    from xbetune.patch import PatchError
+    with pytest.raises(PatchError):A.recipes(x,a,call,cave,storage)
+    session.rollback_all();assert session.xbe.data==x.data

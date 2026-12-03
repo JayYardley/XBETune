@@ -90,6 +90,11 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
+    if phase=="test":
+        probe=Path(folder)/s["current"]["directory"]/"default.xbe.xbetune-probe-sample.json"
+        try:
+            if probe.is_file() and probe.stat().st_size<16384:R.add_probe_sample(r,json.loads(probe.read_text(encoding="utf-8")))
+        except (OSError,ValueError):pass
     # Stable ID makes retry after a crash idempotent.
     r["report_id"]=R.sha256((s["id"]+":"+key+":"+str(len(s["history"]))).encode()).hexdigest()[:32]
     dest=Path(report_dir)/ (r["report_id"]+".json")

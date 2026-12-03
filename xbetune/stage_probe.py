@@ -27,8 +27,13 @@ def return_recipes(xbe,analysis,call,cave,storage):
     return hook_recipes(xbe,analysis,call,cave,return_blob(cave,target,storage),"graphics stage probe",(storage,bytes(12)))
 
 def descriptor(source,patched,filename,call,cave,storage,mode):
-    return {"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
+    d={"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
             "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
+    if mode=="allocation":
+        old=source.read_va(call,6)
+        if not old or old[:2]!=b"\xff\x15":raise PatchError("Invalid original allocator hook")
+        d["slot"]=struct.unpack_from("<I",old,2)[0];d["ordinal"]=source.kernel_imports.get(d["slot"])
+    return d
 
 def validate_descriptor(path):
     p=Path(path);d=json.loads(p.read_text(encoding="utf-8"))
@@ -39,6 +44,9 @@ def validate_descriptor(path):
     call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
     mode=d.get("mode")
+    if mode=="allocation":
+        from .allocation_probe import validate
+        hook,stub=validate(x,d);return d,hook,stub
     if mode not in ("counter","return"):raise DebugError("Unsupported probe type")
     hook=x.read_va(call,5)
     if not hook or hook[:1]!=b"\xe8" or call+5+struct.unpack_from("<i",hook,1)[0]!=cave:raise DebugError("Hook bytes do not identify the probe")
@@ -59,10 +67,14 @@ def validate_descriptor(path):
 def capture(path,monitor):
     d,hook,stub=validate_descriptor(path)
     regions=monitor.readable_regions()
-    if monitor.read_probe_bytes(d["call"],len(hook),regions)!=hook or monitor.read_probe_bytes(d["cave"],len(stub),regions)!=stub:
+    def read(va,n):return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
+    if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
         raise DebugError("Running title does not contain the exact probe hook")
+    if d["mode"]=="allocation":
+        entered,last,returned,failed=struct.unpack("<IIII",read(d["storage"],16))
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"allocation","entered":entered,"last_request_bytes":last,"returned":returned,"null_returns":failed,"interpretation":"Independent counters; null return is observed allocation failure, not proof of low total RAM."}
     n=4 if d["mode"]=="counter" else 12
-    raw=monitor.read_probe_bytes(d["storage"],n,regions)
+    raw=read(d["storage"],n)
     values=struct.unpack("<"+"I"*(n//4),raw)
     result={"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),
             "mode":d["mode"],"entered":values[0],"returned":values[1] if n==12 else None,

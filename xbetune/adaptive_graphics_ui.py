@@ -60,6 +60,9 @@ class AdaptiveGraphicsTab(W.QWidget):
             control.setPlaceholderText("0x…"); form.addRow(label, control)
         v.addLayout(form)
         b=W.QPushButton("Suggest graphics-stage diagnostic hook…");b.clicked.connect(self.suggest_stage_probe);v.addWidget(b)
+        self.allocation_probe=W.QCheckBox("Observe contiguous memory allocations instead");v.addWidget(self.allocation_probe)
+        self.allocation_probe.toggled.connect(lambda checked:self.return_probe.setEnabled(not checked))
+        self.allocation_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.return_probe=W.QCheckBox("Also capture returned HRESULT (verified one-argument stdcall only)");v.addWidget(self.return_probe)
         self.return_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, and any selected return probe has the exact stdcall HRESULT ABI.")
@@ -127,7 +130,10 @@ class AdaptiveGraphicsTab(W.QWidget):
     def suggest_stage_probe(self):
         try:
             if not self.host.res:raise ValueError("Scan the original game first")
-            candidates=ag.suggest_stage_probes(self.host.res,return_status=self.return_probe.isChecked())
+            if self.allocation_probe.isChecked():
+                from .allocation_probe import suggestions
+                candidates=suggestions(self.host.res)
+            else:candidates=ag.suggest_stage_probes(self.host.res,return_status=self.return_probe.isChecked())
             if not candidates:raise ValueError("No supported named graphics call with suitable padding found")
             labels=[f"{stage} · {name} · 0x{call:X}" for stage,name,call,cave,data in candidates]
             label,ok=W.QInputDialog.getItem(self,"Stage diagnostic","Count calls even without video output",labels,0,False)
@@ -144,8 +150,11 @@ class AdaptiveGraphicsTab(W.QWidget):
             xbe = self.host.xbe
             from . import stage_probe
             addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
-            mode="return" if self.return_probe.isChecked() else "counter"
-            recipes=(stage_probe.return_recipes if mode=="return" else ag.counter_recipes)(xbe,self.host.res,*addresses)
+            mode="allocation" if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
+            if mode=="allocation":
+                from .allocation_probe import recipes as make_probe
+            else:make_probe=stage_probe.return_recipes if mode=="return" else ag.counter_recipes
+            recipes=make_probe(xbe,self.host.res,*addresses)
             # Dry run on a separate XBE, preserving the loaded original.
             copy = Xbe(bytes(xbe.data))
             PatchSession(copy).apply(recipes)
