@@ -111,6 +111,11 @@ def advice(r):
         return out
     if isinstance(probe,dict) and probe.get("mode")=="memory_pair":
         return ["Review paired allocation and release entry counts across test stages; independent call-site counts alone do not establish live allocations, leaks or free memory."]
+    highwater=clean_arena_highwater(probe)
+    if highwater is not None:
+        if highwater["fault_flags"]:return ["The selected arena writer observation was invalidated. Restart the instrumented title before collecting new evidence."]
+        if not highwater["observations"]:return ["The selected arena cursor writer has not been observed; no peak can be inferred."]
+        return ["Review the highest extent observed at the selected checked cursor writer. Other writers and paths are not covered; this is not a safe smaller capacity."]
     arena=clean_arena_usage(probe)
     if arena is not None:
         return ["Review sampled arena cursor usage and highest observed extent. Unobserved peaks, resets and unknown writers prevent deriving a safe smaller capacity from these measurements alone."]
@@ -391,6 +396,18 @@ def clean_memory_trace(sample):
     elif type(current)!=int or type(peak)!=int or not 0<=current<=peak<=CAPACITY*0xffffffff:return None
     return {"mode":"memory_trace","allocator_ordinal":ordinal,"overflow":overflow,**c,"observed_current_requested_bytes":current,"observed_peak_requested_bytes":peak}
 
+def clean_arena_highwater(sample):
+    from .arena_capacity import MAX_CAPACITY
+    from .arena_highwater import FAULT_MASK
+    if not isinstance(sample,dict) or sample.get("mode")!="arena_highwater":return None
+    cap,n,fault=(sample.get(k) for k in ("capacity_bytes","observations","fault_flags"))
+    if any(type(v)!=int for v in (cap,n,fault)) or not 1<=cap<=MAX_CAPACITY or not 0<=n<=0xffffffff or not 0<=fault<=FAULT_MASK:return None
+    peak,remaining=(sample.get(k) for k in ("peak_observed_bytes","minimum_observed_remaining_bytes"))
+    if fault or not n:
+        if peak is not None or remaining is not None:return None
+    elif type(peak)!=int or type(remaining)!=int or not 0<=peak<=cap or remaining!=cap-peak:return None
+    return {"mode":"arena_highwater","capacity_bytes":cap,"observations":n,"fault_flags":fault,"peak_observed_bytes":peak,"minimum_observed_remaining_bytes":remaining}
+
 def clean_arena_usage(sample):
     from .arena_sampler import MAX_SAMPLES
     from .arena_capacity import MAX_CAPACITY
@@ -407,7 +424,12 @@ def clean_arena_usage(sample):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","arena_usage"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","arena_usage","arena_highwater"):return False
+    if mode=="arena_highwater":
+        result=clean_arena_highwater(sample)
+        if result is None:return False
+        report["stage_probe"]=result
+        return True
     if mode=="arena_usage":
         arena=clean_arena_usage(sample)
         if arena is None:return False

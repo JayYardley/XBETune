@@ -55,7 +55,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         # Diagnostics
         p = W.QWidget(); v = W.QVBoxLayout(p); form = W.QFormLayout()
         self.call = W.QLineEdit(); self.cave = W.QLineEdit(); self.counter = W.QLineEdit()
-        for label, control in (("Direct CALL VA (hex)", self.call), ("Unused executable padding VA (hex)", self.cave),
+        for label, control in (("Hook instruction VA (hex)", self.call), ("Unused executable padding VA (hex)", self.cave),
                                ("Unused writable counter VA (hex)", self.counter)):
             control.setPlaceholderText("0x…"); form.addRow(label, control)
         v.addLayout(form)
@@ -84,8 +84,16 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.allocation_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
         self.return_probe=W.QCheckBox("Also capture returned HRESULT (verified one-argument stdcall only)");v.addWidget(self.return_probe)
         self.return_probe.toggled.connect(lambda:self.confirm.setChecked(False) if hasattr(self,"confirm") else None)
-        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, any selected return probe has the exact stdcall HRESULT ABI, and any pressure probe is safe to call MmQueryStatistics in this context.")
+        self.highwater_probe=W.QCheckBox("Observe high-water usage at a recognized arena cursor writer");v.addWidget(self.highwater_probe)
+        self.highwater_probe.setToolTip("Selected writer only. Verify single-owner arena and unused preloaded storage; this is not a safe resize limit.")
+        self.highwater_probe.toggled.connect(lambda checked:self.allocation_probe.setChecked(False) if checked else None)
+        self.highwater_probe.toggled.connect(lambda checked:self.return_probe.setChecked(False) if checked else None)
+        self.allocation_probe.toggled.connect(lambda checked:self.highwater_probe.setChecked(False) if checked else None)
+        self.return_probe.toggled.connect(lambda checked:self.highwater_probe.setChecked(False) if checked else None)
+        self.confirm = W.QCheckBox("I verified both storage locations are unused at runtime, the call is appropriate, any selected return probe has the exact stdcall HRESULT ABI, any pressure probe is safe to call MmQueryStatistics in this context, and any arena writer has a verified single-owner runtime context.")
         v.addWidget(self.confirm)
+        for field in (self.call,self.cave,self.counter):field.textChanged.connect(lambda:self.confirm.setChecked(False))
+        self.highwater_probe.toggled.connect(lambda:self.confirm.setChecked(False))
         b = W.QPushButton("Export instrumented XBE copy…"); b.clicked.connect(self.export_counter); v.addWidget(b)
         self.diag = W.QPlainTextEdit(readOnly=True); self.diag.setPlainText("Counts executions of a selected direct CALL, using a 32-bit counter readable with an external debugger. No in-game overlay or automatic FPS hook identification yet."); v.addWidget(self.diag, 1)
         tabs.addTab(p, "Runtime diagnostics")
@@ -152,7 +160,10 @@ class AdaptiveGraphicsTab(W.QWidget):
     def suggest_stage_probe(self):
         try:
             if not self.host.res:raise ValueError("Scan the original game first")
-            if self.allocation_probe.isChecked():
+            if self.highwater_probe.isChecked():
+                from .arena_highwater import suggestions
+                candidates=suggestions(self.host.res)
+            elif self.allocation_probe.isChecked():
                 if self.pressure_probe.isChecked():
                     from .allocation_pressure import suggestions
                     candidates=suggestions(self.host.res)
@@ -181,8 +192,12 @@ class AdaptiveGraphicsTab(W.QWidget):
             addresses=tuple(int(f.text(),16) for f in (self.call,self.cave,self.counter))
             mode=(("memory_ledger" if self.ledger_probe.isChecked() else "memory_trace" if self.trace_probe.isChecked() else "memory_pair") if self.paired_probe.isChecked() else "allocation") if self.allocation_probe.isChecked() else "return" if self.return_probe.isChecked() else "counter"
             if self.allocation_probe.isChecked() and self.pressure_probe.isChecked():mode="allocation_pressure"
+            if self.highwater_probe.isChecked():mode="arena_highwater"
             pair_info=None
-            if mode=="allocation_pressure":
+            if mode=="arena_highwater":
+                from .arena_highwater import recipes as make_probe,layout
+                pair_info=layout(xbe,self.host.res,*addresses)[3]
+            elif mode=="allocation_pressure":
                 from .allocation_pressure import recipes as make_probe
             elif mode in ("memory_pair","memory_trace","memory_ledger"):
                 from .paired_memory_probe import recipes as paired_recipes,layout
