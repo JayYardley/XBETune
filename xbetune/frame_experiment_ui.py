@@ -1,0 +1,87 @@
+from PySide6 import QtWidgets as W,QtCore
+from pathlib import Path
+import json,uuid
+from . import frame_experiment as F
+from .xbdm_reader import Monitor
+from .xbox_deploy import local_address
+
+class Worker(QtCore.QThread):
+    done=QtCore.Signal(object);failed=QtCore.Signal(str)
+    def __init__(self,fn,parent):super().__init__(parent);self.fn=fn
+    def run(self):
+        try:self.done.emit(self.fn(self.isInterruptionRequested))
+        except Exception as e:self.failed.emit(str(e))
+
+class PacingDialog(W.QDialog):
+    def __init__(self,x,res,parent=None):
+        super().__init__(parent);self.pair=None;self.worker=None;self.samples={}
+        self.setWindowTitle("Experimental frame pacing comparison");self.resize(690,450)
+        v=W.QVBoxLayout(self)
+        self.info=W.QLabel("A single recognized two-refresh interval may be changed to one. No resolution or game timing constants change. Expert review is required. Use isolated game copies and backed-up saves. Call rate is not displayed FPS.");self.info.setWordWrap(True);v.addWidget(self.info)
+        self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4");v.addWidget(self.host)
+        self.role=W.QComboBox();self.role.addItems(["baseline-counter","interval-one-counter"]);v.addWidget(self.role)
+        self.log=W.QPlainTextEdit(readOnly=True);v.addWidget(self.log,1)
+        self.prepare=W.QPushButton("Prepare matched test XBEs…");self.prepare.clicked.connect(lambda:self.prepare_pair(x,res));v.addWidget(self.prepare)
+        self.capture=W.QPushButton("Measure running test (three windows)");self.capture.clicked.connect(self.measure);v.addWidget(self.capture)
+        self.compare_btn=W.QPushButton("Review comparison and gameplay timing");self.compare_btn.clicked.connect(self.compare);v.addWidget(self.compare_btn)
+        self.cancel=W.QPushButton("Cancel measurement");self.cancel.clicked.connect(lambda:self.worker.requestInterruption() if self.worker else None);v.addWidget(self.cancel)
+        self.close_btn=W.QPushButton("Close");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn);self.refresh()
+    def refresh(self):
+        busy=self.worker is not None
+        self.prepare.setEnabled(not busy and self.pair is None);self.capture.setEnabled(not busy and self.pair is not None)
+        self.compare_btn.setEnabled(not busy and len(self.samples)==2);self.cancel.setEnabled(busy);self.close_btn.setEnabled(not busy);self.role.setEnabled(not busy)
+    def start(self,fn,handler):
+        self.handler=handler;self.worker=Worker(fn,self)
+        self.worker.done.connect(self.completed);self.worker.failed.connect(self.failed);self.worker.finished.connect(self.ready)
+        self.refresh();self.worker.start()
+    @QtCore.Slot(object)
+    def completed(self,result):
+        try:self.handler(result)
+        except Exception as e:self.failed(str(e))
+    @QtCore.Slot(str)
+    def failed(self,message):self.log.appendPlainText("Refused: "+message)
+    @QtCore.Slot()
+    def ready(self):
+        w=self.worker;self.worker=None;w.deleteLater();self.refresh()
+    def prepare_pair(self,x,res):
+        folder=W.QFileDialog.getExistingDirectory(self,"Select parent of new isolated test folder")
+        if not folder:return
+        if W.QMessageBox.question(self,"Expert review","Confirm verified unused storage, the selected presentation call, and compatible hardware. Prepare three separate XBEs?")!=W.QMessageBox.Yes:return
+        def run(stopped):
+            p=F.Pair(x,res)
+            if stopped():raise ValueError("Cancelled")
+            p.prepare(Path(folder)/("frame-test-"+uuid.uuid4().hex[:12]),approved=True)
+            return p
+        self.start(run,self.prepared)
+    def prepared(self,p):
+        self.pair=p;self.log.appendPlainText("Prepared "+str(p.root)+"\nRun baseline-counter.xbe and interval-one-counter.xbe separately in the same game scene and video mode. interval-one.xbe has no diagnostics; test only after comparison.")
+    def measure(self):
+        try:host=local_address(self.host.text())
+        except ValueError as e:self.failed(str(e));return
+        role=self.role.currentText()
+        if W.QMessageBox.question(self,"Confirm running build","Is "+role+".xbe running on the same Xbox in the selected repeatable gameplay scene? Do not restart or switch scenes during measurement.")!=W.QMessageBox.Yes:return
+        self.samples.pop(role,None)
+        def run(stopped):
+            with Monitor(host) as m:return self.pair.measure(role,m,stopped=stopped)
+        self.start(run,self.measured)
+    def measured(self,s):
+        self.samples[s["role"]]=s;self.log.appendPlainText(f"{s['role']}: {s['median_calls_per_second']:.2f} selected calls/s (not FPS)")
+        p=self.pair.root/(s["role"]+"-"+uuid.uuid4().hex[:8]+".json")
+        with p.open("x",encoding="utf-8") as f:json.dump(s,f,indent=2)
+    def compare(self):
+        if W.QMessageBox.question(self,"Matched conditions","Confirm same Xbox, video mode and repeatable scene for both measurements.")!=W.QMessageBox.Yes:return
+        answers={}
+        for label,key in (("Movement and gameplay speed","game_speed"),("Audio timing","audio"),("Physics behaviour","physics")):
+            value,ok=W.QInputDialog.getItem(self,"Compare with baseline",label,["unknown","same","changed"],0,False)
+            if not ok:return
+            answers[key]=value
+        try:
+            r=F.compare(self.pair,self.samples["baseline-counter"],self.samples["interval-one-counter"],same_scene=True,**answers)
+            with (self.pair.root/("comparison-"+uuid.uuid4().hex[:8]+".json")).open("x",encoding="utf-8") as f:json.dump(r,f,indent=2)
+            self.log.appendPlainText("Comparison: "+r["status"]+". "+r["interpretation"])
+        except Exception as e:self.failed(str(e))
+    def reject(self):
+        if not self.worker:super().reject()
+    def closeEvent(self,event):
+        if self.worker:event.ignore()
+        else:super().closeEvent(event)

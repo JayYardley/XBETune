@@ -117,6 +117,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.measurement.setWordWrap(True); v.addWidget(self.measurement)
         b=W.QPushButton("Inspect automatic frame-rate and timing analysis");b.clicked.connect(self.inspect_timing);v.addWidget(b)
         self.timing_details=W.QPlainTextEdit(readOnly=True);v.addWidget(self.timing_details,1)
+        b=W.QPushButton("Prepare and measure frame pacing experiment…");b.clicked.connect(self.frame_pacing);v.addWidget(b)
         tabs.addTab(p, "Timing & calibration")
         p = W.QWidget(); v = W.QVBoxLayout(p)
         desc = W.QLabel("Compare normalized function fingerprints from two scanned executable revisions. Matching functions are leads, not permission to relocate patches automatically.")
@@ -256,6 +257,12 @@ class AdaptiveGraphicsTab(W.QWidget):
                 self.diag.setPlainText("Instrumented XBE, journal and probe descriptor saved. Run this exact XBE, then use Runtime debugger > Read stage probe. Loader compatibility and hardware execution remain unverified.")
         except Exception as exc:
             W.QMessageBox.warning(self, "Diagnostic recipe refused", str(exc))
+    def frame_pacing(self):
+        if not self.host.xbe or not self.host.res:
+            W.QMessageBox.warning(self,"Frame pacing unavailable","Scan a source executable first.");return
+        from .frame_experiment_ui import PacingDialog
+        PacingDialog(self.host.xbe,self.host.res,self).exec()
+
     def inspect_timing(self):
         from .frame_analysis import describe
         self.timing_details.setPlainText(describe(self.host.res))
