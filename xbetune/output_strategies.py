@@ -74,7 +74,9 @@ def inventory(x,res):
                     direct.append({"function_va":fn,"binding_call_va":binding,"draw_call_va":draw,"presentation_call_va":va})
                 reset()
             else:reset()
-    return {"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
+    from .direct_scene_probe import feasibility
+    injection=feasibility(x,res)
+    return {"direct_scene_injection":injection,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
             "native_hd_conversion_lead":bool(sd or hd),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
             "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],
             "new_compositor_required_if_no_other_route":True,"new_compositor_implemented":False,
