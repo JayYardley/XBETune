@@ -28,6 +28,10 @@ class Reference:
     required:bool
     directory:bool=False
 
+def explicit_disc_path(text):
+    n=text.strip().strip('"').replace("\\","/").casefold()
+    return n.startswith(("d:/","/device/cdrom0/","/??/d:/"))
+
 def classify(text):
     text=text.strip().strip('"')
     if not PATH.fullmatch(text) or len(text)>240:return None
@@ -43,16 +47,21 @@ def classify(text):
     elif n.startswith("/"):return None
     directory=n.endswith("/") or n.endswith("/*") or n.endswith("/*.*")
     if directory:n=n.rstrip("/").removesuffix("/*.*").removesuffix("/*").rstrip("/")
-    if not n or any(p in ("",".","..") for p in n.split("/")):return None
+    parts=n.split("/")
+    if not n or any(p in ("",".","..") or ":" in p for p in parts):return None
+    # Short punctuation/digit fragments followed by a slash are common in
+    # machine code. Never interpret them as relative asset directories.
+    if not explicit and any(not re.search(r"[A-Za-z0-9]",p) for p in parts):return None
+    if not explicit and directory and (len(n)<3 or not re.search(r"[A-Za-z]",n)):return None
     if any(c in n for c in "%*?"):return n,"dynamic_media",False,False
     ext=n.rsplit(".",1)[-1].casefold() if "." in n.rsplit("/",1)[-1] else ""
     if not explicit and not directory and ext not in EXTS:return None
     if not explicit and directory and "/" not in text and "\\" not in text:return None
     if not explicit and (n.startswith(("http","www.")) or n.startswith("..")):return None
-    return n,"disc_absolute" if explicit else "relative",explicit or directory or "/" in n or ext=="xbe",directory
+    return n,"disc_absolute" if explicit else "relative",explicit or (not directory and ("/" in n or ext=="xbe")),directory
 
 def scan(xbe,analysis=None,limit=4096):
-    refs={};truncated=False
+    refs={};truncated=False;weak_count=0;advisory_truncated=False
     code_buffers=[xbe.section_bytes(s) for s in xbe.sections if s.executable and s.raw_size]
     # Build a bounded index only for immediate pointers into this XBE.
     immediate_refs=None
@@ -75,7 +84,7 @@ def scan(xbe,analysis=None,limit=4096):
                 # Bare asset names can be archive member names; only require them
                 # when code references the actual literal. Standalone preflight
                 # finds conservative push/mov immediate pointer evidence below.
-                if not strong and scope=="relative" and va is not None and not referenced:
+                if not strong and scope=="relative" and not directory and va is not None and not referenced:
                     if immediate_refs is None:
                         immediate_refs=set()
                         # Bound the fallback to actual mapped section addresses;
@@ -91,16 +100,27 @@ def scan(xbe,analysis=None,limit=4096):
                                 if len(immediate_refs)>=250000:break
                             if len(immediate_refs)>=250000:break
                     referenced=va in immediate_refs
-                required=scope in ("disc_absolute","relative") and (strong or referenced)
+                # Relative directory literals may be format fragments, optional
+                # folders or archive paths. They are observations, not hard
+                # dependencies, even if a code reference was found.
+                required=scope in ("disc_absolute","relative") and (strong or referenced) and (not directory or scope=="disc_absolute")
                 ref=Reference(text,path,scope,"code_reference" if referenced else "literal_path",offset,va,required,directory)
                 key=(scope,path.casefold())
                 prev=refs.get(key)
-                if prev is None or (ref.required,referenced)>(prev.required,prev.evidence=="code_reference"):refs[key]=ref
-                if len(refs)>=limit:truncated=True;break
+                critical=ref.required or (ref.scope=="dynamic_media" and explicit_disc_path(ref.text))
+                prev_critical=bool(prev and (prev.required or (prev.scope=="dynamic_media" and explicit_disc_path(prev.text))))
+                if prev is None and not critical:
+                    if weak_count>=min(256,max(0,limit//4)):
+                        advisory_truncated=True;continue
+                    weak_count+=1
+                if prev is None or (critical,ref.required,referenced)>(prev_critical,prev.required,prev.evidence=="code_reference"):
+                    if prev is not None and critical and not prev_critical:weak_count-=1
+                    refs[key]=ref
+                if len(refs)-weak_count>=limit:truncated=True;break
             if truncated:break
         if truncated:break
     imports=[name for ordinal,name in FILE_ORDINALS.items() if ordinal in xbe.kernel_imports.values()]
-    return {"references":[asdict(r) for r in refs.values()],"file_imports":imports,"truncated":truncated,
+    return {"references":[asdict(r) for r in refs.values()],"file_imports":imports,"truncated":truncated,"advisory_truncated":advisory_truncated,
             "limitations":"Static references cannot prove runtime necessity or detect every dynamically constructed filename."}
 
 def inventory(root):
@@ -137,6 +157,7 @@ def check(root,entry="default.xbe"):
         except Exception as e:raise DependencyError("Cannot inspect "+rel+": "+str(e)) from e
         report=scan(x);report["entry"]=rel;reports.append(report)
         if report["truncated"]:missing.append(rel+": dependency scan exceeded limit")
+        if report.get("advisory_truncated"):warnings.append(rel+": optional path observations exceeded display limit")
         for r in report["references"]:
             if r["scope"]=="system_or_external":
                 warnings.append(rel+": non-disc path "+r["text"]);continue
@@ -145,10 +166,13 @@ def check(root,entry="default.xbe"):
                 # If a literal directory prefix exists, enforce it even when
                 # a filename is formatted dynamically.
                 prefix=r["path"].rsplit("/",1)[0] if "/" in r["path"] else ""
-                if prefix and not any(c in prefix for c in "%*?"):
+                if explicit_disc_path(r["text"]) and prefix and not any(c in prefix for c in "%*?"):
                     if prefix.casefold() not in dirs:missing.append(rel+" -> "+prefix+"/ (dynamic path directory)")
                 continue
-            if not r["required"]:continue
+            if not r["required"]:
+                if r["directory"]:
+                    warnings.append(rel+": unconfirmed relative directory "+r["text"])
+                continue
             name=r["path"].casefold()
             candidates=[name]
             parent=rel.rpartition("/")[0]

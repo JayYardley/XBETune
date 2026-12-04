@@ -187,3 +187,48 @@ def test_target_profile_required_unknown_valid(tmp_path,source,monkeypatch):
     P.report(folder,s,tmp_path/"reports","works",environment="original_xbox")
     s.pop("hardware_confirmed")
     with pytest.raises(P.PipelineError,match="target Xbox"):P.advance(folder,s,tmp_path/"reports",str(tmp_path/"kb.json"))
+
+
+def test_resume_existing_session_after_dependency_hotfix(tmp_path,source,monkeypatch):
+    from xbetune import media_dependencies as deps
+    raw=bytearray(source.read_bytes())
+    noise=b"!/\0#\\\0$C\\*\0"+"0C/".encode()+b"\0optional/subfolder/\0"
+    raw[0x2240:0x2240+len(noise)]=noise
+    source.write_bytes(raw)
+    (source.parent/"asset.dat").write_bytes(b"asset")
+    original,_,_=known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source.parent,HW)
+    reports=tmp_path/"reports"
+    baseline=P.report(folder,s,reports,"works")
+    require=deps.require
+    def old_gate(path):raise deps.DependencyError("Missing or unresolved game dependencies: default.xbe -> !/")
+    monkeypatch.setattr(deps,"require",old_gate)
+    s,_=P.advance(folder,s,reports,str(tmp_path/"kb.json"))
+    assert s["current"]["media_pending"]
+    old=s["current"]["sha256"];directory=s["current"]["directory"]
+    monkeypatch.setattr(deps,"require",require)
+    s=P.retry_media(folder,P.load(folder))
+    assert not s["current"]["media_pending"] and s["current"]["sha256"]==old
+    assert s["current"]["directory"]==directory and s["reports"]==[baseline["report_id"]]
+    assert (folder/directory/"game"/"asset.dat").read_bytes()==b"asset"
+    assert source.read_bytes()==original
+
+def test_pending_retry_button_visible_outside_scroll(tmp_path,source,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C
+    from xbetune import auto_pipeline_ui as UI,media_dependencies as deps
+    app=W.QApplication.instance() or W.QApplication([])
+    local=C.QSettings(str(tmp_path/"retry.ini"),C.QSettings.IniFormat)
+    monkeypatch.setattr(UI,"settings",lambda:local)
+    known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source.parent,HW)
+    reports=tmp_path/"reports";P.report(folder,s,reports,"works")
+    def blocked(path):raise deps.DependencyError("Missing assets\n"+"noise\n"*200)
+    monkeypatch.setattr(deps,"require",blocked)
+    s,_=P.advance(folder,s,reports,str(tmp_path/"kb.json"))
+    w=UI.AutomaticWindow(str(tmp_path/"kb.json"),resume=False,root=tmp_path/"sessions",report_dir=reports)
+    try:
+        w.resume_session(folder);w.show();app.processEvents()
+        assert w.retry_btn.isVisible() and w.retry_btn.isEnabled()
+        assert w.retry_btn.parentWidget() is w.centralWidget()
+        assert "noise" not in w.description.text()
+    finally:w.close();w.deleteLater();app.processEvents()

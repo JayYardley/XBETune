@@ -105,6 +105,7 @@ class AutomaticWindow(W.QMainWindow):
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
         self.actions=W.QVBoxLayout();self.actions.setSpacing(9);self.body.addLayout(self.actions)
         self.body.addStretch()
+        self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
         footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
         self.share_btn=W.QPushButton(tr("Share test session…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
@@ -152,7 +153,7 @@ class AutomaticWindow(W.QMainWindow):
             try:self.resume_session(Path(p).parent)
             except Exception as e:self.error(str(e))
     def render(self):
-        self.clear_actions();self.busy_bar.hide();self.output.hide()
+        self.clear_actions();self.busy_bar.hide();self.output.hide();self.retry_btn.hide()
         self.settings_btn.setEnabled(not self.busy());self.new_btn.setVisible(self.session is not None);self.new_btn.setEnabled(not self.busy())
         self.share_btn.setVisible(bool(self.session and self.session["reports"]));self.share_btn.setEnabled(not self.busy())
         self.game.setText(self.session["title"] if self.session else "")
@@ -185,8 +186,9 @@ class AutomaticWindow(W.QMainWindow):
             self.output.setText(str(output))
             self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"]+(("\n"+tr("Experimental hypothesis: this test investigates a possible graphics control. It is not a verified HD patch.")) if c["key"].startswith("plan:") and c["title"].startswith("Experimental ") else ""))
             if c.get("media_pending"):
-                self.title.setText(tr("Finishing test preparation"));self.description.setText(c["media_note"])
-                self.button("Retry preparing complete game",self.retry_media,True)
+                self.title.setText(tr("Finishing test preparation"));self.description.setText(tr("The game copy is not ready. Your original game and current patch are preserved. Retry preparation after correcting the problem."))
+                self.output.hide();self.retry_btn.setEnabled(not self.busy());self.retry_btn.show()
+                self.button("View preparation details…",lambda:self.preparation_details(c["media_note"]))
                 self.status.setText(tr("No result can be recorded until the complete test is ready."));return
             self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu)
@@ -296,7 +298,7 @@ class AutomaticWindow(W.QMainWindow):
         try:P.resume_development(self.folder,self.session);self.analysis=None;self.render();C.QTimer.singleShot(0,self.advance)
         except Exception as e:self.error(str(e))
     def loading(self,title):
-        self.clear_actions();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
+        self.clear_actions();self.retry_btn.hide();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False)
         self.button("Stop after current operation",self.stop)
     def stop(self):
@@ -353,6 +355,8 @@ class AutomaticWindow(W.QMainWindow):
     def advanced_result(self,result):
         self.session,self.analysis=result;self.render()
         if self.session["phase"] in ("blocked","complete","exhausted") and self.session["reports"]:self.open_report_draft(self.session["reports"][-1])
+    def preparation_details(self,message):
+        dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Preparation details"));dialog.setText(tr("Complete game preparation could not finish."));dialog.setDetailedText(str(message));dialog.exec()
     def retry_media(self):
         if self.busy() or not self.session:return
         packer=configured("xdvdfs")

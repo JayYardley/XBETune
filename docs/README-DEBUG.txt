@@ -1,4 +1,4 @@
-XBETune Beta 11 (0.6.2-beta.11) - Windows x64
+XBETune Beta 11.1 (0.6.2-beta.11.1) - Windows x64
 =========================================
 
 1. Extract ALL files from XBETune-Debug-windows-x64.zip.

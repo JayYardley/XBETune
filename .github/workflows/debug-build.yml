@@ -129,8 +129,8 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          if [[ "$COMMIT_MESSAGE" == 'Release XBETune Beta 11' || "$USER_TAG" == 'v0.6.2-beta.11' ]]; then
-            echo 'RELEASE_TAG=v0.6.2-beta.11' >> "$GITHUB_ENV"
+          if [[ "$COMMIT_MESSAGE" == 'Release XBETune Beta 11.1 hotfix' || "$USER_TAG" == 'v0.6.2-beta.11.1' ]]; then
+            echo 'RELEASE_TAG=v0.6.2-beta.11.1' >> "$GITHUB_ENV"
             exit 0
           fi
           TAG="${USER_TAG:-v0.6.2-debug.$RUN_NUMBER}"
@@ -156,12 +156,12 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite."; exit 1
           fi
-          if [[ "$RELEASE_TAG" == 'v0.6.2-beta.11' ]]; then
-            grep -Fx '__version__ = "0.6.2-beta.11"' xbetune/__init__.py
-            test -s docs/BETA-11.md
+          if [[ "$RELEASE_TAG" == 'v0.6.2-beta.11.1' ]]; then
+            grep -Fx '__version__ = "0.6.2-beta.11.1"' xbetune/__init__.py
+            test -s docs/BETA-11.1.md
             gh release create "$RELEASE_TAG" "$ASSET" "$(dirname "$ASSET")/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune Beta 11" --notes-file docs/BETA-11.md --prerelease
+              --title "XBETune Beta 11.1 — dependency hotfix" --notes-file docs/BETA-11.1.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi

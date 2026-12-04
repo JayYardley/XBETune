@@ -75,3 +75,37 @@ def test_extensionless_media_directory(tmp_path):
     assert not check(tmp_path)["ready"]
     (tmp_path/"media").mkdir()
     assert check(tmp_path)["ready"]
+
+
+@pytest.mark.parametrize("value",["!/","#\\","$/","$C\\*","'/","(/","+\\","-\\","0#/","0C/","0\\","0u/","1\\","2/","6/","7\\","8/",":/"])
+def test_machine_code_fragments_are_not_required_paths(value):
+    c=classify(value)
+    assert c is None or not c[2]
+
+def test_phantom_crash_style_fragments_do_not_block_game_copy(tmp_path):
+    # Regression fixture reproduces the reported false directory strings.
+    fragments=[b"!/",b"#\\",b"$/",b"$C\\*",b"'/",b"(/",b"+\\",b"-\\",b"0#/",b"0C/",b"0\\",b"0u/",b"1\\",b"2/",b"6/",b"7\\",b"8/",b":/"]
+    raw=bytearray(build())
+    payload=b"\0".join(fragments+[b"optional/subfolder/",b"unused/%s.dat"])+b"\0"
+    raw[0x2240:0x2240+len(payload)]=payload
+    (tmp_path/"default.xbe").write_bytes(raw)
+    (tmp_path/"asset.dat").write_bytes(b"asset")
+    assert require(tmp_path)["ready"]
+
+def test_relative_directory_is_advisory_but_explicit_directory_still_required(tmp_path):
+    (tmp_path/"default.xbe").write_bytes(sample(b"optional\\folder\\",b"D:\\Maps\\",b"D:\\Movies\\%s.xmv"))
+    report=check(tmp_path)
+    assert len(report["missing"])==2
+    assert all("optional" not in v for v in report["missing"])
+    (tmp_path/"Maps").mkdir();(tmp_path/"Movies").mkdir()
+    assert require(tmp_path)["ready"]
+
+def test_optional_paths_cannot_exhaust_required_path_budget():
+    from xbetune.xbe import Xbe
+    from xbetune.media_dependencies import scan
+    raw=bytearray(build())
+    data=b"\0".join([f"optional{i}/".encode() for i in range(40)]+[b"D:\\required\\start.map"])+b"\0"
+    raw[0x2240:0x2240+len(data)]=data
+    report=scan(Xbe(raw),limit=8)
+    assert not report["truncated"] and report["advisory_truncated"]
+    assert any(v["required"] and v["path"]=="required/start.map" for v in report["references"])
