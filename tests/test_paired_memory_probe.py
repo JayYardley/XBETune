@@ -43,3 +43,41 @@ def test_release_wrapper_and_pool_cleanup():
     ins=instructions(b,0x11000)
     assert [i.mnemonic for i in ins]==["pushfd","lock inc","popfd","jmp"]
     assert A.blob(0x11000,0x12000,0x13000,15).endswith(b"\xc2\x08\x00")
+
+
+def test_pointer_slot_lead_can_be_instrumented_and_captured(tmp_path):
+    from tests.test_heap_inventory import image
+    from xbetune import memory_ledger as L
+    from tests.test_memory_ledger import header
+    x,res,_,_=image(alloc=165,free=171,forward=True)
+    pairs,kinds=P.candidate_pairs(x,res)
+    pair=next(p for p in pairs if kinds[p].startswith("pointer-slot lead"))
+    assert pair.ordinal==165
+    assert P.pair_for(x,res,pair.allocation)==pair
+    cave=TEXT+0xd00;storage=DATA+0xe00
+    s=checked_session(x,P.recipes(x,res,pair.allocation,cave,storage,trace="ledger"))
+    out=tmp_path/"anchor.xbe";out.write_bytes(s.xbe.data)
+    info=P.layout(x,res,pair.allocation,cave,storage,trace="ledger")[4]
+    d=stage_probe.descriptor(x,s.xbe,out,pair.allocation,cave,storage,"memory_ledger",pair_info=info)
+    desc=tmp_path/"anchor.xbe.xbetune-probe.json";desc.write_text(json.dumps(d))
+    class Fake:
+        def readable_regions(self):return []
+        def read_probe_bytes(self,va,n,regions):
+            if va==storage and n==L.HEADER_BYTES:
+                return header(seq=3,alloc=2,null=0,free=1,matched=1,live=1,current=4096,peak=8192)
+            return s.xbe.read_va(va,n)
+    sample=stage_probe.capture(desc,Fake())
+    assert sample["live_allocations"]==1 and sample["matched_releases"]==1
+    assert sample["observed_current_requested_bytes"]==4096 and sample["observed_peak_requested_bytes"]==8192
+    s.rollback_all();assert s.xbe.data==x.data
+
+def test_anchor_probe_rejects_ambiguous_or_incomplete_leads(monkeypatch):
+    from tests.test_heap_inventory import image
+    from xbetune import heap_inventory as H
+    for options in ({"duplicate":True,"free":171},{"free":17}):
+        x,res,_,_=image(alloc=165,forward=True,**options)
+        assert not any(k.startswith("pointer-slot lead") for k in P.candidate_pairs(x,res)[1].values())
+    x,res,_,_=image(alloc=165,free=171,forward=True)
+    anchors,tags,_=H.scan(x,res)
+    monkeypatch.setattr(H,"scan",lambda *_:(anchors,tags,True))
+    assert not any(k.startswith("pointer-slot lead") for k in P.candidate_pairs(x,res)[1].values())

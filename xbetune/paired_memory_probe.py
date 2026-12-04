@@ -6,7 +6,7 @@ No pointer addresses are stored and no allocator parameters are modified.
 """
 import struct
 from .allocation_probe import blob as allocation_blob,import_at
-from .allocation_lifetime import inventory,ALLOC
+from .allocation_lifetime import inventory,ALLOC,Pair,exact_call
 from .runtime_graphics import u32,_rel32,_space
 from .engine_experiments import storage_check
 from .patch import Recipe,PatchError
@@ -17,8 +17,44 @@ def release_blob(slot,storage):
     # PUSHFD / LOCK INC [counter] / POPFD / JMP [original import].
     return b"\x9c\xf0\xff\x05"+u32(storage)+b"\x9d\xff\x25"+u32(slot)
 
+def candidate_pairs(xbe,res):
+    """Include unique global-pointer anchors as scoped observation leads.
+
+    A slot match is not proof of lifetime, aliases or exclusive ownership.
+    Refuse incomplete scans, multiple writers/releases, and competing pair
+    identities for the new anchor-based path. Existing direct pairs remain
+    available. The ledger itself invalidates unmatched/duplicate events.
+    """
+    from .heap_inventory import scan
+    _,direct,_=inventory(xbe,res)
+    anchors,_,limited=scan(xbe,res)
+    pairs=set(direct);kinds={p:"direct register flow" for p in direct}
+    if limited:return pairs,kinds
+    sites={}
+    for f in getattr(res,"funcs",{}).values():
+        for va,ordinal,_ in getattr(f,"kernel_calls",()):
+            if ordinal in ALLOC or ordinal in ALLOC.values():
+                sites.setdefault(va,set()).add(ordinal)
+    for a in anchors:
+        if a.ambiguous or not a.matched_release or len(a.allocation_sites)!=1 or len(a.release_sites)!=1:continue
+        call,release=a.allocation_sites[0],a.release_sites[0]
+        ordinals=sites.get(call,set())
+        if len(ordinals)!=1:continue
+        ordinal=next(iter(ordinals))
+        if ordinal not in ALLOC or sites.get(release)!= {ALLOC[ordinal]}:continue
+        p=Pair(call,release,ordinal)
+        pairs.add(p)
+        kinds.setdefault(p,"pointer-slot lead · "+a.context.replace("_"," "))
+    # A call that has more than one observed partner is not a unique
+    # selected-site ledger. Never silently pick the first release.
+    from collections import Counter
+    allocations=Counter(p.allocation for p in pairs)
+    releases=Counter(p.release for p in pairs)
+    pairs={p for p in pairs if allocations[p.allocation]==1 and releases[p.release]==1}
+    return pairs,{p:kinds[p] for p in pairs}
+
 def pair_for(xbe,res,call):
-    _,pairs,_=inventory(xbe,res)
+    pairs,_=candidate_pairs(xbe,res)
     matches=[p for p in pairs if p.allocation==call]
     if len(matches)!=1:raise PatchError("Select an allocation with one supported static release relationship")
     return matches[0]
@@ -31,6 +67,8 @@ def layout(xbe,res,call,cave,storage,*,pair=None,trace=False):
     release=pair.release;free=_space(xbe,release,6,executable=True)
     if free[:2]!=b"\xff\x15" or any(release<v<release+6 for v in res.branch_destinations):
         raise PatchError("Unsupported release call")
+    if not any(row[0]==release and exact_call(xbe,row,ALLOC[ordinal]) for row in res.disasm_function(release)):
+        raise PatchError("Release is not an exact decoded matching kernel call")
     free_slot=struct.unpack_from("<I",free,2)[0]
     if xbe.kernel_imports.get(free_slot)!=ALLOC[ordinal]:raise PatchError("Release family mismatch")
     a,b=probe_blobs(cave,slot,free_slot,storage,ordinal,trace)
@@ -73,9 +111,9 @@ def recipes(xbe,res,call,cave,storage,*,pair=None,trace=False):
 def suggestions(res,limit=12,*,trace=False):
     from .engine_discovery import PlacementIndex
     x=res.xbe;idx=PlacementIndex(res);out=[]
-    _,pairs,_=inventory(x,res)
-    # Prefer contiguous surfaces first, then pool call-site pairs.
-    for pair in sorted(pairs,key=lambda p:(p.ordinal not in (165,166),p.allocation,p.release))[:128]:
+    pairs,kinds=candidate_pairs(x,res)
+    # Prefer recognized surface/graphics anchors and contiguous allocators.
+    for pair in sorted(pairs,key=lambda p:(not any(s in kinds[p] for s in ("surface link","graphics context")),p.ordinal not in (165,166),p.allocation,p.release))[:128]:
         call=pair.allocation
         try:
             _,slot,ordinal=import_at(x,res,call)
@@ -87,7 +125,7 @@ def suggestions(res,limit=12,*,trace=False):
             if not data:continue
             try:recipes(x,res,call,cave,data[0],pair=pair,trace=trace)
             except PatchError:continue
-            out.append(("memory_ledger" if trace=="ledger" else "memory_trace" if trace else "memory_pair",f"Kernel {ordinal} → {ALLOC[ordinal]}",call,cave,data[0]));break
+            out.append(("memory_ledger" if trace=="ledger" else "memory_trace" if trace else "memory_pair",f"Kernel {ordinal} → {ALLOC[ordinal]} · {kinds[pair]}",call,cave,data[0]));break
         if len(out)>=limit:break
     return out
 
