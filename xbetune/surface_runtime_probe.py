@@ -16,7 +16,8 @@ from .engine_discovery import PlacementIndex
 
 KINDS={"binding":("D3DDevice_SetRenderTarget",("pRenderTarget","pNewZStencil")),
        "creation":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer")),
-       "creation_result":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer"))}
+       "creation_result":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer")),
+       "release_result":("D3DResource_Release",("pThis",))}
 SIZE=32
 LOCK,COUNT,CHANGES,FAULT,A,B,C,RESERVED=range(0,SIZE,4)
 RESULT_SIZE=40
@@ -28,6 +29,7 @@ def size_for(kind):return RESULT_SIZE if kind=="creation_result" else SIZE
 def blob(cave,target,state,kind):
     if kind not in KINDS or state%4:raise PatchError("Invalid surface probe layout")
     if kind=="creation_result":return result_blob(cave,target,state)
+    if kind=="release_result":return release_blob(cave,target,state)
     c=Code(cave)
     def a(off):return u32(state+off)
     c.emit(b"\x9c\x60\xb8"+u32(1)+b"\x87\x05"+a(LOCK)+b"\x85\xc0")
@@ -84,13 +86,42 @@ def result_blob(cave,target,state):
     c.label("done");c.emit(b"\x61\x9d\xc2\x10\x00")
     return c.finish()
 
+def release_blob(cave,target,state):
+    """Count completed ULONG reference-count returns at one reviewed site.
+    Does not dereference, retain or log the resource pointer.
+    """
+    c=Code(cave)
+    def a(off):return u32(state+off)
+    c.emit(b"\xff\x74\x24\x04")
+    c.emit(b"\xe8"+_rel32(cave+len(c.data),target))
+    c.emit(b"\x9c\x60\x89\xc3\xb8"+u32(1)+b"\x87\x05"+a(LOCK)+b"\x85\xc0")
+    c.jump(b"\x0f\x85","contention")
+    c.emit(b"\x83\x3d"+a(COUNT)+b"\xff")
+    c.jump(b"\x0f\x84","saturated")
+    c.emit(b"\xff\x05"+a(COUNT)+b"\x89\x1d"+a(A)+b"\x85\xdb")
+    c.jump(b"\x0f\x85","unlock")
+    c.emit(b"\xff\x05"+a(CHANGES))
+    c.jump(b"\xe9","unlock")
+    c.label("saturated");c.emit(b"\xc7\x05"+a(FAULT)+u32(1))
+    c.label("unlock");c.emit(b"\xc7\x05"+a(LOCK)+u32(0))
+    c.jump(b"\xe9","done")
+    c.label("contention");c.emit(b"\xc7\x05"+a(FAULT)+u32(1))
+    c.label("done");c.emit(b"\x61\x9d\xc2\x04\x00")
+    return c.finish()
+
+def probe_symbol(res,target):
+    sy=getattr(res,"symbols",{}).get(target)
+    if sy and not sy.ltcg and sy.base=="D3DResource_Release" and sy.sig and sy.sig.get("conv")=="stdcall":
+        return sy.base,tuple(p["name"] for p in sy.sig["params"])
+    return symbol(res,target)
+
 def sites(x,res,kind):
     if kind not in KINDS or res.xbe.sha256()!=x.sha256():
         raise PatchError("Select the exact analyzed XBE and supported surface API")
     candidates=set()
     for f in res.funcs.values():
         for call,target in f.calls:
-            if symbol(res,target)==KINDS[kind]:
+            if probe_symbol(res,target)==KINDS[kind]:
                 candidates.add(call)
                 if len(candidates)>64:raise PatchError("Too many ambiguous surface call sites")
     return sorted(candidates)
@@ -99,7 +130,7 @@ def recipes(x,res,call,cave,state,kind):
     if call not in sites(x,res,kind):raise PatchError("No exact conventional surface API symbol")
     old,target=direct_target(x,res,call)
     stack_abi(res,target,4*len(KINDS[kind][1]))
-    if symbol(res,target)!=KINDS[kind] or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
+    if probe_symbol(res,target)!=KINDS[kind] or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
         raise PatchError("Ambiguous surface call instruction or ABI")
     payload=blob(cave,target,state,kind)
     for va,n,execute in ((call,5,True),(cave,len(payload),True),(state,size_for(kind),False),(target,1,True)):
@@ -139,6 +170,7 @@ def validate(x,d):
 def summarize(raw,kind):
     if kind not in KINDS or len(raw)!=size_for(kind):raise PatchError("Invalid surface sample")
     if kind=="creation_result":return summarize_result(raw)
+    if kind=="release_result":return summarize_release(raw)
     lock,count,changes,fault,a,b,c,reserved=struct.unpack("<8I",raw)
     if lock or reserved or fault not in (0,1) or changes>max(0,count-1) or (not count and (a or b or c)) or (kind=="binding" and c):
         raise PatchError("Unstable or invalid surface sample")
@@ -180,11 +212,35 @@ def clean_result(v):
           "actual_render_target_verified","output_resource_verified")
     return {"mode":"surface_observation",**{k:v.get(k) for k in keys}}
 
+def summarize_release(raw):
+    lock,count,zero,fault,last,b,c,reserved=struct.unpack("<8I",raw)
+    if (lock or b or c or reserved or fault not in (0,1) or zero>count
+        or (not count and last) or (count and last==0 and not zero)
+        or (last!=0 and zero==count)):
+        raise PatchError("Unstable or invalid resource release observation")
+    return {"surface_kind":"release_result","completed_release_calls":count,
+            "zero_reference_count_returns":zero,"last_reference_count":last if count else None,
+            "coverage_incomplete":bool(fault),"actual_render_target_verified":False,
+            "physical_memory_reclaimed_verified":False,"resource_identity_matched":False}
+
+def clean_release(v):
+    count=v.get("completed_release_calls");zero=v.get("zero_reference_count_returns");last=v.get("last_reference_count")
+    if (type(count)!=int or not 0<=count<=0xffffffff or type(zero)!=int or not 0<=zero<=count
+        or (count and (type(last)!=int or not 0<=last<=0xffffffff)) or (not count and last is not None)
+        or (count and last==0 and not zero) or (count and last!=0 and zero==count)
+        or type(v.get("coverage_incomplete"))!=bool or v.get("actual_render_target_verified") is not False
+        or v.get("physical_memory_reclaimed_verified") is not False or v.get("resource_identity_matched") is not False):
+        return None
+    keys=("surface_kind","completed_release_calls","zero_reference_count_returns","last_reference_count",
+          "coverage_incomplete","actual_render_target_verified","physical_memory_reclaimed_verified","resource_identity_matched")
+    return {"mode":"surface_observation",**{k:v.get(k) for k in keys}}
+
 def clean(v):
     """Fixed-field public observation, without addresses or arbitrary text."""
     if not isinstance(v,dict) or v.get("mode")!="surface_observation" or v.get("surface_kind") not in KINDS:return None
     kind=v["surface_kind"]
     if kind=="creation_result":return clean_result(v)
+    if kind=="release_result":return clean_release(v)
     n=v.get("observed_requests");changes=v.get("argument_changes")
     if (type(n)!=int or not 0<=n<=0xffffffff or type(changes)!=int or not 0<=changes<=max(0,n-1)
         or type(v.get("coverage_incomplete"))!=bool or v.get("actual_render_target_verified") is not False):return None
