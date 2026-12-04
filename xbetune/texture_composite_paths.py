@@ -34,7 +34,9 @@ def api(res,t):
     sig=sy.sig or {}
     return sy.base if sig.get("conv")=="stdcall" and tuple(v["name"] for v in sig.get("params",()))==EXPECTED[sy.base] else None
 
-def geometry(x,va,count,stride,primitive,output):
+LINEAR_COLOR=(0x12,0x1e)
+
+def geometry(x,va,count,stride,primitive,output,texture=None):
     # Fixed-function XYZRHW|TEX1: four vertices, strip, six floats.
     # Only file-backed non-writable data, not a guessed vertex declaration.
     if count!=4 or stride!=24 or primitive!=6 or not output:return None
@@ -45,15 +47,19 @@ def geometry(x,va,count,stride,primitive,output):
     verts=list(struct.iter_unpack("<6f",raw))
     if not all(math.isfinite(n) for v in verts for n in v):return None
     w,h=output
+    # Xbox linear texture coordinates may be texel-valued. Recognize only
+    # literal corners matching the known allocation, not an inferred sampler.
+    uv=(1.,1.) if texture is None or texture[2] not in LINEAR_COLOR else tuple(map(float,texture[:2]))
     for offset in (0.,-.5):
-        expected={(offset,offset):(0.,0.),(w+offset,offset):(1.,0.),
-                  (offset,h+offset):(0.,1.),(w+offset,h+offset):(1.,1.)}
+        expected={(offset,offset):(0.,0.),(w+offset,offset):(uv[0],0.),
+                  (offset,h+offset):(0.,uv[1]),(w+offset,h+offset):uv}
         if {v[:2] for v in verts}!=set(expected):continue
         if not all(v[4:]==expected[v[:2]] and 0<=v[2]<=1 and v[3]==1 for v in verts):continue
         # Diagonal shared by strip triangles; exclude self-crossing order.
         a,b=verts[1][:2],verts[2][:2]
         if a[0]==b[0] or a[1]==b[1]:continue
-        return {"output_dimensions":list(output),"half_pixel_offset":offset,"normalized_uv_literals":True}
+        return {"output_dimensions":list(output),"half_pixel_offset":offset,"normalized_uv_literals":uv==(1.,1.),
+                "texel_uv_literals":uv!=(1.,1.),"vertex_va":va,"uv_extent":list(uv)}
     return None
 
 def scan(x,res):
@@ -78,11 +84,11 @@ def scan(x,res):
         total+=len(ins)
         joins=set(getattr(res,"branch_destinations",()))
         joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
-        regs={};slots={};args=[];arg_sites=[];textures={};rendered=set();stores={};bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
+        regs={};slots={};args=[];arg_sites=[];arg_addrs=[];textures={};rendered=set();stores={};bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
         view=None;inner={};depth_null=False;region_start=None
         def reset():
             nonlocal bound,sample,quad,fvf,pixel,view,depth_null,region_start
-            regs.clear();slots.clear();args.clear();arg_sites.clear();textures.clear();rendered.clear();stores.clear();inner.clear()
+            regs.clear();slots.clear();args.clear();arg_sites.clear();arg_addrs.clear();textures.clear();rendered.clear();stores.clear();inner.clear()
             bound=sample=quad=fvf=pixel=view=region_start=None;depth_null=False
         def val(o):
             if o in ("eax","ebx","ecx","edx","esi","edi"):return regs.get(o)
@@ -107,18 +113,19 @@ def scan(x,res):
                     if a in slots:reset();continue
                     if v is not None and v[0]=="imm":
                         stores[a]={"insn_va":va,"insn_len":n,"imm_va":va+n-4,"imm":v[1]}
-                    elif v is not None:slots[a]=v
+                    elif v is not None:stores.pop(a,None);slots[a]=v
                     else:stores.pop(a,None)
                     continue
                 reset();continue
             if m=="push" and len(p)==1 and len(args)<16:
-                v=val(p[0]);args.append(v)
+                v=val(p[0]);args.append(v);arg_addrs.append(va)
                 arg_sites.append({"insn_va":va,"insn_len":n,"imm_va":va+1,"imm":v[1]} if n==5 and v and v[0]=="imm" and parse_imm(p[0])==v[1] else None)
                 continue
             if m!="call" or n!=5:reset();continue
             name=api(res,branch_target(m,o))
             if not name or len(args)!=len(EXPECTED[name]):reset();continue
-            a=list(reversed(args));sites=list(reversed(arg_sites));args.clear();arg_sites.clear();regs.clear()
+            a=list(reversed(args));sites=list(reversed(arg_sites));start=arg_addrs[0] if arg_addrs else va
+            args.clear();arg_sites.clear();arg_addrs.clear();regs.clear()
             current_stores=stores.copy();stores.clear()
             if name=="D3DDevice_CreateTexture":
                 w,h,levels,usage,fmt,pool=map(imm,a[:6]);out=absolute_out(x,a[6])
@@ -126,7 +133,7 @@ def scan(x,res):
                     or levels!=1 or usage!=1 or fmt not in COLOR or out is None or out in slots):
                     reset();continue
                 textures[va]=(w,h,fmt);slots[out]=("texture",va)
-                if len(textures)==1:region_start=va
+                if len(textures)==1:region_start=start
                 inner[va]={"creation_sites":sites[:2],"draws":[],"bindings":0}
                 emit("render_textures",fn,va,dimensions=[w,h],format=fmt,output_slot=out)
                 sample=quad=None
@@ -170,7 +177,7 @@ def scan(x,res):
                     rendered.add(bound[1]);quad=None
                     inner[bound[1]]["draws"].append({"viewport":view,"depth_null":depth_null})
                 elif sample and bound and bound[0]=="backbuffer" and count in (4,6) and type(stride)==int and 16<=stride<=128:
-                    geo=geometry(x,ptr,count,stride,primitive,output) if type(ptr)==int and fvf==0x104 and pixel==0 else None
+                    geo=geometry(x,ptr,count,stride,primitive,output,textures[sample[0]]) if type(ptr)==int and fvf==0x104 and pixel==0 else None
                     quad=(va,geo)
                 else:quad=None
             elif name in ("D3DDevice_Present","D3DDevice_Swap"):
@@ -179,12 +186,13 @@ def scan(x,res):
                     if quad[1] is not None:
                         emit("literal_fullscreen_quad_leads",fn,va,origin=sample[0],draw_call=quad[0],**quad[1])
                         origin=sample[0];info=inner[origin]
-                        if len(textures)==1 and info["bindings"]==1 and len(info["draws"])==1 and depth_null and view and view["dimensions"]==list(output):
+                        if len(textures)==1 and info["bindings"]==1 and len(info["draws"])==1 and depth_null and view and view["dimensions"]==list(output) and all(imm(v)==0 for v in a):
                             draw=info["draws"][0];iv=draw["viewport"]
                             if draw["depth_null"] and iv and iv["dimensions"]==list(textures[origin][:2]) and all(info["creation_sites"]):
                                 emit("explicit_viewport_composite",fn,va,origin=origin,creation_sites=info["creation_sites"],
                                     internal_viewport=iv,output_viewport=view,handle_slots=sorted(slots),
-                                    region_start=region_start,output_dimensions=list(output),dimensions=list(textures[origin][:2]),format=textures[origin][2])
+                                    region_start=region_start,output_dimensions=list(output),dimensions=list(textures[origin][:2]),format=textures[origin][2],
+                                    geometry=quad[1],draw_call=quad[0])
                 reset()
     return {"counts":dict(counts),"rows":rows,"truncated":truncated,"resize_authorized":False,
             "interpretation":"Conditional texture/level-zero view identity and literal geometry only; successful rendering, sampler semantics, native scaling and physical savings are unverified."}
