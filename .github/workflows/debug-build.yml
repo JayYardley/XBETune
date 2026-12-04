@@ -14,6 +14,8 @@ on:
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - 'tools/launch_diag_overlay.py'
+      - 'tools/launch_ini_editor.py'
+      - 'docs/README-INI-EDITOR.txt'
       - 'scripts/build-xploder.ps1'
       - 'scripts/build-debug.ps1'
       - '.github/workflows/debug-build.yml'
@@ -29,6 +31,8 @@ on:
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - 'tools/launch_diag_overlay.py'
+      - 'tools/launch_ini_editor.py'
+      - 'docs/README-INI-EDITOR.txt'
       - 'scripts/build-xploder.ps1'
       - 'scripts/build-debug.ps1'
       - '.github/workflows/debug-build.yml'
@@ -153,6 +157,19 @@ jobs:
           Copy-Item $helper 'dist/diag-overlay-patcher/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DIAG-OVERLAY.txt' 'dist/diag-overlay-patcher/README.txt'
           Compress-Archive -Path 'dist/diag-overlay-patcher' -DestinationPath 'dist/diag-overlay-patcher-windows-x64.zip' -Force
+      - name: Build and smoke-test standalone INI editor
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m PyInstaller --noconfirm --onedir --windowed `
+            --name xbetune-ini-editor --collect-data xbetune tools/launch_ini_editor.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path 'dist/xbetune-ini-editor/xbetune-ini-editor.exe')) { throw 'INI editor build failed' }
+          $p = Start-Process -FilePath 'dist/xbetune-ini-editor/xbetune-ini-editor.exe' -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'INI editor startup timeout' }
+          if ($p.ExitCode -ne 0) { throw 'INI editor startup failed' }
+          Copy-Item 'docs/README-INI-EDITOR.txt' 'dist/xbetune-ini-editor/README.txt'
+          Compress-Archive -Path 'dist/xbetune-ini-editor' -DestinationPath 'dist/xbetune-ini-editor-windows-x64.zip' -Force
       - name: Package portable debug build
         shell: pwsh
         run: |
@@ -171,6 +188,13 @@ jobs:
         with:
           name: diag-overlay-patcher-windows-x64
           path: dist/diag-overlay-patcher-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-ini-editor-windows-x64
+          path: dist/xbetune-ini-editor-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -207,6 +231,10 @@ jobs:
         with:
           name: diag-overlay-patcher-windows-x64
           path: ${{ runner.temp }}/xbetune-release
+      - uses: actions/download-artifact@v5
+        with:
+          name: xbetune-ini-editor-windows-x64
+          path: ${{ runner.temp }}/xbetune-release
       - name: Publish prerelease
         shell: bash
         env:
@@ -215,23 +243,25 @@ jobs:
           ASSET="$RUNNER_TEMP/xbetune-release/XBETune-Debug-windows-x64.zip"
           set -euo pipefail
           DIAG="$RUNNER_TEMP/xbetune-release/diag-overlay-patcher-windows-x64.zip"
-          test -s "$ASSET" && test -s "$DIAG"
+          INI="$RUNNER_TEMP/xbetune-release/xbetune-ini-editor-windows-x64.zip"
+          test -s "$ASSET" && test -s "$DIAG" && test -s "$INI"
+          unzip -tq "$INI"
           unzip -tq "$ASSET"
           unzip -tq "$DIAG"
-          (cd "$(dirname "$ASSET")" && sha256sum "$(basename "$ASSET")" "$(basename "$DIAG")" > SHA256SUMS.txt)
+          (cd "$(dirname "$ASSET")" && sha256sum "$(basename "$ASSET")" "$(basename "$DIAG")" "$(basename "$INI")" > SHA256SUMS.txt)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite."; exit 1
           fi
           if [[ "$RELEASE_TAG" == 'v0.6.2-beta.11.2' ]]; then
             grep -Fx '__version__ = "0.6.2-beta.11.2"' xbetune/__init__.py
             test -s docs/BETA-11.2.md
-            gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$(dirname "$ASSET")/SHA256SUMS.txt" \
+            gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$(dirname "$ASSET")/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "XBETune Beta 11.2 — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi
-          gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$(dirname "$ASSET")/SHA256SUMS.txt" \
+          gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$(dirname "$ASSET")/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "XBETune $RELEASE_TAG" \
             --notes "Windows x64 portable debug build. Includes the guided GUI and analysis engine. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \

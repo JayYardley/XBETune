@@ -36,3 +36,6 @@ https://github.com/mulzoffh/xbox-hd-patcher
 Grimdoomer — for their tool XboxImageXploder.
 https://github.com/grimdoomer/XboxImageXploder
 Original authorship remains with the respective creators.
+
+Optional standalone xbetune-ini-editor-windows-x64.zip: open an existing
+XBETune INI, select hardware presets and save with a backup. No XBE edits.

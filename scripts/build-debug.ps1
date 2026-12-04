@@ -11,6 +11,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
     py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name diag-overlay-patcher --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_diag_overlay.py
     if ($LASTEXITCODE -ne 0) { throw 'Standalone PyInstaller failed' }
+    py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name xbetune-ini-editor --collect-data xbetune tools/launch_ini_editor.py
+    if ($LASTEXITCODE -ne 0) { throw 'INI editor build failed' }
+    Copy-Item docs/README-INI-EDITOR.txt dist/xbetune-ini-editor/README.txt
+    Compress-Archive -Path dist/xbetune-ini-editor -DestinationPath dist/xbetune-ini-editor-windows-x64.zip -Force
     foreach ($folder in @('dist/diag-overlay-patcher','dist/XBETune-Debug')) {
         New-Item -ItemType Directory -Force (Join-Path $folder 'tools') | Out-Null
         Copy-Item $helper (Join-Path $folder 'tools/XboxImageXploder') -Recurse -Force
