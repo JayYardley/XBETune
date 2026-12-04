@@ -87,9 +87,9 @@ def inventory(x,res):
     from .xploder_adapter import shared_plan
     from .patch import PatchError
     from .display_compatibility import COLOR
-    for label,draw,capture in (("bounded_reuse_experiment",False,False),("bounded_draw_reuse_experiment",True,False),("bounded_game_draw_experiment",True,True)):
+    for label,draw,capture,copy in (("bounded_reuse_experiment",False,False,False),("bounded_draw_reuse_experiment",True,False,False),("bounded_game_draw_experiment",True,True,False),("bounded_frame_copy_experiment",True,False,True)):
         try:
-            identity=identities(x,res,draw=draw,capture=capture)
+            identity=identities(x,res,draw=draw,capture=capture,copy=copy)
             cfg,call=identity[:2];n=len(payloads(call,call&~3,*identity)[0])
             shared_plan([("reuse-code","code",n),("reuse-state","data",storage_size(cfg))])
             lifecycle[label]={"eligible_for_review":True,"code_bytes":n,"data_bytes":storage_size(cfg),
