@@ -3,9 +3,9 @@ import pytest
 from xbetune import direct_scene_probe as D,direct_scene_draw as G,direct_composite_geometry as V
 from xbetune.patch import PatchError
 from xbetune import direct_scene_pixels as P,normalized_scene_state as N
-from xbetune import deferred_render_state as R,deferred_sampler_state as T
+from xbetune import deferred_render_state as R,deferred_sampler_state as T,persistent_scene_probe as L
 
-@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")])
+@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")])
 def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     pixel_mode=mode in ("pixels","normalized_pixels");normalized=mode in ("normalized","normalized_pixels")
     u=pytest.importorskip("unicorn")
@@ -14,6 +14,8 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     cave,target,state,sp,stop=0x11000,0x21000,0x24000,0x58000,0x59000
     cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":None,"nominal_pixel_bytes":640*480*4}
     names={**D.APIS,**G.APIS,**(P.APIS if pixel_mode else {})};apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
+    retained=mode=="retained";draw_base=state+L.DRAW_BASE if retained else state
+    if retained:cfg["reuse_draw"]=True
     originals={};setter_calls=0
     if normalized:
         for key,M,base,fields in (("render",R,0x30000,R.FIELDS),("sampler",T,0x34000,T.FIELDS)):
@@ -38,7 +40,13 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         assert N.protected(cfg)
         overlap={**cfg,"sampler_contract":{**cfg["sampler_contract"],"cache_base":cfg["render_contract"]["cache_base"]+4*82}}
         with pytest.raises(PatchError,match="overlap"):N.protected(overlap)
-    payload=D.blob(cave,target,state,apis,cfg,binding=mode)
+    if retained:
+        rows=[[0x10010,0x23000,"Direct3D_CreateDevice"],[0x10020,0x23100,"D3DDevice_Reset"]]
+        payload,hooks=L.payloads(cave,state,cfg,0x10000,target,apis,1,rows)
+        from xbetune.xploder_adapter import shared_plan
+        assert shared_plan([("reuse-code","code",len(payload)),("reuse-state","data",L.storage_size(cfg))])["capacity_bytes"]==32768
+        em.mem_write(0x23000,b"\xc2\x18\x00");em.mem_write(0x23100,b"\xc2\x04\x00")
+    else:payload=D.blob(cave,target,state,apis,cfg,binding=mode)
     if normalized:assert shared_plan([("scene-code","code",len(payload)),("scene-state","data",D.storage_size(mode))])["capacity_bytes"]==32768
     assert len(payload)<0x10000
     em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
@@ -48,7 +56,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     tex,view,dest,original,t0,stream=0x61000,0x62000,0x63000,0x64000,0x65000,0x66000
     current=original;depth=0;vp=(0,0,640,480,0,0x3f800000)
     textures=[t0,0,0,0];fvf=2;refs=dict.fromkeys((tex,view,dest,original,t0,stream),0)
-    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0
+    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0;allocations=[]
     def acquire(v):
         if v:refs[v]+=1
         return v
@@ -67,12 +75,14 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         n=names[k][1];args=struct.unpack("<"+"I"*n,bytes(m.mem_read(top+4,n*4))) if n else ()
         result=0
         if k=="texture":
-            assert args==(640,480,1,1,0x12,0,state+D.TEX)
+            assert args==(640,480,1,1,0x12,0,state+(L.TEX if retained else D.TEX))
+            allocations.append("texture")
             m.mem_write(args[-1],struct.pack("<I",acquire(tex)))
         elif k=="view":
             assert args==(tex,0);result=acquire(view)
         elif k=="depth":
-            assert args==(1280,720,0x12,state+G.DEST)
+            assert args==(1280,720,0x12,draw_base+G.DEST)
+            allocations.append("destination")
             if scenario=="dest_failure":result=0x80004005
             elif scenario=="dest_alias":m.mem_write(args[-1],struct.pack("<I",original))
             else:m.mem_write(args[-1],struct.pack("<I",acquire(dest)))
@@ -90,7 +100,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
             assert args[:3]==(0,0,0xf0)
             clears.append(current)
         elif k=="idle":pass
-        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws))
+        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws) or scenario=="late_busy" and len(draws)>=2)
         elif k=="get_pixel":
             assert args[0]==0;m.mem_write(args[1],struct.pack("<I",1 if scenario=="pixel_shader" else 0))
         elif k=="get_texture":result=acquire(textures[args[0]])
@@ -111,7 +121,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         elif k=="draw":
             assert current==dest and depth==0 and vp==(0,0,1280,720,0,0x3f800000)
             assert textures==[tex,0,0,0] and fvf==0x104
-            assert args==(6,4,state+G.VERTICES,24)
+            assert args==(6,4,draw_base+G.VERTICES,24)
             assert bytes(m.mem_read(args[2],96))==V.geometry((640,480),0x12,"4:3")[0]
             if normalized:
                 for key in ("render","sampler"):
@@ -129,11 +139,31 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         m.reg_write(U.UC_X86_REG_EAX,result);m.reg_write(U.UC_X86_REG_ECX,0xdead)
         m.reg_write(U.UC_X86_REG_EFLAGS,0x246)
     em.hook_add(u.UC_HOOK_CODE,hook)
-    for _ in range(2):
+    for i in range(5 if retained else 2):
+        if retained and scenario=="reset" and i==1:
+            a,b=hooks[2];entry=a+5+struct.unpack_from("<i",b,1)[0]
+            em.mem_write(sp,struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
+            em.emu_start(entry,stop,count=5000)
+            assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
         em.mem_write(sp,struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
         em.reg_write(U.UC_X86_REG_EAX,0x12345678);em.reg_write(U.UC_X86_REG_EFLAGS,0x203)
         em.emu_start(cave,stop,count=25000)
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
+    if retained:
+        raw=bytes(em.mem_read(state,L.storage_size(cfg)));summary=L.summarize(raw,cfg)
+        expected={"ok":"completed","dest_failure":"stopped","dest_alias":"quarantined","bind_ignored":"stopped","pixel_shader":"stopped","draw_busy":"quarantined","state_fail":"quarantined","restore_fail":"quarantined","reset":"quarantined","late_busy":"quarantined"}[scenario]
+        assert summary["status"]==expected
+        assert allocations==["texture","destination"]
+        assert original_calls==[0x12345678]*5
+        assert draws==[dest]*({"ok":3,"draw_busy":1,"state_fail":1,"restore_fail":1,"reset":1,"late_busy":2}.get(scenario,0))
+        assert summary["matched_offscreen_draw_entries"]==({"ok":3,"reset":1,"late_busy":1}.get(scenario,0))
+        assert summary["private_destination_reused"]==(scenario=="ok")
+        assert not summary["pixels_verified"] and not summary["hd_output_verified"]
+        if expected in ("completed","stopped"):assert all(v==0 for v in refs.values())
+        else:assert refs[tex]==refs[view]==1
+        assert struct.unpack_from("<I",raw,L.DEST)==(0,)
+        assert struct.unpack_from("<3I",raw,L.TEX)==(0,0,0)
+        return
     raw=bytes(em.mem_read(state,D.storage_size(mode)));summary=D.summarize(raw,cfg,binding=mode)
     expected={"ok":8,"dest_failure":1,"dest_alias":3,"bind_ignored":5,"pixel_shader":7,"draw_busy":9,"state_fail":10,"restore_fail":11,"sampler_skip":7,"sampler_restore":10,"late_cache_change":10}[scenario]
     assert summary["offscreen_composite_status"]==G.RESULTS[expected]
