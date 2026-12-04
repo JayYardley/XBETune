@@ -195,6 +195,9 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
                 problems.append(f"{recipe.id}: {message}")
             else:
                 warnings.append(f"{recipe.id}: {message}")
+    from .display_compatibility import assess
+    for issue in assess(xbe,res,experiment):
+        (problems if issue.level=="block" else warnings).append(issue.message)
     return problems, warnings
 
 

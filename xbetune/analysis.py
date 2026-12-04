@@ -30,6 +30,7 @@ BACKBUF_FMTS = {0x05, 0x06, 0x07, 0x11, 0x12, 0x1E}
 PP_FIELDS = {
     0x08: ("BackBufferFormat", lambda v: v in BACKBUF_FMTS),
     0x0C: ("BackBufferCount", lambda v: 0 <= v <= 3),
+    0x14: ("SwapEffect", lambda v: 1 <= v <= 4),
     0x20: ("EnableAutoDepthStencil", lambda v: v in (0, 1)),
     0x24: ("AutoDepthStencilFormat", lambda v: 0x2A <= v <= 0x31),
     0x28: ("Flags", lambda v: v <= 0x1FF),   # LOCKABLE=1, WIDESCREEN=0x10, INTERLACED=0x20, PROGRESSIVE=0x40 (verify per XDK)
