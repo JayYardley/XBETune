@@ -20,6 +20,14 @@ def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
     """Link trusted repository C source at its actual candidate address."""
     if not 0x10000<=base<0x7fff0000:raise PatchError("Invalid runtime link address")
     if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory","xbt_load_standard_debug","xbt_load_standard_debug_stream"):raise PatchError("Unknown runtime entry")
+    from . import runtime_payload_bundle as B
+    # CI builds the trusted relocatable bundle before packaging. Explicit
+    # developer source overrides keep the independent native linker path.
+    if source is None and B.BUNDLE.exists() and base%B.ALIGNMENT==0:
+        try:return B.load(B.BUNDLE,entry_name,base,source=B.SOURCE)
+        except (OSError,ValueError,TypeError,KeyError) as exc:raise PatchError("Packaged runtime payload refused: "+str(exc)) from exc
+    if getattr(__import__("sys"),"frozen",False):
+        raise PatchError("Packaged runtime payload unavailable or link address is not 256-byte aligned")
     source=Path(source) if source else Path(__file__).resolve().parents[1]/"runtime"/"ini_reader.c"
     tools={k:shutil.which(k) for k in ("gcc","ld","objcopy","nm")}
     if not all(tools.values()) or not source.is_file():raise PatchError("Linux i386 compiler and trusted runtime source required")
