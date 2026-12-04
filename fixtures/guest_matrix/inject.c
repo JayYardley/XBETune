@@ -37,7 +37,9 @@ __asm__(".text\n"
 
 int main(void) {
     unsigned first,second,state,enabled,loaded;
+ #ifndef MISSING_IMPORT_FIXTURE
     keep[0]=(uintptr_t)XeImageFileName;
+    #endif
     keep[1]=(uintptr_t)NtOpenFile;
     keep[2]=(uintptr_t)NtReadFile;
     keep[3]=(uintptr_t)NtClose;
@@ -47,6 +49,11 @@ int main(void) {
     first=fixture_hook();
     second=fixture_hook();
     state=reserve.data[0];enabled=reserve.data[1];loaded=reserve.data[2];
+#ifdef RELOCATED_FIXTURE
+    /* A relocated diagnostic reports via independent memory readback;
+     * this original program does not know its newly allocated state VA. */
+    debugPrint("XBT_RELOCATED_ORIGINAL: %s\n",first==0x1234abcd && second==0x1234abcd?"PASS":"FAIL");
+#endif
     debugPrint("Original call: %08x / %08x\n",first,second);
     debugPrint("State / value / loaded: %u / %u / %u\n",state,enabled,loaded);
 #ifdef TIMING_FIXTURE

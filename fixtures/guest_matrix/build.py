@@ -102,6 +102,28 @@ def main(nxdk,out):
             doc.set_hardware(sec,{**stock(),"cpu_hz":1400000000 if mode else 733333333,"timing_mode":mode})
             put(folder,"xbetune.ini",doc.render())
         pack(nxdk,folder,out/("timing-"+label+".iso"))
+    # Test both section allocation and real loader import relocation.
+    # The original nxdk fixture intentionally omits XeImageFileName;
+    # source-reviewed direct compiler-generated import references only.
+    from xbetune.import_relocation import inventory
+    raw=compile_xbe(nxdk,buildroot/"relocated","inject.c","#define RELOCATED_FIXTURE 1\n#define MISSING_IMPORT_FIXTURE 1\n")
+    x=Xbe(raw)
+    hook=unique_va(x,b"\xb8\x48\x54\x42\x58")+5
+    analysis=SimpleNamespace(disasm_function=lambda va:[(hook,5,"call","fixture_target")],funcs={},xrefs={},branch_destinations=())
+    report=inventory(x)
+    assert not report["ambiguous_count"]
+    assert 326 not in x.kernel_imports.values()
+    approval={"source_sha256":x.sha256(),"all_consumers_reviewed":True,
+              "operand_vas":[r["operand_va"] for r in report["references"]]}
+    patched,manifest=build(x,analysis,path="default.xbe",ini_name="xbetune.ini",call_va=hook,cave_va=None,reviewed=True,relocate_headers=True,import_review=approval)
+    (out/"relocated-manifest.json").write_text(json.dumps(manifest,indent=2))
+    (out/"relocated-review.json").write_text(json.dumps(report,indent=2))
+    section=manifest["configuration"]["section"]
+    for label,binary,enabled in (("baseline",raw,None),("enabled",patched,1),("disabled",patched,0),("missing",patched,None)):
+        folder=buildroot/("relocated-"+label);folder.mkdir()
+        put(folder,"default.xbe",binary)
+        if enabled is not None:put(folder,"xbetune.ini",("["+section+"]\nenabled="+str(enabled)+"\n").encode("ascii"))
+        pack(nxdk,folder,out/("relocated-"+label+".iso"))
     shutil.rmtree(buildroot)
     (out/"SHA256SUMS").write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in sorted(out.iterdir())))
 

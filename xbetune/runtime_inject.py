@@ -73,7 +73,7 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     timing_original=None
@@ -98,20 +98,31 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         raise PatchError("Incomplete timing review")
     info=I.inspect(xbe,path,ini_name,patch_id)
     original=xbe
+    import_plan=None
+    if import_review is not None and (not relocate_headers or extend_kernel):
+        raise PatchError("Import relocation requires independent sections, not in-place extension")
     if not info["existing_imports_eligible"] and extend_kernel:
         from .runtime_structure import extend_imports
         xbe=extend_imports(xbe,analysis,I.REQUIRED.values(),reviewed=reviewed)
         current=I.inspect(xbe,path,ini_name,patch_id)
         info={**current,"descriptor":info["descriptor"]}
-    if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
+    if not info["existing_imports_eligible"] and import_review is None:raise PatchError("; ".join(info["missing_or_ambiguous"]))
     header_plan=None
     if relocate_headers:
         if cave_va is not None or data_header is not None or data_va is not None:
             raise PatchError("Relocated header allocation replaces manual code/data locations")
         from .runtime_structure import relocate_section_table,append_section
-        xbe,header_plan=relocate_section_table(xbe,analysis,2,reviewed=reviewed)
-        xbe,cave_va=append_section(xbe,".xbtcode",8192,header_plan["metadata_vas"][0],executable=True,reviewed=True)
-        data_header=header_plan["metadata_vas"][1]
+        xbe,header_plan=relocate_section_table(xbe,analysis,3 if import_review is not None else 2,reviewed=reviewed)
+        offset=0
+        if import_review is not None:
+            from .import_relocation import relocate
+            xbe,import_plan=relocate(original,xbe,I.REQUIRED.values(),header_plan["metadata_vas"][0],import_review,analysis,reviewed=True)
+            current=I.inspect(xbe,path,ini_name,patch_id)
+            info={**current,"descriptor":info["descriptor"]}
+            if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
+            offset=1
+        xbe,cave_va=append_section(xbe,".xbtcode",8192,header_plan["metadata_vas"][offset],executable=True,reviewed=True)
+        data_header=header_plan["metadata_vas"][offset+1]
     elif cave_va is None:raise PatchError("Select reviewed code cave or header relocation")
     old=_space(xbe,call_va,5,executable=True)
     if old[0]!=0xe8 or not any(a==call_va and n==5 and mn=="call" for a,n,mn,_ in analysis.disasm_function(call_va)):
@@ -176,6 +187,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
               "extended_kernel_imports":xbe.kernel_imports!=original.kernel_imports,"new_data_section":data_header is not None,"reserved_data_storage":data_va is not None,
               "diagnostic_only":timing_va is None,"requires_unsigned_xbe_support":True}
     if header_plan is not None:manifest["section_table_copy"]=header_plan
+    if import_plan is not None:manifest["import_relocation"]=import_plan
     if timing_va is not None:
         manifest.update(timing_va=timing_va,timing_read_va=timing_read_va,timing_original_hz=timing_original,
                         timing_review_required=True,timing_value_va=storage+4,hardware_clock_change=False)
