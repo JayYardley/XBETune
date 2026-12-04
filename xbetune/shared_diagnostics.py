@@ -3,8 +3,8 @@
 Compose passive standard diagnostics and a compact overlay in one strict
 32 KiB RX/RW allocation. No automatic retail hook approval. The original
 source, storage-only control, runtime-only control and combined candidate
-are distinct local artifacts. Linux i386 compiler + trusted Xploder helper
-are currently required; this is not yet the packaged Windows auto path.
+are distinct local artifacts. A verified packaged i386 payload (or Linux development linker) and trusted
+Xploder helper are required. Reviewed hook selection is still mandatory.
 """
 import hashlib
 from pathlib import Path
