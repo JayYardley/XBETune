@@ -123,6 +123,7 @@ def classify(report):
 def matched(report,history,source,hardware):
     if not isinstance(report,dict) or not R.valid(report) or report.get("issue") is not None or report.get("report_id")!=history.get("report_id"):return None
     if report.get("source_sha256")!=source or report.get("patched_sha256")!=history.get("sha256"):return None
+    if report.get("configuration_identity")!=history.get("configuration_identity"):return None
     key=history.get("key","")
     if not key.startswith("plan:") or not R.hashval(key[5:]) or report.get("plan_sha256")!=key[5:]:return None
     if report.get("baseline")!="yes" or report.get("outcome")!=history.get("outcome") or R.hardware_key(report)!=R.hardware_key({"hardware":hardware}):return None
