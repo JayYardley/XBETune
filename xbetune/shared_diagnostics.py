@@ -15,6 +15,10 @@ from .xbe import Xbe
 from .patch import PatchError
 from .runtime_graphics import checked_session
 
+class OptionalLedgerUnavailable(PatchError):
+    """Only known optional-ledger preflight blockers permit fallback."""
+
+
 def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
             mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
             width=640,height=480,scale=2,origin_x=16,origin_y=16,
@@ -58,14 +62,17 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     ledger_identity=None
     if ledger:
         from . import surface_lifetime as L, surface_ledger as G
-        ledger_identity=L.pair(x,res)
+        try:ledger_identity=L.pair(x,res)
+        except PatchError as exc:raise OptionalLedgerUnavailable(str(exc)) from exc
         create,release,ct,rt,slot=ledger_identity
         spans=[(init_call,5),(call,5),(create,5),(release,5)]
         if allocator:spans.append((allocator[0],6))
         if any(a<b+m and b<a+n for i,(a,n) in enumerate(spans) for b,m in spans[:i]):
-            raise PatchError("Ledger and diagnostic hook spans overlap")
+            raise OptionalLedgerUnavailable("Ledger and diagnostic hook spans overlap")
         n=len(G.blob(create,ct,create,1,slot))+len(G.blob(create,rt,create,2,slot))
         parts.extend([("ledger-code","code",n),("ledger-data","data",G.SIZE)])
+        try:X.shared_plan(parts)
+        except PatchError as exc:raise OptionalLedgerUnavailable("Ledger cannot fit shared allocation: "+str(exc)) from exc
     workspace,layout,journal=X.shared_workspace(src,parts,helper,runner=runner,stopped=stopped)
     locations={r["name"]:r for r in layout["layout"]["components"]}
     expanded=Xbe(workspace)
@@ -162,9 +169,19 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     width,height=dimensions(x,res)
     if stopped():raise PatchError("Cancelled")
     progress("Preparing shared 32 KiB diagnostic controls…")
-    final,m,e,storage,runtime=compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
-        source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=ledger,helper=helper,
-        reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped)
+    def build_selected(with_ledger):
+        return compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
+            source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=with_ledger,helper=helper,
+            reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped)
+    ledger_note=None
+    try:final,m,e,storage,runtime=build_selected(ledger)
+    except OptionalLedgerUnavailable as exc:
+        if not ledger or stopped():raise
+        ledger=False;ledger_note=str(exc)
+        progress("Optional surface ledger unavailable; preparing runtime and overlay without it…")
+        final,m,e,storage,runtime=build_selected(False)
+    e["ledger_requested"]=ledger or ledger_note is not None
+    e["ledger_unavailable_reason"]=ledger_note
     if X.restore(storage,e["workspace_journal"])!=bytes(x.data):raise PatchError("Storage rollback differs")
     # Build the entire export privately and publish only after readback.
     with tempfile.TemporaryDirectory(prefix="xbetune-composition-",dir=out.parent) as tmp:
@@ -205,4 +222,5 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
             "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
+            "ledger_unavailable_reason":ledger_note,
             "controls":["clean","storage-only","runtime-only","combined"]}
