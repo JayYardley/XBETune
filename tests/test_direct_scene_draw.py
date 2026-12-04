@@ -5,9 +5,9 @@ from xbetune.patch import PatchError
 from xbetune import direct_scene_pixels as P,normalized_scene_state as N
 from xbetune import deferred_render_state as R,deferred_sampler_state as T
 
-@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")])
+@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")])
 def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
-    pixel_mode=mode=="pixels";normalized=mode=="normalized"
+    pixel_mode=mode in ("pixels","normalized_pixels");normalized=mode in ("normalized","normalized_pixels")
     u=pytest.importorskip("unicorn")
     from unicorn import x86_const as U
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x50000)
@@ -39,7 +39,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         overlap={**cfg,"sampler_contract":{**cfg["sampler_contract"],"cache_base":cfg["render_contract"]["cache_base"]+4*82}}
         with pytest.raises(PatchError,match="overlap"):N.protected(overlap)
     payload=D.blob(cave,target,state,apis,cfg,binding=mode)
-    if normalized:assert shared_plan([("scene-code","code",len(payload)),("scene-state","data",N.SIZE)])["capacity_bytes"]==32768
+    if normalized:assert shared_plan([("scene-code","code",len(payload)),("scene-state","data",D.storage_size(mode))])["capacity_bytes"]==32768
     assert len(payload)<0x10000
     em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
     for k,va in apis.items():
@@ -162,7 +162,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     if pixel_mode:
         assert summary["private_destination_retained"]==(scenario=="ok")
         if scenario=="ok":
-            assert P.layout(raw,cfg)==(0x1000000,5120,1280*720*4,4)
+            assert P.layout(raw[:P.SIZE],cfg)==(0x1000000,5120,1280*720*4,4)
             assert summary["restart_recommended"]
             def read(va,n):
                 if va==state:return raw
