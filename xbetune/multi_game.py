@@ -133,7 +133,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                             E.note_candidate(folder,target,meta,"plan:"+meta["plan_sha256"])
                             row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",
                                        author="XBETune",reason="",configuration=C.binding(rel,meta),recovery=provenance)
-                        except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError) as exc:
+                        except (PatchError,OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError) as exc:
                             if stopped():raise A.PipelineError("Cancelled")
                             row["reason"]="Recovery unavailable: "+str(exc)[:300]
                             for p in out.parent.glob(out.name+"*"):p.unlink()
