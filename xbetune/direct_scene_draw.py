@@ -26,7 +26,7 @@ RESULTS={0:"not_attempted",1:"destination_hresult_failure",2:"destination_null",
          9:"draw_returned_busy",10:"state_restoration_mismatch",11:"original_restoration_mismatch",
          12:"ambiguous_destination_output"}
 
-def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False,retained_dest=None):
+def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False,retained_dest=None,source_draw=None):
     if retained_dest is not None and (pixels or normalized):raise PatchError("Separate retained draw stage required")
     norm_state=state+(P.SIZE-SIZE if pixels else 0)
     def a(k):return u32(state+k)
@@ -81,7 +81,9 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
             c.emit(b"\x3b\x05"+a(k));je("draw_dest_alias")
         put(DEST_OWNED,1)
         if retained_dest is not None:store(retained_dest)
-        clear(0xff4080c0);idle("draw_operation_end",4)
+        clear(0xff000000 if source_draw is not None else 0xff4080c0)
+        if source_draw is not None:source_draw()
+        idle("draw_operation_end",4)
         for i,v in enumerate((0,0,1280,720,0,0x3f800000)):put(OUTPUT_VIEWPORT+i*4,v)
         push(0);pushmem(DEST);call("set_target")
         push(state+OUTPUT_VIEWPORT);call("set_viewport")
