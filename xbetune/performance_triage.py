@@ -24,7 +24,9 @@ def for_report(report):
     counts=clean_counts(probe)
     if pressure and pressure["failure_observed"]:
         cls=pressure.get("classification")
-        if cls=="post_failure_aggregate_shortfall":
+        if pressure.get("constraint_class") in ("empty_or_reversed_window","non_power_of_two_alignment","request_exceeds_window"):
+            out.append(advice("allocation_request_constraints",105,"The failed allocation has invalid or insufficient declared address-window/alignment constraints.","Review original call arguments and size calculation. Do not prioritize heap reduction on this observation alone."))
+        elif cls=="post_failure_aggregate_shortfall":
             out.append(advice("memory_cost",100,"Available pages after a null return were below the rounded request.","Review independently recognized lower-cost graphics configurations. Repeat the measurement."))
         elif cls=="aggregate_sufficient_cause_unknown":
             out.append(advice("allocation_constraints",100,"Aggregate pages could cover the failed request; contiguity is unknown.","Inspect physical bounds, alignment and contiguous availability. Do not infer that a smaller heap is safe."))

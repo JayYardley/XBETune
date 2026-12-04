@@ -55,6 +55,7 @@ def analyze(snapshot):
     lower=(low+PAGE-1)//PAGE*PAGE
     upper=min(ram,(high+1)//PAGE*PAGE)
     eligible=largest_eligible=largest_aligned=0
+    fitting_runs=0;fitting_starts=0
     for a,b in merged:
         a=max(a,lower);b=min(b,upper)
         if b<=a:continue
@@ -62,6 +63,9 @@ def analyze(snapshot):
         largest_eligible=max(largest_eligible,b-a)
         aligned=(a+alignment-1)//alignment*alignment
         largest_aligned=max(largest_aligned,max(0,b-aligned))
+        if b-aligned>=needed:
+            fitting_runs+=1
+            fitting_starts+=1+(b-aligned-needed)//alignment
     if total<needed:classification="insufficient_total_free"
     elif eligible<needed:classification="physical_range_restriction"
     elif largest_eligible<needed:classification="fragmented_within_range"
@@ -74,6 +78,8 @@ def analyze(snapshot):
             "largest_eligible_run_bytes":largest_eligible,
             "largest_aligned_run_bytes":largest_aligned,"alignment_bytes":alignment,
             "classification":classification,
+            "fitting_run_count":fitting_runs,"aligned_candidate_start_count":fitting_starts,
+            "minimum_request_reduction_bytes":max(0,needed-largest_aligned),
             "interpretation":"External snapshot only; not proof of the cause of a runtime failure, allocator eligibility, or a successful future allocation."}
 
 def load(path):
@@ -97,4 +103,7 @@ def describe(summary):
           ("Largest eligible run","largest_eligible_run_bytes"),("Largest aligned run","largest_aligned_run_bytes"))
     return "\n".join([LABELS[summary["classification"]],""]+
         [f"{label}: {summary[k]/1048576:.3f} MiB ({summary[k]:,} bytes)" for label,k in keys]+
-        [f"Free runs: {summary['free_run_count']}","",summary["interpretation"]])
+        [f"Free runs: {summary['free_run_count']}",
+         f"Runs fitting this request: {summary.get('fitting_run_count','unknown')}",
+         f"Arithmetically eligible aligned starts: {summary.get('aligned_candidate_start_count','unknown')}",
+         f"Page-rounded request reduction needed to fit largest aligned run: {summary.get('minimum_request_reduction_bytes',0):,} bytes (snapshot only)","",summary["interpretation"]])

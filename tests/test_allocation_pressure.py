@@ -58,3 +58,20 @@ def test_refusals_and_unknown_fragmentation():
         with pytest.raises(DebugError):A.summarize(bad,166)
     x,res,call,_=fixture()
     with pytest.raises(PatchError,match="MmQueryStatistics"):A.recipes(x,res,call,TEXT+0xd00,DATA+0xc00)
+
+
+def test_request_constraints_are_separate_from_aggregate_pressure():
+    from xbetune import failure_diagnosis as D
+    s=A.summarize(struct.pack("<13I",2,6*1048576,0,4*1048576-1,4096,4,0,16384,2048,0,0,0,0),166)
+    assert s["classification"]=="aggregate_sufficient_cause_unknown"
+    assert s["constraint_class"]=="request_exceeds_window"
+    c=reports.clean_allocation_pressure({**s,"mode":"allocation_pressure","allocator_ordinal":166})
+    assert c["window_upper_bound_bytes"]==4*1048576
+    assert reports.clean_allocation_pressure(c)==c
+    assert reports.clean_allocation_pressure({**c,"constraint_class":"window_not_disproven"}) is None
+    result=D.classify({"baseline":"yes","outcome":"black_screen","stage_probe":c})
+    assert result["code"]=="contiguous_request_constraint" and not result["memory_priority"]
+    assert A.constraint_summary(4096,0,4096)["constraint_class"]=="empty_or_reversed_window"
+    assert A.constraint_summary(4096,8192,3)["constraint_class"]=="non_power_of_two_alignment"
+    assert A.constraint_summary(4097,8191,4096)["constraint_class"]=="request_exceeds_window"
+    assert A.constraint_summary(4096,8192,4096)["constraint_class"]=="window_not_disproven"

@@ -47,3 +47,12 @@ def test_load_and_description(tmp_path):
     r=load(p)
     assert r["classification"]=="fragmented_within_range"
     assert "no single contiguous run" in describe(r)
+
+
+def test_aligned_fit_counts_and_reduction_bound():
+    s=analyze(snapshot([(0,8),(12,4)],3,alignment=2*PAGE))
+    assert s["fitting_run_count"]==2 and s["aligned_candidate_start_count"]==4
+    assert s["minimum_request_reduction_bytes"]==0
+    s=analyze(snapshot([(0,2),(4,2)],3))
+    assert s["fitting_run_count"]==s["aligned_candidate_start_count"]==0
+    assert s["minimum_request_reduction_bytes"]==PAGE

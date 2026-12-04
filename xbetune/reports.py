@@ -386,7 +386,7 @@ def load_shared_cache(root):
 
 
 def clean_allocation_pressure(sample):
-    from .allocation_pressure import MAX_PAGES,classify
+    from .allocation_pressure import MAX_PAGES,classify,constraint_summary
     if not isinstance(sample,dict) or sample.get("mode")!="allocation_pressure":return None
     ordinal=sample.get("allocator_ordinal")
     observed=sample.get("failure_observed")
@@ -418,8 +418,11 @@ def clean_allocation_pressure(sample):
     else:
         if alignment is not None:return None
         window=None
+    constraints=constraint_summary(size,window,alignment)
+    # Recompute rather than trusting an uploaded classification.
+    if any(k in sample and sample[k]!=v for k,v in constraints.items()):return None
     return {**out,"requested_bytes":size,"statistics_status":status,**pages,
-            "alignment_bytes":alignment,"physical_window_bytes":window,"classification":result}
+            "alignment_bytes":alignment,"physical_window_bytes":window,"classification":result,**constraints}
 
 def clean_memory_ledger(sample):
     from .memory_ledger import CAPACITY,FAULTS

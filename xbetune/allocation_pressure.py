@@ -101,6 +101,23 @@ def validate(x,d):
         if not sec or va+n>sec.vaddr+min(sec.vsize,sec.raw_size) or (not sec.executable if i<2 else not sec.writable):raise DebugError("Invalid pressure probe section")
     return hook,stub
 
+def constraint_summary(size,window,alignment):
+    """Best-case bound from the privacy-safe span, never a free-range map.
+
+    No starting address is needed to prove a request larger than the
+    entire page-rounded window cannot fit. A large enough window is not
+    proof of a feasible aligned starting address or contiguous free run.
+    """
+    required=(size+PAGE-1)//PAGE*PAGE
+    if window is None:return {"required_page_bytes":required,"window_upper_bound_bytes":None,"constraint_class":"implicit_bounds_unknown"}
+    upper=window//PAGE*PAGE
+    if not size:kind="zero_size_request"
+    elif not window:kind="empty_or_reversed_window"
+    elif alignment and (alignment&(alignment-1) or alignment>0x80000000):kind="non_power_of_two_alignment"
+    elif required>upper:kind="request_exceeds_window"
+    else:kind="window_not_disproven"
+    return {"required_page_bytes":required,"window_upper_bound_bytes":upper,"constraint_class":kind}
+
 def classify(request,available,status):
     if status!=0:return "statistics_unavailable"
     if not request:return "zero_size_request"
@@ -125,6 +142,7 @@ def summarize(raw,ordinal):
             "lowest_physical":low if ordinal==166 else None,"highest_physical":high if ordinal==166 else None,
             "alignment_bytes":align if ordinal==166 else None,"protect":protect if ordinal==166 else None,
             "classification":classify(size,available,status),
+            **constraint_summary(size,max(0,high-low+1) if ordinal==166 else None,align if ordinal==166 else None),
             "interpretation":"Physical page counts immediately after first null return, not a pre-call snapshot or a physical free-range map."}
 
 def capture(read,storage,ordinal):

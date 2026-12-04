@@ -51,6 +51,8 @@ def classify(report):
     pressure=R.clean_allocation_pressure(probe)
     if pressure and pressure["failure_observed"]:
         cls=pressure["classification"]
+        if pressure.get("constraint_class") in ("empty_or_reversed_window","non_power_of_two_alignment","request_exceeds_window"):
+            return result("contiguous_request_constraint","Selected failed request has an empty/reversed physical window, unsupported alignment or a page-rounded size exceeding the entire window.","Inspect the original allocator arguments and size calculation before changing heaps; aggregate free pages cannot resolve an impossible request window.")
         if cls=="post_failure_aggregate_shortfall":
             return result("post_failure_shortfall","After a null allocation, available pages were below the rounded request.","Prioritize recognized graphics memory reductions; inspect allocation timing.",True)
         if cls=="aggregate_sufficient_cause_unknown":
@@ -127,7 +129,7 @@ def matched_retest(report,history,parent_report,session):
 # These observations favor checking the changed presentation/size arguments
 # before more memory reductions. They do not establish that RAM is sufficient.
 ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphics_call_returned",
-                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation"))
+                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint"))
 
 def session_diagnosis(session,evidence):
     """Revalidate the newest local test and any linked diagnostic observation.
@@ -145,7 +147,7 @@ def session_diagnosis(session,evidence):
     direct=matched(parent,last,session.get("source_sha256"),session.get("hardware",{}))
     if direct is None:return None
     if direct["memory_priority"] or direct["code"] in ("graphics_call_error","graphics_call_returned",
-            "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation"):
+            "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint"):
         return direct
     links=session.get("diagnostic_links",{})
     link=links.get(last.get("sha256"),{}) if isinstance(links,dict) else {}
