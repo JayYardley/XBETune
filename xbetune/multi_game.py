@@ -266,9 +266,7 @@ def record(folder,s,outcome,obs):
         s["multi_recovery_history"]={**q,"status":"tested","directory":c["directory"],"report_id":r["report_id"],"game_outcome":outcome}
         s.pop("multi_recovery",None)
         s["message"]="Diagnostic-led experiment result saved. Individual compatibility remains unverified."
-        if s.get("multi_recovery",{}).get("status")=="queued" and not s.get("multi_isolation"):
-        s["multi_recovery"]["status"]="ready";s["phase"]="prepare";s["message"]="Preparing one isolated graphics-memory experiment from matching local diagnostic evidence."
-    A.save(folder,s);return r
+        A.save(folder,s);return r
     q=MR.request(s,m,leads,outcome,c)
     if q:s["multi_recovery"]=q
     if isolation:
@@ -290,4 +288,6 @@ def record(folder,s,outcome,obs):
             s["multi_isolation"]={"parent":dict(c),"pending":changed[:A.MAX_TESTS],"completed":[],"remaining_unattempted":max(0,len(changed)-A.MAX_TESTS)}
             s["phase"]="prepare";s["message"]="The combined test failed. XBETune will check changes separately."
             if any(F.rank(leads.get(tid)) for tid in changed):s["message"]+=" Local diagnostic observations prioritize the order, not the outcome."
+    if s.get("multi_recovery",{}).get("status")=="queued" and not s.get("multi_isolation"):
+        s["multi_recovery"]["status"]="ready";s["phase"]="prepare";s["message"]="Preparing one isolated graphics-memory experiment from matching local diagnostic evidence."
     A.save(folder,s);return r
