@@ -111,7 +111,9 @@ def scan(x,res,ram_mb=64,*,include_provenance=True):
     ownership=scan_ownership(x,res) if include_provenance else None
     from .texture_composite_paths import scan as scan_texture_composite
     composite=scan_texture_composite(x,res) if include_provenance else None
-    return {"texture_composite_paths":composite,"static_surface_dependencies":ownership,"scaling_paths":scaling,"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
+    from .output_strategies import inventory as output_inventory
+    strategies=output_inventory(x,res) if include_provenance else None
+    return {"output_strategies":strategies,"texture_composite_paths":composite,"static_surface_dependencies":ownership,"scaling_paths":scaling,"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
             "rows":rows,"scale_options":[{"dimensions":v,"pixel_fraction":v[0]*v[1]/(1280*720)} for v in SCALES],
             "interpretation":"Static feasibility only. No independently scalable internal surface or working upscale path is proven."}
 
