@@ -27,3 +27,16 @@ def test_exact_retest_hint():
 def test_retest_without_probe_not_a_hint():
     r,h,p,s=fixture();r.pop("stage_probe")
     assert D.matched_retest(r,h,p,s) is None
+
+
+def test_session_diagnosis_validates_local_identity_and_prefers_direct_measurements():
+    r,h,p,s=fixture()
+    s["history"]=[h]
+    assert D.session_diagnosis(s,[p,r])["memory_priority"]
+    assert D.session_diagnosis(s,[{**p,"issue":1},r]) is None
+    assert D.session_diagnosis({**s,"reports":[r["report_id"]]},[p,r]) is None
+    assert D.session_diagnosis({**s,"diagnostic_links":{}},[p,r])["code"]=="inconclusive"
+    direct={**p,"stage_probe":{"mode":"return","entered":1,"returned":1,"last_hresult":0x80004005}}
+    assert D.session_diagnosis(s,[direct,r])["code"]=="graphics_call_error"
+    assert D.session_diagnosis(s,[{**p,"audio":"yes"},r])["memory_priority"]
+    assert D.session_diagnosis(s,[{**p,"audio":"yes"}])["code"]=="audio_without_picture"

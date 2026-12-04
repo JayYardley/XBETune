@@ -55,6 +55,8 @@ def classify(report):
             return result("post_failure_shortfall","After a null allocation, available pages were below the rounded request.","Prioritize recognized graphics memory reductions; inspect allocation timing.",True)
         if cls=="aggregate_sufficient_cause_unknown":
             return result("contiguous_constraints_unknown","After a null allocation, aggregate pages could cover the request.","Inspect physical bounds, alignment and contiguous availability before further heap changes.")
+        if cls=="zero_size_request":
+            return result("zero_size_allocation","A selected allocator received a zero-byte request and returned null.","Inspect size calculation and the caller's handling of zero-size requests.")
         return result("contiguous_allocation_failure","A contiguous allocation returned null; usable statistics are unavailable.","Inspect the exact allocation request and constraints.")
     ledger=R.clean_memory_ledger(probe)
     trace=R.clean_memory_trace(probe)
@@ -81,7 +83,7 @@ def classify(report):
     return result("inconclusive","Failure reported; no decisive selected-call observation.","Collect signal, audio and failure timing or a matched diagnostic capture.")
 
 def matched(report,history,source,hardware):
-    if not isinstance(report,dict) or not R.valid(report) or report.get("report_id")!=history.get("report_id"):return None
+    if not isinstance(report,dict) or not R.valid(report) or report.get("issue") is not None or report.get("report_id")!=history.get("report_id"):return None
     if report.get("source_sha256")!=source or report.get("patched_sha256")!=history.get("sha256"):return None
     key=history.get("key","")
     if not key.startswith("plan:") or not R.hashval(key[5:]) or report.get("plan_sha256")!=key[5:]:return None
@@ -115,3 +117,33 @@ def matched_retest(report,history,parent_report,session):
     sample=clean_counts(report.get("stage_probe"))
     if sample is None or sample["mode"]!=report.get("diagnostic_mode") or sample["mode"] not in ("allocation","return","counter"):return None
     return classify(report)
+
+
+# These observations favor checking the changed presentation/size arguments
+# before more memory reductions. They do not establish that RAM is sufficient.
+ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphics_call_returned",
+                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation"))
+
+def session_diagnosis(session,evidence):
+    """Revalidate the newest local test and any linked diagnostic observation.
+
+    A direct measured hint takes precedence over an instrumented retest.
+    Never trust a cached UI diagnosis or a public report as a local observation.
+    """
+    history=session.get("history",[])
+    if not history:return None
+    last=history[-1]
+    ids=session.get("reports",[])
+    if last.get("report_id") not in ids:return None
+    local={r.get("report_id"):r for r in evidence if isinstance(r,dict) and r.get("issue") is None}
+    parent=local.get(last.get("report_id"))
+    direct=matched(parent,last,session.get("source_sha256"),session.get("hardware",{}))
+    if direct is None:return None
+    if direct["memory_priority"] or direct["code"] in ("graphics_call_error","graphics_call_returned",
+            "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation"):
+        return direct
+    links=session.get("diagnostic_links",{})
+    link=links.get(last.get("sha256"),{}) if isinstance(links,dict) else {}
+    retest=matched_retest(local.get(link.get("report_id")) if isinstance(link,dict) else None,last,parent,session)
+    if retest and (retest["memory_priority"] or retest["code"] in ISOLATION_HINTS):return retest
+    return direct

@@ -268,8 +268,15 @@ def test_startup_failure_prefers_exact_isolation_over_unrelated_experiment():
              {"key":parent.key,"outcome":"freeze","stage":parent.stage}]
     options=[parent,old,repeats,isolated,unrelated]
     assert P.select_next(options,{"history":history})[0]==isolated
-    memory=candidate("memory",(b,d),0,"research-memory-recovery-test")
+    extra=Recipe("extra","extra",0x10005,b"e",b"E")
+    memory=candidate("memory",(a,b,c,d,extra),0,"research-memory-recovery-test")
     assert P.select_next(options+[memory],{"history":history})[0]==memory
+    for code in ("audio_without_picture","graphics_call_error","contiguous_constraints_unknown","zero_size_allocation"):
+        assert P.select_next(options+[memory],{"history":history},{"code":code,"memory_priority":False})[0]==isolated
+    assert P.select_next(options+[memory],{"history":history},{"code":"post_failure_shortfall","memory_priority":True})[0]==memory
+    unrelated_memory=candidate("other-memory",(b,extra),999,"research-memory-recovery-other")
+    assert P.select_next(options+[unrelated_memory],{"history":history})[0]==isolated
+    assert P.select_next([parent,memory],{"history":history},{"code":"graphics_call_error"})[0]==memory
     # A previously failing subset is a soft penalty, not a ban.
     assert P.select_next([parent,old,repeats],{"history":history})[0]==repeats
 

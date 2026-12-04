@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=9
+DEVELOPMENT_REVISION=10
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -245,7 +245,7 @@ def isolation_rank(candidate,parent,failed):
     contained=sum(bool(v) and v<=edits for v in failed)
     return (-contained,-abs(len(units)-2*count))
 
-def select_next(candidates,s):
+def select_next(candidates,s,diagnosis=None):
     history=[h for h in s["history"] if h["key"]!="baseline"]
     tried={h["key"] for h in history}
     if len(history)>=MAX_TESTS:
@@ -277,13 +277,20 @@ def select_next(candidates,s):
     by_key={c.key:c for c in candidates}
     parent=by_key.get(last["key"]) if last and last["outcome"] in STARTUP_FAILURES else None
     failed=[recipe_edits(by_key[h["key"]]) for h in history[:-1] if h["outcome"] in STARTUP_FAILURES and h["key"] in by_key]
+    from .failure_diagnosis import ISOLATION_HINTS
+    isolate_first=bool(parent and diagnosis and diagnosis.get("code") in ISOLATION_HINTS and not diagnosis.get("memory_priority"))
     def priority(c):
         if c.stage.startswith("research-coordinated-"):
             return (4,c.score,0) if last and last["outcome"]=="no_improvement" else (-2,c.score,0)
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
             # Prefer smaller or memory-reduced changes after startup failure.
             if c.kind=="known":return (0,-sum(a!=b for a,b in zip(c.value,last["key"].removeprefix("hd:"))),-c.value.count("1"))
-            if c.stage.startswith("research-memory-recovery-"):return (5,c.score,0)
+            if c.stage.startswith("research-memory-recovery-"):
+                # Prefer recovery of the latest failed parent, not an older
+                # unrelated hypothesis. Graphics/constraint hints favor
+                # exact isolation first but never ban a memory experiment.
+                related=not parent or recipe_edits(parent)<recipe_edits(c)
+                return (3 if isolate_first or not related else 5,c.score,0)
             isolation=isolation_rank(c,parent,failed)
             if isolation is not None:return (4,*isolation,c.score)
             if c.stage.startswith("display-lean"):return (3,c.score,0)
@@ -339,7 +346,9 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             if previous:
                 required={(v.va,v.expected,v.new) for v in previous.value.recipes}
                 candidates=[c for c in candidates if c.kind!="generated" or required.issubset({(v.va,v.expected,v.new) for v in c.value.recipes})]
-        candidate,phase,message=select_next(candidates,s)
+        from .failure_diagnosis import session_diagnosis
+        diagnosis=session_diagnosis(s,evidence)
+        candidate,phase,message=select_next(candidates,s,diagnosis)
         # Do not ask users to test a byte-identical output twice. Failed writer
         # validation is a candidate rejection, not a gameplay observation.
         from .patch import PatchError
@@ -360,7 +369,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 if xbe.path and digest(xbe.path)!=s["source_sha256"]:raise PipelineError("The original executable changed.") from exc
                 shutil.rmtree(directory)
                 blocked.append(candidate.title+": "+str(exc));candidates=[c for c in candidates if c.key!=candidate.key]
-                candidate,phase,message=select_next(candidates,s)
+                candidate,phase,message=select_next(candidates,s,diagnosis)
         if candidate is None:
             s["development_revision"]=DEVELOPMENT_REVISION
             s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
