@@ -57,6 +57,9 @@ def classify(report):
     probe=report.get("stage_probe")
     from .surface_lifetime import clean as clean_lifetime
     lifetime=clean_lifetime(probe)
+    if not lifetime:
+        from .surface_ledger import clean as clean_ledger
+        lifetime=clean_ledger(probe)
     if lifetime and not lifetime["coverage_incomplete"] and lifetime["events"]:
         if lifetime["failed_creations"]:
             return result("paired_surface_error","A selected surface creation returned a failing HRESULT during the paired trace.",
