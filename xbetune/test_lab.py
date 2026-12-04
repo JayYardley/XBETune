@@ -203,6 +203,8 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     problems.extend(allocation_preflight(xbe,res,experiment.recipes))
     from .surface_dependency_groups import preflight as paired_preflight
     problems.extend(paired_preflight(xbe,res,experiment.recipes))
+    from .internal_composite_experiment import preflight as composite_preflight
+    problems.extend(composite_preflight(xbe,res,experiment))
     from .display_compatibility import assess
     for issue in assess(xbe,res,experiment):
         (problems if issue.level=="block" else warnings).append(issue.message)
