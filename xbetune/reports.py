@@ -507,7 +507,13 @@ def add_memory_checkpoints(report,profile):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","arena_usage","arena_highwater","arena_multi"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","allocation_order_trace","arena_usage","arena_highwater","arena_multi"):return False
+    if mode=="allocation_order_trace":
+        from .allocation_order_probe import clean
+        result=clean(sample)
+        if result is None:return False
+        report["stage_probe"]=result
+        return True
     if mode=="arena_multi":
         multi=clean_arena_multi(sample)
         if multi is None:return False

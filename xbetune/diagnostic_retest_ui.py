@@ -65,7 +65,7 @@ class RetestDialog(W.QDialog):
     def prepared(self,path):
         self.output=path;self.sample=None
         from .test_guidance import diagnostic_test
-        self.note.setText(self.note.text()+"\n\n"+diagnostic_test("unknown"))
+        self.note.setText(self.note.text()+"\n\n"+diagnostic_test(self.retest.parent_history.get("when","unknown")))
         self.status.setText("Run this separate diagnostic build on the same Xbox, reproduce the failure, then read the diagnostic. "+str(path)+self.retest.media_note)
     def open_output(self):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self.output if self.output.is_dir() else self.output.parent)))
@@ -102,6 +102,8 @@ class RetestDialog(W.QDialog):
                 message+=" Requested bytes: "+str(sample["requested_bytes"])+"; available bytes after failure: "+str(sample["available_pages"]*4096)+"."
             elif sample.get("failure_observed"):message+=" Null return recorded; page statistics unavailable."
             else:message+=" No null return recorded at the selected call site; this does not rule out memory problems."
+        if sample.get("mode")=="allocation_order_trace":
+            message+=" Recorded "+str(len(sample["events"]))+" entry/return observations; null returns at the two sites: "+str(sample["null_counts"])+(". Trace capacity reached; later events may be missing." if sample["overflow"] else ".")
         self.status.setText(message+" Select the observed result and save.")
     def save_result(self):
         if self.sample is None and W.QMessageBox.question(self,"No capture","Save only the observed diagnostic outcome, without memory evidence?")!=W.QMessageBox.Yes:return

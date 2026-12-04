@@ -57,12 +57,23 @@ def recover_parent(original,parent,journal,plan):
     return spans
 
 def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None):
-    modes=("return","counter","allocation","allocation_pressure") if prefer_graphics else ("allocation_pressure","allocation","return","counter")
+    modes=("return","counter","allocation","allocation_pressure","allocation_order_trace") if prefer_graphics else ("allocation_order_trace","allocation_pressure","allocation","return","counter")
     if existing is not None:
         mode=existing.get("mode")
         if mode not in modes:raise PatchError("Unsupported saved diagnostic mode")
         modes=(mode,)
     for mode in modes:
+        if mode=="allocation_order_trace":
+            from . import allocation_order_probe as O
+            for call,cave,storage,recipes,info,occupied in O.suggestions(res):
+                if existing is not None and any(existing.get(k)!=v for k,v in {"call":call,"cave":cave,"storage":storage,**info}.items()):continue
+                try:
+                    if any(not parent.section_of_va(va) or not parent.section_of_va(va).flags&2 or original.read_va(va,n)!=parent.read_va(va,n) or any(va<b+len(raw) and b<va+n for b,raw in spans) for va,n in occupied):continue
+                    trial=checked_session(parent,recipes)
+                    if any(trial.xbe.read_va(va,len(raw))!=raw for va,raw in spans):continue
+                    return mode,mode,"Two selected contiguous allocation sites",(call,cave,storage,info),trial
+                except (PatchError,ValueError):continue
+            continue
         if mode=="allocation_pressure":suggestions=allocation_pressure.suggestions(res);make=allocation_pressure.recipes
         elif mode=="allocation":suggestions=allocation_probe.suggestions(res);make=allocation_probe.recipes
         else:
@@ -110,7 +121,7 @@ class Retest:
             prefer=s.get("last_diagnosis",{}).get("code") in ("audio_without_picture","graphics_call_error","graphics_call_returned","rendering_symptom")
             self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer,existing=existing)
         if existing is not None and existing.get("patched_sha256")!=self.trial.xbe.sha256():raise PatchError("Saved diagnostic could not be reproduced")
-        self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses,self.mode)
+        self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses[:3],self.mode,pair_info=self.addresses[3] if self.mode=="allocation_order_trace" else None)
         self.meta={"schema":"xbetune-lab-v1","stage":"diagnostic-retest","source_sha256":s["source_sha256"],
                    "patched_sha256":self.trial.xbe.sha256(),"target_resolution":m.get("target_resolution",[]),
                    "patch_ids":[],"quality":"UNVERIFIED","diagnostic_parent_sha256":self.parent.sha256(),"diagnostic_mode":self.mode}

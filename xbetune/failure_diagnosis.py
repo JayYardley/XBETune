@@ -60,6 +60,10 @@ def classify(report):
         if cls=="zero_size_request":
             return result("zero_size_allocation","A selected allocator received a zero-byte request and returned null.","Inspect size calculation and the caller's handling of zero-size requests.")
         return result("contiguous_allocation_failure","A contiguous allocation returned null; usable statistics are unavailable.","Inspect the exact allocation request and constraints.")
+    from .allocation_order_probe import clean as clean_order
+    order=clean_order(probe)
+    if order and any(order["null_counts"]):
+        return result("ordered_allocation_failure","A selected contiguous allocation returned null in a two-site observation trace.","Inspect the recorded entry/return sequence and request sizes; collect failure-time physical-page statistics. No allocation reordering is justified by this alone.")
     ledger=R.clean_memory_ledger(probe)
     trace=R.clean_memory_trace(probe)
     for sample in (ledger,trace):
@@ -120,6 +124,10 @@ def matched_retest(report,history,parent_report,session):
     if mode=="allocation_pressure":
         sample=R.clean_allocation_pressure(report.get("stage_probe"))
         if sample is None or not sample["failure_observed"]:return None
+    elif mode=="allocation_order_trace":
+        from .allocation_order_probe import clean
+        sample=clean(report.get("stage_probe"))
+        if sample is None or not any(sample["null_counts"]):return None
     else:
         sample=clean_counts(report.get("stage_probe"))
         if sample is None or sample["mode"]!=mode or mode not in ("allocation","return","counter"):return None
@@ -129,7 +137,7 @@ def matched_retest(report,history,parent_report,session):
 # These observations favor checking the changed presentation/size arguments
 # before more memory reductions. They do not establish that RAM is sufficient.
 ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphics_call_returned",
-                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint"))
+                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint","ordered_allocation_failure"))
 
 def session_diagnosis(session,evidence):
     """Revalidate the newest local test and any linked diagnostic observation.
