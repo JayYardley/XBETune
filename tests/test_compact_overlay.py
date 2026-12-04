@@ -95,3 +95,59 @@ def test_advanced_optional_measurements():
     assert clean(v)==v
     assert clean({**v,"tracked_allocation_sites":2}) is None
     assert clean({**v,"mode":"basic"}) is None
+
+@pytest.mark.parametrize("mode",["basic","advanced"])
+def test_guest_heartbeat_connection_expiry_and_clock_fault(mode):
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import UC_X86_REG_EAX,UC_X86_REG_EDX,UC_X86_REG_ESP
+    cave,target,clear,thunk,state=0x11000,0x14000,0x15000,0x16000,0x17000
+    qpc,qpf,stats=0x1a000,0x1a100,0x1a200
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32)
+    em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
+    code,n=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,mode=mode,heartbeat=True)
+    initial=C.initial_state(16,16,2,mode,heartbeat=True)
+    assert len(code)<=C.LIMITS[mode][0] and len(initial)<=C.LIMITS[mode][1]
+    assert sum(i.size for i in Cs(CS_ARCH_X86,CS_MODE_32).disasm(code[:n],cave))==n
+    em.mem_write(cave,code);em.mem_write(state,initial)
+    em.mem_write(thunk,struct.pack("<III",qpc,qpf,stats))
+    em.mem_write(qpc,b"\xc3");em.mem_write(qpf,b"\xc3")
+    em.mem_write(stats,b"\xc2\x04\x00");em.mem_write(clear,b"\xc2\x18\x00")
+    mailbox=state+C.heartbeat_offset(16,16,2,mode)
+    assert mailbox%4==0
+    tick=0;colors=[]
+    def hook(machine,address,size,user):
+        if address==qpf:
+            machine.reg_write(UC_X86_REG_EAX,1000);machine.reg_write(UC_X86_REG_EDX,0)
+        elif address==qpc:
+            machine.reg_write(UC_X86_REG_EAX,tick&0xffffffff);machine.reg_write(UC_X86_REG_EDX,tick>>32)
+        elif address==stats:
+            machine.reg_write(UC_X86_REG_EAX,1)
+        elif address==clear:
+            sp=machine.reg_read(UC_X86_REG_ESP)
+            count,ptr,flags,color,z,stencil=struct.unpack("<6I",bytes(machine.mem_read(sp+4,24)))
+            assert (flags,z,stencil)==(C.COLOR_FLAGS,0,0)
+            colors.append(color)
+            if color!=C.COLOR:
+                assert ptr==mailbox+32 and count==len(C.heartbeat_rects(16,16,2))
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    sp=0x3f000
+    for tick,seq,expected in [
+        (100,0,C.HEARTBEAT_OFFLINE),
+        (200,1,C.HEARTBEAT_CONNECTED),
+        (3199,1,C.HEARTBEAT_CONNECTED),
+        (3200,1,C.HEARTBEAT_OFFLINE),
+        (3300,2,C.HEARTBEAT_CONNECTED),
+        (3300,2,C.HEARTBEAT_OFFLINE),
+        (3400,2,C.HEARTBEAT_OFFLINE),
+        (3500,3,C.HEARTBEAT_CONNECTED),
+        (2000,3,C.HEARTBEAT_OFFLINE),
+        (2100,4,C.HEARTBEAT_CONNECTED),
+        (2200,0,C.HEARTBEAT_OFFLINE),
+    ]:
+        em.mem_write(mailbox,struct.pack("<I",seq))
+        em.reg_write(UC_X86_REG_ESP,sp)
+        colors.clear()
+        em.emu_start(cave,target,count=12000)
+        assert colors==[C.COLOR,expected]
+        assert em.reg_read(UC_X86_REG_ESP)==sp
+        assert struct.unpack("<I",bytes(em.mem_read(mailbox+C.HB_STATUS,4)))[0]==int(expected==C.HEARTBEAT_CONNECTED)
