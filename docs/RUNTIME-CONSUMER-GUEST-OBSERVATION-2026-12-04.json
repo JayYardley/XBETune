@@ -1,0 +1,107 @@
+{
+  "schema": "xbetune-runtime-consumer-guest-observation-v1",
+  "timing_fixture_workflow": 47322000483,
+  "memory_fixture_workflow": 47322364008,
+  "xemu_version": "0.8.139",
+  "timing_cases": [
+    {
+      "name": "baseline",
+      "iso_sha256": "ccb2c06b36a9171897e062dcb8fc45fb25f0c32c4fc67656906768597cf576aa",
+      "screenshot_sha256": "9aadedcf33a08a50dbb4045811be21b60d7029ab55c3bcd076d76be70d8c94d6",
+      "xbe_sha256": "5ef6e4d88a17448a65c5e5d086dcbffd747bf1571b7bde72479ac1e6f7f8711e",
+      "observed_divisor_hz": 733333333,
+      "observed_elapsed_ms": 1909,
+      "original_call_returns": [
+        "1234abcd",
+        "1234abcd"
+      ],
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "stock",
+      "iso_sha256": "b539c4c9fd6f28dfd78dcebf275c9f532760403b5704a1a8124836bb45d906b5",
+      "screenshot_sha256": "8c6c7707c5eb1cf984b6b671c0ee4b69882bbbcd0e505566afb9104898140aa0",
+      "xbe_sha256": "c16569d0cf0b178621cce61b3f3a7e80a313697d8e7fb0d02056827d66c46aaa",
+      "observed_divisor_hz": 733333333,
+      "observed_elapsed_ms": 1909,
+      "original_call_returns": [
+        "1234abcd",
+        "1234abcd"
+      ],
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "corrected",
+      "iso_sha256": "51162e6956d6665bbcfb3e26e9c0d086f14778756307ee83044615ccaa4e7a94",
+      "screenshot_sha256": "a2579ad89183d86aa63c2965bcbfbca9494d42ce4cbf5de6dda35ec14619b814",
+      "xbe_sha256": "c16569d0cf0b178621cce61b3f3a7e80a313697d8e7fb0d02056827d66c46aaa",
+      "observed_divisor_hz": 1400000000,
+      "observed_elapsed_ms": 1000,
+      "original_call_returns": [
+        "1234abcd",
+        "1234abcd"
+      ],
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "firmware",
+      "iso_sha256": "011733506c19eef90b5783ab21e80d2908ebb247eb773811964a3d1b587182d0",
+      "screenshot_sha256": "8c6c7707c5eb1cf984b6b671c0ee4b69882bbbcd0e505566afb9104898140aa0",
+      "xbe_sha256": "c16569d0cf0b178621cce61b3f3a7e80a313697d8e7fb0d02056827d66c46aaa",
+      "observed_divisor_hz": 733333333,
+      "observed_elapsed_ms": 1909,
+      "original_call_returns": [
+        "1234abcd",
+        "1234abcd"
+      ],
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "missing",
+      "iso_sha256": "a3cb9854d0da27c5969b1d78e219387495bcfe8523ba8c924e8f181c80c6d3f6",
+      "screenshot_sha256": "8c6c7707c5eb1cf984b6b671c0ee4b69882bbbcd0e505566afb9104898140aa0",
+      "xbe_sha256": "c16569d0cf0b178621cce61b3f3a7e80a313697d8e7fb0d02056827d66c46aaa",
+      "observed_divisor_hz": 733333333,
+      "observed_elapsed_ms": 1909,
+      "original_call_returns": [
+        "1234abcd",
+        "1234abcd"
+      ],
+      "expected_outcome_observed": true
+    }
+  ],
+  "memory_cases": [
+    {
+      "name": "memory-64",
+      "requested_ram_mib": 64,
+      "declared_ram_mib": 128,
+      "guest_total_pages": 16384,
+      "guest_available_pages": 15910,
+      "guest_budget_pages": 14886,
+      "reserve_pages": 1024,
+      "screenshot_sha256": "8edae8de30bbf51a1ab75e44676beaf9eec07a6355025dc2aa4d371d5835d4de",
+      "qmp_base_memory_bytes": null,
+      "iso_sha256": "3463f4872e27a7334269a2a0fea64ff45b0a9d70040fa09dd52ee78773a1bc06"
+    },
+    {
+      "name": "memory-128-confirm",
+      "requested_ram_mib": 128,
+      "declared_ram_mib": 128,
+      "guest_total_pages": 16384,
+      "guest_available_pages": 15910,
+      "guest_budget_pages": 14886,
+      "reserve_pages": 1024,
+      "screenshot_sha256": "3eef13de23f056dc742a6f1ddb6f0ac4fbfbbd1129ea9dc800dd747fc34016f6",
+      "qmp_base_memory_bytes": 134217728,
+      "iso_sha256": "3463f4872e27a7334269a2a0fea64ff45b0a9d70040fa09dd52ee78773a1bc06"
+    }
+  ],
+  "hdd_sha256": "00d7df7a2bc235f8801764f00b7f40e194d1e392f7a9619d6b2396c89770f6dd",
+  "hdd_unchanged": true,
+  "limitations": [
+    "Controlled original homebrew and simulated cycle count, not retail game or measured upgraded CPU",
+    "128 MiB allocated by xemu but kernel reports 64 MiB; true 128 MiB guest unavailable in supplied firmware configuration",
+    "Memory budget is conservative arithmetic not an actual GPU contiguous allocation",
+    "Relocated section table guest test outstanding"
+  ]
+}
