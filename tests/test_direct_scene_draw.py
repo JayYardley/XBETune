@@ -3,9 +3,9 @@ import pytest
 from xbetune import direct_scene_probe as D,direct_scene_draw as G,direct_composite_geometry as V
 from xbetune.patch import PatchError
 from xbetune import direct_scene_pixels as P,normalized_scene_state as N
-from xbetune import deferred_render_state as R,deferred_sampler_state as T,persistent_scene_probe as L
+from xbetune import deferred_render_state as R,deferred_sampler_state as T,persistent_scene_probe as L,frame_color_copy as F
 
-@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")]+[("game",s) for s in ("ok","wrong_backbuffer","bad_args","reset","late_busy")])
+@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")]+[("game",s) for s in ("ok","wrong_backbuffer","bad_args","reset","late_busy")]+[("framecopy",s) for s in ("ok","wrong_backbuffer","bad_format","bad_msaa","copy_busy","reset","depth")])
 def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     pixel_mode=mode in ("pixels","normalized_pixels");normalized=mode in ("normalized","normalized_pixels")
     u=pytest.importorskip("unicorn")
@@ -14,12 +14,16 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     cave,target,state,sp,stop=0x11000,0x21000,0x24000,0x58000,0x59000
     cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":None,"nominal_pixel_bytes":640*480*4}
     names={**D.APIS,**G.APIS,**(P.APIS if pixel_mode else {})};apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
-    game=mode=="game";retained=mode in ("retained","game");draw_base=state+L.DRAW_BASE if retained else state
+    game=mode=="game";copy=mode=="framecopy";retained=mode in ("retained","game","framecopy");draw_base=state+L.DRAW_BASE if retained else state
     if retained:cfg["reuse_draw"]=True
     if game:
         cfg["capture_game_draw"]=True
         names["backbuffer"]=("D3DDevice_GetBackBuffer2",1);apis["backbuffer"]=0x22f00
         target=apis["draw"]
+    if copy:
+        cfg["copy_game_frame"]=True
+        for i,(k,v) in enumerate(F.APIS.items()):names[k]=v;apis[k]=0x22c00+i*0x100
+        if scenario=="depth":cfg.update(depth_format=0x2e,nominal_pixel_bytes=640*480*8)
     originals={};setter_calls=0
     if normalized:
         for key,M,base,fields in (("render",R,0x30000,R.FIELDS),("sampler",T,0x34000,T.FIELDS)):
@@ -58,9 +62,10 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         if k not in names:continue
         n=names[k][1];em.mem_write(va,b"\xc2"+struct.pack("<H",4*n) if n else b"\xc3")
     tex,view,dest,original,t0,stream=0x61000,0x62000,0x63000,0x64000,0x65000,0x66000
-    current=original;depth=0;vp=(0,0,640,480,0,0x3f800000)
-    textures=[t0,0,0,0];fvf=2;refs=dict.fromkeys((tex,view,dest,original,t0,stream),0)
-    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0;allocations=[];replays=[]
+    original_depth,new_depth=0x67000,0x68000
+    current=original;depth=original_depth if copy and scenario=="depth" else 0;vp=(0,0,640,480,0,0x3f800000)
+    textures=[t0,0,0,0];fvf=2;refs=dict.fromkeys((tex,view,dest,original,t0,stream,original_depth,new_depth),0)
+    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0;allocations=[];replays=[];copies=[]
     game_args=(5,3,0x40000,12) if scenario!="bad_args" else (5,3,0x40001,12)
     def acquire(v):
         if v:refs[v]+=1
@@ -86,6 +91,8 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         elif k=="view":
             assert args==(tex,0);result=acquire(view)
         elif k=="depth":
+            if copy and scenario=="depth" and args==(640,480,0x2e,state+L.DEPTH_PTR):
+                allocations.append("depth");m.mem_write(args[-1],struct.pack("<I",acquire(new_depth)));m.reg_write(U.UC_X86_REG_EAX,0);return
             assert args==(1280,720,0x12,draw_base+G.DEST)
             allocations.append("destination")
             if scenario=="dest_failure":result=0x80004005
@@ -103,11 +110,11 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
                 m.mem_write(cfg["render_contract"]["fields"][0]["slot"],bytes(4))
         elif k=="set_viewport":vp=struct.unpack("<6I",bytes(m.mem_read(args[0],24)))
         elif k=="clear":
-            assert current in (view,dest) and current!=original
+            assert current in ((dest,) if copy else (view,dest)) and current!=original
             assert args[:3]==(0,0,0xf0)
             clears.append(current)
         elif k=="idle":pass
-        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws) or scenario=="late_busy" and len(draws)>=2)
+        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws) or scenario=="late_busy" and len(draws)>=2 or copy and scenario=="copy_busy")
         elif k=="get_pixel":
             assert args[0]==0;m.mem_write(args[1],struct.pack("<I",1 if scenario=="pixel_shader" else 0))
         elif k=="get_texture":result=acquire(textures[args[0]])
@@ -140,7 +147,16 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
                     for row in cfg[key+"_contract"]["fields"]:
                         assert struct.unpack("<I",bytes(m.mem_read(row["slot"],4)))[0]==row.get("desired",0)
             draws.append(current)
+        elif k=="copy":
+            assert current==original and args==(original,0,0,view,0)
+            assert depth==(original_depth if scenario=="depth" else 0)
+            copies.append(args)
         elif k=="describe":
+            if copy:
+                assert current==original and args[0] in (original,view)
+                fmt=0x11 if scenario=="bad_format" and args[0]==original else 0x12
+                ms=0x1021 if scenario=="bad_msaa" and args[0]==original else 0x11
+                m.mem_write(args[1],struct.pack("<7I",fmt,1,0,640*480*4,ms,640,480));m.reg_write(U.UC_X86_REG_EAX,0);return
             assert current==original and args==(dest,state+P.DESC)
             m.mem_write(args[1],struct.pack("<7I",0x12,1,0,1280*720*4,0x11,1280,720))
         elif k=="lock":
@@ -161,6 +177,20 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         em.reg_write(U.UC_X86_REG_EAX,0x12345678);em.reg_write(U.UC_X86_REG_EFLAGS,0x203)
         em.emu_start(cave,stop,count=25000)
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+(20 if game else 8)
+    if copy:
+        summary=L.summarize(bytes(em.mem_read(state,L.storage_size(cfg))),cfg)
+        expected={"ok":"completed","depth":"completed","wrong_backbuffer":"stopped","bad_format":"stopped","bad_msaa":"stopped","copy_busy":"quarantined","reset":"quarantined"}[scenario]
+        assert summary["status"]==expected
+        n=3 if scenario in ("ok","depth") else 1 if scenario in ("reset","copy_busy") else 0
+        assert len(copies)==n and len(draws)==(0 if scenario=="copy_busy" else n)
+        assert clears==[dest]*len(draws) and not replays
+        assert original_calls==[0x12345678]*5
+        assert summary["frame_copy"]["full_surface_copy_calls_returned"]==n
+        assert not summary["frame_copy"]["full_frame_pixels_verified"] and not summary["hd_output_verified"]
+        assert current==original and depth==(original_depth if scenario=="depth" else 0)
+        if expected in ("completed","stopped"):assert all(v==0 for v in refs.values())
+        if scenario=="copy_busy":assert refs[original]==1
+        return
     if game:
         summary=L.summarize(bytes(em.mem_read(state,L.storage_size(cfg))),cfg)
         assert summary["status"]=={"ok":"completed","wrong_backbuffer":"stopped","bad_args":"not_reached","reset":"quarantined","late_busy":"quarantined"}[scenario]
@@ -230,7 +260,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
 
 def test_real_symbol_discovery_retains_borrowed_apis():
     from xbetune.symbols import Symbol,SIGS
-    for name,_ in {**G.APIS,**P.APIS}.values():
+    for name,_ in {**G.APIS,**P.APIS,**F.APIS}.values():
         assert name in SIGS
         symbol=Symbol(name,name,"D3D8",5849,0x11000,False)
         assert symbol.relevant,name
