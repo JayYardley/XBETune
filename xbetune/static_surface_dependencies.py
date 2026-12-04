@@ -31,7 +31,8 @@ def scan(x,res):
         if kind not in ("render_target_bindings","depth_binding","whole_surface_copy",
                         "viewport_dimensions_match","viewport_exceeds_surface","viewport_other_dimensions",
                         "release_return_unknown","alias_slot","slot_overwrite","opaque_argument",
-                        "flow_lost","copy_source","copy_destination","paired_surface_arguments"):return
+                        "flow_lost","copy_source","copy_destination","paired_surface_arguments",
+                        "binding_depth_status","viewport_unknown"):return
         if len(events)>=MAX_EVENTS:truncated=True;return
         events.append({"kind":kind,"function_va":fn,"call_va":va,**data})
     for fn,f in selected[:P.MAX_FUNCTIONS]:
@@ -58,7 +59,7 @@ def scan(x,res):
         if ref_truncated:truncated=True
         color="render_target_bindings" in kinds;depth="depth_binding" in kinds
         whole_copy="whole_surface_copy" in kinds
-        viewport=bool(kinds&{"viewport_dimensions_match","viewport_exceeds_surface","viewport_other_dimensions"})
+        viewport=bool(kinds&{"viewport_dimensions_match","viewport_exceeds_surface","viewport_other_dimensions","viewport_unknown"})
         release="release_return_unknown" in kinds
         alias=bool(kinds&{"alias_slot","slot_overwrite"})
         opaque=bool(kinds&{"opaque_argument","flow_lost"})
@@ -73,6 +74,9 @@ def scan(x,res):
         if depth:blockers.append("Depth binding: preserve compatible dimensions and stencil semantics.")
         if whole_copy:blockers.append("Whole-surface CopyRects to backbuffer: not an established scaling path.")
         if viewport:blockers.append("Linked viewport must be reconciled with any dimension change.")
+        if "viewport_unknown" in kinds:blockers.append("Viewport dimensions are unknown.")
+        if any(e["kind"]=="binding_depth_status" and e["status"]=="unknown" for e in linked):blockers.append("Depth binding is not resolved.")
+        if kinds&{"copy_source","copy_destination"}:blockers.append("Copy source/destination geometry and bounds require coordination.")
         if alias:blockers.append("Slot aliases or overwrites require ownership review.")
         if release:blockers.append("Release return unknown; do not infer reclaimed allocation.")
         if opaque:blockers.append("Conditional provenance ends at an opaque operation or control-flow boundary.")
@@ -97,8 +101,10 @@ def scan(x,res):
         if not truncated and row["dimensions"]==[1280,720] and row["nominal_pixel_bytes"] and row["observed_color_binding"] and len(row["blockers"])==2:
             bpp=row["nominal_pixel_bytes"]//(1280*720)
             row["arithmetic_alternatives"]=[{"dimensions":[a,b],"nominal_pixel_delta_bytes":(1280*720-a*b)*bpp,"status":"research_only"} for a,b in SCALES]
+    from .surface_dependency_groups import group
+    groups=group(rows,events,truncated=truncated)
     return {"schema":"xbetune-static-surface-dependencies-v1","rows":rows,"counts":dict(counts),
-            "truncated":truncated,"resize_authorized":False,
+            "dependency_groups":groups,"truncated":truncated,"resize_authorized":False,
             "interpretation":"Conditional fixed-slot resource provenance and dependency blockers only. No verified independent scaling or physical savings."}
 
 def summary(x,res):
