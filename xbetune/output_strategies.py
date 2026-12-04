@@ -11,15 +11,7 @@ LIMIT=256
 DRAW={"D3DDevice_DrawVerticesUP","D3DDevice_DrawVertices","D3DDevice_DrawIndexedVertices","D3DDevice_DrawIndexedVerticesUP"}
 PRESENT={"D3DDevice_Present","D3DDevice_Swap"}
 
-def inventory(x,res):
-    if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():raise ValueError("Analysis identity mismatch")
-    findings=[f for f in getattr(res,"findings",()) if f.category=="resolution_setup" and f.data.get("linked")]
-    sizes=sorted({(f.data.get("width"),f.data.get("height")) for f in findings[:LIMIT]
-                  if all(type(f.data.get(k))==int and 1<=f.data[k]<=4096 for k in ("width","height"))})
-    sd=[list(s) for s in sizes if s[1]<=576];hd=[list(s) for s in sizes if s[1]>=720]
-    composite=composite_scan(x,res);scaling=scale_scan(x,res)
-    known_sd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"][1]<=576]
-    known_hd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"]==[1280,720]]
+def direct_backbuffer_leads(x,res):
     direct=[]
     # Positive draw/present sequence after explicit backbuffer binding:
     # use conventional local argument provenance, not global symbol counts.
@@ -28,7 +20,7 @@ def inventory(x,res):
     from .disasm import split_ops,parse_imm
     funcs=getattr(res,"funcs",{})
     selected=[(va,f) for va,f in sorted(funcs.items()) if any(api(res,t) in ("D3DDevice_GetBackBuffer","D3DDevice_GetBackBuffer2") for _,t in f.calls)]
-    truncated=len(findings)>LIMIT or len(selected)>LIMIT or composite["truncated"] or scaling["truncated"]
+    truncated=len(selected)>LIMIT
     total=0
     for fn,f in selected[:LIMIT]:
         if f.size>4096*15:truncated=True;continue
@@ -74,6 +66,19 @@ def inventory(x,res):
                     direct.append({"function_va":fn,"binding_call_va":binding,"draw_call_va":draw,"presentation_call_va":va})
                 reset()
             else:reset()
+    return direct,truncated
+
+def inventory(x,res):
+    if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():raise ValueError("Analysis identity mismatch")
+    findings=[f for f in getattr(res,"findings",()) if f.category=="resolution_setup" and f.data.get("linked")]
+    sizes=sorted({(f.data.get("width"),f.data.get("height")) for f in findings[:LIMIT]
+                  if all(type(f.data.get(k))==int and 1<=f.data[k]<=4096 for k in ("width","height"))})
+    sd=[list(s) for s in sizes if s[1]<=576];hd=[list(s) for s in sizes if s[1]>=720]
+    composite=composite_scan(x,res);scaling=scale_scan(x,res)
+    known_sd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"][1]<=576]
+    known_hd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"]==[1280,720]]
+    direct,direct_truncated=direct_backbuffer_leads(x,res)
+    truncated=len(findings)>LIMIT or direct_truncated or composite["truncated"] or scaling["truncated"]
     from .direct_scene_probe import feasibility
     injection=feasibility(x,res)
     from .frame_lifecycle import inventory as lifecycle_inventory
