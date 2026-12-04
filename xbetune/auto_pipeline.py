@@ -248,6 +248,28 @@ def generated_candidates(xbe,res,s,evidence):
             if k not in memory and len(memory)>=24:continue
             scores[k]=score;memory[k]=recovery
     candidates.extend(memory.values())
+    # At most three siblings from one most recent positively scoped failed
+    # parent. Keep simple presentation alternatives ahead of composite work.
+    from .internal_composite_experiment import scoped_recovery
+    from .patch import PatchError
+    for prior in reversed(s["history"]):
+        c=parents.get(prior["key"])
+        if c is None or prior["outcome"] not in FAILURES:continue
+        parent_report=by_report.get(prior.get("report_id"))
+        links=s.get("diagnostic_links",{})
+        link=links.get(prior.get("sha256"),{}) if isinstance(links,dict) else {}
+        retest=by_report.get(link.get("report_id")) if isinstance(link,dict) else None
+        try:inner=scoped_recovery(xbe,res,c,prior,s,parent_report,retest)
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):inner=[]
+        if not inner:continue
+        for recovery in inner[:3]:
+            k=R.plan_hash(recovery.recipes)
+            if k in scores or k in memory:continue
+            saving=(recovery.estimated_color_savings_bytes or 0)+(recovery.estimated_depth_savings_bytes or 0)
+            # Smallest nominal reduction wins among composite siblings.
+            scores[k]=104-min(9,saving//(512*1024))
+            candidates.append(recovery)
+        break
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
