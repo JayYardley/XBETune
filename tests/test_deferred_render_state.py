@@ -37,7 +37,7 @@ def test_unknown_build_and_aliased_spans_refused():
     write(0x11000+9,struct.pack("<I",0x22000+4*82))
     with pytest.raises(PatchError):R.discover(x,r)
 
-@pytest.mark.parametrize("scenario",["ok","unknown","mask_changed","restore_ignored"])
+@pytest.mark.parametrize("scenario",["ok","unknown","mask_changed","setter_changed","restore_ignored"])
 def test_actual_x86_setter_and_guest_transaction(scenario):
     u=pytest.importorskip("unicorn")
     from unicorn import x86_const as U
@@ -45,6 +45,7 @@ def test_actual_x86_setter_and_guest_transaction(scenario):
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x20000)
     setter,cave,state,sp,stop=0x11000,0x13000,0x24000,0x28000,0x29000
     em.mem_write(setter,x.read_va(setter,21))
+    if scenario=="setter_changed":em.mem_write(setter,b"\x90")
     original=[1,1,0x1010,1,1]
     if scenario=="unknown":original[0]=0x7fffffff
     for row,v in zip(contract["fields"],original):
@@ -59,10 +60,10 @@ def test_actual_x86_setter_and_guest_transaction(scenario):
             if scenario=="restore_ignored" and len(calls)>R.N:m.reg_write(U.UC_X86_REG_EDX,0)
     em.hook_add(u.UC_HOOK_CODE,hook);em.emu_start(cave,stop,count=5000)
     result=R.summarize(bytes(em.mem_read(state,R.SIZE)),{})
-    assert result["deferred_state_status"]==R.RESULTS[{"ok":2,"unknown":1,"mask_changed":5,"restore_ignored":4}[scenario]]
+    assert result["deferred_state_status"]==R.RESULTS[{"ok":2,"unknown":1,"mask_changed":5,"setter_changed":6,"restore_ignored":4}[scenario]]
     assert not result["gpu_state_verified"]
     actual=[struct.unpack("<I",bytes(em.mem_read(row["slot"],4)))[0] for row in contract["fields"]]
-    if scenario in ("unknown","mask_changed"):assert not calls and actual==original
+    if scenario in ("unknown","mask_changed","setter_changed"):assert not calls and actual==original
     else:
         assert len(calls)==10
         assert actual==(original if scenario=="ok" else [0]*5)
