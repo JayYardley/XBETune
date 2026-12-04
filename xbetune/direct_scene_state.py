@@ -35,7 +35,7 @@ RESULTS={0:"not_attempted",1:"original_context_unsupported",2:"stateblock_create
          7:"restoration_mismatch",8:"ambiguous_stateblock_token"}
 QUARANTINE=7
 
-def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
+def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,on_mutated=None):
     def a(k):return u32(state+k)
     def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
     def load(k):c.emit(b"\xa1"+a(k))
@@ -120,6 +120,11 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
         c.label("sb_view_diff_"+tag)
 
     readback(MUTATION_MASK,"mut",True)
+    if on_mutated is not None:
+        cmpword(MUTATION_MASK,ALL);jne("sb_no_draw")
+        cmpword(VERTEX,2);jne("sb_no_draw")
+        on_mutated()
+        c.label("sb_no_draw")
     pushmem(TOKEN);call("block_apply")
     readback(APPLY_MASK,"apply")
     # Deletion has no HRESULT. Verify selected state again afterwards.
