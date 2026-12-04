@@ -70,6 +70,14 @@ def describe(x,res):
         summary["symbol_checkpoint"]=dict(getattr(res,"stats",{}).get("symbol_checkpoint",{"status":"unknown","symbols":0}))
         ws=getattr(res,"stats",{}).get("widescreen_analysis")
         if isinstance(ws,dict):summary["widescreen_analysis"]={k:ws[k] for k in ("schema","linked_matrices","ratio_flows","computed_ratio_leads","computed_camera","coordinate_offsets","viewport_layouts","float_layout_records","framing_leads","truncated","runtime_verified") if k in ws}
+        from .static_surface_dependencies import scan as surface_dependencies
+        if getattr(res,"xbe",None) is not None and res.xbe.sha256()==x.sha256():
+            dep=surface_dependencies(x,res)
+            summary["static_surface_dependencies"]={k:dep[k] for k in ("schema","counts","truncated","resize_authorized")}
+            summary["static_surface_dependencies"]["leads"]=[
+                {k:r[k] for k in ("creation_call_va","dimensions","format","nominal_pixel_bytes",
+                    "observed_color_binding","observed_depth_binding","whole_surface_copy","viewport_dependency",
+                    "external_slot_reference_count","blockers","resize_authorized")} for r in dep["rows"][:32]]
         summary["leads"]=[{"category":f.category,"title":str(getattr(f,"title",f.category))[:160],"va":getattr(f,"va",None)} for f in list(res.findings)[:512]]
     return summary
 
