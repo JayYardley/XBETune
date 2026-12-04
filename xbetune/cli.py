@@ -78,6 +78,16 @@ def cmd_catalog(a):
           f"{len(result['import_errors'])} import issues -> {a.out}")
 
 
+def cmd_pair_study(a):
+    from .reference_pair import study_pair
+    if (a.mode_table_va is None)!=(a.mode_table_count is None):
+        raise ValueError("Specify both mode table VA and record count")
+    table=None if a.mode_table_va is None else (a.mode_table_va,a.mode_table_count)
+    report=study_pair(Xbe.load(a.xbe),Xbe.load(a.candidate),mode_table=table)
+    if a.report:
+        with open(a.report,"x",encoding="utf-8") as f:json.dump(report,f,indent=2)
+    print(json.dumps({k:v for k,v in report.items() if k not in ("ranges","reviewed_mode_table")},indent=2))
+
 def cmd_case_study(a):
     """Read-only JMP/XBE/INI comparison, with optional explicit KB ingestion."""
     from .reference_patch import study_paths, learn_reference
@@ -579,6 +589,8 @@ def build_parser():
     s.add_argument("--match", metavar="GAME.XBE", help="list matching patches without applying them")
     s.set_defaults(fn=cmd_catalog)
     add("info", cmd_info)
+    s = add("pair-study",cmd_pair_study,help="read-only same-layout stock/candidate XBE comparison")
+    s.add_argument("candidate");s.add_argument("--report");s.add_argument("--mode-table-va",type=lambda v:int(v,0));s.add_argument("--mode-table-count",type=int)
     s = add("case-study", cmd_case_study, help="analyse a JMP against a clean XBE and optional INI (read-only)")
     s.add_argument("jmp"); s.add_argument("--ini", help="external patch configuration file")
     s.add_argument("--report", help="write a JSON forensics report (NO patched XBE)")
