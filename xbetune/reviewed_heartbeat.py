@@ -122,11 +122,19 @@ class ReviewedHeartbeat:
         # Shared diagnostic export includes a separately validated standard
         # runtime manifest. Bind its exact code and immutable descriptor.
         from pathlib import Path
-        manifest=Path(candidate_path).parent/"runtime-probe.json"
+        up=info.get("runtime_manifest_up",0)
+        if type(up)!=int or not 0<=up<=32:raise DebugError("Invalid runtime control root")
+        path=Path(candidate_path)
+        if up>=len(path.parents):raise DebugError("Invalid runtime control ancestry")
+        root=path.parents[up]
+        manifest=root/"runtime-probe.json"
+        if "runtime_manifest_up" in info and not manifest.is_file():
+            raise DebugError("Matching runtime control manifest required")
         if manifest.exists():
             from .runtime_readback import load
             m,sigs,n=load(manifest)
-            if m["patched_sha256"]!=obj.candidate_sha256 or n!=48:
+            if (m["patched_sha256"]!=obj.candidate_sha256 or n!=48 or
+                root.joinpath(*m["configuration"]["path"].split("/")).resolve()!=path.resolve()):
                 raise DebugError("Shared runtime manifest differs from heartbeat candidate")
             obj.runtime_state=m["state_va"];obj.runtime_version=m.get("standard_debug_version",1)
             obj.signatures+=tuple(sigs)
