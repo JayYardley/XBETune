@@ -810,6 +810,10 @@ class Analyzer:
         from .camera_flow import inspect as camera_inspect,coordinate_offsets
         report["computed_camera"]=camera_inspect(self.res)
         report["coordinate_offsets"]=coordinate_offsets(self.res)
+        from .viewport_mapping import inspect as viewport_inspect
+        report["viewport_layouts"]=viewport_inspect(self.res,report["computed_camera"]["guarded_ratios"])
+        for row in report["viewport_layouts"]["layouts"]:
+            self.add("viewport_layout_table","Inset full-screen and multi-view viewport layout table",row["pointer_table_va"],row["function_va"],"probable",["Pointer-backed rectangular layout records feed computed camera dimensions; preserve per-mode origin and forward/inverse coordinate mapping"],row,patchable=False)
         for row in report["computed_camera"]["guarded_ratios"]:
             self.add("computed_camera_ratio","Computed perspective ratio with unsigned conversion guards",row["ratio_va"],row["function_va"],"probable",["Decoded integer ratio calculation feeds a recognized perspective matrix builder; preserve both conversion guards"],row,patchable=False)
         for row in report["coordinate_offsets"]["shared_add_subtract_constants"]:
