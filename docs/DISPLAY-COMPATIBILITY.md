@@ -18,3 +18,8 @@ Named call-site evidence is now included in local preflight and bounded, address
 ## Inline GPU command leads
 
 The analyzer also examines bounded sequences of contiguous decoded immediate stores for plausible NV2A command packets. Method identifiers and field encodings were cross-checked using the public xemu implementation (`hw/xbox/nv2a/nv2a_regs.h` and `pfifo.c`). No proprietary documentation is distributed. Only two or more complete recognized packets through a common non-stack register are considered; interior branch targets invalidate a candidate. These are conditional leads, not proof of GPU submission or active render-state configuration. Reports share counts, not code or addresses. No GPU commands are rewritten by this pass.
+
+
+## Correlated inline surface layouts
+
+A continuous same-subchannel command sequence with unique clip, format and pitch writes now yields a conditional local surface snapshot. Repeated layout methods or mixed channels are not correlated. The checker estimates minimum linear row capacity, including recognized horizontal multisample expansion, and flags a matching original-size surface whose unchanged pitch would be too small for a proposed width. Swizzled surfaces and unresolved zero depth pitch are excluded from row-capacity conclusions. Offsets are counted only; no overlap, DMA ownership or allocation extent is inferred. Exact layout values remain local; reports include only bounded aggregate counts. These observations are warnings, not permission to patch GPU commands.

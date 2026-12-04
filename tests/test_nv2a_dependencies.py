@@ -32,3 +32,38 @@ def test_refuse_isolated_stack_discontinuous_and_unknown_commands():
     assert i.summary()["candidate_runs"]==0
     assert N.clean(i.summary())==i.summary()
     assert N.clean({**i.summary(),"candidate_runs":1}) is None
+
+
+def layout_words(width=640,height=480,pitch=2560,fmt=0x128,channel=0):
+    # Incrementing clip X/Y and format packet, then pitch and offset packet.
+    return [0xc0200|(channel<<13),width<<16,height<<16,fmt,
+            0xc020c|(channel<<13),pitch|(pitch<<16),0x100000,0x300000]
+
+def test_correlated_layout_and_pitch_growth():
+    i=N.Inventory();i.instructions(stores(layout_words()));i.finish([])
+    v=i.summary();l=v["layouts"]
+    assert l["paired_layouts"]==l["linear_layouts"]==l["explicit_offsets"]==1
+    assert l["color_pitch_short"]==l["depth_pitch_short"]==0
+    assert N.clean(v)==v
+    r=SimpleNamespace(nv2a_inventory=i)
+    before={"width":640,"height":480};after={"width":1280,"height":720}
+    assert {k for k,_ in N.layout_compatibility(before,after,r)}=={"inline_color_pitch_growth","inline_depth_pitch_growth"}
+    assert not N.layout_compatibility({"width":720,"height":480},after,r)
+    assert not N.layout_compatibility(before,after,r,[SimpleNamespace(va=0x10002,new=b"x")])
+    bad={**v,"layouts":{**l,"swizzled_layouts":1}}
+    assert N.clean(bad) is None
+    old={k:v[k] for k in v if k!="layouts"}
+    assert N.clean(old)==old
+
+def test_layout_refuses_channel_mix_and_repeated_format():
+    words=layout_words()
+    mixed=words[:4]+[words[4]|(1<<13)]+words[5:]
+    i=N.Inventory();i.instructions(stores(mixed));assert i.summary()["layouts"]["paired_layouts"]==0
+    i=N.Inventory();i.instructions(stores(words+[0x40208,0x128]))
+    assert i.summary()["layouts"]["paired_layouts"]==0
+    i=N.Inventory();i.instructions(stores(layout_words(fmt=0x228,pitch=1)))
+    l=i.summary()["layouts"]
+    assert l["swizzled_layouts"]==1 and l["color_pitch_short"]==l["depth_pitch_short"]==0
+    i=N.Inventory();i.instructions(stores(layout_words(fmt=0x1128)))
+    l=i.summary()["layouts"]
+    assert l["multisampled_layouts"]==l["color_pitch_short"]==l["depth_pitch_short"]==1

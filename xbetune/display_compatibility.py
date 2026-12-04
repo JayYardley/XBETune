@@ -83,7 +83,7 @@ def assess(xbe,res,experiment):
     """Resolve only exact decoded four-byte immediate writes on touched structures."""
     from .research_patch import _checked_immediate
     from .render_dependencies import inventory,compatibility
-    from .nv2a_dependencies import compatibility as gpu_compatibility,summary as gpu_summary
+    from .nv2a_dependencies import compatibility as gpu_compatibility,summary as gpu_summary,layout_compatibility
     out=[]
     dependencies=None
     for f in getattr(res,"findings",()):
@@ -110,4 +110,5 @@ def assess(xbe,res,experiment):
                 if dependencies is None:dependencies=inventory(res)
                 out.extend(Issue(code,"warning",message) for code,message in compatibility(before,after,dependencies))
                 out.extend(Issue(code,"warning",message) for code,message in gpu_compatibility(before,after,gpu_summary(res)))
+                out.extend(Issue(code,"warning",message) for code,message in layout_compatibility(before,after,res,experiment.recipes))
     return list(dict.fromkeys(out))
