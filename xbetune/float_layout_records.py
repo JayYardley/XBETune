@@ -129,10 +129,16 @@ def inspect(res,*,cancel=lambda:False):
                     if len(rows)<3:continue
                 if len(out["tables"])>=MAX_TABLES or accepted+len(rows)>MAX_RECORDS:
                     out["truncated"]=True;return out
-                # Suppress overlapping alternative strides/starts only after
-                # preserving their ambiguity in the selected row.
+                # Bound the visible inventory, but keep explicit ambiguity
+                # instead of pretending a first plausible stride is proven.
                 end=rows[-1]["record_va"]+16
-                if any(t["canvas"]==list(canvas) and start<t["end_va"] and t["start_va"]<end for t in out["tables"]):
+                overlap=[t for t in out["tables"] if t["canvas"]==list(canvas) and start<t["end_va"] and t["start_va"]<end]
+                if overlap:
+                    for t in overlap:
+                        if (start-t["start_va"])%t["stride_bytes"] or stride!=t["stride_bytes"]:
+                            alternatives=t["alternate_layout_leads"]
+                            alt={"start_va":start,"stride_bytes":stride,"record_count":len(rows)}
+                            if alt not in alternatives and len(alternatives)<8:alternatives.append(alt)
                     continue
                 for row in rows:
                     row["geometry"]={k:v for k,v in row["geometry"].items() if k in kinds}
@@ -141,7 +147,6 @@ def inspect(res,*,cancel=lambda:False):
                     "canvas":list(canvas),"records":rows,"shared_consumer_count":len(common),
                     "directly_linked_records":linked,"indexed_consumer_lead":indexed,
                     "possible_layouts":sorted(kinds),"record_boundary_verified":False,
-                    "coordinate_role_verified":False,"patch_eligible":False})
+                    "coordinate_role_verified":False,"alternate_layout_leads":[],"patch_eligible":False})
                 accepted+=len(rows)
-                break
     return out
