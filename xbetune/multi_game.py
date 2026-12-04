@@ -165,7 +165,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             shutil.copy2(safe(patches,r["patch"]) if r and r["status"]=="patched" else p,dest)
             if r and (A.digest(p)!=r["source_sha256"] or A.digest(dest)!=r["patched_sha256"]):raise A.PipelineError("Executable copy differs")
         require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
-        configuration=C.write(directory,rows,media,name=ini_name)
+        configuration=C.write(directory,rows,media,name=ini_name,hardware=s["hardware"])
         C.copy(directory,game,configuration)
         manifest={"configuration":configuration,"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
         if selected is not None:manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=isolation["parent"]["sha256"]

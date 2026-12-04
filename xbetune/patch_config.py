@@ -45,12 +45,12 @@ def binding(path, meta):
 def parser():
     return configparser.ConfigParser(interpolation=None, strict=True)
 
-def render(rows, ini_name=None):
+def render(rows, ini_name=None, *, hardware_defaults=None, hardware_overrides=None):
     p = parser()
     p["xbetune"] = {"schema": SCHEMA, "mode": "static", "runtime_reader": "false"}
     if ini_name is not None:
         from .runtime_config import descriptor
-        p["xbetune"]["runtime_contract"] = "1"
+        p["xbetune"]["runtime_contract"] = "2" if hardware_defaults is not None else "1"
     for row in sorted(rows, key=lambda r: r["path"].casefold()):
         path, src, dst = row["path"], row["source_sha256"], hash_value(row["patched_sha256"])
         name = section(path, src)
@@ -74,6 +74,11 @@ def render(rows, ini_name=None):
                     runtime=descriptor(path,src,pid,ini_name)
                     p[key]["runtime_section"]=runtime["section"]
                     p[runtime["section"]]={"enabled":"0","relative_ini_json":json.dumps(runtime["relative_ini"],ensure_ascii=True)}
+    if hardware_defaults is not None:
+        if ini_name is None:raise ConfigError("Hardware contract requires a runtime INI filename")
+        from .hardware_config import render_values
+        render_values(p,rows,ini_name,hardware_defaults,hardware_overrides)
+    elif hardware_overrides is not None:raise ConfigError("Hardware defaults required")
     out = io.StringIO()
     p.write(out)
     data = out.getvalue().encode("ascii")
@@ -89,13 +94,19 @@ def choose_name(media=None):
             return name
     raise ConfigError("No unused XBETune configuration filename")
 
-def write(directory, rows, media=None, *, name=None):
+def write(directory, rows, media=None, *, name=None, hardware=None):
     name = choose_name(media) if name is None else name
     if name != choose_name(media):raise ConfigError("Configuration filename no longer available")
-    data = render(rows,name)
+    defaults=None
+    if hardware is not None:
+        from .hardware_config import defaults as hardware_values
+        defaults=hardware_values(hardware)
+    data = render(rows,name,hardware_defaults=defaults)
     with (Path(directory) / name).open("xb") as f:
         f.write(data)
-    return {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "runtime_contract":1}
+    result={"name": name, "sha256": hashlib.sha256(data).hexdigest(), "runtime_contract":2 if defaults is not None else 1}
+    if defaults is not None:result.update(hardware_defaults=defaults,hardware_overrides={})
+    return result
 
 def verify(directory, descriptor, rows=None):
     name = descriptor["name"]
@@ -105,8 +116,16 @@ def verify(directory, descriptor, rows=None):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
         raise ConfigError("Missing or invalid patch configuration")
     data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != hash_value(descriptor["sha256"]) or (rows is not None and data != render(rows,name if descriptor.get("runtime_contract")==1 else None)):
+    if hashlib.sha256(data).hexdigest() != hash_value(descriptor["sha256"]):
         raise ConfigError("Patch configuration changed")
+    version=descriptor.get("runtime_contract")
+    if version not in (None,1,2):raise ConfigError("Unsupported runtime contract")
+    if rows is not None:
+        kwargs={}
+        if version==2:
+            if "hardware_defaults" not in descriptor:raise ConfigError("Missing hardware defaults")
+            kwargs={"hardware_defaults":descriptor["hardware_defaults"],"hardware_overrides":descriptor.get("hardware_overrides",{})}
+        if data!=render(rows,name if version in (1,2) else None,**kwargs):raise ConfigError("Patch configuration changed")
     return data
 
 def copy(source, destination, descriptor):

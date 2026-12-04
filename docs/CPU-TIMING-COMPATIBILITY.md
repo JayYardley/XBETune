@@ -12,3 +12,5 @@ Source: user's June 17 2024 post [Upgraded CPU Consoles | How to patch your defa
 - Hardware boost is a separate explicit opt-in, with distinct current/target CPU/GPU frequencies and measured thermal/clock readback. xemu does not validate upgraded physical CPU behaviour or cooling. A user with 1.4 GHz hardware must never be encouraged to overclock further just to correct timing.
 
 Implemented: custom actual CPU input, automatic recommendation, per-XBE static investigation and provenance. Outstanding: verified timing dataflow and patch generation, baseline timing-failure routing, actual clock measurement, runtime per-XBE INI correction, separate GPU/boost UI and physical validation.
+
+The hardware profile is now a default, not an intended binary lock: generated INIs include independently scoped CPU Hz, RAM, GPU Hz and timing policy. The reader validates all four values before publishing them. Static patches remain static; actual timing consumers and physical measurement must still be developed. Do not derive physical clock changes from the declaration. Each new configuration has its own test hash.

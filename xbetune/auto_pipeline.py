@@ -425,7 +425,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 if meta["patched_sha256"] in ({s["source_sha256"]}|{h["sha256"] for h in s["history"]}):raise PatchError("Output duplicates an earlier test or the original")
                 E.note_candidate(folder,target_record,meta,candidate.key)
                 config_path=inventory["members"][0]["path"]
-                configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name)
+                configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name,hardware=s["hardware"])
                 break
             except (hd.CatalogError,PatchError,C.ConfigError) as exc:
                 # Source identity failures must stop, not silently skip candidates.

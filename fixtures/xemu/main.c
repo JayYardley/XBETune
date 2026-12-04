@@ -20,16 +20,26 @@ int main(void) {
         (xbt_irql)KeGetCurrentIrql
     };
     u32 positive=77,negative=77,missing=77;
-    int a,b,c,pass;
+    int a,b,c,pass,hs,hu,hi;
+    xbt_hardware stock={0,0,0,0},upgraded={0,0,0,0},invalid={733333333,64,0,0};
     XVideoSetMode(640,480,32,REFRESH_DEFAULT);
     debugPrint("XBETUNE RUNTIME PROBE\n");
     a=xbt_load_enabled(&k,positive_blob,sizeof(positive_blob),config_path,sizeof(config_path),scratch,sizeof(scratch),&positive);
     b=xbt_load_enabled(&k,negative_blob,sizeof(negative_blob),config_path,sizeof(config_path),scratch,sizeof(scratch),&negative);
     c=xbt_load_enabled(&k,missing_blob,sizeof(missing_blob),config_path,sizeof(config_path),scratch,sizeof(scratch),&missing);
-    pass=a==1 && positive==1 && b==1 && negative==0 && c==0 && missing==77;
+    hs=xbt_load_hardware(&k,stock_blob,sizeof(stock_blob),config_path,sizeof(config_path),scratch,sizeof(scratch),&stock);
+    hu=xbt_load_hardware(&k,upgraded_blob,sizeof(upgraded_blob),config_path,sizeof(config_path),scratch,sizeof(scratch),&upgraded);
+    hi=xbt_load_hardware(&k,invalid_blob,sizeof(invalid_blob),config_path,sizeof(config_path),scratch,sizeof(scratch),&invalid);
+    pass=a==1 && positive==1 && b==1 && negative==0 && c==0 && missing==77 &&
+         hs==1 && stock.cpu_hz==733333333 && stock.ram_mb==64 && stock.timing_mode==0 &&
+         hu==1 && upgraded.cpu_hz==1400000000 && upgraded.ram_mb==128 && upgraded.timing_mode==1 &&
+         hi==0 && invalid.cpu_hz==733333333 && invalid.ram_mb==64 && invalid.timing_mode==0;
     debugPrint("Enabled:  %d / %u (expected 1 / 1)\n",a,positive);
     debugPrint("Disabled: %d / %u (expected 1 / 0)\n",b,negative);
     debugPrint("Missing:  %d / %u (expected 0 / 77)\n",c,missing);
+    debugPrint("Stock declaration: %d / %u Hz\n",hs,stock.cpu_hz);
+    debugPrint("Upgrade declaration: %d / %u Hz\n",hu,upgraded.cpu_hz);
+    debugPrint("Invalid declaration fallback: %d / %u Hz\n",hi,invalid.cpu_hz);
     debugPrint("XBT_PROBE_RESULT: %s\n",pass?"PASS":"FAIL");
     DbgPrint("XBT_PROBE_RESULT: %s; %d/%u %d/%u %d/%u\n",pass?"PASS":"FAIL",a,positive,b,negative,c,missing);
     while(1)Sleep(1000);

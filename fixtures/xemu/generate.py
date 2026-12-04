@@ -16,6 +16,11 @@ def generate(root):
         blob=encode(d)
         h.append("static const unsigned char "+name+"_blob[] = {"+",".join(str(b) for b in blob)+"};")
         if value is not None:p[d["section"]]={"enabled":str(value)}
+    for name,cpu,ram,mode in (("stock",733333333,64,0),("upgraded",1400000000,128,1),("invalid",0,64,1)):
+        d=descriptor("default.xbe","a"*64,"hardware-"+name,"xbetune.ini")
+        blob=encode(d)
+        h.append("static const unsigned char "+name+"_blob[] = {"+",".join(map(str,blob))+"};")
+        p[d["section"]]={"cpu_hz":str(cpu),"ram_mb":str(ram),"gpu_hz":"0","timing_mode":str(mode)}
     (root/"fixture_descriptors.h").write_text("\n".join(h)+"\n",encoding="ascii")
     out=StringIO();p.write(out)
     (root/"bin"/"xbetune.ini").write_bytes(out.getvalue().encode("ascii"))

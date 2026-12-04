@@ -175,22 +175,21 @@ typedef u32 (XBT_STDCALL *xbt_close)(void *);
 typedef unsigned char (XBT_STDCALL *xbt_irql)(void);
 typedef struct { const xbt_string *image; xbt_open open; xbt_read read; xbt_close close; xbt_irql irql; } xbt_kernel;
 
-/* Diagnostic setting only. Keep *out at its baked default on all failures.
+/* Read the complete shared INI into caller-owned storage. No writes to the game.
  * Read a bounded complete file, require an explicit EOF after the data,
  * reject partial reads that cannot establish EOF, and always close handles.
  * Scratch must be MAX_INI+1 bytes or less; no large stack allocation.
  */
-int xbt_load_enabled(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
-                     char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+static u32 xbt_read_ini(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
+                     char *path,u32 path_capacity,char *scratch,u32 scratch_capacity) {
     xbt_string name;
     xbt_object obj;
     xbt_io io;
     xbt_large pos;
     void *handle=0;
-    u32 count=0,n,status,close_status,value=0,ok=0,pn,rn;
-    const char *section;
+    u32 count=0,n,status,close_status,ok=0;
     if(!k || !k->image || !k->open || !k->read || !k->close || !k->irql ||
-       !out || !path || !scratch || scratch_capacity<2 || scratch_capacity>MAX_INI+1 ||
+       !path || !scratch || scratch_capacity<2 || scratch_capacity>MAX_INI+1 ||
        path_capacity<2 || path_capacity>2049 || k->irql()!=0)return 0;
     if(!k->image->buffer || !k->image->len || k->image->len>k->image->capacity ||
        k->image->len>2048)return 0;
@@ -209,17 +208,54 @@ int xbt_load_enabled(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
         pos.lo=count;pos.hi=0;io.status=0;io.information=0;
         status=k->read(handle,0,0,0,&io,scratch+count,scratch_capacity-count,&pos);
         if(status==0xc0000011u || (status==0 && io.status==0 && io.information==0)) {
-            if(count && count<=MAX_INI) {
-                pn=le16(blob+6);rn=le16(blob+8);
-                section=(const char*)blob+12+pn+1+rn+1;
-                ok=(u32)xbt_ini_u32(scratch,count,section,"enabled",0,1,&value);
-            }
+            if(count && count<=MAX_INI)ok=1;
             break;
         }
         if(status!=0 || io.status!=0 || io.information>scratch_capacity-count)break;
         count+=(u32)io.information;
     }
     close_status=k->close(handle);
-    if(ok && close_status==0){*out=value;return 1;}
+    if(ok && close_status==0)return count;
     return 0;
+}
+
+static const char *xbt_section(const unsigned char *blob) {
+    return (const char*)blob+12+le16(blob+6)+1+le16(blob+8)+1;
+}
+
+int xbt_load_enabled(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
+                     char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    u32 count;
+    if(!out)return 0;
+    count=xbt_read_ini(k,blob,blob_len,path,path_capacity,scratch,scratch_capacity);
+    if(!count)return 0;
+    return xbt_ini_u32(scratch,count,xbt_section(blob),"enabled",0,1,out);
+}
+
+/* Declared hardware only. This cannot change or measure clocks, RAM,
+ * frame pacing or fan settings. All fields validated before publication.
+ * Caller must supply a verified descriptor for its own hardware-profile
+ * identity and independently validate any actual consumer of these values.
+ */
+typedef struct { u32 cpu_hz,ram_mb,gpu_hz,timing_mode; } xbt_hardware;
+int xbt_parse_hardware(const char *data,u32 len,const char *section,xbt_hardware *out) {
+    xbt_hardware v;
+    if(!out || !xbt_ini_u32(data,len,section,"cpu_hz",0,2000000000u,&v.cpu_hz) ||
+       !xbt_ini_u32(data,len,section,"ram_mb",0,256u,&v.ram_mb) ||
+       !xbt_ini_u32(data,len,section,"gpu_hz",0,1000000000u,&v.gpu_hz) ||
+       !xbt_ini_u32(data,len,section,"timing_mode",0,2u,&v.timing_mode))return 0;
+    if((v.cpu_hz && v.cpu_hz<100000000u) ||
+       (v.ram_mb && v.ram_mb!=64 && v.ram_mb!=128 && v.ram_mb!=256) ||
+       (v.gpu_hz && v.gpu_hz<100000000u) ||
+       (v.timing_mode==1 && !v.cpu_hz))return 0;
+    *out=v;
+    return 1;
+}
+int xbt_load_hardware(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
+                      char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,xbt_hardware *out) {
+    u32 count;
+    if(!out)return 0;
+    count=xbt_read_ini(k,blob,blob_len,path,path_capacity,scratch,scratch_capacity);
+    if(!count)return 0;
+    return xbt_parse_hardware(scratch,count,xbt_section(blob),out);
 }

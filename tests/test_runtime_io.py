@@ -82,3 +82,24 @@ def test_native_adapter_read_only_and_fallback(library):
     assert run()==(0,77) and len(state["events"])==1
     state["open_status"]=0;state["raw"]=("["+d["section"]+"]\nenabled=1\n").encode();state["close_status"]=1
     assert run()==(0,77)
+
+
+def test_atomic_hardware_profile_parser(library):
+    U=ctypes.c_uint
+    class HW(ctypes.Structure):
+        _fields_=[(k,U) for k in ("cpu_hz","ram_mb","gpu_hz","timing_mode")]
+    f=library.xbt_parse_hardware
+    f.argtypes=[ctypes.c_char_p,U,ctypes.c_char_p,ctypes.POINTER(HW)]
+    f.restype=ctypes.c_int
+    section=b"runtime:hardware"
+    valid=b"[runtime:hardware]\ncpu_hz=1400000000\nram_mb=128\ngpu_hz=0\ntiming_mode=1\n"
+    def check(raw,expected,values):
+        out=HW(733333333,64,0,0)
+        assert f(raw,len(raw),section,ctypes.byref(out))==expected
+        assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==values
+    check(valid,1,(1400000000,128,0,1))
+    check(valid.replace(b"timing_mode=1",b"timing_mode=2"),1,(1400000000,128,0,2))
+    for raw in (valid.replace(b"ram_mb=128",b"ram_mb=96"),valid.replace(b"1400000000",b"0"),
+                valid.replace(b"gpu_hz=0\n",b""),valid+b"cpu_hz=733333333\n",
+                valid.replace(b"runtime:hardware",b"runtime:wrong")):
+        check(raw,0,(733333333,64,0,0))
