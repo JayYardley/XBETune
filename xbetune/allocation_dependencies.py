@@ -19,6 +19,8 @@ class Audit:
     later:int
     status:str
     larger_later:bool
+    slots:tuple=()
+    stores:tuple=()
 
 def result_block(x,ins,i,ordinal,branches):
     n={165:1,166:5}.get(ordinal)
@@ -45,7 +47,7 @@ def audit(x,res,rows=None):
     decoded={};remaining=O.MAX_BYTES;out=[]
     for row in rows[:O.LIMIT]:
         a,b=locations.get(row.earlier,[]),locations.get(row.later,[])
-        status="unresolved_arguments_or_result"
+        status="unresolved_arguments_or_result";slots=();stores=()
         if len(a)==len(b)==1 and a[0][0]==b[0][0]:
             fn,ordinal=a[0];_,later_ordinal=b[0]
             if fn not in decoded:
@@ -66,8 +68,10 @@ def audit(x,res,rows=None):
                     elif left[2]==right[2]:status="shared_result_slot"
                     elif any(v in branches or v in getattr(res,"xrefs",{}) for v in range(start+1,end)):
                         status="branch_or_reference"
-                    else:status="local_independent_blocks"
-        out.append(Audit(row.earlier,row.later,status,row.later_size>row.earlier_size))
+                    else:
+                        status="local_independent_blocks"
+                        slots=(left[2],right[2]);stores=(ins[i+1][0],ins[j+1][0])
+        out.append(Audit(row.earlier,row.later,status,row.later_size>row.earlier_size,slots,stores))
     return out,limited
 
 def summary(x,res):

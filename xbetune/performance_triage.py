@@ -59,6 +59,14 @@ def for_report(report):
     dependencies=clean_dependencies(report.get("allocation_dependencies"))
     if dependencies and not dependencies["truncated"] and dependencies["counts"]["larger_later_candidates"]:
         out.append(advice("allocation_dependency_candidate",59,"A larger later allocation has a narrow local constant-argument and distinct-result-slot ordering lead.","Inspect all result-slot consumers, allocator side effects and asynchronous access. Reproduce the allocation failure with linked physical-page and lifetime observations before any isolated ordering experiment. Local independence is not permission to reorder."))
+    from .allocation_consumers import clean as clean_consumers
+    consumers=clean_consumers(report.get("allocation_consumers"))
+    if consumers and consumers["slots"]:
+        c=consumers["counts"]
+        if consumers["truncated"] or any(c[k] for k in ("other_write","read_escape","read_unresolved","address_reference","unresolved_reference")):
+            out.append(advice("allocation_consumer_blockers",80,"Indexed result-pointer consumers include additional writers, escapes, unresolved references or incomplete coverage.","Investigate the identified consumers and aliases before any ordering experiment. Missing indexed references cannot establish independence."))
+        else:
+            out.append(advice("allocation_consumer_review",59,"The bounded indexed consumer audit found no explicit escape or additional writer.","Review indirect callers, data-table aliases, concurrent access and failure handling; this is not proof of safe allocation reordering."))
     timing=clean_timing(report.get("timing_inventory"))
     inv=R.clean_allocation_inventory(report.get("allocation_inventory"))
     # Static recognition only suggests which independent measurement might
