@@ -5,7 +5,7 @@ from xbetune.patch import PatchError
 from xbetune import direct_scene_pixels as P,normalized_scene_state as N
 from xbetune import deferred_render_state as R,deferred_sampler_state as T,persistent_scene_probe as L,frame_color_copy as F
 
-@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")]+[("game",s) for s in ("ok","wrong_backbuffer","bad_args","reset","late_busy")]+[("framecopy",s) for s in ("ok","wrong_backbuffer","bad_format","bad_msaa","copy_busy","reset","depth")])
+@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")]+[("game",s) for s in ("ok","wrong_backbuffer","bad_args","reset","late_busy")]+[("framecopy",s) for s in ("ok","wrong_backbuffer","bad_format","bad_msaa","copy_busy","source_busy","reset","depth")])
 def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     pixel_mode=mode in ("pixels","normalized_pixels");normalized=mode in ("normalized","normalized_pixels")
     u=pytest.importorskip("unicorn")
@@ -114,7 +114,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
             assert args[:3]==(0,0,0xf0)
             clears.append(current)
         elif k=="idle":pass
-        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws) or scenario=="late_busy" and len(draws)>=2 or copy and scenario=="copy_busy")
+        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws) or scenario=="late_busy" and len(draws)>=2 or copy and (scenario=="source_busy" or scenario=="copy_busy" and bool(copies)))
         elif k=="get_pixel":
             assert args[0]==0;m.mem_write(args[1],struct.pack("<I",1 if scenario=="pixel_shader" else 0))
         elif k=="get_texture":result=acquire(textures[args[0]])
@@ -179,7 +179,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+(20 if game else 8)
     if copy:
         summary=L.summarize(bytes(em.mem_read(state,L.storage_size(cfg))),cfg)
-        expected={"ok":"completed","depth":"completed","wrong_backbuffer":"stopped","bad_format":"stopped","bad_msaa":"stopped","copy_busy":"quarantined","reset":"quarantined"}[scenario]
+        expected={"ok":"completed","depth":"completed","wrong_backbuffer":"stopped","bad_format":"stopped","bad_msaa":"stopped","copy_busy":"quarantined","source_busy":"quarantined","reset":"quarantined"}[scenario]
         assert summary["status"]==expected
         n=3 if scenario in ("ok","depth") else 1 if scenario in ("reset","copy_busy") else 0
         assert len(copies)==n and len(draws)==(0 if scenario=="copy_busy" else n)
@@ -189,7 +189,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         assert not summary["frame_copy"]["full_frame_pixels_verified"] and not summary["hd_output_verified"]
         assert current==original and depth==(original_depth if scenario=="depth" else 0)
         if expected in ("completed","stopped"):assert all(v==0 for v in refs.values())
-        if scenario=="copy_busy":assert refs[original]==1
+        if scenario in ("copy_busy","source_busy"):assert refs[original]==1
         return
     if game:
         summary=L.summarize(bytes(em.mem_read(state,L.storage_size(cfg))),cfg)
