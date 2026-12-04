@@ -103,7 +103,9 @@ def scan(x,res,ram_mb=64):
         rows.append({"role":"linear_layout","function_va":fn,"dimensions":(w,h),"descriptor_bytes":old_bytes,
                      "proposals":proposals,"blockers":["Linear descriptor not linked to a specific display or offscreen resource.",
                                                       "Nominal descriptor delta is not observed free RAM or a safe allocation reduction."]})
-    return {"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
+    from .surface_provenance import scan as scan_flow
+    provenance=scan_flow(x,res)
+    return {"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
             "rows":rows,"scale_options":[{"dimensions":v,"pixel_fraction":v[0]*v[1]/(1280*720)} for v in SCALES],
             "interpretation":"Static feasibility only. No independently scalable internal surface or working upscale path is proven."}
 

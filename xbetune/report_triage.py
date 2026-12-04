@@ -56,6 +56,12 @@ def recognition(r):
         if internal["truncated"]:tags.append("internal_resolution:incomplete")
         for key in ("separate_target_arguments","unambiguous_scale_layout","copy_or_draw_lead"):
             if internal["counts"][key]:tags.append("internal_resolution:"+key)
+    from .surface_provenance import clean as clean_provenance
+    provenance=clean_provenance(r.get("surface_provenance"))
+    if provenance:
+        if provenance["truncated"]:tags.append("surface_provenance:incomplete")
+        for k in ("render_target_bindings","copy_to_backbuffer","copy_then_present"):
+            if provenance["counts"][k]:tags.append("surface_provenance:"+k)
     return sorted(set(tags))
 
 def build(records):
