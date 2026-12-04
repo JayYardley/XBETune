@@ -384,3 +384,8 @@ Adds conditional paired surface argument dimensions at recognized render-target 
 ### Integration correction
 
 Run 47234861034: 392 passed, 2 failed, 2 skipped; Windows skipped because Linux failed. Both failures were automatic pipeline tests using a partial analysis without function inventory. Manifest exporter now omits the optional surface provenance field when that analysis is unavailable instead of blocking patch generation. The milestone 50 dependency analysis and helper owner correction are included in the next development verification; not yet verified.
+
+
+### Existing scaling API and textured presentation leads (milestone 51, research branch)
+
+Recognizes exact symbol-backed non-LTCG stdcall SetBackBufferScale sites and independently decoded consecutive finite float immediate pairs. Separately identifies short stage-zero texture binding, 4/6-vertex immediate draw and presentation sequences, invalidated by branches, unknown instructions/calls or discontinuities. No proof of render texture ownership, fullscreen geometry, actual upscaling, reduced allocation size or FPS; no new binary edits. Internal resolution details and sanitized manifest/report/dashboard counts, bounded scan and regression fixtures. Existing corrected milestone 50 verification underway; 51 awaits integration and physical testing.

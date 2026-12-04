@@ -55,6 +55,9 @@ def manifest_report(m,obs,hardware,identity=None):
     if heaps is not None:report["heap_inventory"]=heaps
     arenas=clean_arena_capacity(m.get("arena_capacity"))
     if arenas is not None:report["arena_capacity"]=arenas
+    from .scale_paths import clean as clean_scaling
+    scaling=clean_scaling(m.get("scaling_paths"))
+    if scaling is not None:report["scaling_paths"]=scaling
     from .surface_provenance import clean as clean_provenance
     provenance=clean_provenance(m.get("surface_provenance"))
     if provenance is not None:report["surface_provenance"]=provenance

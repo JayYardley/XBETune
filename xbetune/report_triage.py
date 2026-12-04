@@ -70,6 +70,12 @@ def recognition(r):
             if n:tags.append("cross_function:"+k)
         for k,n in cross.get("dependency_counts",{}).items():
             if n:tags.append("cross_surface_dependency:"+k)
+    from .scale_paths import clean as clean_scaling
+    scaling=clean_scaling(r.get("scaling_paths"))
+    if scaling:
+        if scaling["truncated"]:tags.append("scaling_paths:incomplete")
+        for k,n in scaling["counts"].items():
+            if n:tags.append("scaling_paths:"+k)
     return sorted(set(tags))
 
 def build(records):

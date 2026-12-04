@@ -105,7 +105,9 @@ def scan(x,res,ram_mb=64,*,include_provenance=True):
                                                       "Nominal descriptor delta is not observed free RAM or a safe allocation reduction."]})
     from .surface_provenance import scan as scan_flow
     provenance=scan_flow(x,res) if include_provenance else None
-    return {"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
+    from .scale_paths import scan as scan_scaling
+    scaling=scan_scaling(x,res) if include_provenance else None
+    return {"scaling_paths":scaling,"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
             "rows":rows,"scale_options":[{"dimensions":v,"pixel_fraction":v[0]*v[1]/(1280*720)} for v in SCALES],
             "interpretation":"Static feasibility only. No independently scalable internal surface or working upscale path is proven."}
 

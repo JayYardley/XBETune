@@ -245,6 +245,10 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     if (getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256()
             and isinstance(getattr(res,"funcs",None),dict) and callable(getattr(res,"disasm_function",None))):
         manifest["surface_provenance"]=provenance_summary(xbe,res)
+    from .scale_paths import summary as scaling_summary
+    if (getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256()
+            and isinstance(getattr(res,"funcs",None),dict) and callable(getattr(res,"disasm_function",None))):
+        manifest["scaling_paths"]=scaling_summary(xbe,res)
     from .frame_analysis import summary as timing_summary
     timing=timing_summary(res)
     if timing is not None:manifest["timing_inventory"]=timing
