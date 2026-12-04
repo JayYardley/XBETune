@@ -11,7 +11,7 @@ from .engine_experiments import direct_target,stack_abi,hook_recipes
 from .engine_discovery import PlacementIndex
 from .texture_composite_paths import api
 from .display_compatibility import COLOR,DEPTH
-from . import direct_scene_binding as B,direct_scene_state as S,direct_scene_draw as G,direct_scene_pixels as P,deferred_render_state as R,deferred_sampler_state as T
+from . import direct_scene_binding as B,direct_scene_state as S,direct_scene_draw as G,direct_scene_pixels as P,deferred_render_state as R,deferred_sampler_state as T,normalized_scene_state as N
 
 # All private words initially zero. Pointers are transient and erased before
 # committing a sample. The debugger must never export transient pointers.
@@ -42,21 +42,21 @@ def stage_apis(binding):
     if binding is False:return {}
     if binding is True:return B.APIS
     if binding=="state":return S.APIS
-    if binding=="draw":return G.APIS
+    if binding in ("draw","normalized"):return G.APIS
     if binding=="pixels":return {**G.APIS,**P.APIS}
     if binding in ("render","sampler"):return {}
     raise PatchError("Unknown scene experiment stage")
 
 def stage_mode(binding):
     stage_apis(binding)
-    return "direct_scene_sampler" if binding=="sampler" else "direct_scene_render" if binding=="render" else "direct_scene_pixels" if binding=="pixels" else "direct_scene_draw" if binding=="draw" else "direct_scene_state" if binding=="state" else "direct_scene_binding" if binding else "direct_scene_allocation"
+    return "direct_scene_normalized" if binding=="normalized" else "direct_scene_sampler" if binding=="sampler" else "direct_scene_render" if binding=="render" else "direct_scene_pixels" if binding=="pixels" else "direct_scene_draw" if binding=="draw" else "direct_scene_state" if binding=="state" else "direct_scene_binding" if binding else "direct_scene_allocation"
 
 def targets(x,res,*,binding=False):
     from .symbols import SIGS
     cfg=configuration(x,res);out={}
     required={**APIS,**stage_apis(binding)}
     for k,(name,n) in required.items():
-        if k=="depth" and cfg["depth_format"] is None and binding not in ("draw","pixels"):continue
+        if k=="depth" and cfg["depth_format"] is None and binding not in ("draw","pixels","normalized"):continue
         sig=SIGS[name];matches=[]
         for va,s in res.symbols.items():
             if s.base!=name or s.ltcg or not s.sig or s.sig.get("conv")!="stdcall":continue
@@ -66,12 +66,13 @@ def targets(x,res,*,binding=False):
             stack_abi(res,va,4*n);matches.append(va)
         if len(matches)!=1:raise PatchError("Missing or ambiguous conventional API: "+name)
         out[k]=matches[0]
-    if binding=="render":
+    if binding in ("render","normalized"):
         cfg["render_contract"]=R.discover(x,res)
         out["render_deferred"]=cfg["render_contract"]["setter"]
-    if binding=="sampler":
+    if binding in ("sampler","normalized"):
         cfg["sampler_contract"]=T.discover(x,res)
         out["sampler_deferred"]=cfg["sampler_contract"]["setter"]
+    if binding=="normalized":N.protected(cfg)
     if len(set(out.values()))!=len(out):raise PatchError("API identities overlap")
     calls=sorted({c for f in res.funcs.values() for c,t in f.calls if api(res,t) in ("D3DDevice_Present","D3DDevice_Swap")})
     if len(calls)!=1:raise PatchError("Require one recognized presentation CALL")
@@ -84,14 +85,14 @@ def targets(x,res,*,binding=False):
 
 def storage_size(binding=False):
     stage_apis(binding)
-    return T.SIZE if binding=="sampler" else R.SIZE if binding=="render" else P.SIZE if binding=="pixels" else G.SIZE if binding=="draw" else S.SIZE if binding=="state" else B.SIZE if binding else SIZE
+    return N.SIZE if binding=="normalized" else T.SIZE if binding=="sampler" else R.SIZE if binding=="render" else P.SIZE if binding=="pixels" else G.SIZE if binding=="draw" else S.SIZE if binding=="state" else B.SIZE if binding else SIZE
 
 def blob(cave,target,state,apis,cfg,presentation_argc=1,*,binding=False):
     dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
     required=set(APIS)|set(stage_apis(binding))
-    if binding=="render":required.add("render_deferred")
-    if binding=="sampler":required.add("sampler_deferred")
-    if depth is None and binding not in ("draw","pixels"):required.remove("depth")
+    if binding in ("render","normalized"):required.add("render_deferred")
+    if binding in ("sampler","normalized"):required.add("sampler_deferred")
+    if depth is None and binding not in ("draw","pixels","normalized"):required.remove("depth")
     if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
         or presentation_argc not in (1,4) or state%4 or set(apis)!=required):
         raise PatchError("Invalid scene allocation probe configuration")
@@ -133,12 +134,12 @@ def blob(cave,target,state,apis,cfg,presentation_argc=1,*,binding=False):
         put(OWNED,7)
     if binding is True:B.emit(c,state,apis,cfg,VIEW,DEPTH_PTR,TEX)
     elif binding=="state":S.emit(c,state,apis,cfg,TEX,VIEW,DEPTH_PTR)
-    elif binding in ("draw","pixels"):G.emit(c,state,apis,cfg,TEX,VIEW,DEPTH_PTR,pixels=binding=="pixels")
+    elif binding in ("draw","pixels","normalized"):G.emit(c,state,apis,cfg,TEX,VIEW,DEPTH_PTR,pixels=binding=="pixels",normalized=binding=="normalized")
     elif binding=="render":R.emit(c,state,apis,cfg)
     elif binding=="sampler":T.emit(c,state,apis,cfg)
     c.emit(b"\xbe"+u32(2))
     if binding and binding not in ("render","sampler"):
-        offset,quarantine=(G.QUARANTINE,1) if binding in ("draw","pixels") else (S.STATUS,S.QUARANTINE) if binding=="state" else (B.ROUND,4)
+        offset,quarantine=(G.QUARANTINE,1) if binding in ("draw","pixels","normalized") else (S.STATUS,S.QUARANTINE) if binding=="state" else (B.ROUND,4)
         c.emit(b"\x83\x3d"+a(offset)+bytes([quarantine]));c.jump(b"\x0f\x84","commit")
     c.jump(b"\xe9","cleanup")
     # A failure with nonzero output is ambiguous; do not release an
@@ -167,7 +168,7 @@ def summarize(raw,cfg,*,binding=False):
     if len(raw)!=storage_size(binding):raise PatchError("Incomplete scene allocation observation")
     status,th,dh,t,v,d,owned,released,rd,rv,rt,fault=struct.unpack_from("<12I",raw)
     stage=struct.unpack_from("<I",raw,T.STATUS if binding=="sampler" else R.STATUS if binding=="render" else S.STATUS if binding=="state" else B.ROUND)[0] if binding else 0
-    quarantined=bool(struct.unpack_from("<I",raw,G.QUARANTINE)[0]) if binding in ("draw","pixels") else binding not in (False,"render","sampler") and stage==(S.QUARANTINE if binding=="state" else 4)
+    quarantined=bool(struct.unpack_from("<I",raw,G.QUARANTINE)[0]) if binding in ("draw","pixels","normalized") else binding not in (False,"render","sampler") and stage==(S.QUARANTINE if binding=="state" else 4)
     if status in (0,1):return {"status":"not_reached" if status==0 else "in_progress","complete":False}
     expected=7 if cfg["depth_format"] is not None else 3
     if (status not in RESULTS or t or v or d or (released!=0 if quarantined else owned!=released) or owned not in (0,1,3,7) or owned&~expected
@@ -188,8 +189,8 @@ def summarize(raw,cfg,*,binding=False):
         result=T.summarize(raw,result)
     elif binding=="render":
         result=R.summarize(raw,result)
-    elif binding in ("draw","pixels"):
-        result=G.summarize(raw,result,cfg,pixels=binding=="pixels")
+    elif binding in ("draw","pixels","normalized"):
+        result=G.summarize(raw,result,cfg,pixels=binding=="pixels",normalized=binding=="normalized")
         if quarantined:result["status"]="offscreen_composite_quarantined"
     elif binding=="state":
         result=S.summarize(raw,result,cfg)
@@ -212,16 +213,16 @@ def recipes(x,res,cave,state,*,reviewed=False,binding=False):
         raise PatchError("Payload overlaps borrowed API")
     if any(call<a<call+5 for a in set(res.xrefs)|set(getattr(res,"branch_destinations",()))):
         raise PatchError("Interior of presentation CALL is referenced")
-    if binding in ("render","sampler") and any(a<b+m and b<a+n for a,n in (R if binding=="render" else T).protected(cfg) for b,m in ((cave,len(payload)),(state,size),(call,5))):
+    if binding in ("render","sampler","normalized") and any(a<b+m and b<a+n for a,n in (R if binding=="render" else T if binding=="sampler" else N).protected(cfg) for b,m in ((cave,len(payload)),(state,size),(call,5))):
         raise PatchError("Probe overlaps render-state cache or dirty bookkeeping")
-    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-sampler" if binding=="sampler" else "sd-scene-render" if binding=="render" else "sd-scene-pixels" if binding=="pixels" else "sd-scene-draw" if binding=="draw" else "sd-scene-state" if binding=="state" else "sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
+    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-normalized" if binding=="normalized" else "sd-scene-sampler" if binding=="sampler" else "sd-scene-render" if binding=="render" else "sd-scene-pixels" if binding=="pixels" else "sd-scene-draw" if binding=="draw" else "sd-scene-state" if binding=="state" else "sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
                  "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
 
 def feasibility(x,res):
     """Non-writing, per-XBE stage readiness; no review or hardware claim."""
     stages={}
-    for name,binding in (("allocation",False),("binding_restore",True),("state_restore","state"),("offscreen_draw","draw"),("pixel_readback","pixels"),("deferred_render_state","render"),("deferred_sampler_state","sampler")):
+    for name,binding in (("allocation",False),("binding_restore",True),("state_restore","state"),("offscreen_draw","draw"),("pixel_readback","pixels"),("deferred_render_state","render"),("deferred_sampler_state","sampler"),("normalized_offscreen_draw","normalized")):
         try:
             cfg,call,target,apis,argc=targets(x,res,binding=binding)
             code_bytes=len(blob(call,target,call&~3,apis,cfg,argc,binding=binding))
@@ -277,10 +278,10 @@ def validate(x,d):
     addresses=[call,cave,state,target,*apis.values()]
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in addresses) or len(set(addresses))!=len(addresses):
         raise PatchError("Invalid scene allocation addresses")
-    binding="sampler" if d["mode"]=="direct_scene_sampler" else "render" if d["mode"]=="direct_scene_render" else "pixels" if d["mode"]=="direct_scene_pixels" else "draw" if d["mode"]=="direct_scene_draw" else "state" if d["mode"]=="direct_scene_state" else d["mode"]=="direct_scene_binding";size=storage_size(binding)
-    if binding=="render" and R.contract(x,apis["render_deferred"])!=cfg.get("render_contract"):
+    binding="normalized" if d["mode"]=="direct_scene_normalized" else "sampler" if d["mode"]=="direct_scene_sampler" else "render" if d["mode"]=="direct_scene_render" else "pixels" if d["mode"]=="direct_scene_pixels" else "draw" if d["mode"]=="direct_scene_draw" else "state" if d["mode"]=="direct_scene_state" else d["mode"]=="direct_scene_binding";size=storage_size(binding)
+    if binding in ("render","normalized") and R.contract(x,apis["render_deferred"])!=cfg.get("render_contract"):
         raise PatchError("Deferred state contract differs from candidate bytes")
-    if binding=="sampler" and T.contract(x,apis["sampler_deferred"],len(bytes.fromhex(cfg["sampler_contract"]["body"])))!=cfg["sampler_contract"]:
+    if binding in ("sampler","normalized") and T.contract(x,apis["sampler_deferred"],len(bytes.fromhex(cfg["sampler_contract"]["body"])))!=cfg["sampler_contract"]:
         raise PatchError("Sampler state contract differs from candidate bytes")
     stub=blob(cave,target,state,apis,cfg,d["scene_presentation_argc"],binding=binding);hook=b"\xe8"+_rel32(call,cave)
     spans=[(call,5,True),(cave,len(stub),True),(state,size,False),(target,1,True)]+[(v,1,True) for v in apis.values()]
@@ -290,7 +291,7 @@ def validate(x,d):
             or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
             or any(va<b+m and b<va+n for b,m,_ in spans[:i])):
             raise PatchError("Invalid scene allocation spans")
-    if binding in ("render","sampler") and any(a<b+m and b<a+n for a,n in (R if binding=="render" else T).protected(cfg) for b,m,_ in spans):
+    if binding in ("render","sampler","normalized") and any(a<b+m and b<a+n for a,n in (R if binding=="render" else T if binding=="sampler" else N).protected(cfg) for b,m,_ in spans):
         raise PatchError("Probe overlaps render-state cache or dirty bookkeeping")
     if x.read_va(call,5)!=hook or x.read_va(cave,len(stub))!=stub or x.read_va(state,size)!=bytes(size):
         raise PatchError("Scene allocation probe code or storage differs")
@@ -366,6 +367,6 @@ def prepare(path,out,*,reviewed=False,helper=None,binding=False,stopped=lambda:F
 def main():
     import argparse,json
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("xbe");p.add_argument("out")
-    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");stage=p.add_mutually_exclusive_group();stage.add_argument("--binding",action="store_true");stage.add_argument("--state-test",action="store_true");stage.add_argument("--draw-test",action="store_true");stage.add_argument("--pixel-test",action="store_true");stage.add_argument("--render-state-test",action="store_true");stage.add_argument("--sampler-state-test",action="store_true");a=p.parse_args()
-    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder,binding="sampler" if a.sampler_state_test else "render" if a.render_state_test else "pixels" if a.pixel_test else "draw" if a.draw_test else "state" if a.state_test else a.binding),indent=2))
+    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");stage=p.add_mutually_exclusive_group();stage.add_argument("--binding",action="store_true");stage.add_argument("--state-test",action="store_true");stage.add_argument("--draw-test",action="store_true");stage.add_argument("--pixel-test",action="store_true");stage.add_argument("--render-state-test",action="store_true");stage.add_argument("--sampler-state-test",action="store_true");stage.add_argument("--normalized-draw-test",action="store_true");a=p.parse_args()
+    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder,binding="normalized" if a.normalized_draw_test else "sampler" if a.sampler_state_test else "render" if a.render_state_test else "pixels" if a.pixel_test else "draw" if a.draw_test else "state" if a.state_test else a.binding),indent=2))
 if __name__=="__main__":main()
