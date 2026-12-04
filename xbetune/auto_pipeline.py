@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=15
+DEVELOPMENT_REVISION=16
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -391,6 +391,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     r["render_dependencies"]=rendering_dependencies(analysis)
                     from .nv2a_dependencies import summary as gpu_summary
                     r["nv2a_dependencies"]=gpu_summary(analysis)
+                    from .allocation_layout import gpu_links
+                    r["gpu_allocation_links"]=gpu_links(xbe,analysis)
                     from .frame_analysis import summary as timing_summary
                     timing=timing_summary(analysis)
                     if timing is not None:r["timing_inventory"]=timing

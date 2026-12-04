@@ -64,6 +64,9 @@ def manifest_report(m,obs,hardware,identity=None):
     from .nv2a_dependencies import clean as clean_gpu
     gpu=clean_gpu(m.get("nv2a_dependencies"))
     if gpu is not None:report["nv2a_dependencies"]=gpu
+    from .allocation_layout import clean_gpu_links
+    links=clean_gpu_links(m.get("gpu_allocation_links"))
+    if links is not None:report["gpu_allocation_links"]=links
     from .surface_provenance import clean as clean_provenance
     provenance=clean_provenance(m.get("surface_provenance"))
     if provenance is not None:report["surface_provenance"]=provenance

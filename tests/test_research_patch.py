@@ -318,3 +318,34 @@ def test_nominal_depth_estimates_preserve_stencil_and_reject_unknown_formats():
     assert depth(t,(0,0x2a,M["4x"]),(0,0x2a,M["none"])) is None
     assert depth(t,(1,0xff,M["4x"]),(1,0xff,M["none"])) is None
     assert depth(t,(1,0x2a,M["none"]),(1,0x2a,M["4x"])) is None
+
+
+def test_allocation_preflight_blocks_partial_layout_and_request_edits():
+    from dataclasses import replace
+    from xbetune.allocation_layout import preflight
+    x,_=_allocation_fixture()
+    res=Analyzer(x,symbols=False).run()
+    exp=next(c for _,c in D.discover(x,res,(1280,720)) if c.key.startswith("research-allocated-layout"))
+    assert not preflight(x,res,exp.recipes)
+    for i in range(len(exp.recipes)):
+        subset=exp.recipes[:i]+exp.recipes[i+1:]
+        assert preflight(x,res,subset)
+    assert preflight(x,res,(exp.recipes[0],))
+    bad=replace(exp.recipes[-1],new=struct.pack("<I",4096))
+    assert preflight(x,res,exp.recipes[:-1]+(bad,))
+
+def test_gpu_allocation_links_require_unique_same_function_descriptor():
+    from xbetune import allocation_layout as A,nv2a_dependencies as N
+    from types import SimpleNamespace
+    x,_=_allocation_fixture()
+    res=Analyzer(x,symbols=False).run()
+    inv=N.Inventory()
+    layout=N.layout_for([(0x200,640<<16),(0x204,480<<16),(0x208,0x128),(0x20c,0x0a000a00)])
+    inv.runs=[(TEXT,TEXT+4,{},layout)]
+    res.nv2a_inventory=inv
+    v=A.gpu_links(x,res)
+    assert v=={"descriptor_matches":1,"allocation_matches":1,"ambiguous_matches":0}
+    assert A.clean_gpu_links(v)==v
+    inv.runs=[(0x900000,0x900004,{},layout)]
+    assert A.gpu_links(x,res)["descriptor_matches"]==0
+    assert A.clean_gpu_links({**v,"allocation_matches":2}) is None

@@ -195,6 +195,8 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
                 problems.append(f"{recipe.id}: {message}")
             else:
                 warnings.append(f"{recipe.id}: {message}")
+    from .allocation_layout import preflight as allocation_preflight
+    problems.extend(allocation_preflight(xbe,res,experiment.recipes))
     from .display_compatibility import assess
     for issue in assess(xbe,res,experiment):
         (problems if issue.level=="block" else warnings).append(issue.message)
@@ -260,6 +262,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     manifest["render_dependencies"]=rendering_dependencies(res)
     from .nv2a_dependencies import summary as gpu_summary
     manifest["nv2a_dependencies"]=gpu_summary(res)
+    from .allocation_layout import gpu_links
+    manifest["gpu_allocation_links"]=gpu_links(xbe,res)
     from .strategy_knowledge import Index
     strategy=Index(xbe,res).signature(experiment)
     if strategy is not None:manifest["strategy_signature"]=strategy
