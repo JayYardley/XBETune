@@ -32,7 +32,7 @@ def test_diagnostic_media_reuses_confirmed_baseline_policy(tmp_path,monkeypatch)
     from tests.test_media_dependencies import sample
     from xbetune.media_dependencies import DependencyError
     original=tmp_path/"original";original.mkdir()
-    raw=sample(b"systemdata\\\\bump_light.tga")
+    raw=sample(b"systemdata\\bump_light.tga")
     (original/"default.xbe").write_bytes(raw)
     (original/"asset.dat").write_bytes(b"asset")
     x=Xbe(raw)
