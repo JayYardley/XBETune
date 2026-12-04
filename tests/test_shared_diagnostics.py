@@ -85,3 +85,40 @@ def test_export_control_bundle_preserves_clean_and_binds_heartbeat_parent(tmp_pa
     assert hb["patched_sha256"]==result["patched_sha256"]
     with pytest.raises(PatchError):
         S.export_reviewed(p,out,reviewed=True)
+
+@pytest.mark.skipif(not BUNDLE.is_file() and (not sys.platform.startswith("linux") or not shutil.which("gcc")),reason="Verified runtime bundle or Linux i386 compiler required")
+def test_shared_ledger_composition_and_heartbeat_reconstruction(tmp_path,monkeypatch):
+    import json
+    from xbetune import diag_overlay_patcher,surface_lifetime as L,surface_ledger as G
+    from xbetune import reviewed_heartbeat as H
+    import xbetune.analysis as A
+    raw=bytearray(input_fixture())
+    create,release,ct,rt,slot=0x11100,0x11120,0x11140,0x11160,0x12100
+    for site,target in ((create,ct),(release,rt)):
+        off=0x1000+site-0x11000
+        raw[off:off+5]=b"\xe8"+struct.pack("<i",target-site-5)
+    p=tmp_path/"source.xbe";p.write_bytes(raw)
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    def fake_analyzer(x,**kw):return SimpleNamespace(run=lambda:analysis(x))
+    monkeypatch.setattr(S,"Analyzer",fake_analyzer)
+    monkeypatch.setattr(A,"Analyzer",fake_analyzer)
+    monkeypatch.setattr(S,"initialization_candidate",lambda *a:0x11000)
+    monkeypatch.setattr(diag_overlay_patcher,"dimensions",lambda *a:(640,480))
+    monkeypatch.setattr(L,"pair",lambda *a:(create,release,ct,rt,slot))
+    out=tmp_path/"controls"
+    v=S.export_reviewed(p,out,relative_xbe="default.xbe",helper=helper,runner=fake,
+                         reviewed=True,heartbeat=True,ledger=True)
+    assert v["ledger"] and v["mapped_bytes"]==32768
+    e=json.loads((out/"composition.json").read_text())
+    exe=out/"combined/default.xbe"
+    d={**e["ledger_review"],"mode":"surface_ledger"}
+    L.validate(Xbe.load(str(exe)),d)
+    m,_,_=load(out/"combined/runtime-probe.json")
+    parts={r["name"]:r for r in m["shared_workspace"]["layout"]["components"]}
+    assert parts["ledger-data"]["bytes"]==G.SIZE and parts["ledger-data"]["va"]==d["storage"]
+    hb=H.ReviewedHeartbeat.from_files(out/"runtime-only/default.xbe",exe,"D:\\default.xbe",reviewed=True)
+    assert hb.ledger_state==d["storage"] and hb.runtime_state==m["state_va"]
+    assert p.read_bytes()==bytes(raw)
+    with pytest.raises(PatchError,match="overlap"):
+        S.compose(p,relative_xbe="default.xbe",ini_name="xbetune.ini",source_sha256=X.sha(raw),
+                  init_call=create,helper=helper,runner=fake,reviewed=True,ledger=True)
