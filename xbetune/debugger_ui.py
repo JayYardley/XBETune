@@ -13,9 +13,9 @@ class QueryWorker(QtCore.QThread):
             if self.surface_prepare:
                 from .surface_runtime_probe import prepare
                 path,out,kind=self.surface_prepare
-                if kind=="lifetime":
+                if kind in ("lifetime","ledger"):
                     from .surface_lifetime import prepare as prepare_pair
-                    result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested)
+                    result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested,continuous=kind=="ledger")
                 else:result=prepare(path,out,kind,reviewed=True,stopped=self.isInterruptionRequested)
                 self.success.emit({"schema":"xbetune-surface-probe-prepared-v1","output_directory":str(out),"descriptor":result});return
             if self.heartbeat:
@@ -156,7 +156,7 @@ class DebuggerTab(W.QWidget):
         from uuid import uuid4
         source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
         if not source:return
-        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint"]
+        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger"]
         selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
         if not ok:return
         root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
@@ -167,7 +167,7 @@ class DebuggerTab(W.QWidget):
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_heartbeat(self):
