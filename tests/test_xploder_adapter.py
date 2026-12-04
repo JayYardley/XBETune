@@ -2,7 +2,7 @@ import struct
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from xbetune import xploder_adapter as X,overlay_sections as S
+from xbetune import xploder_adapter as X,diag_overlay_patcher as D
 from xbetune.xbe import Xbe
 from xbetune.patch import PatchError
 from tests.test_overlay_sections import image
@@ -56,3 +56,51 @@ def test_shared_workspace(tmp_path):
     bad=tmp_path/"bad.xbe"
     with pytest.raises(PatchError):X.export(p,bad,exe,runner=fail_second)
     assert len(calls)==2 and not bad.exists() and p.read_bytes()==bytes(raw)
+
+
+def real_fixture():
+    """Separate metadata regions; no game data. Upstream reads the full
+    certificate struct, library identities, debug paths and logo bitmap."""
+    from tests.synth import build
+    raw=bytearray(build())
+    x=Xbe(raw);base=x.base
+    rows=bytes(raw[0x280:0x280+3*56]);libs=bytes(raw[0x400:0x420])
+    cert=bytes(raw[0x178:0x178+0xb0])
+    raw[0x178:0x1000]=bytes(0x1000-0x178)
+    raw[0x184:0x184+len(cert)]=cert
+    raw[0x400:0x400+len(rows)]=rows
+    raw[0x540:0x560]=libs
+    for i,name in enumerate((b".text\0",b".rdata\0",b".data\0")):
+        off=0x500+i*8;raw[off:off+len(name)]=name
+        struct.pack_into("<III",raw,0x400+i*56+20,base+off,0,base+0x600+i*2)
+        struct.pack_into("<I",raw,0x400+i*56+32,base+0x602+i*2)
+    full=b"C:\\synthetic\\test.xbe\0";wide="test.xbe\0".encode("utf-16le")
+    raw[0x580:0x580+len(full)]=full;raw[0x5c0:0x5c0+len(wide)]=wide
+    raw[0x640:0x644]=b"\x01\x02\x03\x04"
+    for o,v in ((0x108,0x700),(0x10c,0x5000),(0x110,0x178),(0x118,base+0x184),(0x120,base+0x400),(0x14c,base+0x580),(0x150,base+0x580+len(full)-len(b"test.xbe\0")),(0x154,base+0x5c0),(0x164,base+0x540),(0x168,base+0x540),(0x16c,base+0x550),(0x170,base+0x640),(0x174,4)):
+        struct.pack_into("<I",raw,o,v)
+    return bytes(raw)
+
+def test_real_upstream_allocator_when_built(tmp_path):
+    import os
+    helper=os.environ.get("XBETUNE_TEST_XPLODER")
+    if not helper:pytest.skip("Real allocator is built and exercised in Windows CI")
+    raw=real_fixture();p=tmp_path/"source.xbe";p.write_bytes(raw)
+    out=tmp_path/"expanded.xbe"
+    e=X.export(p,out,helper)
+    assert e["mapped_bytes"]==65536 and len(out.read_bytes())==len(raw)+65536
+    x=Xbe.load(str(out))
+    assert [(s.name,s.flags,s.raw_size) for s in x.sections[-2:]]==[(".xbtcod",6,32768),(".xbtdat",3,32768)]
+    restored=tmp_path/"restored.xbe";D.restore(out,restored)
+    assert p.read_bytes()==restored.read_bytes()==raw
+
+def test_bundled_location_and_explicit_override(tmp_path,monkeypatch):
+    import sys
+    folder=tmp_path/"tools"/"XboxImageXploder";folder.mkdir(parents=True)
+    exe=folder/"XboxImageXploder.exe";exe.write_bytes(b"fixture")
+    monkeypatch.setattr(sys,"frozen",True,raising=False)
+    monkeypatch.setattr(sys,"executable",str(tmp_path/"diag-overlay-patcher.exe"))
+    monkeypatch.delenv("XBETUNE_XPLODER",raising=False)
+    assert X.configured_helper()==exe.resolve()
+    override=tmp_path/"override.exe";override.write_bytes(b"fixture")
+    assert X.configured_helper(override)==override.resolve()

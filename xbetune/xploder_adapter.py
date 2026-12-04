@@ -1,12 +1,12 @@
 """Optional headless external XboxImageXploder integration.
 
 XboxImageXploder by Grimdoomer: https://github.com/grimdoomer/XboxImageXploder
-Uses only the documented command-line interface. No upstream code or binary
-is distributed. User supplies a trusted executable. Never runs against input.
+Uses only the documented command-line interface. The Windows package builds the unmodified upstream revision, with credit.
+A trusted explicit override is also supported. Never runs against input.
 This experimental storage-only backend verifies the resulting XBE, not stdout
 or process exit status alone. A loader test is still required.
 """
-import hashlib,json,os,struct,subprocess,tempfile
+import hashlib,json,os,struct,subprocess,tempfile,sys
 from pathlib import Path
 from .xbe import Xbe
 from .patch import PatchError
@@ -131,13 +131,20 @@ def restore(raw,j):
     validate(Xbe(original))
     return original
 
+def bundled_helper():
+    root=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent
+    candidate=root/"tools"/"XboxImageXploder"/"XboxImageXploder.exe"
+    if not candidate.is_file():return None
+    return candidate.resolve()
+
 def configured_helper(helper=None):
-    p=helper or os.environ.get("XBETUNE_XPLODER","")
-    if not p or not Path(p).is_file() or Path(p).suffix.lower()!=".exe":raise PatchError("Configure a trusted local XboxImageXploder.exe first")
+    p=helper or os.environ.get("XBETUNE_XPLODER","") or bundled_helper()
+    if not p or not Path(p).is_file() or Path(p).suffix.lower()!=".exe":raise PatchError("Bundled XboxImageXploder unavailable; choose a trusted local executable")
     return Path(p).resolve()
 
 def workspace(path,helper=None,*,runner=None,stopped=lambda:False):
     helper=configured_helper(helper);src=Path(path)
+    if not src.is_file() or src.stat().st_size>256*MAX_BYTES:raise PatchError("Invalid input size")
     original=src.read_bytes();x=Xbe(original);first=validate(x)
     if first>MAX_HEADER or any(s.name in (".xbtcod",".xbtdat") for s in x.sections):raise PatchError("Unsupported header or existing XBETune workspace")
     if stopped():raise PatchError("Cancelled")

@@ -9,6 +9,8 @@ on:
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - 'tools/launch_diag_overlay.py'
+      - 'scripts/build-xploder.ps1'
+      - 'scripts/build-debug.ps1'
       - '.github/workflows/debug-build.yml'
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - 'tools/launch_diag_overlay.py'
+      - 'scripts/build-xploder.ps1'
+      - 'scripts/build-debug.ps1'
       - '.github/workflows/debug-build.yml'
   workflow_dispatch:
     inputs:
@@ -89,6 +93,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
+      - name: Build pinned XboxImageXploder
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
+          ./scripts/build-xploder.ps1 -OutputDirectory $folder
+          "XBETUNE_TEST_XPLODER=$(Join-Path $folder 'XboxImageXploder.exe')" >> $env:GITHUB_ENV
       - name: Windows tests (headless Qt)
         env:
           QT_QPA_PLATFORM: offscreen
@@ -128,11 +138,17 @@ jobs:
           $p = Start-Process -FilePath 'dist/diag-overlay-patcher/diag-overlay-patcher.exe' -ArgumentList '--self-test' -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'Standalone startup timeout' }
           if ($p.ExitCode -ne 0) { throw 'Standalone startup failed' }
+          $helper = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
+          New-Item -ItemType Directory -Force 'dist/diag-overlay-patcher/tools' | Out-Null
+          Copy-Item $helper 'dist/diag-overlay-patcher/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DIAG-OVERLAY.txt' 'dist/diag-overlay-patcher/README.txt'
           Compress-Archive -Path 'dist/diag-overlay-patcher' -DestinationPath 'dist/diag-overlay-patcher-windows-x64.zip' -Force
       - name: Package portable debug build
         shell: pwsh
         run: |
+          $helper = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
+          New-Item -ItemType Directory -Force 'dist/XBETune-Debug/tools' | Out-Null
+          Copy-Item $helper 'dist/XBETune-Debug/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DEBUG.txt' 'dist/XBETune-Debug/README-DEBUG.txt' -Force
           Compress-Archive -Path 'dist/XBETune-Debug' -DestinationPath 'dist/XBETune-Debug-windows-x64.zip' -Force
       - uses: actions/upload-artifact@v5
