@@ -53,3 +53,14 @@ def test_refuses_missing_review_faults_and_partial_scan(tmp_path,monkeypatch):
     monkeypatch.setattr(R.arena_capacity,"scan",lambda *args:(original(*args)[0],True))
     with pytest.raises(PatchError,match="incomplete"):R.export(x,res,path,samples,out,reviewed=True,attested=True)
     assert not out.exists()
+
+
+def test_smaller_trial_export_reproduces_and_keeps_original_mode(tmp_path):
+    from xbetune import heap_comparison
+    x,res,path,samples,a=fixture(tmp_path)
+    out=tmp_path/"gentle.xbe"
+    result=R.export(x,res,path,samples,out,reviewed=True,attested=True,trial_divisor=4)
+    assert result["nominal_reduction_bytes"]==H.MIB
+    identity=heap_comparison.identity(x,res,result["manifest"])
+    assert identity["nominal_reduction_bytes"]==H.MIB
+    assert json.loads((tmp_path/"gentle.xbe.xbetune-lab.json").read_text())["target_resolution"]==[]

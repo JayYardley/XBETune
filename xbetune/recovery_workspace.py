@@ -17,6 +17,31 @@ def eligible(s):
             any(v.get("key")=="baseline" and v.get("outcome")=="works" for v in history) and
             any(v.get("key")!="baseline" and v.get("outcome") in ("black_screen","freeze","crash","slow","fmv") for v in history))
 
+def ranked_arena_choices(x,res,ram_mib):
+    """Rank only supported resize candidates, without claiming unused capacity.
+
+    Before measurements, capacity is merely a theoretical bound. Require the
+    exact allocator supported by arena_resize, a page-aligned request, and
+    a potential positive reduction after the minimum retained margin.
+    """
+    from .allocation_lifetime import exact_call
+    if type(ram_mib)!=int or ram_mib not in (64,128,256):raise ValueError("Invalid target RAM")
+    arenas,limited=arena_capacity.scan(x,res)
+    if limited:raise ValueError("Arena discovery incomplete; cannot begin a reduction experiment")
+    ranked={}
+    for a,pairs in arena_multi.groups(x,res):
+        cap=a.capacity
+        if a not in arenas or a.ambiguous or not 0<cap<=ram_mib*H.MIB or cap%H.PAGE:continue
+        ins=res.disasm_function(a.call)
+        i=next((i for i,v in enumerate(ins) if v[0]==a.call),-1)
+        if i<1 or i+4>=len(ins) or not exact_call(x,ins[i],165):continue
+        if not arena_capacity.adjacent(ins[i-1:i+5],res.branch_destinations,allow_first=True):continue
+        upper=min(cap//8,max(0,cap-2*H.MIB))//H.PAGE*H.PAGE
+        if upper<H.PAGE:continue
+        ranked[pairs[0][0]]=(-upper,-cap,len(pairs),a.call)
+    choices=[v for v in arena_multi.suggestions(res,limit=128) if v[2] in ranked]
+    return sorted(choices,key=lambda v:ranked[v[2]])
+
 class Workspace:
     def __init__(self,folder,s,packer="",converter=""):
         if not eligible(s):raise ValueError("Requires a failed automatic HD test with a working original and confirmed compatible hardware")
@@ -37,8 +62,7 @@ class Workspace:
         self.combined=self.root/"combined-720p.xbe"
     def prepare_arena(self,*,reviewed=False):
         if reviewed is not True:raise ValueError("Expert verification of unused storage and single-owner arena required")
-        if arena_capacity.scan(self.x,self.res)[1]:raise ValueError("Arena discovery incomplete; cannot begin a reduction experiment")
-        choices=arena_multi.suggestions(self.res)
+        choices=ranked_arena_choices(self.x,self.res,self.ram)
         if not choices:raise ValueError("No supported multi-writer arena with available diagnostic storage")
         _,_,call,cave,storage=choices[0]
         addresses=(call,cave,storage)

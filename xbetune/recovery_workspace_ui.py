@@ -61,6 +61,12 @@ class RecoveryDialog(W.QDialog):
             from .test_guidance import guidance
             count=len(self.ws.samples());stage=H.STAGES[count]
             self.info.setText("Run "+str(self.ws.root/"arena.xbe")+" at original resolution. Keep this run uninterrupted. Reach "+stage.replace("_"," ")+", then capture.\n\n"+guidance(stage)+"\n\nIf the game fails, stop this run; do not capture a later checkpoint as successful.")
+        elif phase=="reduce":
+            try:
+                plan=self.ws.plan()
+                self.info.setText(H.describe(plan)+"\n\nNo reduction is considered safe until the original-resolution comparison passes.")
+                self.next.setEnabled(plan["status"]=="review_only")
+            except Exception as e:self.info.setText("Reduction unavailable: "+str(e));self.next.setEnabled(False)
         elif phase=="compare":self.info.setText("Run both matched diagnostic builds at original resolution. The guided session saves progress and verifies the running build. After a successful completed session, choose the saved session to export a combined experiment.")
         elif phase=="review":self.info.setText(str(self.ws.combined)+" — UNVERIFIED, test separately. Original game unchanged.")
     def confirm(self,title,text):
@@ -83,7 +89,17 @@ class RecoveryDialog(W.QDialog):
                 # The initial budget assumes one 32-bit color and depth buffer,
                 # no MSAA; actual combined export independently recomputes cost.
                 if not self.confirm("Review heap experiment","Use 32-bit colour/depth, one backbuffer and no MSAA for the initial conservative trial estimate. Independently review all capacity consumers, failure handling and arena resets. Confirm the four checkpoints were captured in one uninterrupted original-mode run. Export only a separate experimental heap-only XBE?"):return
-                self.start(lambda:ws.reduce(reviewed=True),lambda r:self.out.appendPlainText("Isolated reduction exported: "+r["output"]))
+                plan=ws.plan()
+                maximum=plan["maximum_trial_reduction_bytes"]
+                choices={}
+                for d in H.TRIAL_DIVISORS:
+                    n=maximum//d//H.PAGE*H.PAGE
+                    if n and n not in choices.values():choices[d]=n
+                if not choices:raise ValueError("No eligible reduction")
+                labels={("Recommended bounded trial" if d==1 else "Gentler trial")+f" — {n/H.MIB:.3f} MiB nominal reduction":d for d,n in choices.items()}
+                label,ok=W.QInputDialog.getItem(self,"Choose isolated trial","XBETune calculated these options from the recorded checkpoints. Every trial requires the same original-mode comparison.",list(labels),0,False)
+                if not ok:return
+                self.start(lambda:ws.reduce(reviewed=True,trial_divisor=labels[label]),lambda r:self.out.appendPlainText("Isolated reduction exported: "+r["output"]))
             elif phase=="pair":
                 if self.confirm("Expert diagnostic approval","Confirm matching unused code/data storage and single-owner existing statistics buffer in both builds."):
                     self.start(lambda:ws.prepare_pair(reviewed=True),lambda r:self.out.appendPlainText("Matching diagnostic pair prepared."))

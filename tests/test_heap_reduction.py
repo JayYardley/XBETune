@@ -71,3 +71,17 @@ def test_late_growth_increases_headroom_and_reduces_trial():
     assert p["status"]=="no_reduction_candidate"
     assert p["nominal_capacity_reduction_bytes"]==0
     assert p["checkpoint_peak_increases"][-1]=={"stage":H.STAGES[-1],"peak_increase_bytes":12*M}
+
+
+def test_graduated_trials_are_bounded_and_distinct():
+    assert H.reduction_steps(4*M)==(4*M,2*M,M)
+    assert H.reduction_steps(H.PAGE)==(H.PAGE,)
+    assert H.reduction_steps(0)==()
+    for d in H.TRIAL_DIVISORS:
+        p=H.plan(IDENT,evidence(),attested=True,trial_divisor=d)
+        assert p["nominal_capacity_reduction_bytes"]==4*M//d
+        assert p["maximum_trial_reduction_bytes"]==4*M
+        assert p["available_trial_reductions_bytes"]==[4*M,2*M,M]
+        assert p["proposed_test_capacity_bytes"]>=p["peak_observed_bytes"]+p["retained_headroom_bytes"]
+    for d in (0,3,True):
+        with pytest.raises(ValueError):H.plan(IDENT,evidence(),attested=True,trial_divisor=d)

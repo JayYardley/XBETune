@@ -17,6 +17,12 @@ MIB=1024*1024
 PAGE=4096
 STAGES=("startup_menu","gameplay","level_transition","cinematic_or_stress")
 MAX_JSON=256*1024
+TRIAL_DIVISORS=(1,2,4)
+
+def reduction_steps(limit):
+    """Distinct positive page-aligned trials, from full bounded trial to gentler."""
+    if type(limit)!=int or limit<0:raise ValueError("Invalid reduction limit")
+    return tuple(dict.fromkeys(n for d in TRIAL_DIVISORS if (n:=limit//d//PAGE*PAGE)>0))
 
 def load_json(path):
     with open(path,"rb") as f:raw=f.read(MAX_JSON+1)
@@ -55,7 +61,7 @@ def _utc(value):
     if t.tzinfo is None:raise ValueError("Capture time must include timezone")
     return t
 
-def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,msaa=1,back_buffers=1):
+def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,msaa=1,back_buffers=1,trial_divisor=1):
     if attested is not True:raise ValueError("Confirm the same uninterrupted instrumented run and completed checkpoints")
     cap=identity.get("capacity_bytes");n=identity.get("writer_count")
     if not reports.hashval(identity.get("source_sha256")) or not reports.hashval(identity.get("patched_sha256")) or type(cap)!=int or not 0<cap<=MAX_CAPACITY or type(n)!=int or not 2<=n<=arena_multi.MAX_WRITERS:
@@ -64,6 +70,7 @@ def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,ms
         raise ValueError("Capacity exceeds selected console RAM")
     for value,options in ((color_bpp,(2,4)),(depth_bpp,(0,2,4)),(msaa,(1,2,4,9)),(back_buffers,(1,2,3))):
         if type(value)!=int or value not in options:raise ValueError("Invalid graphics budget assumption")
+    if type(trial_divisor)!=int or trial_divisor not in TRIAL_DIVISORS:raise ValueError("Unsupported reduction trial")
     if not isinstance(samples,dict) or set(samples)!=set(STAGES):
         raise ValueError("Four distinct checkpoint captures are required")
     previous=None;previous_time=None;peak=0;growth=[]
@@ -94,7 +101,8 @@ def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,ms
     new=budget.video_bytes(1280,720,color_bpp,back_buffers,depth_bpp,msaa)
     delta=max(0,math.ceil(sum(new.values())-sum(old.values())))
     limit=min(step,max(0,cap-floor),(delta//PAGE)*PAGE)
-    reduction=(limit//PAGE)*PAGE if cap%PAGE==0 else 0
+    maximum=(limit//PAGE)*PAGE if cap%PAGE==0 else 0
+    reduction=maximum//trial_divisor//PAGE*PAGE
     return {"schema":"xbetune-heap-reduction-plan-v1","source_sha256":identity["source_sha256"],
             "diagnostic_sha256":identity["patched_sha256"],"ram_mib":ram_mib,
             "capacity_bytes":cap,"peak_observed_bytes":peak,"retained_headroom_bytes":margin,
@@ -102,6 +110,8 @@ def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,ms
             "checkpoint_peak_increases":growth,"largest_checkpoint_peak_increase_bytes":largest_growth,
             "estimated_extra_video_bytes":delta,"proposed_test_capacity_bytes":cap-reduction,
             "nominal_capacity_reduction_bytes":reduction,
+            "maximum_trial_reduction_bytes":maximum,"trial_divisor":trial_divisor,
+            "available_trial_reductions_bytes":list(reduction_steps(maximum)),
             "remaining_estimated_video_delta_bytes":max(0,delta-reduction),
             "graphics_assumptions":{"color_bpp":color_bpp,"depth_bpp":depth_bpp,"msaa":msaa,"back_buffers":back_buffers},
             "status":"review_only" if reduction else "no_reduction_candidate",
@@ -117,6 +127,7 @@ def describe(p):
         f"Largest increase between checkpoints: {fmt(p.get('largest_checkpoint_peak_increase_bytes',0))}",
         f"Proposed first test capacity: {fmt(p['proposed_test_capacity_bytes'])}",
         f"Nominal capacity reduction: {fmt(p['nominal_capacity_reduction_bytes'])}",
+        "Available bounded trials: "+(", ".join(fmt(v) for v in p.get("available_trial_reductions_bytes",[])) or "none"),
         f"Estimated additional 720p surface memory: {fmt(p['estimated_extra_video_bytes'])}",
         f"Remaining estimated delta if reduction were reclaimed: {fmt(p['remaining_estimated_video_delta_bytes'])}",
         "",p["warning"],

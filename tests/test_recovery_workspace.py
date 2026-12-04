@@ -25,3 +25,17 @@ def test_phases_and_interrupted_archive(tmp_path):
     w.manifest.touch();assert w.phase()=="pair"
     w.pair.touch();assert w.phase()=="compare"
     w.combined.touch();assert w.phase()=="review"
+
+
+def test_arena_ranking_only_supported_reduction_candidates(tmp_path,monkeypatch):
+    from tests.test_arena_resize import fixture
+    from dataclasses import replace
+    x,res,path,samples,a=fixture(tmp_path)
+    real,pairs=R.arena_multi.groups(x,res)[0]
+    assert real==a
+    choice=("arena_multi","supported",pairs[0][0],123,456)
+    monkeypatch.setattr(R.arena_multi,"suggestions",lambda *args,**kwargs:[("arena_multi","unknown",999,123,456),choice])
+    assert R.ranked_arena_choices(x,res,64)==[choice]
+    monkeypatch.setattr(R.arena_capacity,"scan",lambda *args:([a],True))
+    import pytest
+    with pytest.raises(ValueError,match="incomplete"):R.ranked_arena_choices(x,res,64)
