@@ -72,3 +72,40 @@ def test_active_trial_preserves_legacy_and_rejects_invalid_pointer(tmp_path):
     for change in ({"source_sha256":"b"*64},{"directory":"../trial-4096"},{"directory":"trial-8192"}):
         p.write_text(json.dumps({**data,**change}))
         with pytest.raises(ValueError):R.active_trial(tmp_path,sha)
+
+
+def test_alternate_arena_gate_and_bounded_selection():
+    from xbetune import guided_heap as G
+    from tests.test_paired_pages import PAIR,captures
+    s=G.Session(PAIR)
+    while s.current:
+        i,role=s.current
+        s.record("works",captures()[i,role])
+    result=s.result()
+    assert result["status"]=="partial_observed_recovery"
+    assert R.alternate_justified(result,complete=True,smaller_available=False)
+    assert not R.alternate_justified(result,complete=False,smaller_available=False)
+    assert not R.alternate_justified({**result,"environment":"xemu"},complete=True,smaller_available=False)
+    result["rows"][0]["original_outcome"]="freeze"
+    assert not R.alternate_justified(result,complete=True,smaller_available=False)
+    choices=[("arena_multi","test",i,123,456) for i in range(5)]
+    assert R.untested_arena(choices,{0,1})==choices[2]
+    assert R.untested_arena(choices,{0,1,2,3}) is None
+
+def test_nested_arena_and_trial_paths(tmp_path):
+    import json,pytest
+    sha="a"*64
+    arena=tmp_path/"arena-00010000";arena.mkdir()
+    (arena/"arena.xbe.xbetune-probe.json").touch()
+    p=tmp_path/"active-arena.json"
+    data={"schema":"xbetune-active-arena-v1","source_sha256":sha,"directory":arena.name}
+    p.write_text(json.dumps(data))
+    assert R.active_arena(tmp_path,sha)==arena
+    assert R.active_trial(tmp_path,sha)==arena
+    trial=arena/"trial-4096";trial.mkdir()
+    (trial/"reduced.xbe.xbetune-lab.json").touch()
+    (arena/"active-trial.json").write_text(json.dumps({"schema":"xbetune-arena-trial-v1","source_sha256":sha,"directory":trial.name}))
+    assert R.active_trial(tmp_path,sha)==trial
+    for name in ("../arena-00010000","arena-00020000"):
+        p.write_text(json.dumps({**data,"directory":name}))
+        with pytest.raises(ValueError):R.active_trial(tmp_path,sha)

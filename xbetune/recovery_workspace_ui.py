@@ -60,24 +60,34 @@ class RecoveryDialog(W.QDialog):
         if phase=="capture":
             from .test_guidance import guidance
             count=len(self.ws.samples());stage=H.STAGES[count]
-            self.info.setText("Run "+str(self.ws.root/"arena.xbe")+" at original resolution. Keep this run uninterrupted. Reach "+stage.replace("_"," ")+", then capture.\n\n"+guidance(stage)+"\n\nIf the game fails, stop this run; do not capture a later checkpoint as successful.")
+            self.info.setText("Run "+str(self.ws.arena_root/"arena.xbe")+" at original resolution. Keep this run uninterrupted. Reach "+stage.replace("_"," ")+", then capture.\n\n"+guidance(stage)+"\n\nIf the game fails, stop this run; do not capture a later checkpoint as successful.")
         elif phase=="reduce":
             try:
                 plan=self.ws.plan()
                 self.info.setText(H.describe(plan)+"\n\nNo reduction is considered safe until the original-resolution comparison passes.")
-                self.next.setEnabled(plan["status"]=="review_only")
+                if plan["status"]=="no_reduction_candidate":
+                    self.next.setText("Investigate another arena")
+                    self.next.setEnabled(True)
+                else:self.next.setEnabled(plan["status"]=="review_only")
             except Exception as e:self.info.setText("Reduction unavailable: "+str(e));self.next.setEnabled(False)
         elif phase=="compare":self.info.setText("Run both matched diagnostic builds in "+str(self.ws.pair.parent)+" at original resolution. The guided session saves progress and verifies the running build. If only the reduced build fails, XBETune can offer a smaller trial. A successful completed comparison is required before any combined experiment.")
         elif phase=="review":self.info.setText(str(self.ws.combined)+" — UNVERIFIED, test separately. Original game unchanged.")
     def confirm(self,title,text):
         return W.QMessageBox.question(self,title,text)==W.QMessageBox.Yes
+    def offer_alternate(self,path=None):
+        choice=self.ws.next_arena_option(path)
+        if choice is None:
+            self.out.appendPlainText("No further untested arena is justified by this evidence.")
+            return
+        if self.confirm("Investigate another arena","XBETune found another supported candidate: "+choice[1]+". Previous evidence stays intact. This is a new diagnostic, not a combined reduction. Review unused diagnostic storage and single-owner context. Start a fresh original-resolution run?"):
+            self.start(lambda:self.ws.next_arena(path,reviewed=True),lambda r:self.out.appendPlainText("New arena diagnostic prepared. Restart this build and follow the checkpoints."))
     def next_step(self):
         if not self.ws or self.busy():return
         try:
             ws=self.ws;phase=ws.phase()
             if phase=="prepare":
                 if self.confirm("Expert diagnostic approval","Confirm unused executable/writable storage and single-owner arena context for the selected recognized diagnostic. Use isolated game copies and backed-up saves."):
-                    self.start(lambda:ws.prepare_arena(reviewed=True),lambda r:self.out.appendPlainText("Arena diagnostic prepared: "+str(ws.root/"arena.xbe")))
+                    self.start(lambda:ws.prepare_arena(reviewed=True),lambda r:self.out.appendPlainText("Arena diagnostic prepared: "+str(ws.arena_root/"arena.xbe")))
             elif phase=="capture":
                 host=address(self.host.text());stage=H.STAGES[len(ws.samples())]
                 if not self.confirm("Capture checkpoint","Confirm this exact arena diagnostic is running at the indicated checkpoint in the same uninterrupted run."):return
@@ -86,6 +96,9 @@ class RecoveryDialog(W.QDialog):
                     ws.record(stage,s);return s
                 self.start(capture,lambda r:self.out.appendPlainText("Checkpoint saved: "+stage))
             elif phase=="reduce":
+                if ws.plan()["status"]=="no_reduction_candidate":
+                    self.offer_alternate()
+                    return
                 # The initial budget assumes one 32-bit color and depth buffer,
                 # no MSAA; actual combined export independently recomputes cost.
                 if not self.confirm("Review heap experiment","Use 32-bit colour/depth, one backbuffer and no MSAA for the initial conservative trial estimate. Independently review all capacity consumers, failure handling and arena resets. Confirm the four checkpoints were captured in one uninterrupted original-mode run. Export only a separate experimental heap-only XBE?"):return
@@ -104,7 +117,7 @@ class RecoveryDialog(W.QDialog):
                 if self.confirm("Expert diagnostic approval","Confirm matching unused code/data storage and single-owner existing statistics buffer in both builds."):
                     self.start(lambda:ws.prepare_pair(reviewed=True),lambda r:self.out.appendPlainText("Matching diagnostic pair prepared."))
             elif phase=="compare":
-                mode,ok=W.QInputDialog.getItem(self,"Next action","Choose",["Run / resume guided comparison","Retry smaller reduction from failed comparison","Export combined 720p from completed session"],0,False)
+                mode,ok=W.QInputDialog.getItem(self,"Next action","Choose",["Run / resume guided comparison","Retry smaller reduction from failed comparison","Investigate another arena","Export combined 720p from completed session"],0,False)
                 if not ok:return
                 if mode.startswith("Run"):
                     pair=ws.verified_pair()
@@ -116,6 +129,11 @@ class RecoveryDialog(W.QDialog):
                             _,n,_=option
                             if self.confirm("Try smaller reduction",f"The original build passed and the reduced build failed. XBETune recommends a less aggressive {n/H.MIB:.3f} MiB nominal reduction. Previous builds and results will be preserved. Review the same capacity consumers and prepare a separate original-resolution trial?"):
                                 self.start(lambda:ws.retry_smaller(d.path,reviewed=True),lambda r:self.out.appendPlainText("Smaller trial prepared: "+r["output"]))
+                        elif d.result_data.get("status") in ("compatibility_failure","partial_observed_recovery","no_consistent_recovery"):
+                            self.offer_alternate(d.path)
+                elif mode.startswith("Investigate"):
+                    path,_=W.QFileDialog.getOpenFileName(self,"Select completed comparison",str(ws.pair.parent),"Guided session (guided-session-*.json)")
+                    if path:self.offer_alternate(path)
                 elif mode.startswith("Retry"):
                     path,_=W.QFileDialog.getOpenFileName(self,"Select failed completed guided session",str(ws.pair.parent),"Guided session (guided-session-*.json)")
                     if path:

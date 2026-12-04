@@ -42,9 +42,25 @@ def ranked_arena_choices(x,res,ram_mib):
     choices=[v for v in arena_multi.suggestions(res,limit=128) if v[2] in ranked]
     return sorted(choices,key=lambda v:ranked[v[2]])
 
+MAX_ARENAS=4
+
+def active_arena(root,source_sha256):
+    root=Path(root);pointer=root/"active-arena.json"
+    if not pointer.exists():return root
+    if pointer.is_symlink():raise ValueError("Invalid active arena pointer")
+    p=H.load_json(pointer)
+    name=p.get("directory")
+    import re
+    if p.get("schema")!="xbetune-active-arena-v1" or p.get("source_sha256")!=source_sha256 or not isinstance(name,str) or not re.fullmatch(r"arena-[0-9a-f]{8}",name):
+        raise ValueError("Invalid active arena identity")
+    arena=root/name
+    if arena.is_symlink() or not arena.is_dir() or not (arena/"arena.xbe.xbetune-probe.json").is_file():
+        raise ValueError("Active arena is incomplete")
+    return arena
+
 def active_trial(root,source_sha256):
-    """Resolve the active trial without moving or replacing previous evidence."""
-    root=Path(root);pointer=root/"active-trial.json"
+    """Resolve the active arena and trial, retaining legacy workspace paths."""
+    root=active_arena(root,source_sha256);pointer=root/"active-trial.json"
     if not pointer.exists():return root
     if pointer.is_symlink():raise ValueError("Invalid active trial pointer")
     p=H.load_json(pointer)
@@ -74,6 +90,19 @@ def smaller_trial(plan,current,result,*,complete):
         if 0<n<current:return divisor
     return None
 
+def alternate_justified(result,*,complete,smaller_available):
+    if complete is not True or result.get("environment")!="original_xbox":return False
+    rows=result.get("rows",())
+    if len(rows)!=2*len(H.STAGES) or not all(r.get("original_outcome")=="works" for r in rows):return False
+    status=result.get("status")
+    if status in ("partial_observed_recovery","no_consistent_recovery"):
+        return result.get("all_checkpoints_worked") is True
+    return status=="compatibility_failure" and not smaller_available and any(r.get("reduced_outcome") in ("black_screen","freeze","crash","distorted","slow","hud","fmv") for r in rows)
+
+def untested_arena(choices,visited):
+    if len(visited)>=MAX_ARENAS:return None
+    return next((c for c in choices if c[2] not in visited),None)
+
 class Workspace:
     def __init__(self,folder,s,packer="",converter=""):
         if not eligible(s):raise ValueError("Requires a failed automatic HD test with a working original and confirmed compatible hardware")
@@ -87,10 +116,13 @@ class Workspace:
                 with p.open("xb") as f:f.write(x.data)
         self.x=Xbe.load(str(p));A.checked_source(s,self.x)
         self.res=Analyzer(self.x,symbols=False).run()
-        self.descriptor=self.root/"arena.xbe.xbetune-probe.json"
-        self.measurements=self.root/"arena-checkpoints.json"
         self.combined=self.root/"combined-720p.xbe"
-        self.set_trial(active_trial(self.root,self.x.sha256()))
+        self.set_arena(active_arena(self.root,self.x.sha256()))
+    def set_arena(self,arena):
+        self.arena_root=arena
+        self.descriptor=arena/"arena.xbe.xbetune-probe.json"
+        self.measurements=arena/"arena-checkpoints.json"
+        self.set_trial(active_trial(arena,self.x.sha256()))
     def set_trial(self,trial):
         self.trial=trial
         self.manifest=trial/"reduced.xbe.xbetune-lab.json"
@@ -99,21 +131,66 @@ class Workspace:
         if reviewed is not True:raise ValueError("Expert verification of unused storage and single-owner arena required")
         choices=ranked_arena_choices(self.x,self.res,self.ram)
         if not choices:raise ValueError("No supported multi-writer arena with available diagnostic storage")
-        _,_,call,cave,storage=choices[0]
+        return self.prepare_at(self.arena_root,choices[0])
+    def prepare_at(self,arena,choice):
+        _,_,call,cave,storage=choice
         addresses=(call,cave,storage)
         _,_,_,info=arena_multi.layout(self.x,self.res,*addresses)
         session=checked_session(self.x,arena_multi.recipes(self.x,self.res,*addresses))
-        output=self.root/"arena.xbe"
+        output=arena/"arena.xbe"
+        descriptor=arena/"arena.xbe.xbetune-probe.json"
         d=stage_probe.descriptor(self.x,session.xbe,output,*addresses,"arena_multi",pair_info=info)
         made=[]
         try:
             with output.open("xb") as f:made.append(output);f.write(session.xbe.data)
-            for p,data in ((self.descriptor,d),(self.root/"arena.xbe.xbetune-patch.json",session.journal())):
+            for p,data in ((descriptor,d),(arena/"arena.xbe.xbetune-patch.json",session.journal())):
                 with p.open("x",encoding="utf-8") as f:made.append(p);json.dump(data,f,indent=2)
+            identity=H.source_identity(self.x,self.res,descriptor)
         except Exception:
             for p in reversed(made):p.unlink(missing_ok=True)
             raise
-        return H.source_identity(self.x,self.res,self.descriptor)
+        return identity
+    def next_arena_option(self,session_path=None):
+        if self.combined.exists():return None
+        if session_path is None:
+            if self.phase()!="reduce" or self.plan()["status"]!="no_reduction_candidate":return None
+        else:
+            from . import guided_heap
+            session=guided_heap.Session.restore(self.verified_pair(),session_path)
+            if not alternate_justified(session.result(),complete=session.current is None,
+                                       smaller_available=self.retry_option(session_path) is not None):return None
+        # Validate every previous arena against the original, not directory
+        # names or saved verdicts. Bound the number of separate investigations.
+        from itertools import islice
+        dirs=[self.root]+list(islice(self.root.glob("arena-????????"),MAX_ARENAS))
+        if len(dirs)>MAX_ARENAS:return None
+        visited=set()
+        for d in dirs:
+            if d.is_symlink():raise ValueError("Invalid arena directory")
+            descriptor=d/"arena.xbe.xbetune-probe.json"
+            if not descriptor.is_file():raise ValueError("Previous arena descriptor missing")
+            ids=H.source_identity(self.x,self.res,descriptor)
+            if d!=self.root and d.name!=f"arena-{ids['first_writer']:08x}":raise ValueError("Arena directory identity changed")
+            visited.add(ids["first_writer"])
+        if len(visited)!=len(dirs):raise ValueError("Duplicate arena investigation")
+        return untested_arena(ranked_arena_choices(self.x,self.res,self.ram),visited)
+    def next_arena(self,session_path=None,*,reviewed=False):
+        if reviewed is not True:raise ValueError("Review the new arena diagnostic before exporting")
+        choice=self.next_arena_option(session_path)
+        if choice is None:raise ValueError("No further untested arena justified by current evidence")
+        arena=self.root/f"arena-{choice[2]:08x}"
+        arena.mkdir()
+        try:
+            result=self.prepare_at(arena,choice)
+            if session_path is not None:
+                with (arena/"previous-comparison.json").open("x",encoding="utf-8") as f:json.dump(H.load_json(session_path),f,indent=2)
+            A.atomic(self.root/"active-arena.json",{"schema":"xbetune-active-arena-v1","directory":arena.name,"source_sha256":self.x.sha256()})
+        except Exception:
+            import shutil
+            shutil.rmtree(arena)
+            raise
+        self.set_arena(arena)
+        return result
     def samples(self):
         if not self.measurements.exists():return {}
         obj=H.load_json(self.measurements)
@@ -141,7 +218,7 @@ class Workspace:
         if samples and len(samples)<len(H.STAGES):
             # Archive rather than destroy an interrupted run.
             import uuid
-            self.measurements.rename(self.root/("interrupted-"+uuid.uuid4().hex+".json"))
+            self.measurements.rename(self.measurements.parent/("interrupted-"+uuid.uuid4().hex+".json"))
     def plan(self,**settings):
         return H.plan(H.source_identity(self.x,self.res,self.descriptor),self.samples(),attested=True,ram_mib=self.ram,**settings)
     def reduce(self,*,reviewed=False,**settings):
@@ -163,7 +240,7 @@ class Workspace:
         divisor=smaller_trial(plan,current,session.result(),complete=session.current is None)
         if divisor is None:return None
         n=plan["maximum_trial_reduction_bytes"]//divisor//H.PAGE*H.PAGE
-        trial=self.root/f"trial-{n}"
+        trial=self.arena_root/f"trial-{n}"
         if trial.exists():return None
         return divisor,n,settings
     def retry_smaller(self,session_path,*,reviewed=False):
@@ -171,7 +248,7 @@ class Workspace:
         option=self.retry_option(session_path)
         if option is None:raise ValueError("No untested smaller trial justified by this comparison")
         divisor,n,settings=option
-        trial=self.root/f"trial-{n}"
+        trial=self.arena_root/f"trial-{n}"
         trial.mkdir()
         try:
             result=arena_resize.export(self.x,self.res,self.descriptor,self.samples(),trial/"reduced.xbe",reviewed=True,attested=True,ram_mib=self.ram,trial_divisor=divisor,**settings)
@@ -180,7 +257,7 @@ class Workspace:
             # stored outside the original pair folder.
             with (trial/"previous-comparison.json").open("x",encoding="utf-8") as f:
                 json.dump(H.load_json(session_path),f,indent=2)
-            A.atomic(self.root/"active-trial.json",{"schema":"xbetune-arena-trial-v1","directory":trial.name,"source_sha256":self.x.sha256()})
+            A.atomic(self.arena_root/"active-trial.json",{"schema":"xbetune-arena-trial-v1","directory":trial.name,"source_sha256":self.x.sha256()})
         except Exception:
             import shutil
             shutil.rmtree(trial)
