@@ -22,7 +22,7 @@ MUTATED=ORIGINAL+4*N
 RESTORED=MUTATED+4*N
 SIZE=RESTORED+4*N
 RESULTS={0:"not_attempted",1:"original_values_unsupported",2:"cache_normalized_and_restored",
-         3:"normalization_mismatch_restored",4:"cache_restoration_mismatch"}
+         3:"normalization_mismatch_restored",4:"cache_restoration_mismatch",5:"dirty_mask_changed"}
 QUARANTINE=4
 
 def build(x):
@@ -86,6 +86,8 @@ def emit(c,state,apis,cfg):
         c.emit(b"\xb9"+u32(row["index"]))
         c.emit(b"\x31\xd2" if k is None else b"\x8b\x15"+a(k))
         c.emit(b"\xe8"+_rel32(c.va+len(c.data),apis["render_deferred"]))
+    for row in rows:
+        c.emit(b"\x81\x3d"+u32(v["mask_base"]+4*row["index"])+u32(row["mask"]));c.jump(b"\x0f\x85","rs_mask_changed")
     # Read all originals before any change. Only known bool/wrap values.
     for i,row in enumerate(rows):
         load(row["slot"]);save(ORIGINAL+4*i)
@@ -106,14 +108,15 @@ def emit(c,state,apis,cfg):
         c.emit(b"\x83\x3d"+a(MUTATED+4*i)+b"\x00");c.jump(b"\x0f\x85","rs_mut_failed")
     c.jump(b"\xe9","rs_done")
     c.label("rs_mut_failed");put(STATUS,3);c.jump(b"\xe9","rs_done")
-    c.label("rs_failed");put(STATUS,4)
+    c.label("rs_failed");put(STATUS,4);c.jump(b"\xe9","rs_done")
+    c.label("rs_mask_changed");put(STATUS,5)
     c.label("rs_done")
 
 def summarize(raw,allocation):
     if len(raw)!=SIZE:raise PatchError("Incomplete deferred state sample")
     status=struct.unpack_from("<I",raw,STATUS)[0]
     old=struct.unpack_from("<5I",raw,ORIGINAL);mut=struct.unpack_from("<5I",raw,MUTATED);new=struct.unpack_from("<5I",raw,RESTORED)
-    if (status not in RESULTS or (status==0 and any(old+mut+new))
+    if (status not in RESULTS or (status in (0,5) and any(old+mut+new))
         or (status==1 and (any(mut+new) or all(v in f[2] for v,f in zip(old,FIELDS))))
         or (status in (2,3,4) and not all(v in f[2] for v,f in zip(old,FIELDS)))
         or (status in (2,3) and old!=new) or (status==2 and any(mut))
