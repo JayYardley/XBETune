@@ -88,6 +88,10 @@ def describe(x,res):
             composite=composite_scan(x,res)
             summary["texture_composite_paths"]={k:composite[k] for k in ("counts","truncated","resize_authorized")}
             summary["texture_composite_paths"]["leads"]=composite["rows"][:32]
+            from .output_strategies import inventory as output_inventory
+            strategy=output_inventory(x,res)
+            strategy["explicit_backbuffer_draw_leads"]=strategy["explicit_backbuffer_draw_leads"][:32]
+            summary["output_strategies"]=strategy
         summary["leads"]=[{"category":f.category,"title":str(getattr(f,"title",f.category))[:160],"va":getattr(f,"va",None)} for f in list(res.findings)[:512]]
     return summary
 
