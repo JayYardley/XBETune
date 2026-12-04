@@ -35,12 +35,27 @@ class PipelineWorker(C.QThread):
                 current=session["current"]
                 # Independent diagnostic bundle: do not alter the active
                 # clean patch or reuse its configuration identity.
+                source=Path(session["source"]);ext=source.suffix.lower()
+                packer=configured("xdvdfs");converter=configured("xverter")
+                if ext in (".iso",".xiso",".cci") or session["hardware"].get("environment")=="xemu" and source.is_dir():
+                    packer=packer or self.tool("xdvdfs")
+                if ext==".cci":converter=converter or self.tool("xverter")
+                ini_name=(current.get("configuration") or {}).get("name")
+                if not ini_name:
+                    from .patch_config import choose_name
+                    with P.source_game(session["source"],packer,converter) as (original,media):
+                        P.checked_source(session,original);ini_name=choose_name(media)
                 result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,
                     helper=str(settings().value("xploder_path","")),
                     relative_xbe=current.get("configuration_path") or "default.xbe",
-                    ini_name=(current.get("configuration") or {}).get("name","xbetune.ini"),
-                    hardware=defaults(session["hardware"]),reviewed=True,
+                    ini_name=ini_name,hardware=defaults(session["hardware"]),reviewed=True,
                     progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                from .shared_diagnostic_media import assemble
+                try:
+                    result["media"]=assemble(folder,session,out,packer,converter,
+                        progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                except Exception as exc:
+                    result["media"]={"status":"blocked","ready":0,"reason":str(exc)}
                 self.done.emit(result);return
             if self.action=="deploy":
                 from .xbox_deploy import deploy_current
@@ -467,7 +482,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not self.session or mode=="none":return
         from uuid import uuid4
         if W.QMessageBox.question(self,tr("Separate diagnostic controls"),
-            tr("Create four separate executable controls (clean, storage only, INI diagnostics, combined overlay) using a shared 32 KiB reservation? XBETune requires a unique conventional initialization and presentation path. Boot each separately with the matching original game files and INI. This is a reviewed experiment, not a verified HD patch. Your active clean test remains unchanged."))!=W.QMessageBox.Yes:return
+            tr("Create four separate executable controls (clean, storage only, INI diagnostics, combined overlay) using a shared 32 KiB reservation? XBETune requires a unique conventional initialization and presentation path. Complete game folders or verified discs will be prepared when the original game is available. This can require space for four copies. This is a reviewed experiment, not a verified HD patch. Your active clean test remains unchanged."))!=W.QMessageBox.Yes:return
         out=Path(self.folder)/("diagnostic-controls-"+uuid4().hex[:12])
         self.start_worker("shared_diagnostics",(self.folder,copy.deepcopy(self.session),out,mode,heartbeat),self.shared_diagnostics_result)
 
@@ -475,8 +490,14 @@ class AutomaticWindow(W.QMainWindow):
         self.render()
         out=Path(result["output_directory"])
         self.status.setText(tr("Separate diagnostic controls prepared; active clean test unchanged."))
-        W.QMessageBox.information(self,tr("Diagnostic controls prepared"),
-            tr("Four executable control folders were created. Test in order: clean, storage-only, runtime-only, combined. Copy each executable into a separate original game copy, with its matching INI at the game root when present. The runtime-only executable is the immediate parent for the combined heartbeat. These folders are not complete game installations or discs."))
+        media=result.get("media",{})
+        ready=media.get("ready",0)
+        message=tr("Test in order: clean, storage-only, runtime-only, combined. The runtime-only executable is the immediate parent for the combined heartbeat.")
+        if ready==4:message+="\n\n"+tr("All four complete game folders or verified test discs are ready.")
+        else:message+="\n\n"+str(ready)+"/4 "+tr("complete test media ready. Executable-only controls remain available; do not boot a blocked or cancelled control as a complete game.")+"\n"+str(media.get("reason",""))
+        for row in media.get("controls",[]):
+            message+="\n"+row["control"]+": "+row["status"]+" "+row.get("reason","")
+        W.QMessageBox.information(self,tr("Diagnostic controls prepared"),message)
         G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(out)))
 
     def prepare_overlay(self,mode,heartbeat=False):
