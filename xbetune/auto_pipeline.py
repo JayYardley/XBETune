@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=29
+DEVELOPMENT_REVISION=30
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -387,6 +387,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     r["allocation_inventory"]=allocation_summary(xbe,analysis)
                     from .allocation_order import summary as order_summary
                     r["allocation_order"]=order_summary(xbe,analysis)
+                    from .allocation_dependencies import summary as dependency_summary
+                    r["allocation_dependencies"]=dependency_summary(xbe,analysis)
                     from .allocation_lifetime import summary as lifetime_summary
                     r["allocation_lifetime"]=lifetime_summary(xbe,analysis)
                     from .heap_inventory import summary as heap_summary

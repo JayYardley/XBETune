@@ -241,6 +241,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     manifest["allocation_inventory"] = allocation_summary(xbe,res)
     from .allocation_order import summary as order_summary
     manifest["allocation_order"]=order_summary(xbe,res)
+    from .allocation_dependencies import summary as dependency_summary
+    manifest["allocation_dependencies"]=dependency_summary(xbe,res)
     from .allocation_lifetime import summary as lifetime_summary
     manifest["allocation_lifetime"] = lifetime_summary(xbe,res)
     from .heap_inventory import summary as heap_summary

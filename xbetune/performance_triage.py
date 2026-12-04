@@ -55,6 +55,10 @@ def for_report(report):
     order=clean_order(report.get("allocation_order"))
     if order and order["pairs"] and not order["truncated"]:
         out.append(advice("allocation_order_lead",58,"A large immediate contiguous request precedes a graphics-context request on a bounded static straight-line path.","Measure the later request and compare memory pressure across startup checkpoints. Do not reorder calls or reserve memory early without dependency and lifetime evidence."))
+    from .allocation_dependencies import clean as clean_dependencies
+    dependencies=clean_dependencies(report.get("allocation_dependencies"))
+    if dependencies and not dependencies["truncated"] and dependencies["counts"]["larger_later_candidates"]:
+        out.append(advice("allocation_dependency_candidate",59,"A larger later allocation has a narrow local constant-argument and distinct-result-slot ordering lead.","Inspect all result-slot consumers, allocator side effects and asynchronous access. Reproduce the allocation failure with linked physical-page and lifetime observations before any isolated ordering experiment. Local independence is not permission to reorder."))
     timing=clean_timing(report.get("timing_inventory"))
     inv=R.clean_allocation_inventory(report.get("allocation_inventory"))
     # Static recognition only suggests which independent measurement might

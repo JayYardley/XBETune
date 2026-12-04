@@ -52,6 +52,9 @@ def manifest_report(m,obs,hardware,identity=None):
     from .allocation_order import clean as clean_order
     order=clean_order(m.get("allocation_order"))
     if order is not None:report["allocation_order"]=order
+    from .allocation_dependencies import clean as clean_dependencies
+    dependencies=clean_dependencies(m.get("allocation_dependencies"))
+    if dependencies is not None:report["allocation_dependencies"]=dependencies
     lifetime=clean_allocation_lifetime(m.get("allocation_lifetime"))
     if lifetime is not None:report["allocation_lifetime"]=lifetime
     heaps=clean_heap_inventory(m.get("heap_inventory"))
