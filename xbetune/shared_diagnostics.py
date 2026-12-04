@@ -16,11 +16,11 @@ from .patch import PatchError
 from .runtime_graphics import checked_session
 
 def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
-            mode="basic",heartbeat=False,helper=None,reviewed=False,
+            mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
             width=640,height=480,scale=2,origin_x=16,origin_y=16,
             runner=None,stopped=lambda:False):
     if reviewed is not True:raise PatchError("Explicit initialization, presentation ABI and loader review required")
-    if mode not in C.LIMITS or type(heartbeat)!=bool:raise PatchError("Invalid overlay selection")
+    if mode not in C.LIMITS or type(heartbeat)!=bool or type(ledger)!=bool:raise PatchError("Invalid overlay selection")
     src=Path(path)
     if not src.is_file() or src.stat().st_size>256*1024*1024:raise PatchError("Invalid local executable")
     original=src.read_bytes();x=Xbe(original)
@@ -55,6 +55,17 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     overlay_data=len(C.initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat))
     parts=[("runtime-code","code",runtime_code),("overlay-code","code",overlay_code),
            ("runtime-data","data",runtime_data),("overlay-data","data",overlay_data)]
+    ledger_identity=None
+    if ledger:
+        from . import surface_lifetime as L, surface_ledger as G
+        ledger_identity=L.pair(x,res)
+        create,release,ct,rt,slot=ledger_identity
+        spans=[(init_call,5),(call,5),(create,5),(release,5)]
+        if allocator:spans.append((allocator[0],6))
+        if any(a<b+m and b<a+n for i,(a,n) in enumerate(spans) for b,m in spans[:i]):
+            raise PatchError("Ledger and diagnostic hook spans overlap")
+        n=len(G.blob(create,ct,create,1,slot))+len(G.blob(create,rt,create,2,slot))
+        parts.extend([("ledger-code","code",n),("ledger-data","data",G.SIZE)])
     workspace,layout,journal=X.shared_workspace(src,parts,helper,runner=runner,stopped=stopped)
     locations={r["name"]:r for r in layout["layout"]["components"]}
     expanded=Xbe(workspace)
@@ -78,7 +89,20 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
         name="overlay-code" if role=="code" else "overlay-data"
         if len(matches)!=1 or matches[0].va!=va(name) or len(matches[0].new)>locations[name]["bytes"]:
             raise PatchError("Final overlay exceeds allocated component")
-    trial=checked_session(rx,recs);final=bytes(trial.xbe.data)
+    trial=checked_session(rx,recs);ledger_review=None
+    if ledger:
+        # Recheck the exact pair after installing the overlay. No fallback
+        # to guessed hooks or expansion beyond the shared allocation.
+        lx=trial.xbe;lr=scan(lx)
+        if L.pair(lx,lr)!=ledger_identity:raise PatchError("Overlay changed reviewed surface pair")
+        lr_recs,ledger_review=L.recipes(lx,lr,va("ledger-code"),va("ledger-data"),reviewed=True,continuous=True)
+        if len(lr_recs[0].new)>locations["ledger-code"]["bytes"]:
+            raise PatchError("Linked ledger exceeds planned code")
+        trial=checked_session(lx,lr_recs)
+        L.validate(trial.xbe,{**ledger_review,"mode":"surface_ledger"})
+        for r in recs:
+            if trial.xbe.read_va(r.va,len(r.new))!=r.new:raise PatchError("Ledger changed overlay bytes")
+    final=bytes(trial.xbe.data)
     if (len(final)!=len(workspace) or src.read_bytes()!=original or stopped() or
         trial.xbe.read_va(m["code_va"],m["code_bytes"])!=rx.read_va(m["code_va"],m["code_bytes"]) or
         trial.xbe.read_va(m["call_va"],5)!=rx.read_va(m["call_va"],5) or
@@ -90,6 +114,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
               "storage_sha256":X.sha(workspace),"runtime_only_sha256":X.sha(runtime),
               "patched_sha256":X.sha(final),"mapped_bytes":32768,"guest_verified":False,
               "heartbeat":heartbeat,"mode":mode,"workspace_journal":journal,
+              **({"ledger_review":ledger_review} if ledger else {}),
               "overlay_review":{"call":call,"cave":va("overlay-code"),"state":va("overlay-data"),
                     "clear":clear,"width":width,"height":height,"mode":mode,"scale":scale,
                     "origin_x":origin_x,"origin_y":origin_y}}
@@ -117,7 +142,7 @@ def initialization_candidate(x,res):
     if len(candidates)!=1:raise PatchError("No unique linked conventional device initialization lead. Keep the clean patch.")
     return next(iter(candidates))
 
-def export_reviewed(path,out,*,mode="basic",heartbeat=False,helper=None,reviewed=False,
+def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
                     relative_xbe=None,ini_name="xbetune.ini",hardware=None,progress=lambda t:None,
                     stopped=lambda:False,runner=None):
     """Separate portable research bundle with source, storage-only,
@@ -138,7 +163,7 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,helper=None,reviewed
     if stopped():raise PatchError("Cancelled")
     progress("Preparing shared 32 KiB diagnostic controls…")
     final,m,e,storage,runtime=compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
-        source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,helper=helper,
+        source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=ledger,helper=helper,
         reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped)
     if X.restore(storage,e["workspace_journal"])!=bytes(x.data):raise PatchError("Storage rollback differs")
     # Build the entire export privately and publish only after readback.
@@ -158,8 +183,13 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,helper=None,reviewed
             # The immediate overlay parent is the runtime-only control.
             local={"schema":SCHEMA,"source_sha256":e["runtime_only_sha256"],
                    "patched_sha256":e["patched_sha256"],"heartbeat_review":e["overlay_review"],
-                   "heartbeat_reviewed":True,"mode":mode}
+                   "heartbeat_reviewed":True,"mode":mode,**({"ledger_review":e["ledger_review"]} if ledger else {})}
             Path(str(exe)+".xbetune-overlay-tool.json").write_text(json.dumps(local,indent=2),encoding="utf-8")
+        if ledger:
+            from .stage_probe import descriptor
+            exe=root/"combined"/Path(*relative_xbe.split("/"));d=e["ledger_review"]
+            probe=descriptor(x,Xbe(final),exe.name,d["call"],d["cave"],d["storage"],"surface_ledger",pair_info=d)
+            Path(str(exe)+".xbetune-probe.json").write_text(json.dumps(probe,indent=2),encoding="utf-8")
         (root/"composition.json").write_text(json.dumps(e,indent=2),encoding="utf-8")
         for name,expected in (("clean",e["source_sha256"]),("storage-only",e["storage_sha256"]),
                               ("runtime-only",e["runtime_only_sha256"]),("combined",e["patched_sha256"])):
@@ -174,5 +204,5 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,helper=None,reviewed
             shutil.rmtree(out);raise
     return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
-            "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"guest_verified":False,
+            "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
             "controls":["clean","storage-only","runtime-only","combined"]}
