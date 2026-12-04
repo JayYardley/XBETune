@@ -12,6 +12,7 @@ class Worker(Q.QThread):
     def run(self):
         try:
             if self.action=="restore":self.done.emit(D.restore(self.path,self.out));return
+            if self.action=="storage":self.done.emit(D.storage_control(self.path,self.out,self.mode));return
             x,s,info=D.prepare(self.path,self.mode,self.progress.emit,self.isInterruptionRequested)
             if self.isInterruptionRequested():return
             if self.out and info["status"]!="blocked":info=D.export(self.path,self.out,x,s,info,reviewed=True)
@@ -38,8 +39,9 @@ class OverlayWindow(W.QWidget):
         self.patch.clicked.connect(lambda:self.save_copy(False));self.remove.clicked.connect(lambda:self.save_copy(True))
         for v in (self.inspect,self.patch,self.remove):actions.addWidget(v)
         layout.addLayout(actions)
+        self.storage=W.QPushButton(tr("Test independent diagnostic storage…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
         self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
-        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove)
+        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage)
     def mode(self):return OPTIONS[self.modes.checkedId()][0]
     def browse(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Open Xbox executable"),"","Xbox executable (*.xbe)")
@@ -56,6 +58,12 @@ class OverlayWindow(W.QWidget):
         if not out:return
         if not restore and mode!="none" and W.QMessageBox.question(self,tr("Experimental overlay"),tr("Create a separate experimental overlay? Rendering safety and overhead require hardware testing. Unsupported files will not be patched."))!=W.QMessageBox.Yes:return
         self.start("restore" if restore else "prepare",out)
+    def save_storage(self):
+        p=Path(self.path.text().strip())
+        if not p.is_file() or self.mode()=="none":self.status.setText(tr("Choose an XBE and Basic or Advanced mode."));return
+        if W.QMessageBox.question(self,tr("Storage-only test"),tr("Create independent diagnostic sections without injecting an overlay? Game behaviour should remain unchanged. This is a loader test, not a performance patch."))!=W.QMessageBox.Yes:return
+        out,_=W.QFileDialog.getSaveFileName(self,tr("Save storage-only XBE"),str(p.with_name(p.stem+"-storage.xbe")),"Xbox executable (*.xbe)")
+        if out:self.start("storage",out)
     def start(self,action,out=""):
         if self.worker:return
         p=self.path.text().strip()
@@ -72,7 +80,7 @@ class OverlayWindow(W.QWidget):
         lines=[info["title"],"Mode: "+info["mode"],"Status: "+info["status"]]
         if "code_bytes" in info:lines.append(f"Code: {info['code_bytes']} bytes; state: {info['state_bytes']} bytes")
         lines.extend("Blocker: "+s for s in info["blockers"]);lines.extend("Note: "+s for s in info["notes"])
-        if info.get("patched_sha256") and info["mode"]!="none":lines.append("Separate copy saved. Cold boot, check overlay, menus, HUD, FMV, gameplay and transitions. Compare against the same uninstrumented revision. Stop on regression. CPU unavailable; FBEST is estimated framebuffer MiB; FAIL covers selected allocator only.")
+        if info.get("patched_sha256") and info["mode"]!="none" and info["status"]!="storage_control":lines.append("Separate copy saved. Cold boot, check overlay, menus, HUD, FMV, gameplay and transitions. Compare against the same uninstrumented revision. Stop on regression. CPU unavailable; FBEST is estimated framebuffer MiB; FAIL covers selected allocator only.")
         self.result.setPlainText("\n".join(lines)+"\n\n"+json.dumps(info,indent=2))
         self.status.setText(tr("Unsupported — no overlay installed") if info["status"]=="blocked" else tr("Complete; game behaviour is not verified by this tool."))
     def finished(self):

@@ -239,6 +239,13 @@ def rollback_from_journal(patched_path: str, journal_path: Optional[str] = None,
     with open(jp) as f:
         j = json.load(f)
     data = bytearray(open(patched_path, "rb").read())
+    if j.get("xbetune_journal")==3:
+        from .overlay_sections import restore,SectionError
+        try:restored=restore(data,j)
+        except SectionError as e:raise PatchError(str(e)) from e
+        out=out_path or patched_path+".restored"
+        with open(out,"xb") as f:f.write(restored)
+        return out
     if j.get("xbetune_journal")==2:
         from .storage_expansion import restore
         restored=restore(data,j)

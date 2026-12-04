@@ -20,3 +20,12 @@ see xbetune/bin/README-GPL.txt in the source repository.
 Use hardware capable of modified XBEs or an emulator. Test cold startup,
 HUD/menu, FMV, gameplay and transitions. Compare the same scene with the
 clean executable and stop on any regression. No game binary is shipped.
+
+Independent diagnostic storage: choose Basic or Advanced and Test independent
+diagnostic storage to create a separate loader-only test. The tool copies
+the section table into verified zero header-page slack and appends isolated
+RX and RW pages. No existing game code changes, no overlay is drawn.
+The test costs 8 KiB (Basic) or 16 KiB (Advanced) of additional mapped pages.
+If successful, report the title and mode. This is not validation of an
+overlay hook. Keep the exact rollback journal; Remove own overlay can also
+restore this control. No private SDK documents are used.

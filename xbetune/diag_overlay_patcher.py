@@ -28,7 +28,13 @@ def header_review(x,mode):
         try:C.imports(x)
         except PatchError as e:blockers.append(str(e))
         if not code:blockers.append("No preloaded file-backed executable section")
-        if not data:blockers.append("No preloaded writable non-executable section; independent expanded storage is not yet supported")
+        if not data:
+            from .overlay_sections import plan,SectionError
+            try:
+                _,budget,_=plan(x.data,2 if mode=="advanced" else 1,2 if mode=="advanced" else 1)
+                notes.append(f"Independent storage control available ({budget['nominal_added_page_bytes']} added page bytes); loader test required before injection")
+                blockers.append("No existing writable non-executable section; use storage-only test first")
+            except SectionError as e:blockers.append("No existing writable non-executable section; "+str(e))
         if ltcg:notes.append("LTCG library detected; current adapter requires conventional named presentation and Clear ABI")
         from .symbols import available
         if not available():notes.append("Optional xbsym helper not found; recognition may be limited")
@@ -118,8 +124,16 @@ def bounded(v):
 def restore(path,out):
     p=Path(path);out=Path(out);x=read_xbe(p);meta=metadata(p,x)
     if out.suffix.lower()!=".xbe" or out.resolve()==p.resolve():raise PatchError("Choose a new restored XBE path")
-    if not meta or meta.get("mode") not in ("basic","advanced"):raise PatchError("No matching standalone overlay metadata")
     jp=Path(str(p)+".xbetune-patch.json")
+    if meta is None and jp.is_file() and jp.stat().st_size<=16384:
+        structural=json.loads(jp.read_text(encoding="utf-8"))
+        if structural.get("xbetune_journal")==3:
+            from .overlay_sections import restore as undo,SectionError
+            try:raw=undo(x.data,structural)
+            except SectionError as e:raise PatchError(str(e)) from e
+            with out.open("xb") as f:f.write(raw)
+            return str(out)
+    if not meta or meta.get("mode") not in ("basic","advanced"):raise PatchError("No matching standalone overlay metadata")
     if not jp.is_file() or jp.stat().st_size>512*1024:raise PatchError("Missing or oversized overlay journal")
     j=json.loads(jp.read_text(encoding="utf-8"))
     if j.get("xbetune_journal")!=1 or j.get("patched_sha256")!=x.sha256() or j.get("source_sha256")!=meta.get("source_sha256"):raise PatchError("Journal identity differs")
@@ -134,10 +148,34 @@ def restore(path,out):
     with out.open("xb") as f:f.write(data)
     return str(out)
 
+def storage_control(path,out,mode="basic"):
+    """Create an isolated loader control; no overlay hook or game code edits."""
+    from .overlay_sections import plan,restore,SectionError
+    x=read_xbe(path);p=Path(path);out=Path(out);jp=Path(str(out)+".xbetune-patch.json")
+    if mode not in C.LIMITS or out.suffix.lower()!=".xbe" or out.resolve()==p.resolve() or out.exists() or jp.exists():raise PatchError("Choose Basic or Advanced and a new XBE output")
+    if x.build_type not in ("retail","debug"):raise PatchError("Unsupported executable identity")
+    pages=2 if mode=="advanced" else 1
+    try:raw,info,j=plan(x.data,pages,pages)
+    except SectionError as e:raise PatchError(str(e)) from e
+    y=Xbe(raw)
+    if y.entry_point!=x.entry_point or y.kernel_imports!=x.kernel_imports or y.cert!=x.cert or y.libs!=x.libs:raise PatchError("Storage control identity differs")
+    created=[]
+    try:
+        with out.open("xb") as f:created.append(out);f.write(raw)
+        with jp.open("x",encoding="utf-8") as f:created.append(jp);json.dump(j,f,indent=2)
+        if restore(out.read_bytes(),j)!=bytes(x.data):raise PatchError("Storage control readback differs")
+    except Exception:
+        for v in reversed(created):v.unlink()
+        raise
+    return {**info,"status":"storage_control","title":x.cert.title_name if x.cert else "Unknown title","mode":mode,"blockers":[],"notes":["No overlay was installed. Cold boot and compare the same gameplay, intro, menu, FMV and transitions against the original. Keep the rollback journal."],"source_sha256":j["source_sha256"],"patched_sha256":j["patched_sha256"]}
+
 def cli(argv=None):
     p=argparse.ArgumentParser(description="Standalone XBE diagnostic overlay")
-    p.add_argument("xbe");p.add_argument("--mode",choices=C.MODES,default="none");p.add_argument("--out");p.add_argument("--reviewed",action="store_true");p.add_argument("--restore",action="store_true")
+    p.add_argument("xbe");p.add_argument("--mode",choices=C.MODES,default="none");p.add_argument("--out");p.add_argument("--reviewed",action="store_true");p.add_argument("--restore",action="store_true");p.add_argument("--storage-control",action="store_true")
     a=p.parse_args(argv)
+    if a.storage_control:
+        if not a.out or a.mode=="none" or a.restore:p.error("--storage-control requires --out and Basic or Advanced mode")
+        print(json.dumps(storage_control(a.xbe,a.out,a.mode),indent=2));return 0
     if a.restore:
         if not a.out:p.error("--restore requires --out")
         print(restore(a.xbe,a.out));return 0
