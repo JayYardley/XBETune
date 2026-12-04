@@ -107,7 +107,9 @@ def scan(x,res,ram_mb=64,*,include_provenance=True):
     provenance=scan_flow(x,res) if include_provenance else None
     from .scale_paths import scan as scan_scaling
     scaling=scan_scaling(x,res) if include_provenance else None
-    return {"scaling_paths":scaling,"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
+    from .static_surface_dependencies import scan as scan_ownership
+    ownership=scan_ownership(x,res) if include_provenance else None
+    return {"static_surface_dependencies":ownership,"scaling_paths":scaling,"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
             "rows":rows,"scale_options":[{"dimensions":v,"pixel_fraction":v[0]*v[1]/(1280*720)} for v in SCALES],
             "interpretation":"Static feasibility only. No independently scalable internal surface or working upscale path is proven."}
 
