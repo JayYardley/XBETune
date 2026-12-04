@@ -5,6 +5,7 @@ on:
     branches: [main, 'dev/**']
     paths:
       - 'xbetune/**'
+      - 'runtime/**'
       - 'tests/**'
       - 'README.md'
       - 'AGENTS.md'
@@ -19,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'xbetune/**'
+      - 'runtime/**'
       - 'tests/**'
       - 'README.md'
       - 'AGENTS.md'

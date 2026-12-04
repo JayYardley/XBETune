@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=54
+DEVELOPMENT_REVISION=55
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -368,6 +368,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         from . import executable_state as E
         E.inventory(folder,s,inventory["members"])
         target_record=E.open_target(folder,s,inventory["members"][0],xbe.sha256())
+        ini_name=C.choose_name(media)
         if not target_record["analysis"]:
             target_record["analysis"]=E.describe(xbe,None);E.save(folder,target_record)
         progress("Developing a resolution patch for this game…")
@@ -418,7 +419,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 if meta["patched_sha256"] in ({s["source_sha256"]}|{h["sha256"] for h in s["history"]}):raise PatchError("Output duplicates an earlier test or the original")
                 E.note_candidate(folder,target_record,meta,candidate.key)
                 config_path=inventory["members"][0]["path"]
-                configuration=C.write(directory,[C.single_row(config_path,meta)],media)
+                configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name)
                 break
             except (hd.CatalogError,PatchError,C.ConfigError) as exc:
                 # Source identity failures must stop, not silently skip candidates.

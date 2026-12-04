@@ -45,9 +45,12 @@ def binding(path, meta):
 def parser():
     return configparser.ConfigParser(interpolation=None, strict=True)
 
-def render(rows):
+def render(rows, ini_name=None):
     p = parser()
     p["xbetune"] = {"schema": SCHEMA, "mode": "static", "runtime_reader": "false"}
+    if ini_name is not None:
+        from .runtime_config import descriptor
+        p["xbetune"]["runtime_contract"] = "1"
     for row in sorted(rows, key=lambda r: r["path"].casefold()):
         path, src, dst = row["path"], row["source_sha256"], hash_value(row["patched_sha256"])
         name = section(path, src)
@@ -67,6 +70,10 @@ def render(rows):
                           "stage_json": json.dumps(b["stage"], ensure_ascii=True),
                           "option_key_json": json.dumps(b["option_key"], ensure_ascii=True),
                           "target_resolution_json": json.dumps(b["target_resolution"]), "application": "static"}
+                if ini_name is not None:
+                    runtime=descriptor(path,src,pid,ini_name)
+                    p[key]["runtime_section"]=runtime["section"]
+                    p[runtime["section"]]={"enabled":"0","relative_ini_json":json.dumps(runtime["relative_ini"],ensure_ascii=True)}
     out = io.StringIO()
     p.write(out)
     data = out.getvalue().encode("ascii")
@@ -82,12 +89,13 @@ def choose_name(media=None):
             return name
     raise ConfigError("No unused XBETune configuration filename")
 
-def write(directory, rows, media=None):
-    data = render(rows)
-    name = choose_name(media)
+def write(directory, rows, media=None, *, name=None):
+    name = choose_name(media) if name is None else name
+    if name != choose_name(media):raise ConfigError("Configuration filename no longer available")
+    data = render(rows,name)
     with (Path(directory) / name).open("xb") as f:
         f.write(data)
-    return {"name": name, "sha256": hashlib.sha256(data).hexdigest()}
+    return {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "runtime_contract":1}
 
 def verify(directory, descriptor, rows=None):
     name = descriptor["name"]
@@ -97,7 +105,7 @@ def verify(directory, descriptor, rows=None):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
         raise ConfigError("Missing or invalid patch configuration")
     data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != hash_value(descriptor["sha256"]) or (rows is not None and data != render(rows)):
+    if hashlib.sha256(data).hexdigest() != hash_value(descriptor["sha256"]) or (rows is not None and data != render(rows,name if descriptor.get("runtime_contract")==1 else None)):
         raise ConfigError("Patch configuration changed")
     return data
 

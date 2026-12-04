@@ -95,6 +95,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
         _,previous=verify(folder,{**s,"current":previous_current})
         parent_dir=folder/previous_current["directory"]
         if not any(r.get("target_id")==selected and r["status"]=="patched" for r in previous["members"]):raise A.PipelineError("Isolation target missing")
+    ini_name=C.choose_name(media)
     directory=Path(tempfile.mkdtemp(prefix="test-multi-",dir=folder));rows=[]
     try:
         patches=directory/"patches";patches.mkdir()
@@ -158,7 +159,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             shutil.copy2(safe(patches,r["patch"]) if r and r["status"]=="patched" else p,dest)
             if r and (A.digest(p)!=r["source_sha256"] or A.digest(dest)!=r["patched_sha256"]):raise A.PipelineError("Executable copy differs")
         require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
-        configuration=C.write(directory,rows,media)
+        configuration=C.write(directory,rows,media,name=ini_name)
         C.copy(directory,game,configuration)
         manifest={"configuration":configuration,"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
         if selected is not None:manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=isolation["parent"]["sha256"]

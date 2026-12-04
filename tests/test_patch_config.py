@@ -11,7 +11,7 @@ def test_path_hash_and_patch_isolation(tmp_path):
     d=C.write(tmp_path,rows)
     p=configparser.ConfigParser(interpolation=None)
     p.read_string(C.verify(tmp_path,d,rows).decode("ascii"))
-    assert len(p.sections())==10
+    assert len(p.sections())==16
     assert p["xbetune"]["runtime_reader"]=="false"
     assert C.section("DEFAULT.XBE","a"*64)==C.section("default.xbe","a"*64)
     assert C.section("default.xbe","c"*64)!=C.section("default.xbe","a"*64)
@@ -40,7 +40,15 @@ def test_unchanged_has_no_patch_sections_and_no_fallback(tmp_path):
     d=C.write(tmp_path,rows)
     p=configparser.ConfigParser();p.read_string(C.verify(tmp_path,d,rows).decode("ascii"))
     assert p[C.section("engine.xbe","c"*64)]["status"]=="unchanged"
-    assert len(p.sections())==5
+    assert len(p.sections())==7
     with pytest.raises(C.ConfigError):C.render([row("../default.xbe")])
     with pytest.raises(C.ConfigError):C.render([row("default.xbe"),row("DEFAULT.XBE")])
     with pytest.raises(C.ConfigError):C.verify(tmp_path,d,[row("other.xbe")])
+
+
+def test_legacy_configuration_verification(tmp_path):
+    import hashlib
+    rows=[row("default.xbe")]
+    data=C.render(rows)
+    (tmp_path/"xbetune.ini").write_bytes(data)
+    assert C.verify(tmp_path,{"name":"xbetune.ini","sha256":hashlib.sha256(data).hexdigest()},rows)==data
