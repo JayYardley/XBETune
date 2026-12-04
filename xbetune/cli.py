@@ -515,6 +515,14 @@ def cmd_xemu_isolated(a):
     print(json.dumps(result,indent=2))
 
 
+def cmd_xemu_compare(a):
+    from .xemu_compare import run
+    result=run(baseline=a.baseline,candidate=a.candidate,xdvdfs=a.xdvdfs,xemu=a.xemu,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd,seconds=a.seconds,display=a.display,ram_mb=a.ram,eeprom=a.eeprom,screenshots=a.screenshots)
+    if a.out:
+        with open(a.out,"x",encoding="utf-8") as stream:json.dump(result,stream,indent=2)
+    print(json.dumps(result,indent=2))
+
+
 def cmd_game_coverage(a):
     """Read-only game-wide XBE inventory or an opt-in complete test sweep."""
     from .game_coverage import GameSourceError, inventory_game, save_coverage
@@ -600,6 +608,13 @@ def build_parser():
     s.add_argument('--ram',type=int,choices=(64,128),default=64)
     s.add_argument('--screenshot',help='optional private PNG of final virtual display')
     s.set_defaults(fn=cmd_xemu_isolated)
+    s = sub.add_parser('xemu-compare',help='observe complete original and patched disc images with isolated equivalent emulator settings')
+    for name in ('baseline','candidate','xdvdfs','xemu','mcpx','bios','hdd'):s.add_argument('--'+name,required=True)
+    s.add_argument('--eeprom');s.add_argument('--seconds',type=int,default=45)
+    s.add_argument('--display',choices=('xvfb','none'),default='xvfb')
+    s.add_argument('--ram',type=int,choices=(64,128),default=64)
+    s.add_argument('--screenshots',help='existing private directory for baseline/candidate PNGs')
+    s.add_argument('--out');s.set_defaults(fn=cmd_xemu_compare)
     s = sub.add_parser('game-coverage', help='inventory every XBE in a folder/ISO/CCI; optionally smoke-test all through xemu')
     s.add_argument('source', help='game folder, ISO/XISO or CCI image')
     s.add_argument('--xdvdfs', help='path to xdvdfs packer/extractor (required for disc images/tests)')

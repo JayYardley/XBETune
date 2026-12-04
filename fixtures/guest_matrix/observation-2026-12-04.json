@@ -1,0 +1,150 @@
+{
+  "schema": "xbetune-controlled-guest-matrix-v1",
+  "date_utc": "2026-12-04",
+  "fixture_workflow": 47312932075,
+  "fixture_commit": "3241b455a3eee49766126312f841bd973fcc9584",
+  "xemu_version": "0.8.139",
+  "ram_mb": 64,
+  "display": "Xvfb/Mesa llvmpipe",
+  "observation_method": "direct guest screenshots, sampled kernel loaded-image paths and read-only QMP diagnostic dwords",
+  "cases": [
+    {
+      "name": "chain-good",
+      "iso_sha256": "19d091857ed1fa6801bd2a0650285bc43a1ff369a9935caf5ab06be46d61f818",
+      "screen_sha256": "ff61ee8a2ac4df0862aad7157ae7f1b5290bfb76ddeac734c649a37ad92de03f",
+      "expected": "XBT_CHAIN_RESULT: PASS 3/3",
+      "observed": "XBT_CHAIN_RESULT: PASS 3/3",
+      "sampled_paths": [
+        "default.xbe",
+        "Engine/game.xbe",
+        "Extras/Demos/game.xbe"
+      ],
+      "sampled_path_seconds": [
+        1.48,
+        21.23,
+        22.44
+      ],
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "chain-wrong",
+      "iso_sha256": "1a823db11d631a4eef495b1611868a7dbdea76f19b6a64d487d33d4c1ce3fe1a",
+      "screen_sha256": "1ea72df9360bbc8ac61b05554d9f8f1c98135cc3bc0b04f9820bae973b951508",
+      "expected": "CHAIN FAIL configuration",
+      "observed": "CHAIN FAIL configuration",
+      "sampled_paths": [
+        "default.xbe",
+        "Engine/game.xbe"
+      ],
+      "sampled_path_seconds": [
+        2,
+        23.92
+      ],
+      "nested_observed": [
+        1,
+        1
+      ],
+      "nested_expected": [
+        1,
+        0
+      ],
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "inject-baseline",
+      "iso_sha256": "022c91d3f23e373ad6fb201850f7714f9ad470bddb92ae572f4d11e8d8c7ded5",
+      "screen_sha256": "a0c1ce55f0cab1b498feb3e6c609d18d784a9a20b5951a55b76bf7277cb470c5",
+      "expected": "XBT_INJECT_RESULT: BASELINE",
+      "observed": "XBT_INJECT_RESULT: BASELINE",
+      "guest_state_dwords": [
+        0,
+        0,
+        0
+      ],
+      "expected_outcome_observed": true,
+      "original_call_returns": [
+        "0x1234abcd",
+        "0x1234abcd"
+      ],
+      "sampled_paths": [
+        "default.xbe"
+      ]
+    },
+    {
+      "name": "inject-enabled",
+      "iso_sha256": "23c167e0451b2f4aa69b1c8790d6bf97384bf1ceffcb508f591a03c32966f64d",
+      "screen_sha256": "d2b3058013da37b9236896a22470db1c1c0da32c31b55e7113abca3eec07756c",
+      "expected": "XBT_INJECT_RESULT: PASS 1",
+      "observed": "XBT_INJECT_RESULT: PASS 1",
+      "guest_state_dwords": [
+        2,
+        1,
+        1
+      ],
+      "expected_outcome_observed": true,
+      "original_call_returns": [
+        "0x1234abcd",
+        "0x1234abcd"
+      ],
+      "sampled_paths": [
+        "default.xbe"
+      ]
+    },
+    {
+      "name": "inject-disabled",
+      "iso_sha256": "4df77dfdba0c3302e0c0ad09d5fb9a7f8ebe925364a434118083001236861d30",
+      "screen_sha256": "5122103f5dce58a95de02edd0231bd83535b9e3badb9ed6c9777781ef3bb5def",
+      "expected": "XBT_INJECT_RESULT: PASS 0",
+      "observed": "XBT_INJECT_RESULT: PASS 0",
+      "guest_state_dwords": [
+        2,
+        0,
+        1
+      ],
+      "expected_outcome_observed": true,
+      "original_call_returns": [
+        "0x1234abcd",
+        "0x1234abcd"
+      ],
+      "sampled_paths": [
+        "default.xbe"
+      ]
+    },
+    {
+      "name": "inject-missing",
+      "iso_sha256": "fd7b30d9e2047958ce6fa19e00310c7df54b9fda419028b95e5c0d688445a8de",
+      "screen_sha256": "6425d7130cf5164b4ac9cbc715b9f68eb9e9b1f0cd77025e67fce6778f6dc472",
+      "expected": "XBT_INJECT_RESULT: FALLBACK",
+      "observed": "XBT_INJECT_RESULT: FALLBACK",
+      "guest_state_dwords": [
+        2,
+        0,
+        0
+      ],
+      "expected_outcome_observed": true,
+      "original_call_returns": [
+        "0x1234abcd",
+        "0x1234abcd"
+      ],
+      "sampled_paths": [
+        "default.xbe"
+      ]
+    }
+  ],
+  "baseline_xbe_sha256": "dd71a80af23a69899a6c4cb08eb647693c4da5e13c83da6ba05b94ecccc2d489",
+  "patched_xbe_sha256": "ab09d1933802f85b15b4aef7fdc9e24eb74c1aae96a2a580d7fe96206a23d8a4",
+  "patched_xbe_bytes_identical_across_three_ini_cases": true,
+  "xdvdfs_readback_verified": true,
+  "diagnostic_state_va": "0x0002c010",
+  "hdd_backing_unchanged": true,
+  "expected_outcomes_observed": 6,
+  "total_cases": 6,
+  "limitations": [
+    "Original homebrew with reserved code/data; no commercial-game or physical-hardware verification",
+    "Three short cold-boot samples were inconclusive and repeated with longer windows",
+    "First positive-chain capture used the still-running guest after its launcher was interrupted; the screenshot and sampled loaded paths were observed, and the process was cleaned up",
+    "Loaded-image samples can precede actual title execution; time is host elapsed and not guest performance",
+    "Manual guest invocations used the prototype observer, not yet the committed automated comparison command",
+    "No verified arbitrary retail hook selection, full thunk relocation, 720p or FPS improvement"
+  ]
+}

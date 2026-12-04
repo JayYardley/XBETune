@@ -32,3 +32,5 @@ Headless emulator testing: never commit or upload private firmware/game media. P
 The research runtime injector may only build an explicitly reviewed diagnostic candidate from a decoded direct CALL and verified preloaded unused cave, link to its actual address, preserve original call/CPU context, and allocate bounded writable storage. Synthetic Unicorn execution is not Xbox boot validation. Automatic sessions should persist runtime eligibility independently per XBE and continue static patching if unsupported.
 
 Original guest fixtures may reserve explicitly reviewed code and writable regions to verify a real injected diagnostic, but fixture-specific markers must never be treated as general retail hook evidence. Keep guest matrix artifacts free of firmware and commercial media.
+
+Preserve complete baseline/candidate disc trees and exact member hashes when comparing in xemu; sampled guest loaded-image names do not establish gameplay. Do not classify short cold-boot windows as failures. Record controlled positive/negative guest evidence separately from automatic game compatibility; keep firmware and private media out of repository.

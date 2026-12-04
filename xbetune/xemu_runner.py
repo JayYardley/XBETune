@@ -118,7 +118,7 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
         shutil.copyfile(rom,boot);shutil.copyfile(flash,bios_copy)
         cfg=work/"xemu.toml";cfg.write_text(config_text(boot,bios_copy,disk,ee,disc,ram_mb),encoding="utf-8")
         event=work/"events";event.write_text("nv2a_pgraph_surface_target\nnv2a_pgraph_surface_render_to_texture\n",encoding="ascii")
-        env=dict(os.environ,HOME=str(work),XDG_CONFIG_HOME=str(work),XDG_DATA_HOME=str(work),XDG_CACHE_HOME=str(work),LIBGL_ALWAYS_SOFTWARE="1",SDL_AUDIODRIVER="dummy",APPIMAGE_EXTRACT_AND_RUN="1")
+        env=dict(os.environ,HOME=str(work),XDG_CONFIG_HOME=str(work),XDG_DATA_HOME=str(work),XDG_CACHE_HOME=str(work),LIBGL_ALWAYS_SOFTWARE="1",SDL_AUDIODRIVER="dummy",APPIMAGE_EXTRACT_AND_RUN="1",TMPDIR=str(work))
         qmp=work/"qmp.sock"
         args=[str(exe),"-config_path",str(cfg),"-snapshot","-qmp","unix:"+str(qmp)+",server=on,wait=off","-trace","events="+str(event),"-nic","none"]
         if xvfb:
