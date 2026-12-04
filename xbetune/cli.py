@@ -519,7 +519,7 @@ def cmd_runtime_probe(a):
     approval=None
     if a.import_review:
         with open(a.import_review,encoding="utf-8") as f:approval=json.load(f)
-    result,manifest=build(x,analysis,path=a.path,ini_name=a.ini,call_va=a.call,cave_va=a.cave,reviewed=a.reviewed,extend_kernel=a.extend_kernel,data_header=a.data_header,timing_va=a.timing_va,timing_read_va=a.timing_read_va,timing_reviewed=a.timing_reviewed,relocate_headers=a.relocate_headers,import_review=approval,memory_telemetry=a.memory_telemetry)
+    result,manifest=build(x,analysis,path=a.path,ini_name=a.ini,call_va=a.call,cave_va=a.cave,reviewed=a.reviewed,extend_kernel=a.extend_kernel,data_header=a.data_header,timing_va=a.timing_va,timing_read_va=a.timing_read_va,timing_reviewed=a.timing_reviewed,relocate_headers=a.relocate_headers,import_review=approval,memory_telemetry=a.memory_telemetry,standard_debug=a.standard_debug)
     export(a.out,result,manifest,a.enabled)
     print(json.dumps(manifest,indent=2))
 
@@ -628,6 +628,7 @@ def build_parser():
     s.add_argument("--relocate-headers",action="store_true",help="reviewed table copy into zero header slack and independent code/data sections")
     s.add_argument("--import-review",help="explicit SHA-bound JSON review of every original import operand; requires relocated headers")
     s.add_argument("--memory-telemetry",action="store_true",help="read-only MmQueryStatistics diagnostic, separate from timing correction")
+    s.add_argument("--standard-debug",action="store_true",help="reviewed passive standard diagnostics: INI fingerprint, parsed profile and initialization RAM")
     s.add_argument("--out",required=True)
     s = sub.add_parser('xemu-preflight', help='inspect host headless test readiness without launching or installing anything')
     for name in ('xemu','xdvdfs','mcpx','bios','hdd'):s.add_argument('--'+name)

@@ -19,7 +19,7 @@ PATCH_ID="diagnostic-config"
 def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
     """Link trusted repository C source at its actual candidate address."""
     if not 0x10000<=base<0x7fff0000:raise PatchError("Invalid runtime link address")
-    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory"):raise PatchError("Unknown runtime entry")
+    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory","xbt_load_standard_debug"):raise PatchError("Unknown runtime entry")
     source=Path(source) if source else Path(__file__).resolve().parents[1]/"runtime"/"ini_reader.c"
     tools={k:shutil.which(k) for k in ("gcc","ld","objcopy","nm")}
     if not all(tools.values()) or not source.is_file():raise PatchError("Linux i386 compiler and trusted runtime source required")
@@ -74,11 +74,13 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False,standard_debug=False):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     timing_original=None
-    patch_id=PATCH_ID
+    if standard_debug and timing_va is not None:raise PatchError("Passive standard diagnostics and timing correction are separate experiments")
+    if standard_debug:memory_telemetry=True
+    patch_id="hardware-profile" if standard_debug else PATCH_ID
     if timing_va is not None:
         if not timing_reviewed or timing_read_va is None or timing_va%4:
             raise PatchError("Explicit CPU timing semantics and initialization-order review required")
@@ -139,7 +141,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     _space(xbe,target,1,executable=True)
     blob=R.encode(info["descriptor"])
     last=max(xbe.sections,key=lambda s:s.vaddr)
-    data_prefix=24 if memory_telemetry else 12
+    data_prefix=48 if standard_debug else 24 if memory_telemetry else 12
     size=(data_prefix+len(blob)+15)&~15
     if data_va is not None:
         if data_header is not None or data_va%16:raise PatchError("Invalid reserved data storage")
@@ -164,7 +166,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     # Reserve a fixed prefix for the trampoline; link body at actual VA.
     if timing_va is not None and storage<timing_va+4 and timing_va<scratch_va+SCRATCH:
         raise PatchError("Timing divisor overlaps runtime storage")
-    entry_name="xbt_load_enabled_and_memory" if memory_telemetry else "xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled"
+    entry_name="xbt_load_standard_debug" if standard_debug else "xbt_load_enabled_and_memory" if memory_telemetry else "xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled"
     body,entry=compile_payload(cave_va+256,source,entry_name)
     stub=trampoline(cave_va,target,entry,info["kernel_slots"],storage,blob_va,len(blob),path_va,scratch_va,timing_va,timing_original,memory_telemetry)
     if len(stub)>256:raise PatchError("Runtime trampoline exceeds reserved prefix")
@@ -199,6 +201,10 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     if header_plan is not None:manifest["section_table_copy"]=header_plan
     if import_plan is not None:manifest["import_relocation"]=import_plan
     if memory_telemetry:manifest.update(memory_success_va=storage+12,total_pages_va=storage+16,available_pages_va=storage+20)
+    if standard_debug:
+        manifest.pop("enabled_va")
+        manifest.update(standard_debug_version=1,ini_bytes_va=storage+4,hardware_values_va=storage+24,ini_crc32_va=storage+40,debug_magic_va=storage+44,
+                        telemetry_bytes=48,code_bytes=len(code),code_sha256=hashlib.sha256(code).hexdigest(),hardware_clock_change=False)
     if timing_va is not None:
         manifest.update(timing_va=timing_va,timing_read_va=timing_read_va,timing_original_hz=timing_original,
                         timing_review_required=True,timing_value_va=storage+4,hardware_clock_change=False)
@@ -215,10 +221,10 @@ def export(directory,result,manifest,enabled=1,hardware=None):
     folder.mkdir(parents=True,exist_ok=False)
     try:
         exe=folder.joinpath(*d["path"].split("/"));exe.parent.mkdir(parents=True,exist_ok=True);exe.write_bytes(result)
-        if not manifest["diagnostic_only"]:
+        if not manifest["diagnostic_only"] or manifest.get("standard_debug_version")==1:
             from .hardware_config import validate,stock
             values=validate(stock() if hardware is None else hardware)
-            ini=("["+d["section"]+"]\n"+"".join(k+"="+str(v)+"\n" for k,v in values.items())+"runtime_consumer=reviewed_timing_hz\n").encode("ascii")
+            ini=("["+d["section"]+"]\n"+"".join(k+"="+str(v)+"\n" for k,v in values.items())+("runtime_consumer=standard_debug_read_only\n" if manifest.get("standard_debug_version")==1 else "runtime_consumer=reviewed_timing_hz\n")).encode("ascii")
         else:
             if hardware is not None:raise PatchError("Diagnostic probe has no hardware consumer")
             ini=("["+d["section"]+"]\nenabled="+str(enabled)+"\n").encode("ascii")

@@ -121,7 +121,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         c=s["current"]
         if c.get("configuration"):
             C.verify(Path(folder)/c["directory"],c["configuration"])
-            R.bind_configuration(r,c["configuration"],"default.xbe")
+            R.bind_configuration(r,c["configuration"],c["configuration_path"])
         probe=Path(folder)/s["current"]["directory"]/"default.xbe.xbetune-probe-sample.json"
         try:
             if probe.is_file() and probe.stat().st_size<16384:R.add_probe_sample(r,json.loads(probe.read_text(encoding="utf-8")))
@@ -434,6 +434,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 E.note_candidate(folder,target_record,meta,candidate.key)
                 config_path=inventory["members"][0]["path"]
                 configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name,hardware=s["hardware"])
+                debug_coverage=E.note_debug_coverage(folder,target_record,meta,ini_name)
+                atomic(directory/"debug-coverage.json",debug_coverage)
                 break
             except (hd.CatalogError,PatchError,C.ConfigError) as exc:
                 # Source identity failures must stop, not silently skip candidates.
@@ -479,7 +481,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s);return s,analysis
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
-        s["current"].update(configuration=configuration,configuration_path=config_path)
+        s["current"].update(configuration=configuration,configuration_path=config_path,debug_coverage="debug-coverage.json")
         s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)
         if media:
             prepare_media(folder,s,media,out,meta,packer,progress,stopped)

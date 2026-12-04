@@ -92,6 +92,16 @@ def note_candidate(folder,r,meta,key):
     bindings[value["candidate_id"]]=config
     save(folder,r)
 
+def note_debug_coverage(folder,r,meta,ini_name):
+    from .debug_coverage import coverage
+    value=coverage(r["path"],meta,ini_name,r.get("runtime_preflight"))
+    entries=r.setdefault("candidate_debug_coverage",{})
+    old=entries.get(meta["patched_sha256"])
+    if old is not None and old!=value:raise A.PipelineError("Conflicting diagnostic coverage")
+    entries[meta["patched_sha256"]]=value
+    save(folder,r)
+    return value
+
 def observe(folder,s,manifest,report):
     """Bind exact bundle context to every member, including unchanged files."""
     for row in manifest["members"]:

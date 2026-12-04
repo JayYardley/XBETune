@@ -142,6 +142,8 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                         row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="",configuration=config)
                 except (ValueError,RuntimeError,KeyError,AttributeError) as exc:row["reason"]="Could not develop patch: "+type(exc).__name__
             else:row["reason"]="Could not inspect executable"
+            if row["status"]=="patched":
+                row["debug_coverage"]=E.note_debug_coverage(folder,target,row,ini_name)
             target["last_preparation"]={"status":row["status"],"reason":row["reason"],"development_revision":A.DEVELOPMENT_REVISION}
             E.save(folder,target)
             rows.append(row)

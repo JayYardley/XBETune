@@ -51,13 +51,18 @@ def load(path):
     if x.sha256()!=patched:raise DebugError("Exported XBE checksum differs")
     state,call,code,target=(m[k] for k in ("state_va","call_va","code_va","original_call_target"))
     timing="timing_va" in m
+    standard=m.get("standard_debug_version")==1
+    if "standard_debug_version" in m and not standard:raise DebugError("Unsupported standard debug ABI")
     memory="memory_success_va" in m
+    if standard and (timing or not memory):raise DebugError("Invalid standard diagnostic capabilities")
     if timing and memory:raise DebugError("Unsupported combined runtime probe")
-    if d["patch_id"]!=("hardware-profile" if timing else "diagnostic-config") or m.get("diagnostic_only") is not (not timing):
+    if d["patch_id"]!=("hardware-profile" if timing or standard else "diagnostic-config") or m.get("diagnostic_only") is not (not timing):
         raise DebugError("Runtime probe kind differs")
-    if state%4 or m.get("load_success_va")!=state+8 or m.get("timing_value_va" if timing else "enabled_va")!=state+4:
+    if state%4 or m.get("load_success_va")!=state+8 or m.get("ini_bytes_va" if standard else "timing_value_va" if timing else "enabled_va")!=state+4:
         raise DebugError("Runtime state layout differs")
-    prefix=24 if memory else 12
+    prefix=48 if standard else 24 if memory else 12
+    if standard and (m.get("telemetry_bytes")!=48 or any(m.get(k)!=state+v for k,v in (("hardware_values_va",24),("ini_crc32_va",40),("debug_magic_va",44)))):
+        raise DebugError("Standard diagnostic layout differs")
     if memory and any(m.get(k)!=state+v for k,v in (("memory_success_va",12),("total_pages_va",16),("available_pages_va",20))):
         raise DebugError("Memory telemetry layout differs")
     if _span(x,state,prefix+len(blob),False)!=bytes(prefix)+blob:
@@ -96,11 +101,18 @@ def load(path):
     if len(candidates)!=1:raise DebugError("Unrecognized runtime trampoline")
     signatures=[(call,hook),(code,stub),(state+prefix,blob)]
     if timing:signatures.append((m["timing_read_va"],_span(x,m["timing_read_va"],6,True)))
+    if standard:
+        n=m.get("code_bytes")
+        if type(n)!=int or not 256<n<=16640:raise DebugError("Invalid standard diagnostic code size")
+        body=b"".join(_span(x,code+i,min(4096,n-i),True) for i in range(0,n,4096))
+        if hashlib.sha256(body).hexdigest()!=m.get("code_sha256"):raise DebugError("Standard diagnostic code hash differs")
+        # Check the full linked code in live memory, in bounded chunks.
+        signatures[1]=(code,body)
     return m,signatures,prefix
 
 
-def decode_state(raw,timing=False,memory=False,divisor=None):
-    expected=24 if memory else 12
+def decode_state(raw,timing=False,memory=False,divisor=None,standard=False):
+    expected=48 if standard else 24 if memory else 12
     if len(raw)!=expected:raise DebugError("Short runtime state")
     state,value,success,*extra=struct.unpack("<"+"I"*(expected//4),raw)
     if state not in (0,1,2) or success not in (0,1):raise DebugError("Unrecognized runtime state")
@@ -109,7 +121,17 @@ def decode_state(raw,timing=False,memory=False,divisor=None):
          "effective_timing_divisor_hz":None,"timing_correction_applied":None,
          "kernel_memory_at_initialization":None}
     if state!=2:return out
-    if timing:
+    if standard:
+        ok,total,available,cpu,ram,gpu,mode,crc,magic=extra
+        if magic!=0x31444258 or not 0<=value<=R.CURRENT_READER_BYTES or (not value and (crc or success)):
+            raise DebugError("Invalid standard diagnostic state")
+        profile=H.validate(dict(cpu_hz=cpu,ram_mb=ram,gpu_hz=gpu,timing_mode=mode))
+        if not success and profile!=H.stock():raise DebugError("Invalid standard fallback profile")
+        if H.effective(profile)!=profile:raise DebugError("Unresolved standard profile")
+        out.update(runtime_load_success=bool(success),ini_bytes_read=value,ini_crc32=("%08x"%crc) if value else None,
+                   parsed_hardware_profile=profile,profile_source="ini" if success else "stock_fallback",
+                   actual_hardware_measured=False)
+    elif timing:
         if type(divisor)!=int or not 0<=divisor<=0xffffffff:raise DebugError("Invalid live timing slot")
         if success and (not 100000000<=value<=2000000000):raise DebugError("Invalid timing probe value")
         out.update(timing_correction_applied=bool(success),effective_timing_divisor_hz=divisor,
@@ -119,8 +141,8 @@ def decode_state(raw,timing=False,memory=False,divisor=None):
     else:
         if value not in (0,1) or (not success and value):raise DebugError("Invalid diagnostic flag")
         out.update(runtime_load_success=bool(success),diagnostic_enabled=bool(value))
-    if memory:
-        ok,total,available=extra
+    if memory or standard:
+        ok,total,available=extra[:3]
         if ok not in (0,1) or (ok and not 0<total<=65536) or available>total or (not ok and (total or available)):
             raise DebugError("Invalid kernel memory sample")
         if ok:out["kernel_memory_at_initialization"]={"total_pages":total,"available_pages":available,
@@ -130,7 +152,7 @@ def decode_state(raw,timing=False,memory=False,divisor=None):
 
 def capture(path,monitor):
     m,signatures,size=load(path)
-    d=m["configuration"];timing="timing_va" in m;memory=size==24
+    d=m["configuration"];timing="timing_va" in m;standard=size==48;memory=size in (24,48)
     loaded=monitor.running_image()
     remote_path=R.resolve_ini(d,loaded)
     regions=monitor.readable_regions()
@@ -147,7 +169,7 @@ def capture(path,monitor):
         return raw,divisor
     first=sample()
     if first!=sample():raise DebugError("Runtime state changed during capture; retry")
-    measured=decode_state(first[0],timing,memory,first[1])
+    measured=decode_state(first[0],timing,memory,first[1],standard=standard)
     verify()
     if monitor.running_image().casefold()!=loaded.casefold():raise DebugError("Running title changed")
     # Retrieval is last: a monitor refusing getfile may close the transport.
@@ -164,7 +186,7 @@ def capture(path,monitor):
                     exported_revision_matches=digest==m.get("ini_sha256"))
         if len(data)>R.CURRENT_READER_BYTES:
             disk["reference_reader_status"]="exceeds_current_capacity"
-        elif timing:
+        elif timing or standard:
             resolved=H.resolve(data,d["section"])
             disk["reference_reader_status"]=resolved["source"]
             if resolved["source"]=="ini":disk["declared_hardware"]=H.read_values(data,d["section"])
@@ -176,6 +198,9 @@ def capture(path,monitor):
                 disk.update(declared_enabled=int(value),reference_reader_status="valid_diagnostic_declaration")
             except (ValueError,UnicodeError,KeyError, __import__("configparser").Error):
                 disk["reference_reader_status"]="invalid_or_missing_section"
+    if standard and disk["status"]=="retrieved" and measured.get("ini_bytes_read"):
+        import zlib
+        disk["matches_runtime_length_and_crc32"]=(len(data)==measured["ini_bytes_read"] and ("%08x"%(zlib.crc32(data)&0xffffffff))==measured["ini_crc32"])
     return {"schema":"xbetune-runtime-readback-v1","utc":datetime.now(timezone.utc).isoformat(),
             "environment":"original_xbox","source_sha256":m["source_sha256"],"patched_sha256":m["patched_sha256"],
             "relative_xbe":d["path"],"ini_name":d["ini_name"],"runtime_section":d["section"],

@@ -114,3 +114,38 @@ def test_runtime_debug_readback_existing_export(tmp_path):
     assert capture(root/"runtime-probe.json",monitor)["disk_configuration"]["exported_revision_matches"] is False
     assert decode_state(struct.pack("<IIIIII",2,0,1,1,16384,2048),memory=True)["kernel_memory_at_initialization"]["available_mib"]==8
     assert decode_state(struct.pack("<III",2,1400000000,1),timing=True,divisor=1400000000)["timing_slot_matches_applied_request"]
+
+
+def test_standard_debug_decode():
+    from xbetune.runtime_readback import decode_state
+    raw=struct.pack("<12I",2,123,1,1,16384,4096,1400000000,128,233000000,1,0x12345678,0x31444258)
+    v=decode_state(raw,standard=True)
+    assert v["parsed_hardware_profile"]["ram_mb"]==128
+    assert v["kernel_memory_at_initialization"]["available_mib"]==16
+    assert v["ini_crc32"]=="12345678"
+    assert v["actual_hardware_measured"] is False
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"),reason="Linux i386 compiler required")
+def test_standard_debug_candidate(tmp_path):
+    from xbetune.runtime_readback import load,capture
+    import zlib
+    x,a=fixture()
+    raw=bytearray(x.data)
+    struct.pack_into("<II",raw,0x2000+4*len(I.REQUIRED),0x80000000|181,0)
+    x=Xbe(raw)
+    result,m=J.build(x,a,path="demos/game.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=0x11100,reviewed=True,standard_debug=True)
+    root=tmp_path/"standard";J.export(root,result,m)
+    ini=(root/"xbetune.ini").read_bytes()
+    manifest,sigs,size=load(root/"runtime-probe.json")
+    assert size==48 and manifest["standard_debug_version"]==1
+    patched=Xbe(result)
+    state=struct.pack("<12I",2,len(ini),1,1,16384,4096,733333333,64,233000000,0,zlib.crc32(ini)&0xffffffff,0x31444258)
+    def read(va,n,regions):
+        if va==m["state_va"] and n==48:return state
+        return patched.read_va(va,n)
+    monitor=SimpleNamespace(running_image=lambda:r"D:\demos\game.xbe",readable_regions=lambda:[],
+                            read_probe_bytes=read,read_xbetune_ini=lambda _:ini)
+    observed=capture(root/"runtime-probe.json",monitor)
+    assert observed["disk_configuration"]["matches_runtime_length_and_crc32"]
+    assert not observed["loaded_ini_hash_verified"]
+    assert observed["observed_runtime"]["profile_source"]=="ini"

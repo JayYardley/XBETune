@@ -339,3 +339,43 @@ int xbt_load_enabled_and_memory(const xbt_kernel_memory *k,const unsigned char *
     out[3]=m.total_pages;out[4]=m.available_pages;
     return ok;
 }
+
+
+/* Standard passive diagnostics v1. One bounded file read; no changes to
+ * game options, allocator, video or clocks. The trampoline publishes
+ * completion last. CRC32 is a correlation aid, not cryptographic proof.
+ * out points to state+4; out[1] is written by the trampoline. */
+static u32 xbt_debug_crc32(const char *data,u32 len) {
+    u32 crc=0xffffffffu,i,j;
+    for(i=0;i<len;i++){
+        crc^=(unsigned char)data[i];
+        for(j=0;j<8;j++)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);
+    }
+    return crc^0xffffffffu;
+}
+int xbt_load_standard_debug(const xbt_kernel_memory *k,const unsigned char *blob,u32 blob_len,
+                            char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    xbt_hardware v;
+    xbt_memory m;
+    u32 count,ok=0;
+    if(!k || !out)return 0;
+    xbt_stock_hardware(&v);
+    count=xbt_read_ini(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity);
+    if(count){
+        xbt_hardware parsed;
+        if(xbt_parse_hardware(scratch,count,xbt_section(blob),&parsed)){
+            v=parsed;
+            if(!v.cpu_hz)v.cpu_hz=XBT_STOCK_CPU_HZ;
+            if(!v.ram_mb)v.ram_mb=XBT_STOCK_RAM_MB;
+            if(!v.gpu_hz)v.gpu_hz=XBT_STOCK_GPU_HZ;
+            ok=1;
+        }
+    }
+    out[0]=count;
+    out[2]=(u32)xbt_memory_budget(k->query,k->core.irql,v.ram_mb,0,&m);
+    out[3]=m.total_pages;out[4]=m.available_pages;
+    out[5]=v.cpu_hz;out[6]=v.ram_mb;out[7]=v.gpu_hz;out[8]=v.timing_mode;
+    out[9]=count?xbt_debug_crc32(scratch,count):0;
+    out[10]=0x31444258u; /* XBD1, little-endian */
+    return (int)ok;
+}
