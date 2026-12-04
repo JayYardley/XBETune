@@ -1,0 +1,73 @@
+name: Build original Xbox runtime test disc
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xemu-homebrew-fixture.yml'
+      - 'fixtures/xemu/**'
+      - 'runtime/ini_reader.c'
+      - 'xbetune/runtime_config.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: XboxDev/nxdk
+          ref: fc80bac41477b51d0be72dfad02a82157e4cd98c
+          path: nxdk
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install nxdk dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm lld clang pkgconf cmake build-essential
+      - name: Generate fixture INI and descriptors
+        run: |
+          python -m fixtures.xemu.generate fixtures/xemu
+          cp runtime/ini_reader.c fixtures/xemu/ini_reader.c
+      - name: Compile homebrew Xbox XBE and XISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd nxdk
+          eval "$(./bin/activate -s)"
+          make NXDK_ONLY=y -j"$(nproc)"
+          cd ../fixtures/xemu
+          make NXDK_DIR="$GITHUB_WORKSPACE/nxdk" -j"$(nproc)"
+          test -s bin/default.xbe
+          test -s bin/xbetune.ini
+          test -s xbetune-probe.iso
+      - name: Validate fixture binary and output hashes
+        run: |
+          python - <<'PY'
+          from xbetune.xbe import Xbe
+          from xbetune.runtime_io import REQUIRED
+          from pathlib import Path
+          import hashlib
+          root=Path('fixtures/xemu')
+          x=Xbe.load(str(root/'bin/default.xbe'))
+          assert set(REQUIRED.values())<=set(x.kernel_imports.values()),x.kernel_imports
+          for name in ('fixture-positive','fixture-negative','fixture-missing'):
+              assert name.encode() in x.data
+          paths=[root/'bin/default.xbe',root/'bin/xbetune.ini',root/'xbetune-probe.iso']
+          (root/'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+str(p.relative_to(root))+'\n' for p in paths))
+          print((root/'SHA256SUMS').read_text())
+          PY
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-original-runtime-probe
+          path: |
+            fixtures/xemu/xbetune-probe.iso
+            fixtures/xemu/bin/default.xbe
+            fixtures/xemu/bin/xbetune.ini
+            fixtures/xemu/SHA256SUMS
+          retention-days: 7
+          if-no-files-found: error
