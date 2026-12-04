@@ -191,3 +191,27 @@ def test_composite_recovery_keeps_disjoint_parent_and_rejects_changed_path(monke
     geometry=replace(parent,recipes=(replace(parent.recipes[0],va=0x22000),))
     assert not E.recovery_variants(x,r,geometry)
     assert not E.recovery_variants(x,r,parent,cable="composite")
+
+
+def test_single_xbe_recovery_requires_local_positive_diagnostic_and_parent_hash(monkeypatch):
+    from types import SimpleNamespace as NS
+    from xbetune import internal_composite_experiment as E,failure_diagnosis as F,runtime_graphics as G,patch,xbe,reports
+
+    x=NS(data=b"fixture",sha256=lambda:"a"*64)
+    parent=NS(recipes=(patch.Recipe("p","Parent",0x11000,b"abcd",b"ABCD"),))
+    session={"source_sha256":"a"*64,"hardware":{"cable":"component"},"reports":["r"]}
+    history={"key":"plan:"+reports.plan_hash(parent.recipes),"sha256":"b"*64,"outcome":"black_screen","report_id":"r"}
+    monkeypatch.setattr(F,"matched",lambda *a:{"memory_priority":True,"code":"post_failure_shortfall"})
+    monkeypatch.setattr(xbe,"Xbe",lambda *a:NS(sha256=lambda:"b"*64))
+    monkeypatch.setattr(patch,"PatchSession",lambda x,res:NS(xbe=x,apply=lambda *a,**kw:None))
+    monkeypatch.setattr(G,"digest_recipes",lambda *a:[])
+    sentinel=[object()]
+    monkeypatch.setattr(E,"recovery_variants",lambda *a:sentinel)
+    assert E.scoped_recovery(x,None,parent,history,session,{}) is sentinel
+    assert not E.scoped_recovery(x,None,parent,{**history,"sha256":"c"*64},session,{})
+    assert not E.scoped_recovery(x,None,parent,history,{**session,"reports":[]},{})
+    assert not E.scoped_recovery(x,None,parent,{**history,"outcome":"works"},session,{})
+    monkeypatch.setattr(F,"matched",lambda *a:{"memory_priority":False,"code":"unknown"})
+    assert not E.scoped_recovery(x,None,parent,history,session,{})
+    monkeypatch.setattr(F,"matched",lambda *a:None)
+    assert not E.scoped_recovery(x,None,parent,history,session,{})
