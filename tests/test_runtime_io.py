@@ -91,11 +91,21 @@ def test_native_adapter_read_only_and_fallback(library):
     state["raw"]=("["+d["section"]+"]\ncpu_hz=1400000000\nram_mb=128\ngpu_hz=0\ntiming_mode=1\n").encode()
     out=HW(733333333,64,0,0)
     assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==1
-    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(1400000000,128,0,1)
+    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(1400000000,128,233000000,1)
     state["close_status"]=1
-    out=HW(733333333,64,0,0)
+    out=HW(1400000000,128,250000000,1)
     assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==0
-    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(733333333,64,0,0)
+    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(733333333,64,233000000,0)
+    state["close_status"]=0
+    for bad in (b"",b"[runtime:wrong]\ncpu_hz=1400000000\n",b"x"*4096):
+        state["raw"]=bad
+        out=HW(1400000000,128,250000000,1)
+        assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==0
+        assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(733333333,64,233000000,0)
+    state["open_status"]=0xc0000034
+    out=HW(1400000000,128,250000000,1)
+    assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==0
+    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(733333333,64,233000000,0)
 
 
 def test_atomic_hardware_profile_parser(library):

@@ -238,6 +238,15 @@ int xbt_load_enabled(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
  * identity and independently validate any actual consumer of these values.
  */
 typedef struct { u32 cpu_hz,ram_mb,gpu_hz,timing_mode; } xbt_hardware;
+#define XBT_STOCK_CPU_HZ 733333333u
+#define XBT_STOCK_GPU_HZ 233000000u
+#define XBT_STOCK_RAM_MB 64u
+
+void xbt_stock_hardware(xbt_hardware *out) {
+    if(!out)return;
+    out->cpu_hz=XBT_STOCK_CPU_HZ;out->ram_mb=XBT_STOCK_RAM_MB;
+    out->gpu_hz=XBT_STOCK_GPU_HZ;out->timing_mode=0;
+}
 int xbt_parse_hardware(const char *data,u32 len,const char *section,xbt_hardware *out) {
     xbt_hardware v;
     if(!out || !xbt_ini_u32(data,len,section,"cpu_hz",0,2000000000u,&v.cpu_hz) ||
@@ -254,8 +263,17 @@ int xbt_parse_hardware(const char *data,u32 len,const char *section,xbt_hardware
 int xbt_load_hardware(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
                       char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,xbt_hardware *out) {
     u32 count;
+    xbt_hardware v;
     if(!out)return 0;
+    /* A failure returns the nominal stock profile, never a stale
+     * previous upgraded declaration. Return 0 identifies fallback.
+     * This does not assert the hardware was detected or change clocks. */
+    xbt_stock_hardware(out);
     count=xbt_read_ini(k,blob,blob_len,path,path_capacity,scratch,scratch_capacity);
-    if(!count)return 0;
-    return xbt_parse_hardware(scratch,count,xbt_section(blob),out);
+    if(!count || !xbt_parse_hardware(scratch,count,xbt_section(blob),&v))return 0;
+    if(!v.cpu_hz)v.cpu_hz=XBT_STOCK_CPU_HZ;
+    if(!v.ram_mb)v.ram_mb=XBT_STOCK_RAM_MB;
+    if(!v.gpu_hz)v.gpu_hz=XBT_STOCK_GPU_HZ;
+    *out=v;
+    return 1;
 }

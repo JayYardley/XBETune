@@ -1,13 +1,17 @@
 """Typed, per-XBE editable hardware declarations, never clock commands.
 
-Zero denotes an unknown declaration. Timing mode 0 preserves original
+Legacy zero declarations mean use the nominal stock fallback, not measured hardware. Timing mode 0 preserves original
 timing; 1 requests correction for declared actual CPU Hz; 2 indicates
 firmware already handles correction. No automatic detection is implied.
 """
 from .patch_config import ConfigError
-from .cpu_compat import plan
+from .cpu_compat import plan,STOCK_HZ,STOCK_GPU_MHZ
 FIELDS=("cpu_hz","ram_mb","gpu_hz","timing_mode")
 PATCH_ID="hardware-profile"
+
+def stock():
+    """Nominal baseline, never a measurement or hardware command."""
+    return {"cpu_hz":STOCK_HZ,"ram_mb":64,"gpu_hz":STOCK_GPU_MHZ*1000000,"timing_mode":0}
 
 def validate(values):
     if not isinstance(values,dict) or set(values)!=set(FIELDS) or any(type(values[k])!=int for k in FIELDS):
@@ -22,9 +26,21 @@ def validate(values):
 def defaults(hardware):
     p=plan(hardware)
     ram=hardware.get("ram_mb")
-    return validate({"cpu_hz":p["target_timing_hz"] or 0,
-                     "ram_mb":ram if type(ram)==int and ram in (64,128,256) else 0,
-                     "gpu_hz":0,"timing_mode":int(p["timing_correction_recommended"])})
+    gpu=hardware.get("gpu_hz")
+    return validate({"cpu_hz":p["target_timing_hz"] or STOCK_HZ,
+                     "ram_mb":ram if type(ram)==int and ram in (64,128,256) else 64,
+                     "gpu_hz":gpu if type(gpu)==int and 100000000<=gpu<=1000000000 else STOCK_GPU_MHZ*1000000,
+                     "timing_mode":int(p["timing_correction_recommended"])})
+
+def effective(values):
+    """Resolve legacy zeros without changing their stored provenance."""
+    values=validate(values)
+    return {k:(values[k] or stock()[k]) for k in FIELDS}
+
+def resolve(data,section):
+    """Reference runtime fallback; never treat fallback as detected hardware."""
+    try:return {"values":effective(read_values(data,section)),"source":"ini"}
+    except ConfigError:return {"values":stock(),"source":"stock_fallback"}
 
 def section_for(path,source,ini_name):
     from .runtime_config import descriptor
