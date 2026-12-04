@@ -509,7 +509,7 @@ def cmd_xemu_preflight(a):
 
 def cmd_xemu_isolated(a):
     from .xemu_runner import run
-    result=run(xemu=a.xemu,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd,iso=a.iso,seconds=a.seconds,display=a.display,eeprom=a.eeprom)
+    result=run(xemu=a.xemu,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd,iso=a.iso,seconds=a.seconds,display=a.display,eeprom=a.eeprom,ram_mb=a.ram,screenshot=a.screenshot)
     if a.out:
         with open(a.out,"x",encoding="utf-8") as stream:json.dump(result,stream,indent=2)
     print(json.dumps(result,indent=2))
@@ -597,6 +597,8 @@ def build_parser():
     for name in ('xemu','mcpx','bios','hdd','iso'):s.add_argument('--'+name,required=True)
     s.add_argument('--eeprom');s.add_argument('--seconds',type=int,default=30)
     s.add_argument('--display',choices=('xvfb','none'),default='xvfb');s.add_argument('--out')
+    s.add_argument('--ram',type=int,choices=(64,128),default=64)
+    s.add_argument('--screenshot',help='optional private PNG of final virtual display')
     s.set_defaults(fn=cmd_xemu_isolated)
     s = sub.add_parser('game-coverage', help='inventory every XBE in a folder/ISO/CCI; optionally smoke-test all through xemu')
     s.add_argument('source', help='game folder, ISO/XISO or CCI image')

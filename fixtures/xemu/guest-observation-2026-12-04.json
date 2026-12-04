@@ -1,0 +1,82 @@
+{
+  "schema": "xbetune-controlled-guest-observation-v1",
+  "date_utc": "2026-12-04",
+  "fixture_workflow": 47309219670,
+  "fixture_iso_sha256": "c4131172f7a90530b7f879b589ff1741690f311064f8aea9c4014a290e0f04e6",
+  "xemu_version": "0.8.139",
+  "ram_mb": 64,
+  "display": "Xvfb / Mesa llvmpipe",
+  "observation_source": "direct virtual display screenshot, QMP running state and NV2A trace",
+  "guest_cpu_running_observed": true,
+  "fixture_boot_verified": true,
+  "checks": [
+    {
+      "name": "enabled",
+      "expected": [
+        1,
+        1
+      ],
+      "observed": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "disabled",
+      "expected": [
+        1,
+        0
+      ],
+      "observed": [
+        1,
+        0
+      ]
+    },
+    {
+      "name": "missing_section",
+      "expected": [
+        0,
+        77
+      ],
+      "observed": [
+        0,
+        77
+      ]
+    }
+  ],
+  "result": "PASS",
+  "surface_clip_event_count": 1583,
+  "surface_clip_dimensions": [
+    [
+      256,
+      256
+    ],
+    [
+      512,
+      512
+    ],
+    [
+      640,
+      480
+    ],
+    [
+      1024,
+      512
+    ],
+    [
+      1024,
+      1024
+    ],
+    [
+      1280,
+      480
+    ]
+  ],
+  "hdd_backing_unchanged": true,
+  "limitations": [
+    "Linked homebrew fixture at disc root only",
+    "No proof of retail XBE injection, nested launch behavior, native 720p, physical Xbox or gameplay compatibility",
+    "Debug print marker not present in stdout; on-screen PASS was visually observed",
+    "First launch initially paused at welcome screen; setting general.show_welcome=false in private TOML fixed it"
+  ]
+}
