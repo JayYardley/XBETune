@@ -200,7 +200,7 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
             # The immediate overlay parent is the runtime-only control.
             local={"schema":SCHEMA,"source_sha256":e["runtime_only_sha256"],
                    "patched_sha256":e["patched_sha256"],"heartbeat_review":e["overlay_review"],
-                   "heartbeat_reviewed":True,"mode":mode,**({"ledger_review":e["ledger_review"]} if ledger else {})}
+                   "heartbeat_reviewed":True,"mode":mode,"runtime_manifest_up":relative_xbe.count("/"),**({"ledger_review":e["ledger_review"]} if ledger else {})}
             Path(str(exe)+".xbetune-overlay-tool.json").write_text(json.dumps(local,indent=2),encoding="utf-8")
         if ledger:
             from .stage_probe import descriptor
