@@ -109,3 +109,14 @@ def test_optional_paths_cannot_exhaust_required_path_budget():
     report=scan(Xbe(raw),limit=8)
     assert not report["truncated"] and report["advisory_truncated"]
     assert any(v["required"] and v["path"]=="required/start.map" for v in report["references"])
+
+
+def test_optional_budget_preserves_explicit_dynamic_disc_paths():
+    from xbetune.xbe import Xbe
+    from xbetune.media_dependencies import scan
+    raw=bytearray(build())
+    data=b"\0".join([f"optional{i}/".encode() for i in range(40)]+[b"D:\\Movies\\%s.xmv"])+b"\0"
+    raw[0x2240:0x2240+len(data)]=data
+    result=scan(Xbe(raw),limit=8)
+    assert not result["truncated"] and result["advisory_truncated"]
+    assert any(v["scope"]=="dynamic_media" and v["path"]=="Movies/%s.xmv" for v in result["references"])
