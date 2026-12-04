@@ -1,0 +1,151 @@
+"""Reviewed, bounded render-target API observation.
+
+Only conventional named SDK entry calls are supported. Capture arguments
+without dereferencing resource pointers, modifying arguments, or allocating.
+A binding request is not proof of successful binding; a creation request
+is not proof that a surface exists. Raw pointers remain local to the guest.
+"""
+import argparse,json,struct,shutil
+from pathlib import Path
+from .patch import PatchError
+from .xbe import Xbe
+from .runtime_graphics import Code,u32,_rel32,checked_session
+from .engine_experiments import direct_target,stack_abi,hook_recipes
+from .surface_provenance import symbol
+from .engine_discovery import PlacementIndex
+
+KINDS={"binding":("D3DDevice_SetRenderTarget",("pRenderTarget","pNewZStencil")),
+       "creation":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer"))}
+SIZE=32
+LOCK,COUNT,CHANGES,FAULT,A,B,C,RESERVED=range(0,SIZE,4)
+
+def blob(cave,target,state,kind):
+    if kind not in KINDS or state%4:raise PatchError("Invalid surface probe layout")
+    c=Code(cave)
+    def a(off):return u32(state+off)
+    c.emit(b"\x9c\x60\xb8"+u32(1)+b"\x87\x05"+a(LOCK)+b"\x85\xc0")
+    c.jump(b"\x0f\x85","contention")
+    c.emit(b"\x83\x3d"+a(COUNT)+b"\xff")
+    c.jump(b"\x0f\x84","saturated")
+    # Original return at ESP+36; arguments begin at ESP+40.
+    c.emit(b"\x8b\x44\x24\x28\x8b\x54\x24\x2c")
+    if kind=="creation":c.emit(b"\x8b\x4c\x24\x30")
+    else:c.emit(b"\x31\xc9")
+    c.emit(b"\x83\x3d"+a(COUNT)+b"\x00")
+    c.jump(b"\x0f\x84","save")
+    c.emit(b"\x3b\x05"+a(A));c.jump(b"\x0f\x85","changed")
+    c.emit(b"\x3b\x15"+a(B));c.jump(b"\x0f\x85","changed")
+    c.emit(b"\x3b\x0d"+a(C));c.jump(b"\x0f\x84","save")
+    c.label("changed");c.emit(b"\xff\x05"+a(CHANGES))
+    c.label("save")
+    c.emit(b"\xa3"+a(A)+b"\x89\x15"+a(B)+b"\x89\x0d"+a(C)+b"\xff\x05"+a(COUNT))
+    c.jump(b"\xe9","unlock")
+    c.label("saturated");c.emit(b"\xc7\x05"+a(FAULT)+u32(1))
+    c.label("unlock");c.emit(b"\xc7\x05"+a(LOCK)+u32(0))
+    c.jump(b"\xe9","done")
+    c.label("contention");c.emit(b"\xc7\x05"+a(FAULT)+u32(1))
+    c.label("done");c.emit(b"\x61\x9d")
+    c.emit(b"\xe9"+_rel32(cave+len(c.data),target))
+    return c.finish()
+
+def sites(x,res,kind):
+    if kind not in KINDS or res.xbe.sha256()!=x.sha256():
+        raise PatchError("Select the exact analyzed XBE and supported surface API")
+    candidates=set()
+    for f in res.funcs.values():
+        for call,target in f.calls:
+            if symbol(res,target)==KINDS[kind]:
+                candidates.add(call)
+                if len(candidates)>64:raise PatchError("Too many ambiguous surface call sites")
+    return sorted(candidates)
+
+def recipes(x,res,call,cave,state,kind):
+    if call not in sites(x,res,kind):raise PatchError("No exact conventional surface API symbol")
+    old,target=direct_target(x,res,call)
+    stack_abi(res,target,4*len(KINDS[kind][1]))
+    if symbol(res,target)!=KINDS[kind] or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
+        raise PatchError("Ambiguous surface call instruction or ABI")
+    payload=blob(cave,target,state,kind)
+    for va,n,execute in ((call,5,True),(cave,len(payload),True),(state,SIZE,False),(target,1,True)):
+        sec=x.section_of_va(va)
+        if (not sec or not sec.flags&2 or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
+            or sec.executable!=execute or (not execute and not sec.writable)):
+            raise PatchError("Requires disjoint preloaded code and writable data")
+    return hook_recipes(x,res,call,cave,payload,"surface-observation",(state,bytes(SIZE)))
+
+def select(x,res,kind):
+    calls=sites(x,res,kind)
+    if len(calls)!=1:raise PatchError("Requires one recognized surface call; ambiguous sites remain uninstrumented")
+    call=calls[0];_,target=direct_target(x,res,call)
+    n=len(blob(call,target,call,kind));idx=PlacementIndex(res)
+    avoid=[(call,call+5),(target,target+1)]
+    for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
+        for state in idx.find(SIZE,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
+            try:return (call,cave,state,target),recipes(x,res,call,cave,state,kind)
+            except (PatchError,ValueError):continue
+    raise PatchError("No safe reviewed surface observation placement")
+
+def validate(x,d):
+    kind=d.get("surface_kind");call,cave,state,target=(d.get(k) for k in ("call","cave","storage","surface_target"))
+    if kind not in KINDS or any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,state,target)) or state%4:
+        raise PatchError("Invalid surface observation descriptor")
+    stub=blob(cave,target,state,kind);hook=b"\xe8"+_rel32(call,cave)
+    spans=((call,5,True),(cave,len(stub),True),(state,SIZE,False),(target,1,True))
+    for i,(va,n,execute) in enumerate(spans):
+        sec=x.section_of_va(va)
+        if (not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable)
+            or va+n>sec.vaddr+min(sec.vsize,sec.raw_size) or any(va<b+m and b<va+n for b,m,_ in spans[:i])):
+            raise PatchError("Invalid surface observation spans")
+    if x.read_va(call,5)!=hook or x.read_va(cave,len(stub))!=stub or x.read_va(state,SIZE)!=bytes(SIZE):
+        raise PatchError("Surface observation payload differs")
+    return hook,stub
+
+def summarize(raw,kind):
+    if kind not in KINDS or len(raw)!=SIZE:raise PatchError("Invalid surface sample")
+    lock,count,changes,fault,a,b,c,reserved=struct.unpack("<8I",raw)
+    if lock or reserved or fault not in (0,1) or changes>max(0,count-1) or (not count and (a or b or c)) or (kind=="binding" and c):
+        raise PatchError("Unstable or invalid surface sample")
+    result={"surface_kind":kind,"observed_requests":count,"argument_changes":changes,
+            "coverage_incomplete":bool(fault),"actual_render_target_verified":False}
+    if kind=="binding":
+        result.update(last_color_target_nonnull=bool(a) if count else None,last_depth_target_nonnull=bool(b) if count else None)
+    else:
+        dims=[a,b] if count and 1<=a<=4096 and 1<=b<=4096 else None
+        result.update(last_requested_dimensions=dims,last_requested_format=c if dims else None)
+    return result
+
+def capture(read,state,kind):
+    a=read(state,SIZE)
+    if a!=read(state,SIZE):raise PatchError("Surface sample changed during capture")
+    return summarize(a,kind)
+
+def prepare(path,out,kind,*,reviewed=False,stopped=lambda:False):
+    if reviewed is not True:raise PatchError("Explicit surface hook review required")
+    from .analysis import Analyzer
+    from .stage_probe import descriptor
+    src=Path(path);out=Path(out)
+    if not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or out.resolve()==src.resolve():
+        raise PatchError("Choose an isolated new output folder")
+    x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
+    (call,cave,state,target),recs=select(x,res,kind)
+    trial=checked_session(x,recs)
+    if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
+    out.mkdir()
+    try:
+        exe=out/"default.xbe";exe.write_bytes(trial.xbe.data)
+        d=descriptor(x,trial.xbe,exe.name,call,cave,state,"surface_observation",
+                     pair_info={"surface_kind":kind,"surface_target":target})
+        (out/"default.xbe.xbetune-probe.json").write_text(json.dumps(d,indent=2),encoding="utf-8")
+        (out/"default.xbe.xbetune-patch.json").write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
+        if Xbe.load(str(exe)).sha256()!=d["patched_sha256"]:raise PatchError("Candidate readback differs")
+    except Exception:
+        shutil.rmtree(out);raise
+    return d
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("xbe");p.add_argument("out");p.add_argument("--kind",choices=KINDS,default="binding")
+    p.add_argument("--reviewed",action="store_true")
+    a=p.parse_args()
+    print(json.dumps(prepare(a.xbe,a.out,a.kind,reviewed=a.reviewed),indent=2))
+if __name__=="__main__":main()
