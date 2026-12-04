@@ -74,7 +74,7 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False,standard_debug=False):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False,standard_debug=False,workspace_journal=None):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     timing_original=None
@@ -101,6 +101,21 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         raise PatchError("Incomplete timing review")
     info=I.inspect(xbe,path,ini_name,patch_id)
     original=xbe
+    if workspace_journal is not None:
+        # Preserve the original identity when an independently verified
+        # Xploder workspace was allocated before this reviewed injection.
+        from .xploder_adapter import restore as undo,validate,WORKSPACE_SECTION_BYTES
+        if not standard_debug or any((extend_kernel,relocate_headers,import_review is not None,data_header is not None,timing_va is not None)) or cave_va is None or data_va is None:
+            raise PatchError("Shared workspace requires separate reviewed passive code and data placements")
+        original=Xbe(undo(bytes(xbe.data),workspace_journal));validate(xbe)
+        if (len(xbe.data)-len(original.data)!=WORKSPACE_SECTION_BYTES or xbe.num_sections!=original.num_sections+2
+            or [(v.name,v.flags) for v in xbe.sections[-2:]]!=[(".xbtcod",6),(".xbtdat",3)]
+            or sum(v.vsize for v in xbe.sections[-2:])!=WORKSPACE_SECTION_BYTES
+            or xbe.section_of_va(cave_va)!=xbe.sections[-2] or xbe.section_of_va(data_va)!=xbe.sections[-1]):
+            raise PatchError("Shared workspace mapping differs")
+        if any(xbe.section_bytes(v)!=original.section_bytes(w) for v,w in zip(xbe.sections,original.sections)):
+            raise PatchError("Shared workspace changed original section bytes")
+        info["descriptor"]=I.inspect(original,path,ini_name,patch_id)["descriptor"]
     if memory_telemetry and timing_va is not None:raise PatchError("Memory diagnostic and timing experiment are separate")
     required=list(I.REQUIRED.values())+([181] if memory_telemetry else [])
     import_plan=None
@@ -203,6 +218,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
               "scratch_bytes":scratch_bytes,"runtime_verified":False,"reviewed_hook":True,
               "extended_kernel_imports":xbe.kernel_imports!=original.kernel_imports,"new_data_section":data_header is not None,"reserved_data_storage":data_va is not None,
               "diagnostic_only":timing_va is None,"requires_unsigned_xbe_support":True}
+    if workspace_journal is not None:manifest["shared_workspace_structural_verified"]=True
     if header_plan is not None:manifest["section_table_copy"]=header_plan
     if import_plan is not None:manifest["import_relocation"]=import_plan
     if memory_telemetry:manifest.update(memory_success_va=storage+12,total_pages_va=storage+16,available_pages_va=storage+20)
