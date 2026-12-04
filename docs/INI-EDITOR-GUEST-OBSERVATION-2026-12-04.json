@@ -1,0 +1,78 @@
+{
+  "schema": "xbetune-editor-roundtrip-observation-v1",
+  "fixture_commit": "4138e8635a55ad046965494689744f378a7ba484",
+  "workflow_run": 47320605879,
+  "xemu_version": "0.8.139",
+  "guest_ram_mb": 64,
+  "actual_cpu_upgraded": false,
+  "common_xbe_sha256": "93e400523a31e534d4f61fa05ed292447737f054651507a41669df8eb6dc0ab6",
+  "all_xbe_bytes_identical": true,
+  "xdvdfs_readback_verified": true,
+  "hdd_sha256": "00d7df7a2bc235f8801764f00b7f40e194d1e392f7a9619d6b2396c89770f6dd",
+  "hdd_unchanged": true,
+  "observation": "Direct virtual display screenshots; initial loaded-image samples recorded; monitor queries timed out during parallel software rendering. No final QMP success asserted.",
+  "cases": [
+    {
+      "name": "stock",
+      "iso_sha256": "f096a6873327a420a34cc134d6fffa52aa86f395a72b26730f440b4e4b99e2d3",
+      "ini_sha256": "d5aa75d84a274ac65a8e67c05904eacdc1b33012d8a575d77356d5c184011a11",
+      "screen_sha256": "1980543b5865b0a97be9c44651e0542206354f5b197b63b5ef76db537b1e2add",
+      "guest_return": 1,
+      "guest_values": {
+        "cpu_hz": 733333333,
+        "ram_mb": 64,
+        "gpu_hz": 233000000,
+        "timing_mode": 0
+      },
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "upgraded",
+      "iso_sha256": "a3fec457320792de2528104939aa6e7835bb86cddd0d02432197ce34d7ed0e4f",
+      "ini_sha256": "fad9191825ff0bcb5c21be80f23b56b0e1a62702512f7175f8cfb42e9013e3af",
+      "screen_sha256": "86d7bf42a8b25a15cec7cf8587778d067419e5bc8e71a2906f28d23d9179cddd",
+      "guest_return": 1,
+      "guest_values": {
+        "cpu_hz": 1400000000,
+        "ram_mb": 128,
+        "gpu_hz": 233000000,
+        "timing_mode": 1
+      },
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "firmware",
+      "iso_sha256": "b43025009811fff01060858ed987e22bcbd748886c6f28cf1449b38f27ef1e8e",
+      "ini_sha256": "1c172a7bde625b3195e32a1319daec1f9568aa954c728eeb5ab25e4a7aad97bd",
+      "screen_sha256": "3983b10266885615278edf7594b505e21ec8417672de3cdd5381638233c37403",
+      "guest_return": 1,
+      "guest_values": {
+        "cpu_hz": 1400000000,
+        "ram_mb": 128,
+        "gpu_hz": 233000000,
+        "timing_mode": 2
+      },
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "missing",
+      "iso_sha256": "bfa6e3f920709e1949493b57dbdce9a3197c06a537cd431b0b741ec749235dd2",
+      "ini_sha256": "1fe62dcae416fdad6c6a690367e40d2ccf37ea5760ed7dc8d2cee77d8f35fb56",
+      "screen_sha256": "57cafb0b4c43c97605b827bc35235be93024fd6f69783e16ba675fe22671f498",
+      "guest_return": 0,
+      "guest_values": {
+        "cpu_hz": 733333333,
+        "ram_mb": 64,
+        "gpu_hz": 233000000,
+        "timing_mode": 0
+      },
+      "expected_outcome_observed": true
+    }
+  ],
+  "limitations": [
+    "Controlled original linked homebrew, not a retail timing consumer",
+    "128 MB and 1.4 GHz are INI declarations, not actual emulated hardware",
+    "Four QMP connections timed out under parallel load; direct screenshots captured before cleanup",
+    "No actual hardware clock change, allocation change, or dashboard editor validated"
+  ]
+}
