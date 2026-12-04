@@ -62,3 +62,19 @@ def test_explicit_review_is_required():
     with pytest.raises(DebugError,match="opt-in"):
         ReviewedHeartbeat(None,None,None,call=0,cave=0,state=0,clear=0,
                           width=640,height=480,mode="basic",console_path="D:\\default.xbe")
+
+def test_live_telemetry_never_infers_actual_framebuffer_or_cpu():
+    from xbetune.reviewed_heartbeat import decode_telemetry
+    words=[0,1000,0,0,60,30,8,0,64,5,33,0xffffffff,12,2,0,0]
+    data=struct.pack("<16I",*words)
+    v=decode_telemetry(data,"advanced")
+    assert v["presentation_calls_per_second"]==30 and v["kernel_free_ram_mib"]==8
+    assert v["kernel_total_ram_mib"]==64 and v["last_presentation_interval_ms"]==33
+    assert v["estimated_framebuffer_mib"]==12 and v["live_render_targets"] is None
+    assert not v["actual_displayed_fps_verified"] and v["actual_cpu_usage_percent"] is None
+    words[0]=1
+    assert decode_telemetry(struct.pack("<16I",*words),"advanced") is None
+    words[0]=0;words[6]=65
+    with pytest.raises(DebugError):decode_telemetry(struct.pack("<16I",*words),"advanced")
+    words[6]=0xffffffff
+    assert decode_telemetry(struct.pack("<16I",*words),"advanced")["kernel_free_ram_mib"] is None
