@@ -361,7 +361,10 @@ class TestLabTab(W.QWidget):
                                           cable=self.cable.currentData())
             if target==(1280,720):
                 from .internal_composite_experiment import variants as composite_variants
-                try:self.candidates.extend(composite_variants(self.xbe,self.analysis,target=target,cable=self.cable.currentData()))
+                try:
+                    from .sd_composite_experiment import variants as sd_variants
+                    self.candidates.extend(sd_variants(self.xbe,self.analysis,target=target,cable=self.cable.currentData()))
+                    self.candidates.extend(composite_variants(self.xbe,self.analysis,target=target,cable=self.cable.currentData()))
                 except (ValueError,KeyError,TypeError,AttributeError,RuntimeError,PatchError):
                     # Optional research variants must not hide normal patches.
                     pass
