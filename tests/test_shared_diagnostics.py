@@ -122,3 +122,19 @@ def test_shared_ledger_composition_and_heartbeat_reconstruction(tmp_path,monkeyp
     with pytest.raises(PatchError,match="overlap"):
         S.compose(p,relative_xbe="default.xbe",ini_name="xbetune.ini",source_sha256=X.sha(raw),
                   init_call=create,helper=helper,runner=fake,reviewed=True,ledger=True)
+
+@pytest.mark.skipif(not BUNDLE.is_file() and (not sys.platform.startswith("linux") or not shutil.which("gcc")),reason="Verified runtime bundle or Linux i386 compiler required")
+def test_optional_ledger_preflight_fallback_keeps_runtime_overlay(tmp_path,monkeypatch):
+    from xbetune import surface_lifetime as L,diag_overlay_patcher
+    p=tmp_path/"source.xbe";p.write_bytes(input_fixture())
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    monkeypatch.setattr(S,"Analyzer",lambda x,**kw:SimpleNamespace(run=lambda:analysis(x)))
+    monkeypatch.setattr(S,"initialization_candidate",lambda *a:0x11000)
+    monkeypatch.setattr(diag_overlay_patcher,"dimensions",lambda *a:(640,480))
+    def unavailable(*args):raise PatchError("No matching release site")
+    monkeypatch.setattr(L,"pair",unavailable)
+    out=tmp_path/"controls"
+    result=S.export_reviewed(p,out,relative_xbe="default.xbe",helper=helper,runner=fake,reviewed=True,ledger=True)
+    assert not result["ledger"] and result["ledger_unavailable_reason"]=="No matching release site"
+    assert (out/"combined/default.xbe").is_file()
+    assert p.read_bytes()==(out/"clean/default.xbe").read_bytes()
