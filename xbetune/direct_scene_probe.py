@@ -268,9 +268,13 @@ def capture(read,state,cfg,*,binding=False,excluded=()):
     if raw!=read(state,size):raise PatchError("Scene allocation state changed during capture")
     result=summarize(raw,cfg,binding=binding)
     if binding=="pixels" and result.get("complete") and result.get("private_destination_retained"):
-        first=P.sample(raw,cfg,read,excluded=excluded)
-        second=P.sample(raw,cfg,read,excluded=excluded)
-        if first!=second or raw!=read(state,size):raise PatchError("Pixel observation changed during capture")
+        reads=[]
+        def record(va,n):
+            data=read(va,n);reads.append((va,data));return data
+        first=P.sample(raw,cfg,record,excluded=excluded)
+        before=tuple(reads);reads.clear()
+        second=P.sample(raw,cfg,record,excluded=excluded)
+        if first!=second or before!=tuple(reads) or raw!=read(state,size):raise PatchError("Pixel observation changed during capture")
         result.update(first)
     return result
 
