@@ -1,0 +1,31 @@
+name: Build private offline analysis kit
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/private-analysis-kit.yml'
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Export source and bounded offline dependencies
+        run: |
+          mkdir -p kit/wheels
+          git archive --format=zip HEAD -o kit/source.zip
+          python -m pip download --only-binary=:all: --dest kit/wheels 'capstone==5.0.6' 'numpy==2.2.6' 'unicorn==2.1.4'
+          git rev-parse HEAD > kit/SOURCE-COMMIT
+          cd kit
+          sha256sum source.zip SOURCE-COMMIT wheels/* > SHA256SUMS
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-private-analysis-kit
+          path: kit/
+          retention-days: 7
+          if-no-files-found: error
