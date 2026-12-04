@@ -68,3 +68,24 @@ def test_multi_controls_keep_unsupported_member_and_scope_each_ini(tmp_path,monk
                 assert H.read_values(data,m["configuration"]["section"])["ram_mb"]==(128 if i else 64)
         else:assert not (game/"xbetune-1.ini").exists()
     assert (clean/names[0]).read_bytes()==names[0].encode()
+
+def test_all_unsupported_retains_inventory_without_creating_game_copies(tmp_path,monkeypatch):
+    folder=tmp_path/"session";folder.mkdir()
+    game=folder/"test-multi-fixture"/"game";game.mkdir(parents=True)
+    exe=game/"default.xbe";exe.write_bytes(b"clean")
+    row={"path":"default.xbe","source_sha256":"a"*64,"patched_sha256":D.A.digest(exe)}
+    m={"members":[row],"missing_targets":["debug.xbe"]}
+    session={"phase":"test","current":{"directory":"test-multi-fixture","sha256":"b"*64},
+             "hardware":{"environment":"original_xbox"}}
+    monkeypatch.setattr(D.A,"confirmed_baseline",lambda s:True)
+    monkeypatch.setattr(D.M,"verify",lambda *a:(exe,m))
+    def unsupported(*a,**kw):raise PatchError("No eligible initialization hook")
+    monkeypatch.setattr(D.S,"export_reviewed",unsupported)
+    out=folder/"diagnostic-controls-unsupported"
+    v=D.prepare(folder,session,out,reviewed=True)
+    assert v["instrumented"]==0 and v["retained"]==1 and v["media"]["ready"]==0
+    data=json.loads((out/"multi-diagnostics.json").read_text())
+    assert data["missing_targets"]==["debug.xbe"]
+    assert data["members"][0]["reason"]=="No eligible initialization hook"
+    assert not (out/"combined").exists()
+    assert exe.read_bytes()==b"clean"
