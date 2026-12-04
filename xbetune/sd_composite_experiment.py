@@ -35,7 +35,7 @@ def candidates(x,res):
     d=display[0].data
     fields=d.get("fields",{})
     # Refuse known SD/interlaced flags rather than silently invent mode bits.
-    if fields.get("Flags",0)&0x120:return []
+    if fields.get("Flags",0)&0x130 or any(f.category=="widescreen_path" for f in getattr(res,"findings",())):return []
     ds=[next(s for s in d["sites"] if s["role"]==role) for role in ("width","height")]
     groups=[r["creation_sites"],iv["sites"]]+([depth["creation_sites"]] if depth else [])+[ov["sites"],ds]
     sites=[s for g in groups for s in g]
