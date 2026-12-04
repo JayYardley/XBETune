@@ -25,7 +25,8 @@ def identity(r):
     """Only fixed fields survive into the investigation index."""
     issues=[r["issue"]] if type(r.get("issue"))==int and 0<r["issue"]<=0x7fffffff else []
     h=hardware(r)
-    return {"report_id":r["report_id"],"source_sha256":r["source_sha256"],"patched_sha256":r["patched_sha256"],
+    from .gameplay_integrity import clean as clean_symptom
+    return {"gameplay_symptom":clean_symptom(r.get("gameplay_symptom"),r["outcome"]),"report_id":r["report_id"],"source_sha256":r["source_sha256"],"patched_sha256":r["patched_sha256"],
             "plan_sha256":R.hashval(r.get("plan_sha256")),"outcome":r["outcome"],"baseline":R.enum(r.get("baseline"),R.TRI),
             "stage":R.token(r.get("stage"),120),"hardware":h,"issues":issues,
             "diagnostic":r.get("stage") in ("diagnostic-retest","allocation-order-diagnostic"),

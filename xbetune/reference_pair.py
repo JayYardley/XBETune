@@ -43,7 +43,13 @@ def _mode_rows(a,b,va,count):
     return {"table_va":va,"record_count":count,"stride":12,"section":sec.name,
             "modified_records":len(rows),"control_fields_changed_records":sum(bool(r["control_byte_indices_changed"]) for r in rows),
             "dimension_transitions":[{"before":[w,h],"after":[v,z],"count":n} for (w,h,v,z),n in sorted(transitions.items())],
-            "rows":rows,"semantics_verified_at_runtime":False}
+            "rows":rows,"semantics_verified_at_runtime":False,
+            "dimension_change_patterns":{
+                "width_only":sum(r["dimensions_before"][0]!=r["dimensions_after"][0] and r["dimensions_before"][1]==r["dimensions_after"][1] for r in rows),
+                "height_only":sum(r["dimensions_before"][0]==r["dimensions_after"][0] and r["dimensions_before"][1]!=r["dimensions_after"][1] for r in rows),
+                "both":sum(all(a!=b for a,b in zip(r["dimensions_before"],r["dimensions_after"])) for r in rows),
+                "neither":sum(r["dimensions_before"]==r["dimensions_after"] for r in rows)},
+            "review_note":"One-axis changes and opaque control edits require mode-specific review; unusual dimensions alone are not proof of invalidity."}
 
 def study_pair(a,b,*,mode_table=None):
     if not _identity(a) or _identity(a)!=_identity(b) or a.sha256()==b.sha256():

@@ -45,6 +45,9 @@ def manifest_report(m,obs,hardware,identity=None):
             "video_displayed":obs.get("video_displayed") if type(obs.get("video_displayed")) is bool else None,
             "hud_ok":obs.get("hud_ok") if type(obs.get("hud_ok")) is bool else None,
             "perspective_ok":obs.get("perspective_ok") if type(obs.get("perspective_ok")) is bool else None}
+    from .gameplay_integrity import clean as clean_symptom
+    symptom=clean_symptom(obs.get("gameplay_symptom"),report["outcome"])
+    if symptom:report["gameplay_symptom"]=symptom
     for k,maxval in (("fps",1000),("ram_free_mib",256)):
         v=obs.get(k);report[k]=v if type(v) in (int,float) and 0<=v<=maxval else None
     allocation=clean_allocation_inventory(m.get("allocation_inventory"))

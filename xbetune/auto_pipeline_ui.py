@@ -290,6 +290,7 @@ class AutomaticWindow(W.QMainWindow):
             self.button("Game runs, but no visible improvement",lambda:self.record_failure("no_improvement"))
             self.button("Runs poorly",lambda:self.record_failure("slow"))
             self.button("Menus or cinematics broken",lambda:self.record_failure("fmv"))
+            self.button("Specific gameplay or graphics problem…",self.record_integrity_failure)
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
             self.description.setText(s.get("message",""))
@@ -532,7 +533,16 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not self.session:return
         packer=configured("xdvdfs")
         self.start_worker("media",(self.folder,copy.deepcopy(self.session),packer,configured("xverter")),self.advanced_result)
-    def record_failure(self,outcome,*,audio="unknown"):
+    def record_integrity_failure(self):
+        from .gameplay_integrity import SYMPTOMS
+        if self.busy() or not self.session:return
+        keys=list(SYMPTOMS)
+        labels=[tr(SYMPTOMS[k][1]) for k in keys]
+        label,ok=W.QInputDialog.getItem(self,tr("What is broken?"),tr("Choose the first new problem compared with the original."),labels,0,False)
+        if ok and label in labels:
+            key=keys[labels.index(label)]
+            self.record_failure(SYMPTOMS[key][0],symptom=key)
+    def record_failure(self,outcome,*,audio="unknown",symptom=None):
         from . import reports as R
         if self.busy() or not self.session:return
         stage,ok=W.QInputDialog.getItem(self,tr("Where did the first problem happen?"),tr("Choose the actual stage, or unknown if unsure."),list(R.STAGES),len(R.STAGES)-1,False)
@@ -541,12 +551,12 @@ class AutomaticWindow(W.QMainWindow):
         if outcome=="black_screen":
             signal,ok=W.QInputDialog.getItem(self,tr("TV video signal"),tr("Did the TV still receive a video signal? Choose unknown if you could not tell."),["unknown","yes","no"],0,False)
             if not ok:return
-        self.record(outcome,audio=audio,when=stage,signal=signal)
-    def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown"):
+        self.record(outcome,audio=audio,when=stage,signal=signal,symptom=symptom)
+    def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown",symptom=None):
         if self.busy() or not self.session:return
         try:
             was_patch=self.session["phase"]=="test"
-            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal)
+            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal,symptom=symptom)
             self.render()
             if was_patch and self.session["phase"]!="prepare":self.open_report_draft(r["report_id"])
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)

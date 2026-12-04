@@ -91,7 +91,7 @@ def current_manifest(folder,s):
         verify(folder,s,p,m)
     return p,m
 
-def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None):
+def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None):
     if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before recording a result.")
     if outcome not in R.OUTCOMES or outcome in ("no_patch","unknown"):raise PipelineError("Choose a test result")
     phase=s["phase"]
@@ -103,6 +103,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    from .gameplay_integrity import clean as clean_symptom
+    if symptom is not None:
+        if clean_symptom(symptom,outcome) is None:raise PipelineError("Invalid gameplay regression symptom")
+        obs["gameplay_symptom"]=symptom
     if phase=="test" and m.get("stage")=="multi-executable-test":
         from .multi_game import record
         return record(folder,s,outcome,obs)
@@ -127,7 +131,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     dest=Path(report_dir)/ (r["report_id"]+".json")
     if dest.exists():
         prior=json.loads(dest.read_text(encoding="utf-8"))
-        if not R.valid(prior) or prior.get("outcome")!=outcome or prior.get("patched_sha256")!=m["patched_sha256"]:raise PipelineError("A conflicting result already exists; restore the saved session.")
+        if not R.valid(prior) or prior.get("outcome")!=outcome or prior.get("patched_sha256")!=m["patched_sha256"] or prior.get("gameplay_symptom")!=r.get("gameplay_symptom"):raise PipelineError("A conflicting result already exists; restore the saved session.")
         r=prior
     else:R.store(report_dir,r)
     if phase=="test":

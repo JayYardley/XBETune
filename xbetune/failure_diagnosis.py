@@ -95,6 +95,9 @@ def classify(report):
         return result("graphics_call_returned","The latest selected graphics call returned a non-failing HRESULT.","Investigate subsequent rendering and presentation; this is not proof of successful initialization.")
     if c and c["entered"] and c["mode"]=="return" and not c["returned"]:
         return result("entered_no_return_observed","Selected call entered but no return was observed.","Repeat capture; inspect the selected call, not a proven hang.")
+    from .gameplay_integrity import clean as clean_symptom,advice as symptom_advice,SYMPTOMS
+    symptom=clean_symptom(report.get("gameplay_symptom"),report.get("outcome"))
+    if symptom:return result("gameplay_"+symptom,SYMPTOMS[symptom][1],symptom_advice(symptom))
     if report.get("outcome")=="black_screen" and report.get("audio")=="yes":
         return result("audio_without_picture","Tester reported audio with no picture.","Investigate output mode, presentation and viewport; memory failure is not established.")
     if report.get("outcome") in ("distorted","hud","no_improvement"):
