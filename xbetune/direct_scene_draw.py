@@ -8,7 +8,7 @@ import struct
 from . import direct_scene_binding as B,direct_scene_state as S,direct_composite_geometry as G
 from .runtime_graphics import u32,_rel32
 from .patch import PatchError
-from . import direct_scene_pixels as P
+from . import direct_scene_pixels as P,normalized_scene_state as N
 
 APIS={**B.APIS,**S.APIS,
       "clear":("D3DDevice_Clear",6),"draw":("D3DDevice_DrawVerticesUP",4),
@@ -26,7 +26,8 @@ RESULTS={0:"not_attempted",1:"destination_hresult_failure",2:"destination_null",
          9:"draw_returned_busy",10:"state_restoration_mismatch",11:"original_restoration_mismatch",
          12:"ambiguous_destination_output"}
 
-def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False):
+def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False):
+    if pixels and normalized:raise PatchError("Separate diagnostic stages required")
     def a(k):return u32(state+k)
     def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
     def load(k):c.emit(b"\xa1"+a(k))
@@ -96,10 +97,14 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False):
             put(PIXEL,0xffffffff);push(state+PIXEL);push(0);call("get_pixel")
             cmp(PIXEL,0);jne("draw_callback_end")
             dest_matches("pre_draw","draw_callback_end")
-            for v in (G.STRIDE,state+VERTICES,G.COUNT,G.PRIMITIVE):push(v)
-            call("draw");put(DRAW_RETURNED,1)
-            idle("draw_callback_end",9)
-            put(STATUS,8)
+            def submit():
+                for v in (G.STRIDE,state+VERTICES,G.COUNT,G.PRIMITIVE):push(v)
+                call("draw");put(DRAW_RETURNED,1)
+                idle("draw_submit_end",9)
+                put(STATUS,8)
+                c.label("draw_submit_end")
+            if normalized:N.emit(c,state,apis,cfg,submit)
+            else:submit()
             c.label("draw_callback_end")
         S.emit(c,state+SB_BASE,apis,{**cfg,"dimensions":[1280,720]},
                scene_texture-SB_BASE,DEST-SB_BASE,scene_depth-SB_BASE,on_mutated=draw)
@@ -124,6 +129,15 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False):
     cmp(B.ROUND,4);jne("draw_after_restore")
     put(STATUS,11);put(QUARANTINE,1)
     c.label("draw_after_restore")
+    if normalized:
+        N.final(c,state,cfg)
+        for off in (N.RENDER+N.R.STATUS,N.SAMPLER+N.T.STATUS):
+            cmp(off,4);je("norm_failed")
+        cmp(N.FINAL,0);je("norm_checked")
+        c.label("norm_failed");put(QUARANTINE,1)
+        cmp(STATUS,11);je("norm_checked")
+        put(STATUS,10)
+        c.label("norm_checked")
     cmp(QUARANTINE,0);jne("draw_finish")
     cmp(DEST_OWNED,1);jne("draw_finish")
     if pixels:
@@ -134,8 +148,9 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False):
     pushmem(DEST);call("release");put(DEST_RELEASED,1)
     c.label("draw_finish");put(DEST,0);put(PIXEL,0)
 
-def summarize(raw,allocation,cfg,*,pixels=False):
-    if len(raw)!=(P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
+def summarize(raw,allocation,cfg,*,pixels=False,normalized=False):
+    if pixels and normalized:raise PatchError("Separate diagnostic stages required")
+    if len(raw)!=(N.SIZE if normalized else P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
     status,q,dest,hr,owned,released,clears,draw,idles,pixel,refs,rr=struct.unpack_from("<12I",raw,STATUS)
     retained=pixels and struct.unpack_from("<I",raw,P.STATUS)[0]==2
     if pixels:P.layout(raw,cfg)
@@ -162,7 +177,7 @@ def summarize(raw,allocation,cfg,*,pixels=False):
         or (status not in (0,11) and b["temporary_binding_readback_matched"] is not True)
         or (status not in (0,11) and b["restoration_readback_matched"] is not True)):
         raise PatchError("Invalid offscreen composite observation")
-    return {**b,"offscreen_composite_status":RESULTS[status],
+    result={**b,"offscreen_composite_status":RESULTS[status],
             "stateblock_status":sb["stateblock_status"],
             "selected_state_restored":sb["selected_final_matched"],
             "clear_calls_returned":clears,"draw_call_returned":bool(draw),
@@ -173,3 +188,4 @@ def summarize(raw,allocation,cfg,*,pixels=False):
             "nominal_destination_pixel_bytes":1280*720*G.COLOR[cfg["color_format"]],
             "pixels_verified":False,"gpu_completion_verified":False,
             "all_graphics_state_restored_verified":False,"hd_output_verified":False}
+    return N.summarize(raw,result) if normalized else result
