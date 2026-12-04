@@ -166,3 +166,28 @@ def test_paired_depth_composite_and_complete_group(monkeypatch):
     assert E.preflight(x,r,replace(c,recipes=(altered,)+c.recipes[1:]))
     x,r,ins,a=linear_fixture(paired=True,depth_height=480)
     assert not E.variants(x,r)
+
+
+def test_composite_recovery_keeps_disjoint_parent_and_rejects_changed_path(monkeypatch):
+    from dataclasses import replace
+    from xbetune import internal_composite_experiment as E,test_lab
+    from xbetune.patch import Recipe
+    x,r,_,_=linear_fixture(paired=True)
+    monkeypatch.setattr(test_lab,"preflight",lambda *a:([],[]))
+    inner=E.variants(x,r)[0]
+    parent=replace(inner,key="parent",recipes=(Recipe("parent","Separate setting",0x10900,b"ABCD",b"EFGH"),),
+                   evidence=("Parent test",))
+    candidates=E.recovery_variants(x,r,parent)
+    assert len(candidates)==3
+    c=candidates[0]
+    assert c.recipes[:1]==parent.recipes and len(c.recipes)==11
+    assert not E.preflight(x,r,c)
+    incomplete=c.recipes[:-1]
+    assert E.preflight(x,r,replace(c,recipes=incomplete,key=E.recovery_key(incomplete)))
+    altered=replace(parent,recipes=(replace(parent.recipes[0],va=0x10000),))
+    assert not E.recovery_variants(x,r,altered)
+    output=replace(parent,recipes=(replace(parent.recipes[0],va=0x10801),))
+    assert not E.recovery_variants(x,r,output)
+    geometry=replace(parent,recipes=(replace(parent.recipes[0],va=0x22000),))
+    assert not E.recovery_variants(x,r,geometry)
+    assert not E.recovery_variants(x,r,parent,cable="composite")
