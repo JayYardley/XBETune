@@ -76,6 +76,11 @@ def for_report(report):
             out.append(advice("allocation_cleanup_path",78,"A bounded null path includes a recognized release call and a return.","Inspect the cleanup argument lifetime and callers; do not assume cleanup or recovery succeeds."))
         if paths.get("null_constant_return"):
             out.append(advice("allocation_error_return",73,"A bounded null path sets an explicit return value.","Inspect caller interpretation of the return value before any ordering experiment."))
+        callers=consumers.get("caller_paths",{}).get("counts",{})
+        if callers.get("overwritten") or callers.get("allocation_without_check"):
+            out.append(advice("allocation_caller_unchecked",82,"A direct caller overwrites a selected return value or reaches another allocation without a recognized check.","Inspect caller return semantics and subsequent allocation requirements. This is a conditional static path, not proof of an ignored error."))
+        if callers.get("checked_branch") or callers.get("propagated"):
+            out.append(advice("allocation_caller_propagation",75,"A direct caller checks or forwards a selected explicit null-path return value.","Review the conditional branch and higher-level caller outcome before proposing an ordering experiment."))
         if c.get("read_leaf_dereference") or c.get("read_release"):
             out.append(advice("allocation_cross_function_consumer",61,"Exact direct leaf read or matching-family release consumer recognized.","Review pointer ownership, release timing and caller dependencies before a separate ordering experiment."))
     timing=clean_timing(report.get("timing_inventory"))

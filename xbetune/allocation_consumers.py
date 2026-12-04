@@ -26,6 +26,8 @@ class Reference:
     address:int
     kind:str
     paths:tuple=()
+    return_value:int|None=None
+    owner:int|None=None
 
 def mem_absolute(op,slot):
     if ":" in op:return False
@@ -157,7 +159,7 @@ def scan(x,res,rows=None):
         observations=[]
         for va in sorted(refs):
             if refs_left<=0:limited=True;break
-            refs_left-=1;kind="unresolved_reference";paths=[]
+            refs_left-=1;kind="unresolved_reference";paths=[];values=[]
             f=res.func_at(va) if hasattr(res,"func_at") else None
             if f is not None and va not in interior:
                 fn=f.va
@@ -170,21 +172,26 @@ def scan(x,res,rows=None):
                 if va in index:
                     from .allocation_failure_paths import inspect
                     def observe(j):
-                        paths.extend(inspect(x,ins,j,branches) or ("null_unresolved","nonnull_unresolved"))
+                        result=inspect(x,ins,j,branches,detail=True)
+                        if result is None:paths.extend(("null_unresolved","nonnull_unresolved"))
+                        else:
+                            categories,value=result;paths.extend(categories);values.append(value)
                     kind=classify(x,ins,index[va],slot,expected,branches,resolve,observe)
-            observations.append(Reference(va,kind,tuple(paths)))
+            observations.append(Reference(va,kind,tuple(paths),values[0] if values else None,f.va if f is not None else None))
         result[slot]=observations
     return result,limited
 
 def summary(x,res):
     result,limited=scan(x,res)
     from .allocation_failure_paths import KINDS as PATH_KINDS
-    counts=dict.fromkeys(KINDS,0);paths=dict.fromkeys(PATH_KINDS,0)
+    counts=dict.fromkeys(KINDS,0);paths=dict.fromkeys(PATH_KINDS,0);roots=set()
     for refs in result.values():
         for r in refs:
             counts[r.kind]+=1
             for k in r.paths:paths[k]+=1
-    return {"slots":len(result),"counts":counts,"truncated":limited,"failure_paths":paths}
+            if r.owner is not None and r.return_value is not None:roots.add((r.owner,r.return_value))
+    from .allocation_caller_paths import summary as caller_summary
+    return {"slots":len(result),"counts":counts,"truncated":limited,"failure_paths":paths,"caller_paths":caller_summary(x,res,roots)}
 
 def clean(v):
     if not isinstance(v,dict) or type(v.get("truncated"))!=bool or type(v.get("slots"))!=int or not 0<=v["slots"]<=MAX_SLOTS:return None
@@ -199,4 +206,9 @@ def clean(v):
         paths=clean_paths(v["failure_paths"],c.get("read_null_branch",0))
         if paths is None:return None
         result["failure_paths"]=paths
+    if "caller_paths" in v:
+        from .allocation_caller_paths import clean as clean_callers
+        callers=clean_callers(v["caller_paths"])
+        if callers is None or ("failure_paths" not in result) or (callers["edges"] and not (result["failure_paths"]["null_constant_return"] or result["failure_paths"]["null_cleanup_return"])):return None
+        result["caller_paths"]=callers
     return result
