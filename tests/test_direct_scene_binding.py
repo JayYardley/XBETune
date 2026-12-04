@@ -96,7 +96,7 @@ def test_summary_rejects_false_restore_and_uncleared_pointer():
     cfg={"dimensions":[640,480],"depth_format":None,"nominal_pixel_bytes":640*480*4}
     base=struct.pack("<12I",2,0,0,0,0,0,3,3,0,0,0,0)
     def sample(stage=3,ptr=0,refs=1,released=1,queries=2,query_released=2):
-        return base+struct.pack("<5I",stage,ptr,0,refs,released)+bytes(48)+struct.pack("<2I",queries,query_released)
+        return base+struct.pack("<5I",stage,ptr,0,refs,released)+struct.pack("<6I",0,0,640,480,0,0x3f800000)*2+struct.pack("<2I",queries,query_released)
     assert D.summarize(sample(),cfg,binding=True)["restoration_readback_matched"]
     for raw in (sample(ptr=0x30000),sample(released=0),sample(query_released=1),sample(stage=4)):
         with pytest.raises(PatchError):D.summarize(raw,cfg,binding=True)
