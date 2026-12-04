@@ -1,0 +1,47 @@
+name: Build Xbox guest integration matrix
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xemu-guest-matrix.yml'
+      - 'fixtures/guest_matrix/**'
+      - 'runtime/**'
+      - 'xbetune/runtime_*.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: XboxDev/nxdk
+          ref: fc80bac41477b51d0be72dfad02a82157e4cd98c
+          path: nxdk
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm lld clang pkgconf cmake build-essential
+      - name: Compile original guest scenarios
+        run: |
+          set -euo pipefail
+          cd nxdk
+          eval "$(./bin/activate -s)"
+          make NXDK_ONLY=y -j"$(nproc)"
+          cd ..
+          python -m fixtures.guest_matrix.build "$GITHUB_WORKSPACE/nxdk" "$RUNNER_TEMP/guest-matrix"
+          cd "$RUNNER_TEMP/guest-matrix"
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-guest-matrix
+          path: ${{ runner.temp }}/guest-matrix/
+          retention-days: 7
+          if-no-files-found: error

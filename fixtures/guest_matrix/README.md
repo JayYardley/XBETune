@@ -1,0 +1,3 @@
+# Original guest integration matrix
+
+Two actual quick-reboot chains (correct shared INI and deliberately wrong nested setting) plus four injection cases (unchanged baseline, enabled, disabled, missing INI). The chain uses the public Xbox LaunchDataPage ABI, passes a stage marker, and distinguishes same-named executables in two directories with identical synthetic source identities. The injection uses reviewed, explicit assembly and a reserved writable array in an original homebrew XBE, not speculative retail code caves. The exact same XBE bytes are used for the three patched configurations. Building these discs is not guest verification; each outcome must be observed separately in a private xemu instance. No game or firmware is included.

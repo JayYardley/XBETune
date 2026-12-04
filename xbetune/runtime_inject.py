@@ -2,7 +2,7 @@
 
 Requires a locally compiled, trusted runtime source and explicit reviewed
 initialization CALL and executable cave. Extends only a safe final writable
-section. Never selected automatically for a retail game yet.
+section or uses explicitly reserved fixture storage. Never selected automatically for a retail game yet.
 """
 import hashlib,json,shutil,struct,subprocess,tempfile
 from pathlib import Path
@@ -59,7 +59,7 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     info=I.inspect(xbe,path,ini_name,PATCH_ID)
@@ -78,7 +78,20 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     blob=R.encode(info["descriptor"])
     last=max(xbe.sections,key=lambda s:s.vaddr)
     size=(12+len(blob)+15)&~15
-    if data_header is not None:
+    if data_va is not None:
+        if data_header is not None or data_va%16:raise PatchError("Invalid reserved data storage")
+        required=size+PATH_CAPACITY+SCRATCH
+        data_section=xbe.section_of_va(data_va)
+        if data_section is None or data_section.executable or not data_section.flags&2 or _space(xbe,data_va,required,writable=True)!=bytes(required):
+            raise PatchError("Requires explicitly reviewed zero-filled preloaded writable data storage")
+        if any(data_va<a+4 and a<data_va+required for a in xbe.kernel_imports):
+            raise PatchError("Reserved data storage overlaps kernel imports")
+        if any(data_va<f.va+f.size and f.va<data_va+required for f in analysis.funcs.values()):
+            raise PatchError("Reserved data storage overlaps discovered function")
+        # The fixture deliberately reads its own diagnostic words. Data
+        # references may be present only because this reservation is reviewed.
+        expanded,storage=xbe,data_va
+    elif data_header is not None:
         from .runtime_structure import append_section
         expanded,storage=append_section(xbe,".xbtdata",size+PATH_CAPACITY+SCRATCH,data_header,writable=True,reviewed=reviewed)
     else:
@@ -114,7 +127,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
               "configuration":info["descriptor"],"code_va":cave_va,"call_va":call_va,"original_call_target":target,
               "state_va":storage,"enabled_va":storage+4,"load_success_va":storage+8,
               "scratch_bytes":SCRATCH,"runtime_verified":False,"reviewed_hook":True,
-              "extended_kernel_imports":xbe.kernel_imports!=original.kernel_imports,"new_data_section":data_header is not None,
+              "extended_kernel_imports":xbe.kernel_imports!=original.kernel_imports,"new_data_section":data_header is not None,"reserved_data_storage":data_va is not None,
               "diagnostic_only":True,"requires_unsigned_xbe_support":True}
     return result,manifest
 
