@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=52
+DEVELOPMENT_REVISION=53
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -359,6 +359,11 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         if media is not None and inventory["multi_executable"]:
             from .multi_game import prepare
             return prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
+        from . import executable_state as E
+        E.inventory(folder,s,inventory["members"])
+        target_record=E.open_target(folder,s,inventory["members"][0],xbe.sha256())
+        if not target_record["analysis"]:
+            target_record["analysis"]=E.describe(xbe,None);E.save(folder,target_record)
         progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
@@ -374,9 +379,13 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 kb=KnowledgeBase(kb_path)
                 try:analysis=Analyzer(xbe,kb,False,lambda stage,fraction:progress("Analysing game… "+str(int(fraction*100))+"%"),cancel=stopped).run()
                 finally:kb.close()
+            target_record["analysis"]=E.describe(xbe,analysis);target_record["analysis"]["development_revision"]=DEVELOPMENT_REVISION
+            E.save(folder,target_record)
             candidates,blocked,config=generated_candidates(xbe,analysis,s,evidence)
             if match:progress("Trying independent analysis after known patch options…")
         if stopped():return s,analysis
+        target_record["planning"]=[{"key":c.key,"stage":c.stage,"kind":c.kind,"title":c.title,"score":c.score} for c in candidates[:512]]
+        E.save(folder,target_record)
         # After a working display test, retain its changes when recovering a later failure.
         good=next((h for h in reversed(s["history"]) if h["key"].startswith("plan:") and h["outcome"]=="works"),None)
         if good and s["history"][-1]["outcome"]!="works" and not s["history"][-1]["stage"].startswith("research-"):
@@ -401,6 +410,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     lab.save_experiment(xbe,analysis,candidate.value,out,ram_mb=config["ram"],active_mode="auto",cable=config["cable"])
                     meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
                 if meta["patched_sha256"] in ({s["source_sha256"]}|{h["sha256"] for h in s["history"]}):raise PatchError("Output duplicates an earlier test or the original")
+                E.note_candidate(folder,target_record,meta,candidate.key)
                 break
             except (hd.CatalogError,PatchError) as exc:
                 # Source identity failures must stop, not silently skip candidates.

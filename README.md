@@ -331,3 +331,7 @@ After refreshing the Test reports workspace, use community/local recommendations
 Automatic test sessions now share all observations in one optional GitHub report. Incomplete full-game preparation is retried before results can be recorded; a loose XBE is not a complete game.
 
 Unknown games: the automatic pipeline now develops new isolated, speculative resolution experiments from decoded code and referenced data, even without a known patch or Direct3D symbol match. Each test is a real reversible byte modification; observations determine which experiment is tried next.
+
+### Independent executable records
+
+Each automatic game session maintains local per-executable records under `executables/`, keyed by relative path and original SHA-256. Each retains its own library/section/import inventory, independently discovered findings, candidate plans and exact exported patch hashes. Multi-XBE outcomes are associated with the exact bundle and never promoted to individual compatibility evidence. The automatic workflow leaves unavailable references and unsupported executables advisory or unchanged. Original identity changes require a new session. The interface exposes concise per-file progress in optional details.

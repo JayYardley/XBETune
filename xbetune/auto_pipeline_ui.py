@@ -423,7 +423,16 @@ class AutomaticWindow(W.QMainWindow):
         try:
             info=json.loads((self.folder/"executable-scope.json").read_text(encoding="utf-8"))
             from .game_scope import summary
-            dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Executable inventory"));dialog.setText(tr(info.get("warning") or "All available executable files considered."));dialog.setDetailedText("\n".join(summary(info)+["Not found: "+v for v in info["missing_targets"]]));dialog.exec()
+            lines=summary(info)+["Not found: "+v for v in info["missing_targets"]]
+            from .executable_state import target_id
+            for e in info["members"]:
+                if not e.get("sha256"):continue
+                p=self.folder/"executables"/(target_id(e["path"],e["sha256"])+".json")
+                if p.is_file() and not p.is_symlink() and p.stat().st_size<=2*1024*1024:
+                    r=json.loads(p.read_text(encoding="utf-8"))
+                    prep=r.get("last_preparation",{})
+                    lines.append(e["path"]+": "+str(prep.get("status","analysed"))+" · "+str(len(r.get("candidates",[])))+" candidate(s) · "+str(len(r.get("observations",[])))+" recorded game observation(s)")
+            dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Executable inventory"));dialog.setText(tr(info.get("warning") or "All available executable files considered."));dialog.setDetailedText("\n".join(lines));dialog.exec()
         except Exception as e:self.error(str(e))
 
     def open_scope_coverage(self):

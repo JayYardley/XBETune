@@ -11,17 +11,27 @@ STAGE="multi-executable-test"
 def choose(x,s,out,kb_path,evidence,progress,stopped):
     from .analysis import Analyzer
     from .kb import KnowledgeBase
+    from . import executable_state as E
+    record=s.get("_target_record");folder=s.get("_target_folder")
     local={**s,"source_sha256":x.sha256(),"history":[],"reports":[]}
     catalog=hd.load_catalog();match=hd.identify(bytes(x.data),catalog)
+    # Always analyse this exact executable independently, even if a catalog
+    # match can supply a patch. No analysis is reused from another member.
+    kb=KnowledgeBase(kb_path)
+    try:res=Analyzer(x,kb,False,lambda stage,fraction:progress("Analysing executable… "+str(int(fraction*100))+"%"),cancel=stopped).run()
+    finally:kb.close()
+    if stopped():raise A.PipelineError("Cancelled")
+    if record is not None:
+        record["analysis"]=E.describe(x,res);record["analysis"]["development_revision"]=A.DEVELOPMENT_REVISION
+        E.save(folder,record)
     if (match and "1" in match.key) or (not match and hd.legacy(bytes(x.data),catalog)):return None
     candidates=A.known_candidates(match,local,evidence) if match else []
-    res=None;config=None
+    config=None
     if not candidates:
-        kb=KnowledgeBase(kb_path)
-        try:res=Analyzer(x,kb,False,lambda stage,fraction:progress("Analysing executable… "+str(int(fraction*100))+"%"),cancel=stopped).run()
-        finally:kb.close()
-        if stopped():raise A.PipelineError("Cancelled")
         candidates,_,config=A.generated_candidates(x,res,local,evidence)
+    if record is not None:
+        record["planning"]=[{"key":c.key,"stage":c.stage,"kind":c.kind,"title":c.title,"score":c.score} for c in candidates[:512]]
+        E.save(folder,record)
     while candidates and not stopped():
         c,_,_=A.select_next(candidates,local)
         if c is None:break
@@ -31,6 +41,7 @@ def choose(x,s,out,kb_path,evidence,progress,stopped):
                 lab.save_experiment(x,res,c.value,out,ram_mb=config["ram"],active_mode="auto",cable=config["cable"])
                 meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
             if meta["source_sha256"]!=x.sha256() or A.digest(out)!=meta["patched_sha256"] or meta["patched_sha256"]==x.sha256():raise PatchError("Candidate identity differs")
+            if record is not None:E.note_candidate(folder,record,meta,c.key)
             return meta
         except (PatchError,hd.CatalogError):
             for p in out.parent.glob(out.name+"*"):p.unlink()
@@ -66,7 +77,9 @@ def pack(directory,rows,packer,progress):
 def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped):
     from .game_coverage import _safe_tree
     from .media_dependencies import require_copy
+    from . import executable_state as E
     folder=Path(folder);media=Path(media);paths=_safe_tree(media)
+    E.inventory(folder,s,inventory["members"])
     evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
     directory=Path(tempfile.mkdtemp(prefix="test-multi-",dir=folder));rows=[]
     try:
@@ -75,15 +88,23 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             if stopped():raise A.PipelineError("Cancelled")
             rel=e["path"];src=safe(media,rel);digest=A.digest(src)
             if e["sha256"] and digest!=e["sha256"]:raise A.PipelineError("Original executable changed")
-            row={"path":rel,"source_sha256":digest,"patched_sha256":digest,"status":"unchanged","reason":"No eligible patch found"}
+            target=E.open_target(folder,s,e,digest)
+            row={"path":rel,"target_id":target["target_id"],"source_sha256":digest,"patched_sha256":digest,"status":"unchanged","reason":"No eligible patch found"}
             progress(f"Checking executable {i+1} of {len(inventory['members'])}: {src.name}")
             if e["valid"]:
                 out=patches/str(i)/"default.xbe";out.parent.mkdir()
                 try:
-                    meta=choose(Xbe.load(str(src)),s,out,kb_path,evidence,progress,stopped)
-                    if meta:row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="")
+                    x=Xbe.load(str(src))
+                    if not target["analysis"]:
+                        target["analysis"]=E.describe(x,None);E.save(folder,target)
+                    meta=choose(x,{**s,"_target_record":target,"_target_folder":folder},out,kb_path,evidence,progress,stopped)
+                    if meta:
+                        if not any(c["patched_sha256"]==meta["patched_sha256"] for c in target["candidates"]):E.note_candidate(folder,target,meta,"exported:"+meta["patched_sha256"])
+                        row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="")
                 except (ValueError,RuntimeError,KeyError,AttributeError) as exc:row["reason"]="Could not develop patch: "+type(exc).__name__
             else:row["reason"]="Could not inspect executable"
+            target["last_preparation"]={"status":row["status"],"reason":row["reason"],"development_revision":A.DEVELOPMENT_REVISION}
+            E.save(folder,target)
             rows.append(row)
         if stopped():raise A.PipelineError("Cancelled")
         changed=[r for r in rows if r["status"]=="patched"]
@@ -134,6 +155,8 @@ def verify(folder,s):
 def record(folder,s,outcome,obs):
     _,m=verify(folder,s);c=s["current"]
     r={"schema":"xbetune-multi-observation-v1","report_id":R.sha256((s["id"]+":"+c["key"]).encode()).hexdigest()[:32],"outcome":outcome,"hardware":s["hardware"],"observation":obs,"bundle":m,"scope":"combined_game_test_not_individual_executable_evidence"}
+    from . import executable_state as E
+    E.observe(folder,s,m,r)
     A.atomic(Path(folder)/c["directory"]/"observation.json",r)
     s["multi_result"]={"directory":c["directory"],"outcome":outcome,"report_id":r["report_id"]}
     s["current"]=None;s["phase"]="complete" if outcome=="works" else "exhausted"

@@ -1,0 +1,95 @@
+"""Session-local, path-and-original-hash scoped executable records.
+
+The records are observations, never authority to apply arbitrary bytes.
+Candidate export still goes through the original patch writers.
+Combined game results cannot establish individual executable compatibility.
+"""
+from pathlib import Path
+from collections import Counter
+from hashlib import sha256
+import json
+from . import auto_pipeline as A,reports as R
+
+SCHEMA="xbetune-executable-state-v1"
+MAX_RECORD_BYTES=2*1024*1024
+
+def target_id(path,digest):
+    if not R.hashval(digest) or not isinstance(path,str) or not path:raise A.PipelineError("Invalid executable identity")
+    return sha256((path.replace("\\","/").casefold()+"\0"+digest).encode("utf-8")).hexdigest()
+
+def file(folder,tid):
+    if not R.hashval(tid):raise A.PipelineError("Invalid executable record ID")
+    root=Path(folder)/"executables"
+    if root.is_symlink():raise A.PipelineError("Linked executable state directory")
+    root.mkdir(exist_ok=True)
+    p=root/(tid+".json")
+    if p.is_symlink():raise A.PipelineError("Linked executable record")
+    return p
+
+def open_target(folder,s,entry,digest):
+    tid=target_id(entry["path"],digest);p=file(folder,tid)
+    if p.exists():
+        if p.stat().st_size>MAX_RECORD_BYTES:raise A.PipelineError("Executable record too large")
+        r=json.loads(p.read_text(encoding="utf-8"))
+        if r.get("schema")!=SCHEMA or r.get("target_id")!=tid or r.get("source_sha256")!=digest or r.get("path")!=entry["path"] or r.get("hardware")!=s["hardware"]:raise A.PipelineError("Executable record identity changed")
+    else:
+        r={"schema":SCHEMA,"target_id":tid,"path":entry["path"],"source_sha256":digest,"hardware":dict(s["hardware"]),"valid":entry["valid"],"analysis":{},"planning":[],"candidates":[],"observations":[]}
+    r["references"]=entry["references"]
+    save(folder,r)
+    return r
+
+def save(folder,r):
+    p=file(folder,r["target_id"])
+    if len(json.dumps(r,ensure_ascii=True).encode("utf-8"))>MAX_RECORD_BYTES:raise A.PipelineError("Executable record exceeds safety limit")
+    A.atomic(p,r)
+
+def inventory(folder,s,entries):
+    """Prevent a changed alternate executable inheriting prior session evidence."""
+    ids={e["path"]:target_id(e["path"],e["sha256"]) for e in entries if R.hashval(e.get("sha256"))}
+    p=Path(folder)/"executable-identities.json"
+    if p.is_symlink():raise A.PipelineError("Linked executable identity index")
+    if p.exists():
+        if p.stat().st_size>2*1024*1024:raise A.PipelineError("Executable identity index too large")
+        old=json.loads(p.read_text(encoding="utf-8"))
+        if old.get("session")!=s["id"] or old.get("targets")!=ids:raise A.PipelineError("Game executable inventory changed. Start a new session with the updated game.")
+    else:A.atomic(p,{"session":s["id"],"targets":ids})
+    return ids
+
+def describe(x,res):
+    # Bounded, local structural analysis, not executable bytes or decompiled code.
+    identity=x.identity()
+    summary={k:identity[k] for k in ("size","size_of_image","build_type","entry_point","title_id","title_name","region","libs","sections")}
+    summary["kernel_import_ordinals"]=sorted(set(x.kernel_imports.values()))
+    summary["findings"]=dict(Counter(f.category for f in res.findings)) if res is not None else {}
+    summary["analysis_kind"]="independent_scan" if res is not None else "header_and_catalog"
+    if res is not None:
+        # Retain each bounded, independently recognised lead and its location.
+        summary["leads"]=[{"category":f.category,"title":str(f.title)[:160],"va":getattr(f,"va",None)} for f in res.findings[:512]]
+    return summary
+
+def append_unique(rows,value,field):
+    old=next((v for v in rows if v.get(field)==value[field]),None)
+    if old is not None:
+        if old!=value:raise A.PipelineError("Conflicting executable observation or candidate")
+        return
+    if len(rows)>=512:raise A.PipelineError("Executable record history limit reached")
+    rows.append(value)
+
+def note_candidate(folder,r,meta,key):
+    value={"candidate_id":meta["patched_sha256"],"key":key,"stage":meta.get("stage",""),"author":meta.get("author","XBETune"),"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],"target_resolution":meta.get("target_resolution",[]),"patch_ids":meta.get("patch_ids",[])[:128],"plan_sha256":meta.get("plan_sha256"),"option_key":meta.get("option_key","")}
+    if value["source_sha256"]!=r["source_sha256"] or not R.hashval(value["patched_sha256"]) or value["patched_sha256"]==value["source_sha256"]:raise A.PipelineError("Candidate source identity differs")
+    append_unique(r["candidates"],value,"candidate_id");save(folder,r)
+
+def observe(folder,s,manifest,report):
+    """Bind exact bundle context to every member, including unchanged files."""
+    for row in manifest["members"]:
+        tid=row.get("target_id")
+        if not tid:continue # legacy bundle, no individual provenance
+        p=file(folder,tid)
+        if not p.is_file() or p.stat().st_size>MAX_RECORD_BYTES:raise A.PipelineError("Executable record missing")
+        r=json.loads(p.read_text(encoding="utf-8"))
+        if r.get("target_id")!=tid or tid!=target_id(row["path"],row["source_sha256"]) or r.get("source_sha256")!=row["source_sha256"] or r.get("hardware")!=s["hardware"]:raise A.PipelineError("Executable observation identity differs")
+        if row["status"]=="patched" and not any(c["patched_sha256"]==row["patched_sha256"] for c in r["candidates"]):raise A.PipelineError("Candidate provenance missing")
+        scope="isolated_change_game_observation" if manifest.get("isolated_target")==tid else "combined_game_observation"
+        value={"report_id":report["report_id"],"bundle_sha256":s["current"]["sha256"],"patched_sha256":row["patched_sha256"],"role":row["status"],"scope":scope,"game_outcome":report["outcome"],"execution_confirmed":False,"individual_compatibility":"unverified"}
+        append_unique(r["observations"],value,"report_id");save(folder,r)
