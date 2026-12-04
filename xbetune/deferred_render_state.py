@@ -76,7 +76,7 @@ def protected(cfg):
     v=cfg["render_contract"];i=FOG_INDEX[v["build"]]
     return [(v["mask_base"]+4*i,48),(v["dirty"],4),(v["cache_base"]+4*i,48)]
 
-def emit(c,state,apis,cfg):
+def emit(c,state,apis,cfg,*,on_normalized=None):
     v=cfg["render_contract"];rows=v["fields"]
     def a(k):return u32(state+k)
     def put(k,n):c.emit(b"\xc7\x05"+a(k)+u32(n))
@@ -102,6 +102,11 @@ def emit(c,state,apis,cfg):
         c.label("rs_ok_"+str(i))
     for row in rows:setval(row)
     for i,row in enumerate(rows):load(row["slot"]);save(MUTATED+4*i)
+    if on_normalized is not None:
+        for i in range(N):
+            c.emit(b"\x83\x3d"+a(MUTATED+4*i)+b"\x00");c.jump(b"\x0f\x85","rs_callback_skip")
+        on_normalized()
+        c.label("rs_callback_skip")
     # Restore every requested setting via the original setter, including
     # dirty-state bookkeeping. No direct writes to library storage.
     for i,row in reversed(list(enumerate(rows))):setval(row,ORIGINAL+4*i)
