@@ -61,3 +61,32 @@ class DebugConfigTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class RemoteScopeTests(unittest.TestCase):
+    def test_remote_scope(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"xbetune.ini"
+            p.write_bytes(data())
+            scope=D.matching(p,A,B)[0]
+            loaded=r"E:\Games\Title\Engine\game.xbe"
+            calls=[]
+            def getfile(name):
+                calls.append(name)
+                return p.read_bytes()
+            monitor=SimpleNamespace(running_image=lambda:loaded,read_xbetune_ini=getfile)
+            before=D.observe_remote(monitor,scope)
+            after=D.observe_remote(monitor,scope)
+            self.assertEqual(calls,[r"E:\Games\Title\xbetune.ini"]*2)
+            verified=D.verified_remote(scope,before,after)
+            self.assertTrue(verified["remote_ini_verified"])
+            self.assertIsNone(verified["effective_runtime_hardware"])
+            self.assertEqual(D.clean(verified,A),verified)
+            D.verify_local(p,verified)
+            self.assertEqual(D.attach(ledger(),verified)["configuration_status"],"remote_ini_hash_and_running_path_matched")
+            monitor.read_xbetune_ini=lambda _:b"wrong revision"
+            with self.assertRaises(ValueError):D.observe_remote(monitor,scope)
+            monitor.running_image=lambda:r"E:\Other\Extras\game.xbe"
+            with self.assertRaises(ValueError):D.observe_remote(monitor,scope)
+            with self.assertRaises(ValueError):D.verified_remote(scope,before,"different")

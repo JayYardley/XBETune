@@ -7,6 +7,7 @@ import ipaddress
 import socket
 import re
 import time
+import struct
 
 class DebugError(ValueError):pass
 
@@ -44,7 +45,7 @@ class Monitor:
         if not m:raise DebugError("Invalid debug monitor status")
         return int(m.group(1)),m.group(2)
     def query(self,command):
-        if command not in ("dmversion","modules","threads","pclist","walkmem"):raise DebugError("Only read-only documented queries are supported")
+        if command not in ("dmversion","modules","threads","pclist","walkmem","xbeinfo running"):raise DebugError("Only read-only documented queries are supported")
         self.sock.sendall(command.encode("ascii")+b"\r\n")
         code,msg=self.status()
         if code==200:return [msg]
@@ -100,3 +101,62 @@ class Monitor:
             if fields.keys()>={"base","size","protect"} and fields["size"]>0:out.append((fields["base"],fields["size"],fields["protect"]))
         if not out:raise DebugError("Monitor did not provide recognised readable mappings")
         return out
+
+    def running_image(self):
+        """Read exact reported launch path; never infer it from module basename."""
+        lines = self.query("xbeinfo running")
+        paths = []
+        for line in lines:
+            paths.extend(re.findall(r'(?i)(?:^|\s)(?:name|launchpath)="([^"]+)"(?=\s|$)', line))
+        if len(paths) != 1:
+            raise DebugError("Monitor did not return a unique quoted running XBE path")
+        return validated_console_path(paths[0], ".xbe")
+
+    def _binary_exact(self, size, deadline):
+        data = bytearray()
+        while len(data) < size:
+            if time.monotonic() >= deadline:
+                raise DebugError("Binary response deadline exceeded")
+            chunk = self.stream.read1(min(65536, size-len(data)))
+            if not chunk:
+                raise DebugError("Truncated binary response")
+            data.extend(chunk)
+        return bytes(data)
+
+    def read_xbetune_ini(self, path, *, limit=4*1024*1024):
+        """RDCP getfile, constrained to one generated INI and bounded bytes."""
+        path = validated_console_path(path, ".ini")
+        if not re.fullmatch(r"(?i)xbetune(?:-[1-9][0-9]{0,3})?\.ini", path.rsplit("\\",1)[-1]):
+            raise DebugError("Only XBETune configuration files may be retrieved")
+        if type(limit) != int or not 1 <= limit <= 4*1024*1024:
+            raise DebugError("Invalid INI read limit")
+        try:
+            self.sock.sendall(('getfile name="'+path+'"\r\n').encode("ascii"))
+            code, _ = self.status()
+            if code != 203:
+                raise DebugError("Remote INI retrieval refused or unsupported (%d)" % code)
+            deadline = time.monotonic() + max(self.timeout, 10)
+            size = struct.unpack("<I", self._binary_exact(4, deadline))[0]
+            if size > limit:
+                raise DebugError("Remote INI exceeds bounded read limit")
+            return self._binary_exact(size, deadline)
+        except (OSError, DebugError):
+            # An incomplete binary response cannot be safely reused.
+            self.close()
+            raise
+
+
+def validated_console_path(path, suffix):
+    if not isinstance(path, str) or not 1 <= len(path) <= 1024 or any(
+        ord(c)<32 or ord(c)>126 or c in '<>"|?*/' for c in path
+    ):
+        raise DebugError("Unsafe or unsupported console path")
+    prefix = re.match(r"(?i)^(?:[a-z]:\\|\\Device\\(?:CdRom0|Harddisk0\\Partition[0-9]+)\\)", path)
+    if not prefix:
+        raise DebugError("Monitor must report an absolute Xbox path")
+    parts = path[prefix.end():].split("\\")
+    if any(p in ("", ".", "..") or ":" in p or p.endswith((" ", ".")) for p in parts):
+        raise DebugError("Unsafe console path components")
+    if not parts[-1].lower().endswith(suffix):
+        raise DebugError("Unexpected console path type")
+    return path

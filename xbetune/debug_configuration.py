@@ -108,13 +108,18 @@ def clean(scope, patched_sha):
         consumer = scope["runtime_consumer"]
         if consumer not in ("not_installed", "unknown", "declared_in_ini_unverified"):
             return None
-        return {"schema": "xbetune-debug-configuration-v1", "ini_name": name,
+        remote = scope.get("remote_ini_verified", False)
+        if type(remote) is not bool:return None
+        if remote and scope.get("remote_evidence") != "xbdm_running_path_and_ini_sha256_before_after":return None
+        result = {"schema": "xbetune-debug-configuration-v1", "ini_name": name,
                 "ini_sha256": ini_sha, "ini_bytes": size, "relative_xbe": rel,
                 "source_sha256": source, "patched_sha256": candidate,
                 "hardware_section": section, "declared_hardware": declared,
                 "reference_reader_result": prediction, "runtime_consumer": consumer,
-                "deployment_attested": True, "remote_ini_verified": False,
+                "deployment_attested": True, "remote_ini_verified": remote,
                 "effective_runtime_hardware": None}
+        if remote:result["remote_evidence"]="xbdm_running_path_and_ini_sha256_before_after"
+        return result
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -123,7 +128,9 @@ def verify_local(path, scope):
     if hashlib.sha256(read(path)).hexdigest() != scope["ini_sha256"]:
         raise ValueError("Local INI changed; start a new diagnostic run.")
     matches = matching(path, scope["patched_sha256"], scope["source_sha256"])
-    if scope not in matches:
+    local = dict(scope, remote_ini_verified=False)
+    local.pop("remote_evidence", None)
+    if local not in matches:
         raise ValueError("INI identity changed; start a new diagnostic run.")
 
 
@@ -135,6 +142,36 @@ def attach(result, scope):
         checked = clean(scope, result.get("patched_sha256"))
         if checked is None:
             raise ValueError("Captured probe does not match selected configuration.")
-        result["configuration_status"] = "local_revision_attested_not_remote_verified"
+        result["configuration_status"] = ("remote_ini_hash_and_running_path_matched" if checked["remote_ini_verified"] else "local_revision_attested_not_remote_verified")
         result["debug_configuration"] = checked
+    return result
+
+
+
+def observe_remote(monitor, scope):
+    """Validate the reported launch path and exact file bytes, not consumption."""
+    from .runtime_config import descriptor, resolve_ini
+    from .xbdm_reader import DebugError
+    checked = clean(scope, scope.get("patched_sha256"))
+    if checked is None:
+        raise DebugError("Invalid selected configuration scope")
+    loaded = monitor.running_image()
+    identity = descriptor(checked["relative_xbe"], checked["source_sha256"],
+                          H.PATCH_ID, checked["ini_name"])
+    remote = resolve_ini(identity, loaded)
+    data = monitor.read_xbetune_ini(remote)
+    if len(data) != checked["ini_bytes"] or hashlib.sha256(data).hexdigest() != checked["ini_sha256"]:
+        raise DebugError("Console INI differs from selected local revision. Retrieve the deployed file or deploy the intended revision; start a new run.")
+    if monitor.running_image().casefold() != loaded.casefold():
+        raise DebugError("Running executable changed during INI retrieval")
+    return loaded.casefold()
+
+
+def verified_remote(scope, before, after):
+    if not before or before != after:
+        raise ValueError("Running title changed during capture; configuration scope refused")
+    result = dict(scope, remote_ini_verified=True,
+                  remote_evidence="xbdm_running_path_and_ini_sha256_before_after")
+    if clean(result, scope["patched_sha256"]) != result:
+        raise ValueError("Invalid remote configuration evidence")
     return result

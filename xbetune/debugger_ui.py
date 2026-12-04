@@ -6,13 +6,16 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote
     def run(self):
         try:
             from . import debug_configuration as DC
             if self.configuration:DC.verify_local(*self.configuration)
+            scope=self.configuration[1] if self.configuration else None
+            before=None
             with Monitor(self.host) as m:
+                if scope and self.verify_remote:before=DC.observe_remote(m,scope)
                 if self.arena:
                     from .arena_sampler import capture_file
                     path,rank,attempts=self.arena
@@ -21,9 +24,16 @@ class QueryWorker(QtCore.QThread):
                     from .stage_probe import capture
                     result=capture(self.probe,m)
                 else:
-                    self.success.emit(m.inspect());return
+                    result=m.inspect()
+                    # Separate connection for optional launch identity, so a
+                    # refused query cannot corrupt the inspection response.
+                    try:
+                        with Monitor(self.host) as identity_monitor:result["running_image"]=[identity_monitor.running_image()]
+                    except (OSError,ValueError):result["running_image"]=["Unavailable on this monitor"]
+                    self.success.emit(result);return
+                if before is not None:scope=DC.verified_remote(scope,before,DC.observe_remote(m,scope))
             if self.configuration:DC.verify_local(*self.configuration)
-            self.success.emit(DC.attach(result,self.configuration[1] if self.configuration else None))
+            self.success.emit(DC.attach(result,scope))
         except Exception as exc:self.failure.emit(str(exc))
 
 class DebuggerTab(W.QWidget):
@@ -39,6 +49,9 @@ class DebuggerTab(W.QWidget):
         configrow=W.QHBoxLayout();self.config_label=W.QLabel("INI: unknown (optional local revision)");self.config_label.setWordWrap(True);configrow.addWidget(self.config_label,1)
         self.config_btn=W.QPushButton("Select INI…");self.config_btn.clicked.connect(self.select_configuration);configrow.addWidget(self.config_btn)
         self.clear_config_btn=W.QPushButton("Clear");self.clear_config_btn.clicked.connect(self.clear_configuration);configrow.addWidget(self.clear_config_btn);v.addLayout(configrow)
+        self.remote_check=W.QCheckBox("Verify deployed INI and running path over XBDM (read-only)");self.remote_check.setChecked(True)
+        self.remote_check.setToolTip("Requires compatible xbeinfo running and getfile commands. If unsupported, uncheck to use explicitly attested local evidence.")
+        v.addWidget(self.remote_check)
         self.out=W.QPlainTextEdit();self.out.setReadOnly(True);v.addWidget(self.out,1)
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         row=W.QHBoxLayout()
@@ -58,7 +71,7 @@ class DebuggerTab(W.QWidget):
         except (OSError,ValueError) as exc:W.QMessageBox.warning(self,"Configuration refused",str(exc));return
         self.configuration_path=path
         from pathlib import Path
-        self.config_label.setText("INI: "+Path(path).name+" (local copy; remote load unverified)")
+        self.config_label.setText("INI: "+Path(path).name+" (local copy; runtime consumption unverified)")
     def clear_configuration(self):
         if self.busy():return
         self.configuration_path=None;self.config_label.setText("INI: unknown (optional local revision)")
@@ -74,7 +87,7 @@ class DebuggerTab(W.QWidget):
             scope=matches[choices.index(choice)]
         else:scope=matches[0]
         if clean(scope,patched_sha)!=scope:raise ValueError("Invalid configuration scope")
-        if W.QMessageBox.question(self,"Confirm deployed INI revision","Confirm this exact INI revision and game-relative executable are deployed on the console. XBETune cannot yet read the remote INI or verify its effective runtime values.\n\n"+scope["relative_xbe"]+"\nINI SHA-256: "+scope["ini_sha256"])!=W.QMessageBox.Yes:raise ValueError("Configuration confirmation cancelled")
+        if W.QMessageBox.question(self,"Confirm deployed INI revision","Confirm this exact INI revision and game-relative executable are deployed on the console. When enabled, XBETune compares the deployed INI bytes and running path. Actual runtime consumption remains unverified.\n\n"+scope["relative_xbe"]+"\nINI SHA-256: "+scope["ini_sha256"])!=W.QMessageBox.Yes:raise ValueError("Configuration confirmation cancelled")
         return self.configuration_path,scope
     def inspect(self):
         if self.busy():return
@@ -101,7 +114,7 @@ class DebuggerTab(W.QWidget):
         self.probe_path=None;self.snapshot=None
         self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False);self.stop_btn.setEnabled(True)
         self.out.setPlainText("Scanning arena structure and sampling usage. Play through the desired test stage; Stop sampling ends the current session.")
-        self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts),configuration=configuration)
+        self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts),configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def stop_arena(self):
         if self.busy() and self.worker.arena:self.worker.requestInterruption()
@@ -116,7 +129,7 @@ class DebuggerTab(W.QWidget):
             configuration=self.configuration_for(d["patched_sha256"],d["source_sha256"])
         except (OSError,ValueError) as exc:W.QMessageBox.warning(self,"Configuration refused",str(exc));return
         self.probe_path=p;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False)
-        self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration);self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
+        self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration,verify_remote=self.remote_check.isChecked());self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def reset_checkpoints(self):
         if self.busy():return
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.snapshot=None
@@ -136,7 +149,10 @@ class DebuggerTab(W.QWidget):
             if self.memory_host is not None and self.memory_host!=self.host.text().strip():raise ValueError("Console changed; start a new memory run")
             configuration=self.configuration_for(d["patched_sha256"],d["source_sha256"])
             scope=configuration[1] if configuration else None
-            if self.memory_profile and self.memory_profile.get("debug_configuration")!=scope:raise ValueError("INI revision or executable path changed; start a new memory run")
+            if scope and self.remote_check.isChecked():
+                from .debug_configuration import verified_remote
+                scope=verified_remote(scope,"comparison","comparison")  # expected scope only; no capture or verification yet
+            if self.memory_profile and self.memory_profile.get("debug_configuration")!=scope:raise ValueError("INI revision, executable path or verification mode changed; start a new memory run")
         except Exception as e:W.QMessageBox.warning(self,"Checkpoint refused",str(e));return
         stage,ok=W.QInputDialog.getItem(self,"Current game stage","Where are you in the game?",list(STAGES),0,False)
         if not ok:return
@@ -145,7 +161,7 @@ class DebuggerTab(W.QWidget):
         self.memory_path=p;self.memory_host=self.host.text().strip();self.pending_checkpoint=stage
         self.probe_path=None;self.snapshot=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
-        self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration)
+        self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def show_result(self,result):
         if self.pending_checkpoint is not None:

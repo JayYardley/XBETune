@@ -93,3 +93,5 @@ Reticle alignment must use the same active viewport origin and extent as project
 ## Configuration-scoped debugger evidence
 
 Keep physical console diagnostics read-only. Record exact game-relative XBE identity, source/candidate hashes and INI SHA-256; local deployment attestation is not remote verification. Do not merge checkpoints across configuration revisions or silently strip scope in public reports. Declared/host-predicted values are not measured effective settings. Preserve legacy unscoped diagnostics but label unknown INI identity. See docs/PATCH-CONFIGURATION.md.
+
+Physical XBDM remote readback may retrieve only the generated INI resolved from an exact selected executable identity and monitor-reported absolute launch path. Bound file sizes, reject unsafe paths, verify before/after hashes, and distinguish disk readback from effective runtime consumption. Never issue write, launch, reboot, clock or arbitrary memory commands in this workflow.

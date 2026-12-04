@@ -374,3 +374,5 @@ XBETune automatically provisions the [official xemu test HDD image](https://gith
 ### INI-aware runtime debugger
 
 Select the local copy of the exact deployed INI in Graphics workbench → Runtime debugger. Captures record the matching XBE path, hashes, declared hardware and reference-reader fallback; changed INI revisions require a new memory run. Actual remote file contents and runtime effective values are not verified yet. Export scoped samples locally; public report v1 does not yet support configuration-scoped attachments. Standalone unscoped probes remain usable.
+
+The runtime debugger can now optionally verify the selected INI against a compatible console's XBDM `getfile` response and `xbeinfo running` path before and after captures. This confirms matching deployed file bytes, not whether the title consumed them. Disable remote verification only for explicitly local-attested legacy monitor testing.
