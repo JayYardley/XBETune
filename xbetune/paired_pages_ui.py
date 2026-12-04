@@ -16,6 +16,8 @@ class PairedDialog(W.QDialog):
         for i in range(t.rowCount()):
             run=i//len(C.STAGES)+1;stage=C.STAGES[i%len(C.STAGES)]
             t.setCellWidget(i,0,W.QLabel(str(run)));t.setCellWidget(i,1,W.QLabel(stage.replace("_"," ")))
+            from .test_guidance import guidance
+            t.cellWidget(i,1).setToolTip(guidance(stage))
             for col,name in ((2,"original"),(3,"reduced")):
                 b=W.QPushButton("Import capture…");t.setCellWidget(i,col,b)
                 b.clicked.connect(lambda checked=False,i=i,name=name,b=b:self.load(i,name,b))
@@ -23,6 +25,8 @@ class PairedDialog(W.QDialog):
             for col,f in ((4,ao),(5,bo)):
                 f.addItems(list(C.RESULTS));f.setCurrentText("unknown");t.setCellWidget(i,col,f)
             self.fields.append((run,stage,ao,bo))
+        self.checks=W.QLabel("Select a checkpoint row to see what to test.");self.checks.setWordWrap(True);v.addWidget(self.checks)
+        t.currentCellChanged.connect(lambda row,col,oldrow,oldcol:self.checks.setText(guidance(C.STAGES[row%len(C.STAGES)])) if row>=0 else self.checks.clear())
         self.attest=W.QCheckBox("Same hardware and game state, original mode, fresh query for each checkpoint, and separate restarted runs.");v.addWidget(self.attest)
         b=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel);v.addWidget(b)
         b.accepted.connect(self.submit);b.rejected.connect(self.reject)

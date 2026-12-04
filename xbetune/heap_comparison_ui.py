@@ -24,6 +24,8 @@ class ComparisonDialog(W.QDialog):
             run=i//len(C.STAGES)+1;stage=C.STAGES[i%len(C.STAGES)]
             self.table.setCellWidget(i,0,W.QLabel(str(run)))
             self.table.setCellWidget(i,1,W.QLabel(stage.replace("_"," ")))
+            from .test_guidance import guidance
+            self.table.cellWidget(i,1).setToolTip(guidance(stage))
             a,b=W.QSpinBox(),W.QSpinBox()
             for col,field in ((2,a),(3,b)):
                 field.setRange(-1,total);field.setSpecialValueText("Unknown");field.setValue(-1);self.table.setCellWidget(i,col,field)
@@ -32,6 +34,8 @@ class ComparisonDialog(W.QDialog):
                 field.addItems(list(C.RESULTS));field.setCurrentText("unknown");self.table.setCellWidget(i,col,field)
             self.fields.append((run,stage,a,b,ao,bo))
         v.addWidget(self.table)
+        self.checks=W.QLabel("Select a checkpoint row to see what to test.");self.checks.setWordWrap(True);v.addWidget(self.checks)
+        self.table.currentCellChanged.connect(lambda row,col,oldrow,oldcol:self.checks.setText(guidance(C.STAGES[row%len(C.STAGES)])) if row>=0 else self.checks.clear())
         self.attest=W.QCheckBox("I used the exact two builds, matching hardware, original mode, equivalent checkpoints and the same physical measurement method.");v.addWidget(self.attest)
         buttons=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.submit);buttons.rejected.connect(self.reject);v.addWidget(buttons)

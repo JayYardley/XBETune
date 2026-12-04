@@ -58,7 +58,9 @@ class RecoveryDialog(W.QDialog):
                 "compare":"Run or resume guided memory comparison","review":"Combined 720p experiment exported"}
         self.heading.setText(labels[phase]);self.next.setText(labels[phase]);self.next.setEnabled(phase!="review")
         if phase=="capture":
-            count=len(self.ws.samples());self.info.setText("Run "+str(self.ws.root/"arena.xbe")+" at original resolution. Keep this run uninterrupted. Reach "+H.STAGES[count].replace("_"," ")+", then capture.")
+            from .test_guidance import guidance
+            count=len(self.ws.samples());stage=H.STAGES[count]
+            self.info.setText("Run "+str(self.ws.root/"arena.xbe")+" at original resolution. Keep this run uninterrupted. Reach "+stage.replace("_"," ")+", then capture.\n\n"+guidance(stage)+"\n\nIf the game fails, stop this run; do not capture a later checkpoint as successful.")
         elif phase=="compare":self.info.setText("Run both matched diagnostic builds at original resolution. The guided session saves progress and verifies the running build. After a successful completed session, choose the saved session to export a combined experiment.")
         elif phase=="review":self.info.setText(str(self.ws.combined)+" — UNVERIFIED, test separately. Original game unchanged.")
     def confirm(self,title,text):

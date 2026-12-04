@@ -190,6 +190,8 @@ class AutomaticWindow(W.QMainWindow):
                 self.output.hide();self.retry_btn.setEnabled(not self.busy());self.retry_btn.show()
                 self.button("View preparation details…",lambda:self.preparation_details(c["media_note"]))
                 self.status.setText(tr("No result can be recorded until the complete test is ready."));return
+            from .test_guidance import automatic_test
+            self.description.setText(self.description.text()+"\n\n"+automatic_test())
             self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu)
             if c.get("game_folder")=="game" and s["hardware"].get("environment")=="original_xbox":
@@ -197,13 +199,13 @@ class AutomaticWindow(W.QMainWindow):
                 if c.get("deployment") and c["deployment"].get("patched_sha256")==c["sha256"]:
                     self.output.setText(str(output)+"\nXbox: "+c["deployment"]["remote_path"]+"\\default.xbe")
             self.button("Works — picture and gameplay look right",lambda:self.record("works"))
-            self.button("Black screen",lambda:self.record("black_screen"))
-            self.button("Black screen, but audio plays",lambda:self.record("black_screen",audio="yes"))
-            self.button("Freezes or crashes",lambda:self.record("freeze"))
-            self.button("Picture is wrong",lambda:self.record("distorted"))
-            self.button("Game runs, but no visible improvement",lambda:self.record("no_improvement"))
-            self.button("Runs poorly",lambda:self.record("slow"))
-            self.button("Menus or cinematics broken",lambda:self.record("fmv"))
+            self.button("Black screen",lambda:self.record_failure("black_screen"))
+            self.button("Black screen, but audio plays",lambda:self.record_failure("black_screen",audio="yes"))
+            self.button("Freezes or crashes",lambda:self.record_failure("freeze"))
+            self.button("Picture is wrong",lambda:self.record_failure("distorted"))
+            self.button("Game runs, but no visible improvement",lambda:self.record_failure("no_improvement"))
+            self.button("Runs poorly",lambda:self.record_failure("slow"))
+            self.button("Menus or cinematics broken",lambda:self.record_failure("fmv"))
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
             self.description.setText(s.get("message",""))
@@ -361,11 +363,21 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not self.session:return
         packer=configured("xdvdfs")
         self.start_worker("media",(self.folder,copy.deepcopy(self.session),packer,configured("xverter")),self.advanced_result)
-    def record(self,outcome,*,audio="unknown",environment=None):
+    def record_failure(self,outcome,*,audio="unknown"):
+        from . import reports as R
+        if self.busy() or not self.session:return
+        stage,ok=W.QInputDialog.getItem(self,tr("Where did the first problem happen?"),tr("Choose the actual stage, or unknown if unsure."),list(R.STAGES),len(R.STAGES)-1,False)
+        if not ok:return
+        signal="unknown"
+        if outcome=="black_screen":
+            signal,ok=W.QInputDialog.getItem(self,tr("TV video signal"),tr("Did the TV still receive a video signal? Choose unknown if you could not tell."),["unknown","yes","no"],0,False)
+            if not ok:return
+        self.record(outcome,audio=audio,when=stage,signal=signal)
+    def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown"):
         if self.busy() or not self.session:return
         try:
             was_patch=self.session["phase"]=="test"
-            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment)
+            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal)
             self.render()
             if was_patch and self.session["phase"]!="prepare":self.open_report_draft(r["report_id"])
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)

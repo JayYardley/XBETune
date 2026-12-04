@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=18
+DEVELOPMENT_REVISION=19
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -94,6 +94,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         probe=Path(folder)/s["current"]["directory"]/"default.xbe.xbetune-probe-sample.json"
         try:
             if probe.is_file() and probe.stat().st_size<16384:R.add_probe_sample(r,json.loads(probe.read_text(encoding="utf-8")))
+        except (OSError,ValueError):pass
+        profile=probe.with_name("default.xbe.xbetune-memory-checkpoints.json")
+        try:
+            if profile.is_file() and profile.stat().st_size<32768:R.add_memory_checkpoints(r,json.loads(profile.read_text(encoding="utf-8")))
         except (OSError,ValueError):pass
     # Stable ID makes retry after a crash idempotent.
     r["report_id"]=R.sha256((s["id"]+":"+key+":"+str(len(s["history"]))).encode()).hexdigest()[:32]

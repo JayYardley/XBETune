@@ -68,7 +68,8 @@ class PacingDialog(W.QDialog):
         try:host=local_address(self.host.text())
         except ValueError as e:self.failed(str(e));return
         role=self.role.currentText()
-        if W.QMessageBox.question(self,"Confirm running build","Is "+role+".xbe running on the same Xbox in the selected repeatable gameplay scene? Do not restart or switch scenes during measurement.")!=W.QMessageBox.Yes:return
+        from .test_guidance import pacing_test
+        if W.QMessageBox.question(self,"Confirm running build",pacing_test()+"\n\nIs "+role+".xbe running on the same Xbox in the selected repeatable gameplay scene? Do not restart or switch scenes during measurement.")!=W.QMessageBox.Yes:return
         self.review_result=None
         (self.consistency_samples if consistency else self.samples).pop(role,None)
         def run(stopped):

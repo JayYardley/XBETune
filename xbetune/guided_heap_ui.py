@@ -19,7 +19,7 @@ class GuidedDialog(W.QDialog):
     def __init__(self,pair,pair_path,parent=None):
         super().__init__(parent);self.pair=pair;self.root=Path(pair_path).parent
         self.path=self.root/("guided-session-"+uuid4().hex+".json");self.session=None;self.worker=None;self.result_data=None
-        self.setWindowTitle("Guided heap comparison");self.resize(650,370)
+        self.setWindowTitle("Guided heap comparison");self.resize(740,570)
         v=W.QVBoxLayout(self)
         self.instructions=W.QLabel("Test the two diagnostic XBEs in separate isolated game copies. Use the same console, saves/game state and original resolution. Restart each build for each run. The debugger reads only verified code and diagnostic memory.");self.instructions.setWordWrap(True);v.addWidget(self.instructions)
         self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4 address");v.addWidget(self.host)
@@ -31,6 +31,7 @@ class GuidedDialog(W.QDialog):
         v.addLayout(row)
         self.progress=W.QProgressBar();self.progress.setRange(0,len(G.ORDER));v.addWidget(self.progress)
         self.step=W.QLabel("");self.step.setWordWrap(True);v.addWidget(self.step)
+        self.checks=W.QLabel("");self.checks.setWordWrap(True);v.addWidget(self.checks)
         self.status=W.QLabel("");self.status.setWordWrap(True);v.addWidget(self.status)
         row=W.QHBoxLayout()
         self.capture=W.QPushButton("Checkpoint works — capture memory");self.capture.clicked.connect(self.capture_now);row.addWidget(self.capture)
@@ -49,7 +50,10 @@ class GuidedDialog(W.QDialog):
                 i,role=self.session.current;stage=self.session.rows[i]["stage"]
                 start=i%len(C.STAGES)==0
                 self.step.setText(f"Run {self.session.rows[i]['run']} — {role}.xbe\n"+("Restart and launch this build. " if start else "")+"Reach: "+stage.replace("_"," "))
-            else:self.step.setText("All scheduled checkpoints complete. Show results.")
+                from .test_guidance import guidance,result_help
+                self.checks.setText(guidance(stage)+"\n\n"+result_help())
+            else:
+                self.step.setText("All scheduled checkpoints complete. Show results.");self.checks.clear()
     def begin(self):
         if not self.attest.isChecked():W.QMessageBox.warning(self,"Confirm test conditions","Confirm matched conditions first.");return
         try:

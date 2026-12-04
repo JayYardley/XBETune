@@ -74,7 +74,7 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,probe=p);self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def reset_checkpoints(self):
         if self.busy():return
-        self.memory_profile=None;self.memory_path=None;self.memory_host=None
+        self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.snapshot=None
         self.out.setPlainText("New memory run. Select a memory ledger probe after starting the game.")
     def record_checkpoint(self):
         if self.busy():return
@@ -92,7 +92,8 @@ class DebuggerTab(W.QWidget):
         except Exception as e:W.QMessageBox.warning(self,"Checkpoint refused",str(e));return
         stage,ok=W.QInputDialog.getItem(self,"Current game stage","Where are you in the game?",list(STAGES),0,False)
         if not ok:return
-        if W.QMessageBox.question(self,"Confirm memory run","The exact instrumented game is running on this console. If recording another checkpoint, confirm the game has not restarted since the previous capture.")!=W.QMessageBox.Yes:return
+        from .test_guidance import guidance
+        if W.QMessageBox.question(self,"Test this checkpoint",guidance(stage)+"\n\nWhen ready, confirm that the exact instrumented game is running on this console and has not restarted since the previous capture. If the game failed, choose No and record the failure in the test report.")!=W.QMessageBox.Yes:return
         self.memory_path=p;self.memory_host=self.host.text().strip();self.pending_checkpoint=stage
         self.probe_path=None;self.snapshot=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
