@@ -1,5 +1,5 @@
-"""XbSymbolDatabase integration (GPL-2.0+ library) via the small `xbsym` helper binary (tools/xbsym.c).
-Runs as a separate process, so xbetune itself does not link the GPL library. If the helper is missing, analysis
+"""XbSymbolDatabase integration (pinned MIT-licensed upstream) via the small `xbsym` helper binary (tools/xbsym.c).
+Runs as a separate process, so xbetune itself does not link the library. If the helper is missing, analysis
 simply proceeds without symbol names. NOTE: plumbing is tested; detection quality is the library's and has not been
 validated here against retail XBEs."""
 from __future__ import annotations
@@ -97,4 +97,4 @@ def scan(xbe_path: str, timeout: float = 180.0) -> dict:
         r = subprocess.run([h, xbe_path], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return {}
-    return parse_lines(r.stdout or "")
+    return parse_lines(r.stdout or "") if r.returncode==0 else {}

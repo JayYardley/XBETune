@@ -20,14 +20,14 @@ jobs:
           repository: Cxbx-Reloaded/XbSymbolDatabase
           ref: 20eced544726f5558c5a408458f38a086cc4e543
           path: xbsdb
-      - name: Build pinned optional GPL symbol helper
+      - name: Build pinned optional MIT symbol helper
         run: |
           cmake -S xbsdb -B "${RUNNER_TEMP}/xbsdb-build" -DCMAKE_BUILD_TYPE=Release -DXBSDB_BUILD_CLI=OFF -DXBSDB_BUILD_UNITTEST=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF
           cmake --build "${RUNNER_TEMP}/xbsdb-build" --parallel 2
           mkdir -p kit
           LIB=$(find "${RUNNER_TEMP}/xbsdb-build" -name 'liblibXbSymbolDatabase.a' -print -quit)
           test -n "$LIB"
-          cc -O2 -I xbsdb/include tools/xbsym.c "$LIB" -pthread -o kit/xbsym
+          cc -O2 -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -I xbsdb/include tools/xbsym.c "$LIB" -pthread -o kit/xbsym
           cp xbsdb/LICENSE kit/XBSDB-LICENSE
           git -C xbsdb archive --format=zip HEAD -o "$PWD/kit/xbsdb-source.zip"
       - name: Export source and bounded offline dependencies
