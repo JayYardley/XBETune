@@ -79,3 +79,30 @@ def test_completed_creation_preserves_arguments_return_and_callee_flags():
     assert S.clean({"mode":"surface_observation",**v}) is not None
     assert S.clean({"mode":"surface_observation",**v,"output_resource_verified":True}) is None
     assert S.clean({"mode":"surface_observation",**v,"failed_hresult_returns":0}) is None
+
+def test_release_results_preserve_original_call_and_do_not_claim_memory_reclaimed():
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as U
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000)
+    cave,target,state,sp,stop=0x11000,0x12000,0x13000,0x18000,0x19000
+    em.mem_write(cave,S.blob(cave,target,state,"release_result"))
+    em.mem_write(target,b"\xc2\x04\x00")
+    rc=0
+    def hook(m,address,size,user):
+        if address==target:
+            top=m.reg_read(U.UC_X86_REG_ESP)
+            assert struct.unpack("<I",bytes(m.mem_read(top+4,4)))[0]==0xdeadbeef
+            m.reg_write(U.UC_X86_REG_EAX,rc)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    for rc in (2,1,0):
+        em.mem_write(sp,struct.pack("<2I",stop,0xdeadbeef))
+        em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.emu_start(cave,stop,count=1000)
+        assert em.reg_read(U.UC_X86_REG_EAX)==rc
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
+    v=S.summarize(bytes(em.mem_read(state,S.SIZE)),"release_result")
+    assert v["completed_release_calls"]==3 and v["zero_reference_count_returns"]==1
+    assert v["last_reference_count"]==0 and not v["resource_identity_matched"]
+    assert not v["physical_memory_reclaimed_verified"]
+    assert S.clean({"mode":"surface_observation",**v}) is not None
+    assert S.clean({"mode":"surface_observation",**v,"physical_memory_reclaimed_verified":True}) is None
