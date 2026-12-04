@@ -22,8 +22,10 @@ def eligible(s):
 def clean(v):
     if not isinstance(v,dict) or v.get("mode") not in C.LIMITS or not R.hashval(v.get("parent_sha256")):return None
     mode=v["mode"];a,b=C.LIMITS[mode]
-    if type(v.get("code_bytes"))!=int or not 0<v["code_bytes"]<=a or type(v.get("state_bytes"))!=int or not 0<v["state_bytes"]<=b or v.get("clear_calls_per_present")!=1:return None
+    if type(v.get("code_bytes"))!=int or not 0<v["code_bytes"]<=a or type(v.get("state_bytes"))!=int or not 0<v["state_bytes"]<=b or type(v.get("clear_calls_per_present"))!=int or v.get("clear_calls_per_present")!=(2 if v.get("heartbeat") is True else 1):return None
+    if "heartbeat" in v and v["heartbeat"] is not True:return None
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
+    if v.get("heartbeat") is True:result["heartbeat"]=True
     if "tracked_allocation_sites" in v or "framebuffer_estimate_mib" in v:
         sites=v.get("tracked_allocation_sites");estimate=v.get("framebuffer_estimate_mib")
         if type(sites)!=int or sites not in (0,1) or (estimate is not None and (type(estimate)!=int or not 0<=estimate<=999)) or mode=="basic" and (sites or estimate is not None):return None
@@ -43,7 +45,7 @@ def target(res,manifest):
     if [w,h]!=manifest.get("target_resolution") or (w,h) not in ((640,480),(720,480),(1280,720)):raise PatchError("Backbuffer and test target differ; keep the clean test")
     return w,h
 
-def prepare(folder,s,packer="",converter="",mode="none",*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
+def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
     if mode=="none":return s,None
     if mode not in C.LIMITS or reviewed is not True or not eligible(s):raise PatchError("Overlay requires a prepared clean test and explicit review")
     folder=Path(folder).resolve();parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
@@ -51,9 +53,16 @@ def prepare(folder,s,packer="",converter="",mode="none",*,reviewed=False,progres
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
     res=Analyzer(x,learn=False,cancel=stopped).run()
     w,h=target(res,meta)
-    _,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode)
+    if heartbeat:
+        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,heartbeat=True)
+        call,cave,state,clear=placement
+        local_review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,
+                      "mode":mode,"scale":2,"origin_x":16,"origin_y":16}
+    else:
+        _,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode)
+        local_review=None
     trial=checked_session(x,recs)
-    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget})
+    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
     edits=[{"va":r.va,"expected":r.expected.hex(),"new":r.new.hex(),"id":r.id} for r in recs]
@@ -67,6 +76,13 @@ def prepare(folder,s,packer="",converter="",mode="none",*,reviewed=False,progres
             with out.open("xb") as f:f.write(trial.xbe.data)
             for suffix,data in ((".xbetune-patch.json",trial.journal()),(".xbetune-lab.json",overlay),(".xbetune-overlay.json",edits)):
                 with Path(str(out)+suffix).open("x",encoding="utf-8") as f:json.dump(data,f,indent=2)
+            if local_review:
+                # Local-only reviewed reconstruction descriptor. Do not put
+                # retail addresses into the report or dashboard metadata.
+                from .diag_overlay_patcher import SCHEMA
+                hb={"schema":SCHEMA,"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256(),
+                    "heartbeat_review":local_review,"heartbeat_reviewed":True,"mode":mode}
+                with Path(str(out)+".xbetune-overlay-tool.json").open("x",encoding="utf-8") as f:json.dump(hb,f,indent=2)
             if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
         except Exception:
             shutil.rmtree(directory);raise
