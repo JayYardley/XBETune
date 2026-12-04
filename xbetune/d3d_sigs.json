@@ -269,6 +269,8 @@
 ]
 },
 "D3DTexture_GetSurfaceLevel2": {"conv":"stdcall","params":[{"name":"pThis","type":"D3DTexture *"},{"name":"Level","type":"UINT"}]},
+"D3DSurface_GetDesc": {"conv":"stdcall","params":[{"name":"pThis","type":"D3DResource *"},{"name":"pDesc","type":"D3DSURFACE_DESC *"}]},
+"D3DSurface_LockRect": {"conv":"stdcall","params":[{"name":"pThis","type":"D3DResource *"},{"name":"pLockedRect","type":"D3DLOCKED_RECT *"},{"name":"pRect","type":"const RECT *"},{"name":"Flags","type":"DWORD"}]},
 "D3DDevice_CreateTexture": {
 "conv": "stdcall",
 "params": [
