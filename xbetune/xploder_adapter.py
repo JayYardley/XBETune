@@ -211,24 +211,88 @@ def configured_helper(helper=None):
     return Path(p).resolve()
 
 def workspace(path,helper=None,*,runner=None,stopped=lambda:False):
+    """Legacy storage-only control: 32 KiB per section (64 KiB total)."""
+    return _workspace(path,helper,WORKSPACE_SECTION_BYTES,WORKSPACE_SECTION_BYTES,
+                      runner=runner,stopped=stopped)
+
+def shared_plan(parts):
+    """Pack named reviewed payload components into a strict shared 32 KiB.
+
+    Parts are (name, role, byte count); offsets are 16-byte aligned and
+    section capacities are page-aligned. This is a layout plan, not a
+    hook authorization or guest verification.
+    """
+    if not isinstance(parts,(list,tuple)) or not 2<=len(parts)<=64:
+        raise PatchError("Provide bounded code and data components")
+    offsets={"code":0,"data":0}; entries=[]; names=set()
+    for item in parts:
+        if not isinstance(item,(list,tuple)) or len(item)!=3:
+            raise PatchError("Invalid shared workspace component")
+        name,role,size=item
+        if (not isinstance(name,str) or not 1<=len(name)<=64 or
+            not name.isascii() or not all(c.isalnum() or c in "_-." for c in name)
+            or name in names or role not in ("code","data")
+            or type(size)!=int or not 1<=size<=WORKSPACE_SECTION_BYTES):
+            raise PatchError("Invalid or duplicate shared workspace component")
+        names.add(name)
+        offset=(offsets[role]+15)&~15
+        offsets[role]=offset+size
+        entries.append({"name":name,"role":role,"offset":offset,"bytes":size})
+    code,data=align(offsets["code"]),align(offsets["data"])
+    if not code or not data or code+data>WORKSPACE_SECTION_BYTES:
+        raise PatchError("Shared workspace exceeds 32 KiB after page alignment")
+    # Give remaining pages to writable storage; callers can reserve
+    # additional named code components explicitly before allocation.
+    data=WORKSPACE_SECTION_BYTES-code
+    return {"capacity_bytes":WORKSPACE_SECTION_BYTES,"code_bytes":code,
+            "data_bytes":data,"used_code_bytes":offsets["code"],
+            "used_data_bytes":offsets["data"],"components":entries}
+
+def shared_workspace(path,parts,helper=None,*,runner=None,stopped=lambda:False):
+    """Allocate exactly 32 KiB total, with independently mapped RX/RW pages.
+
+    All original bytes are recoverable. Return exact placed component VAs
+    and raw offsets; the caller still needs independent hook/loader review.
+    """
+    plan=shared_plan(parts)
+    raw,e,j=_workspace(path,helper,plan["code_bytes"],plan["data_bytes"],
+                       runner=runner,stopped=stopped)
+    x=Xbe(raw); sections=dict(zip(("code","data"),x.sections[-2:]))
+    placed=[]
+    for item in plan["components"]:
+        sec=sections[item["role"]];off=item["offset"];n=item["bytes"]
+        va=sec.vaddr+off;pos=sec.raw_addr+off
+        if (off%16 or off+n>min(sec.vsize,sec.raw_size) or
+            x.section_of_va(va)!=sec or x.read_va(va,n)!=bytes(n) or
+            x.va_to_off(va)!=pos):
+            raise PatchError("Shared component mapping differs")
+        placed.append({**item,"va":va,"raw_offset":pos})
+    return raw,{**e,"kind":"shared-workspace","layout":{**plan,"components":placed},
+                "section_placement_verified":True,"guest_verified":False},j
+
+def _workspace(path,helper,code_bytes,data_bytes,*,runner=None,stopped=lambda:False):
     helper=configured_helper(helper);src=Path(path)
     if not src.is_file() or src.stat().st_size>256*MAX_BYTES:raise PatchError("Invalid input size")
+    if (code_bytes%PAGE or data_bytes%PAGE or min(code_bytes,data_bytes)<PAGE
+        or code_bytes+data_bytes>WORKSPACE_BYTES):
+        raise PatchError("Invalid workspace section capacity")
+    total=code_bytes+data_bytes
     original=src.read_bytes();x=Xbe(original);first=validate(x)
     if first>MAX_HEADER or any(s.name in (".xbtcod",".xbtdat") for s in x.sections):raise PatchError("Unsupported header or existing XBETune workspace")
     if stopped():raise PatchError("Cancelled")
     with tempfile.TemporaryDirectory(prefix="xbetune-workspace-") as td:
         p=Path(td)/"workspace.xbe";p.write_bytes(original)
-        raw,c,_=allocate(p,helper,"code",WORKSPACE_SECTION_BYTES,runner=runner)
+        raw,c,_=allocate(p,helper,"code",code_bytes,runner=runner)
         if stopped():raise PatchError("Cancelled")
         p.write_bytes(raw)
-        raw,d,_=allocate(p,helper,"data",WORKSPACE_SECTION_BYTES,runner=runner)
+        raw,d,_=allocate(p,helper,"data",data_bytes,runner=runner)
     if stopped() or src.read_bytes()!=original:raise PatchError("Cancelled or source changed")
     y=Xbe(raw)
-    if len(raw)-len(original)!=WORKSPACE_BYTES or y.num_sections!=x.num_sections+2 or y.data[first:len(original)]!=original[first:]:raise PatchError("Workspace extent differs")
-    if [(s.name,s.flags,s.raw_size,s.vsize) for s in y.sections[-2:]]!=[(".xbtcod",6,32768,32768),(".xbtdat",3,32768,32768)]:raise PatchError("Workspace roles differ")
+    if len(raw)-len(original)!=total or y.num_sections!=x.num_sections+2 or y.data[first:len(original)]!=original[first:]:raise PatchError("Workspace extent differs")
+    if [(s.name,s.flags,s.raw_size,s.vsize) for s in y.sections[-2:]]!=[(".xbtcod",6,code_bytes,code_bytes),(".xbtdat",3,data_bytes,data_bytes)]:raise PatchError("Workspace roles differ")
     j={"xbetune_journal":4,"kind":KIND,"source_sha256":sha(original),"patched_sha256":sha(raw),"original_size":len(original),"original_header":original[:first].hex(),"header_extent":first}
     if restore(raw,j)!=original:raise PatchError("Workspace rollback differs")
-    return raw,{"backend":"XboxImageXploder","author":"Grimdoomer","kind":"workspace","mapped_bytes":WORKSPACE_BYTES,"code_bytes":32768,"data_bytes":32768,"sections":[c,d],"quality":"UNVERIFIED"},j
+    return raw,{"backend":"XboxImageXploder","author":"Grimdoomer","kind":"workspace","mapped_bytes":total,"code_bytes":code_bytes,"data_bytes":data_bytes,"sections":[c,d],"quality":"UNVERIFIED"},j
 
 def export(path,out,helper=None,kind="workspace",size=32768,*,runner=None,stopped=lambda:False):
     p=Path(path);out=Path(out);jp=Path(str(out)+".xbetune-patch.json")
