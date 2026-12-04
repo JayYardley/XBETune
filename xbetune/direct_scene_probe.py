@@ -163,3 +163,70 @@ def select(x,res,*,reviewed=False):
             try:return recipes(x,res,cave,state,reviewed=reviewed)
             except (PatchError,ValueError):continue
     raise PatchError("No validated disjoint preloaded placement")
+
+
+def validate(x,d):
+    cfg=d["scene_configuration"];apis=d["scene_apis"];target=d["scene_target"]
+    call,cave,state=d["call"],d["cave"],d["storage"]
+    dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
+    if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
+        or cfg["nominal_pixel_bytes"]!=dims[0]*dims[1]*(COLOR[color]+(DEPTH[depth] if depth else 0))):
+        raise PatchError("Invalid scene allocation configuration")
+    addresses=[call,cave,state,target,*apis.values()]
+    if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in addresses) or len(set(addresses))!=len(addresses):
+        raise PatchError("Invalid scene allocation addresses")
+    stub=blob(cave,target,state,apis,cfg);hook=b"\xe8"+_rel32(call,cave)
+    spans=[(call,5,True),(cave,len(stub),True),(state,SIZE,False),(target,1,True)]+[(v,1,True) for v in apis.values()]
+    for i,(va,n,execute) in enumerate(spans):
+        sec=x.section_of_va(va)
+        if (not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable)
+            or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
+            or any(va<b+m and b<va+n for b,m,_ in spans[:i])):
+            raise PatchError("Invalid scene allocation spans")
+    if x.read_va(call,5)!=hook or x.read_va(cave,len(stub))!=stub or x.read_va(state,SIZE)!=bytes(SIZE):
+        raise PatchError("Scene allocation probe code or storage differs")
+    return hook,stub
+
+def capture(read,state,cfg):
+    raw=read(state,SIZE)
+    if raw!=read(state,SIZE):raise PatchError("Scene allocation state changed during capture")
+    return summarize(raw,cfg)
+
+def prepare(path,out,*,reviewed=False,stopped=lambda:False):
+    if reviewed is not True:raise PatchError("Explicit review of a separate allocation-only test required")
+    import json,shutil
+    from pathlib import Path
+    from .analysis import Analyzer
+    from .xbe import Xbe
+    from . import patch_config as C
+    from .stage_probe import descriptor
+    src=Path(path);out=Path(out)
+    if src.is_symlink() or not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or src.parent.resolve() in out.resolve().parents:
+        raise PatchError("Choose a new output folder outside the original game directory")
+    x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
+    recs,info=select(x,res,reviewed=True);trial=checked_session(x,recs)
+    if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
+    out.mkdir()
+    try:
+        exe=out/src.name;exe.write_bytes(trial.xbe.data)
+        d=descriptor(x,trial.xbe,exe.name,info["call_va"],info["code_va"],info["state_va"],"direct_scene_allocation",
+                     pair_info={"scene_configuration":info["configuration"],"scene_apis":info["apis"],"scene_target":info["original_target"]})
+        meta={"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"direct-scene-allocation",
+              "patch_ids":[r.id for r in recs],"target_resolution":[]}
+        row={"path":exe.name,"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],
+             "status":"patched","configuration":C.binding(exe.name,meta)}
+        cfg=C.write(out,[row],src.parent)
+        C.verify(out,cfg,[row]);d["static_configuration"]=cfg
+        (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
+        (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
+        if Xbe.load(str(exe)).sha256()!=d["patched_sha256"]:raise PatchError("Candidate readback differs")
+    except Exception:
+        shutil.rmtree(out);raise
+    return d
+
+def main():
+    import argparse,json
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("xbe");p.add_argument("out")
+    p.add_argument("--reviewed",action="store_true");a=p.parse_args()
+    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed),indent=2))
+if __name__=="__main__":main()
