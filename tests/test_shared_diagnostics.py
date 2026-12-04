@@ -93,7 +93,9 @@ def test_shared_ledger_composition_and_heartbeat_reconstruction(tmp_path,monkeyp
     from xbetune import reviewed_heartbeat as H
     import xbetune.analysis as A
     raw=bytearray(input_fixture())
-    create,release,ct,rt,slot=0x11100,0x11120,0x11140,0x11160,0x12100
+    create,release,ct,rt,slot=0x11100,0x11120,0x11140,0x11160,0x13100
+    # The output slot must be writable .data, not read-only .rdata.
+    raw[0x3100:0x3104]=bytes(4)
     for site,target in ((create,ct),(release,rt)):
         off=0x1000+site-0x11000
         raw[off:off+5]=b"\xe8"+struct.pack("<i",target-site-5)
