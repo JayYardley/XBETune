@@ -246,3 +246,27 @@ def test_anamorphic_sd_and_existing_hd_not_assumed_to_be_4_3(monkeypatch):
     for source in ((720,480),(1280,720)):
         x,r,_,_=linear_fixture(source=source)
         assert not E.variants(x,r)
+
+
+def test_source_first_inventory_without_hd_or_compositor():
+    from xbetune import output_strategies as O
+    x,r,ins,a=fixture()
+    r.findings[0].data.update(width=640,height=480)
+    # Keep the explicit backbuffer bind and draw/present only.
+    start=next(i for i,v in enumerate(ins) if v[2]=="call" and v[3]==hex(a["D3DDevice_GetBackBuffer2"]))-1
+    ops=[(m,o) for _,_,m,o in ins[start:]]
+    bind=next(i for i,(m,o) in enumerate(ops) if m=="call" and o==hex(a["D3DDevice_SetRenderTarget"]))
+    draw=next(i for i,(m,o) in enumerate(ops) if m=="call" and o==hex(a["D3DDevice_DrawVerticesUP"]))
+    ops=ops[:bind+1]+ops[draw-4:]
+    ins=[(0x10000+i*5,5,m,o) for i,(m,o) in enumerate(ops)]
+    r.funcs[0x10000]=S(size=len(ins)*5,calls=[(va,int(o,16)) for va,_,m,o in ins if m=="call"])
+    r.disasm_function=lambda va:ins
+    result=O.inventory(x,r)
+    assert result["source_sd_dimensions"]==[[640,480]]
+    assert not result["source_hd_dimensions"] and not result["existing_hd_required"]
+    assert not result["sd_composite_leads"] and not result["hd_composite_leads"]
+    assert result["native_hd_conversion_lead"]
+    assert len(result["explicit_backbuffer_draw_leads"])==1
+    assert not result["new_compositor_implemented"]
+    r.branch_destinations.add(ins[-1][0])
+    assert not O.inventory(x,r)["explicit_backbuffer_draw_leads"]
