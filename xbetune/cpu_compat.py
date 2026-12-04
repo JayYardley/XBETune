@@ -79,3 +79,49 @@ def status_text(hardware):
     if mhz is None:return "CPU speed unknown. Clock-specific timing correction needs a confirmed CPU speed."
     if not p["timing_correction_recommended"]:return "Stock CPU timing (733 MHz nominal). No CPU timing correction recommended."
     return f"CPU timing compatibility recommended: {mhz} MHz. XBETune will look for timing constants in each XBE. No clock change or FPS unlock is requested. Correction is not yet applied."
+
+
+def frequency_helpers(xbe,res):
+    """Recognize a narrowly defined stdcall 64-bit frequency-output leaf.
+
+    This establishes a returned constant and ABI, not that it is the
+    correct timing source for every caller, or that a patch is safe.
+    Exact code shape plus independently discovered direct call sites.
+    No game-specific addresses, no wholesale constant replacement.
+    """
+    from .disasm import branch_target
+    pattern=re.compile(rb"\x8b\x44\x24\x04\x83\x60\x04\x00\xc7\x00("+re.escape(struct.pack("<I",STOCK_HZ))+b"|"+re.escape(struct.pack("<I",733000000))+rb")\x33\xc0\x40\xc2\x04\x00")
+    result=[];scanned=0;truncated=False
+    for sec in xbe.sections:
+        if not sec.executable or not sec.flags&2:continue
+        remaining=MAX_SCAN_BYTES-scanned
+        if remaining<=0:truncated=True;break
+        raw=xbe.section_bytes(sec)[:min(sec.vsize,sec.raw_size,remaining)]
+        scanned+=len(raw)
+        for m in pattern.finditer(raw):
+            if len(result)>=32:truncated=True;break
+            va=sec.vaddr+m.start()
+            fn=res.funcs.get(va)
+            if fn is None or fn.size<len(m[0]):continue
+            decoded=res.disasm_function(va)
+            expected=((0,4,"mov"),(4,4,"and"),(8,6,"mov"),(14,2,"xor"),(16,1,"inc"),(17,3,"ret"))
+            if tuple((a-va,n,mn) for a,n,mn,_ in decoded[:6])!=expected:continue
+            callers=[]
+            for parent in sorted(res.callers.get(va,())):
+                if len(callers)>=128:truncated=True;break
+                f=res.funcs.get(parent)
+                if f is None:continue
+                for site,target in f.calls:
+                    if target!=va:continue
+                    if len(callers)>=128:truncated=True;break
+                    if any(a==site and n==5 and mn=="call" and branch_target(mn,ops)==va for a,n,mn,ops in res.disasm_function(site)):
+                        callers.append(site)
+            if not callers:continue
+            result.append({"function_va":va,"frequency_immediate_va":va+10,"returned_hz":struct.unpack("<I",m[1])[0],
+                           "output_bits":64,"callee_stack_pop_bytes":4,"success_return":1,
+                           "decoded_direct_callers":sorted(set(callers)),
+                           "classification":"constant_frequency_output_leaf","semantic_use_verified":False,
+                           "runtime_patch_eligible":False})
+        if len(result)>=32:break
+    return {"schema":"xbetune-frequency-helper-leads-v1","helpers":result,"bytes_scanned":scanned,"truncated":truncated,
+            "notes":"Recognized output ABI and direct callers only. Review downstream timer use, firmware and initialization before patching."}

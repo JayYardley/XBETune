@@ -65,3 +65,20 @@ def test_reviewed_header_copy_and_two_new_sections():
     assert z.kernel_imports==x.kernel_imports and z.entry_point==x.entry_point
     raw[0x600]=1
     with pytest.raises(PatchError,match="zero-filled"):S.header_copy_plan(Xbe(raw),2)
+
+
+def test_inplace_table_metadata_extension():
+    raw=bytearray(build())
+    raw[0x600:0x600+3*56]=raw[0x280:0x280+3*56]
+    struct.pack_into("<I",raw,0x120,0x10600)
+    struct.pack_into("<I",raw,0x108,0x800)
+    x=Xbe(raw)
+    y,p=S.reserve_inplace_headers(x,analysis(),2,reviewed=True)
+    assert y.sections==x.sections and y.sections_addr==x.sections_addr and p["new_header_size"]==0x820
+    z,c=S.append_section(y,".xbtcode",4096,p["metadata_vas"][0],executable=True,reviewed=True)
+    z,d=S.append_section(z,".xbtdata",20480,p["metadata_vas"][1],writable=True,reviewed=True)
+    assert z.sections[:3]==x.sections and z.kernel_imports==x.kernel_imports
+    a=analysis();a.xrefs[0x10800]=[]
+    with pytest.raises(PatchError,match="references"):S.reserve_inplace_headers(x,a,2,reviewed=True)
+    raw[0x800]=1
+    with pytest.raises(PatchError,match="metadata slack"):S.inplace_section_plan(Xbe(raw),2)

@@ -37,3 +37,24 @@ def test_custom_cpu_control_restores_nonpreset(qt_app=None):
     w.setEditText("nonsense")
     with pytest.raises(ValueError):w.currentData()
     w.restore(None);assert w.currentData() is None
+
+
+def test_frequency_helper_requires_exact_leaf_and_decoded_caller():
+    from tests.synth import build
+    from xbetune.xbe import Xbe
+    from xbetune.disasm import disasm
+    raw=bytearray(build())
+    va=0x11100;site=0x11000
+    body=bytes.fromhex("8b44240483600400c700")+struct.pack("<I",C.STOCK_HZ)+bytes.fromhex("33c040c20400")
+    raw[0x1100:0x1100+len(body)]=body
+    raw[0x1000:0x1005]=b"\xe8"+struct.pack("<i",va-site-5)
+    x=Xbe(raw)
+    a=SimpleNamespace(funcs={va:SimpleNamespace(size=len(body)),site:SimpleNamespace(calls=[(site,va)])},
+                      callers={va:{site}},disasm_function=lambda p:disasm(x.read_va(p,len(body) if p==va else 5),p))
+    r=C.frequency_helpers(x,a)
+    assert len(r["helpers"])==1
+    h=r["helpers"][0]
+    assert h["returned_hz"]==C.STOCK_HZ and h["decoded_direct_callers"]==[site]
+    assert not h["runtime_patch_eligible"]
+    a.callers={}
+    assert C.frequency_helpers(x,a)["helpers"]==[]

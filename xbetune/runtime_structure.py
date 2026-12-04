@@ -45,8 +45,18 @@ def inspect(x):
             "last_section_executable":last.executable,"last_section_flags":last.flags,
             "last_section_ends_at_eof":last.raw_addr+last.raw_size==len(x.data),
             "new_section_review_required":True,"thunk_extension_review_required":True}
-    try:report["header_copy_plan"]=header_copy_plan(x,2)
-    except PatchError as exc:report["header_copy_plan"]={"eligible":False,"reason":str(exc)}
+    options={}
+    for n in (1,2,3):
+        try:options[str(n)]=header_copy_plan(x,n)
+        except PatchError as exc:options[str(n)]={"eligible":False,"reason":str(exc)}
+    report["header_copy_options"]=options
+    report["header_copy_plan"]=options["2"]
+    try:report["inplace_section_plan"]=inplace_section_plan(x,2)
+    except PatchError as exc:report["inplace_section_plan"]={"eligible":False,"reason":str(exc)}
+    try:
+        from .xploder_adapter import preflight
+        report["external_allocator_preflight"]={"eligible":True,**preflight(x)}
+    except PatchError as exc:report["external_allocator_preflight"]={"eligible":False,"reason":str(exc)}
     try:
         va,count=thunk_end(x);pad=_zero_run(x,va,4096)
         report.update({"thunk_terminator_va":va,"thunk_count":count,
@@ -95,7 +105,7 @@ def append_section(x,name,size,metadata_va,*,executable=False,writable=False,rev
     if not isinstance(name,str) or not 1<=len(name)<=8 or any(c not in ".abcdefghijklmnopqrstuvwxyz0123456789_" for c in name):
         raise PatchError("Invalid new section name")
     if any(s.name.casefold()==name.casefold() for s in x.sections):raise PatchError("Section name already exists")
-    if x.build_type not in ENTRY_KEYS or not x.sections or x.num_sections>=63:
+    if x.build_type not in ENTRY_KEYS or not x.sections or x.num_sections>=1024:
         raise PatchError("Unsupported section layout")
     header=x.sections_addr+56*x.num_sections
     if not x.base+0x178<=header or header+56>x.base+x.size_of_headers or _zero_run(x,header,56)!=56:
@@ -142,7 +152,7 @@ def header_copy_plan(x,extra_slots=2):
     and first raw/virtual section. No new file shift or section relocation.
     The plan is evidence of available bytes, not proof of absent references.
     """
-    if type(extra_slots)!=int or not 1<=extra_slots<=4 or not x.sections or x.num_sections+extra_slots>63 or x.build_type not in ENTRY_KEYS:
+    if type(extra_slots)!=int or not 1<=extra_slots<=4 or not x.sections or x.num_sections+extra_slots>1024 or x.build_type not in ENTRY_KEYS:
         raise PatchError("Unsupported section table layout")
     if not x.base==0x10000 or not 0x178<=x.size_of_headers<=len(x.data):
         raise PatchError("Unsupported header bounds")
@@ -201,3 +211,46 @@ def relocate_section_table(x,analysis,extra_slots=2,*,reviewed=False):
     if any(y.section_bytes(s)!=x.section_bytes(t) for s,t in zip(y.sections,x.sections)) or y.cert!=x.cert or y.libs!=x.libs or y.tls_addr!=x.tls_addr:
         raise PatchError("Relocated table changed original section or metadata content")
     return y,plan
+
+
+def inplace_section_plan(x,extra_slots=2):
+    """Use existing zero table slots and extend only the mapped metadata
+    area into verified zero header slack. Never move any existing field.
+    """
+    if type(extra_slots)!=int or not 1<=extra_slots<=4 or not x.sections or x.num_sections+extra_slots>1024 or x.build_type not in ENTRY_KEYS:
+        raise PatchError("Unsupported section table layout")
+    if x.base!=0x10000 or not 0x178<=x.size_of_headers<=len(x.data):raise PatchError("Unsupported header bounds")
+    table_end=x.sections_addr+56*x.num_sections
+    if x.sections_addr<x.base+0x178 or table_end+56*extra_slots>x.base+x.size_of_headers or _zero_run(x,table_end,56*extra_slots)!=56*extra_slots:
+        raise PatchError("Insufficient existing section table slots")
+    raw=[s.raw_addr for s in x.sections if s.raw_size]
+    if not raw:raise PatchError("No file-backed sections")
+    limit=min(min(raw),min(s.vaddr-x.base for s in x.sections),len(x.data))
+    meta=(x.size_of_headers+15)&~15
+    end=meta+16*extra_slots
+    if end>limit or any(x.data[x.size_of_headers:end]):
+        raise PatchError("Insufficient zero-filled metadata slack")
+    return {"eligible":True,"table_va":x.sections_addr,"new_header_size":end,"extra_slots":extra_slots,
+            "metadata_vas":[x.base+meta+16*i for i in range(extra_slots)],"review_required":True}
+
+def reserve_inplace_headers(x,analysis,extra_slots=2,*,reviewed=False):
+    if not reviewed:raise PatchError("Explicit in-place header expansion review required")
+    p=inplace_section_plan(x,extra_slots)
+    spans=[(x.sections_addr+56*x.num_sections,x.sections_addr+56*(x.num_sections+extra_slots)),
+           (x.base+x.size_of_headers,x.base+p["new_header_size"])]
+    def overlaps(a,b):return any(a<hi and lo<b for lo,hi in spans)
+    if any(overlaps(va,va+1) for va in list(analysis.xrefs)+list(getattr(analysis,"branch_destinations",()))) or any(overlaps(f.va,f.va+f.size) for f in analysis.funcs.values()):
+        raise PatchError("New section header storage has discovered references")
+    for off in (0x118,0x12c,0x14c,0x150,0x154,0x15c,0x164,0x168,0x16c,0x170):
+        ptr=struct.unpack_from("<I",x.data,off)[0]
+        if overlaps(ptr,ptr+1):raise PatchError("Existing metadata points into new storage")
+    for sec in x.sections:
+        for off in (20,28,32):
+            ptr=struct.unpack_from("<I",x.data,sec.header_off+off)[0]
+            if overlaps(ptr,ptr+1):raise PatchError("Existing section metadata points into new storage")
+    data=bytearray(x.data)
+    struct.pack_into("<I",data,0x108,p["new_header_size"])
+    y=Xbe(data)
+    if y.sections!=x.sections or y.kernel_imports!=x.kernel_imports or y.entry_point!=x.entry_point:
+        raise PatchError("Original executable identity changed")
+    return y,p

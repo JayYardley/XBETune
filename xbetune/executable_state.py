@@ -65,6 +65,8 @@ def describe(x,res):
     summary["analysis_kind"]="independent_scan" if res is not None else "header_and_catalog"
     if res is not None:
         # Retain each bounded, independently recognised lead and its location.
+        from .cpu_compat import frequency_helpers
+        summary["frequency_helpers"]=frequency_helpers(x,res)
         summary["leads"]=[{"category":f.category,"title":str(getattr(f,"title",f.category))[:160],"va":getattr(f,"va",None)} for f in list(res.findings)[:512]]
     return summary
 
