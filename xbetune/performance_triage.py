@@ -51,6 +51,10 @@ def for_report(report):
             out.append(advice("checkpoint_peak_growth",78,"The tracked high-water mark increased by at least 2 MiB between checkpoints.","Reproduce the largest-growth interval using the same save and route. Retain headroom; investigate temporary allocations and physical pages before reducing capacity."))
         if any(v["requested_bytes_delta"]<=-2*1048576 and v["matched_releases_delta"] for v in intervals):
             out.append(advice("checkpoint_release_activity",65,"Tracked requested bytes decreased alongside matched releases between checkpoints.","Investigate resource lifetime and whether the allocations recur. A decrease is not proof of unused arena capacity or reclaimed physical pages."))
+    from .allocation_order import clean as clean_order
+    order=clean_order(report.get("allocation_order"))
+    if order and order["pairs"] and not order["truncated"]:
+        out.append(advice("allocation_order_lead",58,"A large immediate contiguous request precedes a graphics-context request on a bounded static straight-line path.","Measure the later request and compare memory pressure across startup checkpoints. Do not reorder calls or reserve memory early without dependency and lifetime evidence."))
     timing=clean_timing(report.get("timing_inventory"))
     inv=R.clean_allocation_inventory(report.get("allocation_inventory"))
     # Static recognition only suggests which independent measurement might

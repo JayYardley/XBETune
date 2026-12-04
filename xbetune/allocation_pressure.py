@@ -68,7 +68,14 @@ def suggestions(res,limit=12):
     try:stats=stats_slot(x)
     except PatchError:return []
     idx=PlacementIndex(res);out=[]
-    leads,_=inventory(x,res)
+    leads,limited=inventory(x,res)
+    from .allocation_order import scan as ordering
+    rows,order_limited=ordering(x,res,leads)
+    later={r.later for r in rows} if not limited and not order_limited else set()
+    # Preserve surface-specific priority; among equally supported leads,
+    # prefer the later request in an observed static sequence.
+    from .allocation_inventory import KINDS
+    leads=sorted(leads,key=lambda v:(KINDS.index(v.context),v.call not in later,v.call,v.ordinal))
     for lead in leads[:128]:
         if lead.ordinal not in ARGS:continue
         call=lead.call

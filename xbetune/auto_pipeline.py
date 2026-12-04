@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=25
+DEVELOPMENT_REVISION=26
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -385,6 +385,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     r["recognition_summary"]=dict(Counter(R.token(f.category,64) for f in analysis.findings if R.token(f.category,64)).most_common(24))
                     from .allocation_inventory import summary as allocation_summary
                     r["allocation_inventory"]=allocation_summary(xbe,analysis)
+                    from .allocation_order import summary as order_summary
+                    r["allocation_order"]=order_summary(xbe,analysis)
                     from .allocation_lifetime import summary as lifetime_summary
                     r["allocation_lifetime"]=lifetime_summary(xbe,analysis)
                     from .heap_inventory import summary as heap_summary
