@@ -4,9 +4,9 @@
 
 ---
 
-# XBETune Beta 11.1
+# XBETune Beta 11.2
 
-**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug.exe`. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 11.1 hotfix notes](docs/BETA-11.1.md) · [Beta 11 release notes](docs/BETA-11.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
+**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug.exe`. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 11.2 hotfix notes](docs/BETA-11.2.md) · [Beta 11.1 notes](docs/BETA-11.1.md) · [Beta 11 release notes](docs/BETA-11.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
 
 ---
 

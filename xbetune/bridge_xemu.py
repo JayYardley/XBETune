@@ -90,7 +90,7 @@ def _read_manifest(path: Path, patched: Path, root_exe: Path) -> dict:
 
 def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str | Path, tool: str,
                     *, manifest_path: str | Path | None = None, backend: Optional[str] = None,
-                    progress: Optional[Callable[[str, int, int], None]] = None) -> dict:
+                    progress: Optional[Callable[[str, int, int], None]] = None, baseline_confirmed: bool = False) -> dict:
     """Repack an extracted folder with the Test Lab's patched default.xbe.
 
     Every file is staged by copying (rather than hardlinking) to preserve the
@@ -137,12 +137,14 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
     # Snapshot relative file paths before copying to reject links and special
     # files; a symlink could otherwise escape the selected game folder.
     entries: list[tuple[Path, Path]] = []
+    directories: list[Path] = []
     total_bytes = 0
     for base, dirs, files in os.walk(root, followlinks=False):
         base_path = Path(base)
         for name in dirs:
             if (base_path / name).is_symlink():
                 raise DiscBuildError("Game folder contains a symbolic-link directory: " + name)
+            directories.append((base_path/name).relative_to(root))
         for name in files:
             source = base_path / name
             if source.is_symlink() or not source.is_file():
@@ -171,6 +173,7 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
             tmp = Path(temp)
             staging = tmp / "game"
             staging.mkdir()
+            for rel in directories:(staging/rel).mkdir(parents=True,exist_ok=True)
             status("Preparing extracted game files", 0, total_bytes)
             for source, rel in entries:
                 dest = staging / rel
@@ -183,9 +186,11 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
             status("Preparing extracted game files", completed, total_bytes)
             if manifest and _file_hash(staging / "default.xbe") != manifest["patched_sha256"].lower():
                 raise DiscBuildError("Staged test XBE failed its hash check; input changed during copying")
-            from .media_dependencies import require, DependencyError
+            from .media_dependencies import require,require_copy, DependencyError
             status("Checking external game dependencies",0,1)
-            try: dependency_report=require(staging)
+            if baseline_confirmed and (not manifest or _file_hash(original)!=manifest["source_sha256"].lower()):
+                raise DiscBuildError("Confirmed baseline requires an exact original manifest")
+            try: dependency_report=require_copy(staging,root) if baseline_confirmed else require(staging)
             except DependencyError as exc:raise DiscBuildError(str(exc)) from exc
             tmp_iso = tmp / "test.iso"
             if kind == "xdvdfs":
@@ -253,7 +258,8 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
             status("Disc image ready for xemu (rendering remains unverified)", 1, 1)
             return {"iso": str(output), "report": str(sidecar), "bytes": report["iso_bytes"],
                     "packer": kind, "quality": "UNVERIFIED",
-                    "xbe_readback_verified": readback_verified}
+                    "xbe_readback_verified": readback_verified,
+                    "preexisting_unresolved_count":len(dependency_report.get("preexisting_unresolved_paths",[]))}
     except Exception:
         for p in reversed(made):
             p.unlink(missing_ok=True)

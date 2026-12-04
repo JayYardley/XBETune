@@ -232,3 +232,19 @@ def test_pending_retry_button_visible_outside_scroll(tmp_path,source,monkeypatch
         assert w.retry_btn.parentWidget() is w.centralWidget()
         assert "noise" not in w.description.text()
     finally:w.close();w.deleteLater();app.processEvents()
+
+
+def test_working_original_debug_references_do_not_block_automatic_test(tmp_path,source,monkeypatch):
+    from tests.test_media_dependencies import sample
+    source.write_bytes(sample(b"systemdata\\bump_light.tga",b"systemdata\\muteki01.tga",b"systemdata\\wave02.bmp",b"systemdata\\yurayuraTest.bmp"))
+    (source.parent/"asset.dat").write_bytes(b"asset")
+    (source.parent/"empty").mkdir()
+    original,_,_=known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source.parent,HW)
+    reports=tmp_path/"reports";baseline=P.report(folder,s,reports,"works")
+    s,_=P.advance(folder,s,reports,str(tmp_path/"kb.json"))
+    assert s["phase"]=="test" and not s["current"]["media_pending"]
+    assert "4 unresolved static path" in s["current"]["media_note"]
+    assert s["reports"]==[baseline["report_id"]]
+    assert (folder/s["current"]["directory"]/"game"/"empty").is_dir()
+    assert source.read_bytes()==original

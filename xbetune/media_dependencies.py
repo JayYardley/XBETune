@@ -15,7 +15,9 @@ EXTS=frozenset("xbe xpr xmv bink bik wmv wav wma ogg mp3 adx sfd pak pck dat bin
 ASCII=re.compile(rb"[\x20-\x7e]{2,}")
 WIDE=re.compile(rb"(?:[\x20-\x7e]\x00){2,}")
 PATH=re.compile(r"^[A-Za-z0-9_ .!()+@&%$~,'#\-\[\]/\\:*?]+$")
-class DependencyError(ValueError):pass
+class DependencyError(ValueError):
+    def __init__(self,message,report=None):
+        super().__init__(message);self.report=report
 
 @dataclass(frozen=True)
 class Reference:
@@ -130,6 +132,7 @@ def inventory(root):
             p=Path(base)/n
             if p.is_symlink():raise DependencyError("Linked game asset: "+str(p))
             rel=p.relative_to(root).as_posix().casefold()
+            if rel in paths or rel in dirs:raise DependencyError("Ambiguous case-insensitive media path: "+rel)
             if p.is_dir():dirs.add(rel)
             elif p.is_file():paths[rel]=p
             else:raise DependencyError("Special game asset: "+str(p))
@@ -146,7 +149,7 @@ def check(root,entry="default.xbe"):
     paths,dirs=inventory(root)
     start=entry.replace("\\","/").casefold()
     if start not in paths:raise DependencyError("Missing boot executable: "+entry)
-    todo=[start];visited=set();missing=[];warnings=[];reports=[]
+    todo=[start];visited=set();missing=[];missing_paths=[];warnings=[];reports=[]
     while todo:
         rel=todo.pop()
         if rel in visited:continue
@@ -167,7 +170,8 @@ def check(root,entry="default.xbe"):
                 # a filename is formatted dynamically.
                 prefix=r["path"].rsplit("/",1)[0] if "/" in r["path"] else ""
                 if explicit_disc_path(r["text"]) and prefix and not any(c in prefix for c in "%*?"):
-                    if prefix.casefold() not in dirs:missing.append(rel+" -> "+prefix+"/ (dynamic path directory)")
+                    if prefix.casefold() not in dirs:
+                        message=rel+" -> "+prefix+"/ (dynamic path directory)";missing.append(message);missing_paths.append(message)
                 continue
             if not r["required"]:
                 if r["directory"]:
@@ -180,7 +184,8 @@ def check(root,entry="default.xbe"):
             # An extensionless absolute path may name either a file or a directory.
             extensionless="." not in name.rsplit("/",1)[-1]
             matches=[p for p in candidates if p in (dirs if r["directory"] else paths) or (extensionless and p in dirs)]
-            if not matches:missing.append(rel+" -> "+r["text"])
+            if not matches:
+                message=rel+" -> "+r["text"];missing.append(message);missing_paths.append(message)
             elif not r["directory"] and matches[0].endswith(".xbe"):todo.append(matches[0])
         # Standalone executables with no file-opening imports can legitimately
         # contain no supplementary data. An unresolved open/enumeration path
@@ -190,13 +195,51 @@ def check(root,entry="default.xbe"):
             if not refs or any(r["scope"]=="dynamic_media" for r in refs) or not any(r["scope"]=="system_or_external" or r["required"] for r in refs):
                 missing.append(rel+": file-open imports with unresolved paths; supply complete original media")
         if report["file_imports"]:warnings.append(rel+": runtime file calls may construct additional paths")
-    return {"ready":not missing,"missing":sorted(set(missing)),"warnings":sorted(set(warnings)),"executables":reports,
+    return {"ready":not missing,"missing":sorted(set(missing)),"missing_paths":sorted(set(missing_paths)),"warnings":sorted(set(warnings)),"executables":reports,
             "assurance":"static_dependency_preflight_only"}
 
 def require(root,entry="default.xbe"):
     report=check(root,entry)
-    if not report["ready"]:raise DependencyError("Missing or unresolved game dependencies; packaging/testing blocked:\n"+"\n".join(report["missing"][:20]))
+    if not report["ready"]:raise DependencyError("Missing or unresolved game dependencies; packaging/testing blocked:\n"+"\n".join(report["missing"][:20]),report)
     return report
+
+SIDECARS=(".xbetune-lab.json",".xbetune-patch.json",".xbetune-xiso.json")
+
+def require_copy(root,original_root):
+    """For an explicitly confirmed working original, compare copied media
+    and tolerate only identical pre-existing unresolved static path leads.
+
+    A working baseline is a user observation, not proof every game stage
+    is playable. Keep warnings local and do not waive new missing files,
+    ambiguous inventories, incomplete scans or standalone-XBE checks.
+    """
+    root=Path(root);original_root=Path(original_root)
+    if root.resolve()==original_root.resolve():raise DependencyError("Test copy must be separate from original media")
+    original,original_dirs=inventory(original_root);copied,copied_dirs=inventory(root)
+    original={k:p for k,p in original.items() if not k.endswith(SIDECARS)}
+    if set(original)!=set(copied) or original_dirs!=copied_dirs:
+        raise DependencyError("Test copy does not preserve the original game file and directory inventory")
+    for name,path in original.items():
+        if name!="default.xbe" and path.stat().st_size!=copied[name].stat().st_size:
+            raise DependencyError("Copied game asset size differs: "+name)
+    # A lone XBE is not evidence of a complete original game.
+    if len(original)<=1:return require(root)
+    try:return require(root)
+    except DependencyError as exc:
+        report=exc.report
+        if report is None:raise
+        before=check(original_root)
+        existing=set(before["missing_paths"])
+        # Do not allow an incomplete baseline scan to authorize a waiver.
+        if set(before["missing"])-existing:raise
+        tolerated=sorted(set(report["missing_paths"])&existing)
+        if set(report["missing"])-set(tolerated):raise
+        report["ready"]=True
+        report["missing"]=[]
+        report["preexisting_unresolved_paths"]=tolerated
+        report["warnings"]=sorted(set(report["warnings"])|{"Pre-existing unresolved static reference: "+v for v in tolerated})
+        report["assurance"]="matched_original_inventory_and_static_paths; baseline_self_reported"
+        return report
 
 def require_image(image,xdvdfs=None,cci_converter=None):
     """Inspect actual disc content, not merely a prior sidecar or filename."""

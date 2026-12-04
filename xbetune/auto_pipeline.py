@@ -358,11 +358,11 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         return s,analysis
 
 
-def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lambda:False):
+def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lambda:False,*,baseline_confirmed=False):
     """Prepare an isolated full folder, not a disc containing only an XBE."""
     import shutil
     from .game_coverage import _safe_tree
-    from .media_dependencies import require
+    from .media_dependencies import require,require_copy
     media=Path(media).resolve();dest=Path(dest).resolve()
     if media==dest or media in dest.parents:raise PipelineError("Output must be outside the game folder.")
     if dest.exists():raise PipelineError("Game output already exists.")
@@ -373,6 +373,12 @@ def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lam
     if shutil.disk_usage(dest.parent).free<size+64*1024*1024:raise PipelineError("Not enough space for a complete game copy.")
     temp=Path(tempfile.mkdtemp(prefix=".game-",dir=dest.parent))
     try:
+        # Preserve empty original directories as well as files.
+        for base,dirs,_ in os.walk(media,followlinks=False):
+            for name in dirs:
+                d=Path(base)/name
+                if d.is_symlink():raise PipelineError("Game directory changed during copying.")
+                (temp/d.relative_to(media)).mkdir(parents=True,exist_ok=True)
         for p in paths:
             if stopped():raise PipelineError("Game preparation stopped.")
             if p==entry[0] or p.name.lower().endswith((".xbetune-lab.json",".xbetune-patch.json",".xbetune-xiso.json")):continue
@@ -380,8 +386,11 @@ def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lam
             output=temp/p.relative_to(media);output.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,output)
         shutil.copy2(patched,temp/"default.xbe")
         if digest(temp/"default.xbe")!=meta["patched_sha256"]:raise PipelineError("Copied test executable failed verification.")
-        progress("Checking complete game dependencies…");require(temp)
+        if digest(entry[0])!=meta["source_sha256"]:raise PipelineError("Original executable changed during copying.")
+        progress("Checking complete game dependencies…")
+        report=require_copy(temp,media) if baseline_confirmed else require(temp)
         temp.rename(dest)
+        return report
     finally:
         if temp.exists():shutil.rmtree(temp)
 
@@ -396,26 +405,30 @@ def validate_test_media(folder,s):
         if stamp and stamp!=[st.st_size,st.st_mtime_ns]:raise PipelineError("The prepared disc changed. Restore the test output.")
     if c.get("media_pending"):raise PipelineError("Complete game preparation is unfinished. Retry before reporting.")
 
+def dependency_note(count):
+    return (" "+str(count)+" unresolved static path references were already absent in the original; testing can continue. This does not prove every game stage works.") if count else ""
+
 def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
     """A folder is preferred for hardware, an independently checked disc for xemu."""
     c=s["current"];directory=Path(out).parent
     c["media_pending"]=True;save(folder,s)
     errors=[]
+    baseline_confirmed=any(h.get("key")=="baseline" and h.get("outcome")=="works" and h.get("sha256")==s["source_sha256"] for h in s["history"])
     if packer and s["hardware"].get("environment")!="original_xbox" and not stopped():
         try:
             progress("Preparing test disc…")
             from .bridge_xemu import build_test_xiso
             disc=directory/"test.iso"
-            info=build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress(stage))
+            info=build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress(stage),baseline_confirmed=baseline_confirmed)
             if not info.get("xbe_readback_verified"):raise PipelineError("Disc contents were not independently verified.")
             st=disc.stat();c["disc"]="test.iso";c["disc_stamp"]=[st.st_size,st.st_mtime_ns]
-            c["media_note"]="Complete test disc. Open it in xemu.";c["media_pending"]=False;save(folder,s);return
+            c["media_note"]="Complete test disc. Open it in xemu."+dependency_note(info.get("preexisting_unresolved_count",0));c["media_pending"]=False;save(folder,s);return
         except Exception as e:errors.append(str(e))
     if not stopped() and s["hardware"].get("environment")!="xemu":
         try:
             progress("Preparing complete game folder…")
-            prepare_game_copy(media,out,directory/"game",meta,progress,stopped)
-            c["game_folder"]="game";c["media_note"]="Complete test game folder. Transfer it to your Xbox without replacing your original game.";c["media_pending"]=False;save(folder,s);return
+            dependency=prepare_game_copy(media,out,directory/"game",meta,progress,stopped,baseline_confirmed=baseline_confirmed)
+            c["game_folder"]="game";c["media_note"]="Complete test game folder. Transfer it to your Xbox without replacing your original game."+dependency_note(len((dependency or {}).get("preexisting_unresolved_paths",[])));c["media_pending"]=False;save(folder,s);return
         except Exception as e:errors.append(str(e))
     c["media_note"]="Complete test preparation is unfinished. "+(" ".join(errors) if errors else "Required disc tools or complete game files are unavailable.")
     save(folder,s)

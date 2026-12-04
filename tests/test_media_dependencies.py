@@ -120,3 +120,30 @@ def test_optional_budget_preserves_explicit_dynamic_disc_paths():
     result=scan(Xbe(raw),limit=8)
     assert not result["truncated"] and result["advisory_truncated"]
     assert any(v["scope"]=="dynamic_media" and v["path"]=="Movies/%s.xmv" for v in result["references"])
+
+
+def test_working_copy_tolerates_only_existing_unresolved_paths(tmp_path):
+    import shutil
+    from xbetune.media_dependencies import require_copy
+    original=tmp_path/"original";original.mkdir()
+    strings=[b"systemdata\\bump_light.tga",b"systemdata\\muteki01.tga",b"systemdata\\wave02.bmp",b"systemdata\\yurayuraTest.bmp"]
+    (original/"default.xbe").write_bytes(sample(*strings))
+    (original/"asset.dat").write_bytes(b"asset")
+    (original/"empty").mkdir()
+    copy=tmp_path/"copy";shutil.copytree(original,copy)
+    with pytest.raises(DependencyError):require(copy)
+    result=require_copy(copy,original)
+    assert result["ready"] and len(result["preexisting_unresolved_paths"])==4
+    (copy/"default.xbe").write_bytes(sample(*strings,b"D:\\new\\missing.map"))
+    with pytest.raises(DependencyError,match="missing.map"):require_copy(copy,original)
+    (copy/"default.xbe").write_bytes(sample(*strings))
+    (copy/"asset.dat").unlink()
+    with pytest.raises(DependencyError,match="inventory"):require_copy(copy,original)
+
+def test_copy_never_waives_missing_assets_from_lone_xbe(tmp_path):
+    import shutil
+    from xbetune.media_dependencies import require_copy
+    original=tmp_path/"original";original.mkdir()
+    (original/"default.xbe").write_bytes(sample(b"D:\\maps\\start.map"))
+    copy=tmp_path/"copy";shutil.copytree(original,copy)
+    with pytest.raises(DependencyError,match="start.map"):require_copy(copy,original)
