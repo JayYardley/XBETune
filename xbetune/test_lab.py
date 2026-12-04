@@ -258,6 +258,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     if timing is not None:manifest["timing_inventory"]=timing
     from .render_dependencies import inventory as rendering_dependencies
     manifest["render_dependencies"]=rendering_dependencies(res)
+    from .nv2a_dependencies import summary as gpu_summary
+    manifest["nv2a_dependencies"]=gpu_summary(res)
     from .strategy_knowledge import Index
     strategy=Index(xbe,res).signature(experiment)
     if strategy is not None:manifest["strategy_signature"]=strategy

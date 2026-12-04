@@ -13,3 +13,8 @@ Future research: Xbox-specific swap/resolve restrictions; explicit BufferSurface
 ## Rendering dependency inventory
 
 Named call-site evidence is now included in local preflight and bounded, address-free reports. Recognized stencil clears/enables, blend/alpha sampling state, explicit depth/render targets, backbuffer indices, dynamic index arguments, runtime AA state, copies/locks, tile setup and scaling calls flag affected experiments. A call-site observation is not evidence that a particular mode executes the call; missing symbol coverage is not evidence of absence. Destination-alpha factor decoding and inline NV2A state writes are not yet supported. Existing hard conversion safeguards remain intact.
+
+
+## Inline GPU command leads
+
+The analyzer also examines bounded sequences of contiguous decoded immediate stores for plausible NV2A command packets. Method identifiers and field encodings were cross-checked using the public xemu implementation (`hw/xbox/nv2a/nv2a_regs.h` and `pfifo.c`). No proprietary documentation is distributed. Only two or more complete recognized packets through a common non-stack register are considered; interior branch targets invalidate a candidate. These are conditional leads, not proof of GPU submission or active render-state configuration. Reports share counts, not code or addresses. No GPU commands are rewritten by this pass.

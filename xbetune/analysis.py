@@ -132,6 +132,8 @@ class AnalysisResult:
         self.timing_inventory = Inventory()
         self.computed_dimensions: list = []
         self.surface_layouts: list = []
+        from .nv2a_dependencies import Inventory as GPUInventory
+        self.nv2a_inventory=GPUInventory()
 
     def func_at(self, va):
         i = bisect.bisect_right(self.starts, va) - 1
@@ -322,6 +324,7 @@ class Analyzer:
             stats["insns"] += len(insns)
             self._process(fi, insns)
             self.res.timing_inventory.instructions(xbe,fi,insns)
+            self.res.nv2a_inventory.instructions(insns)
             fi.fp = fingerprint(insns, in_image, self.kslots)
         res.stats.update(stats)
 
@@ -1201,6 +1204,7 @@ class Analyzer:
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
             self.find_media_dependencies()
             self.res.timing_inventory.finish(self.xbe,self.res)
+            self.res.nv2a_inventory.finish(self.res.branch_destinations)
         stage("graphics_analysis", graphics)
         self.progress("textures", 0.84)
         def textures():
