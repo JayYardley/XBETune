@@ -34,7 +34,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         if not isinstance(pair_info,dict):raise PatchError("Missing paired surface identity")
         d.update({k:pair_info[k] for k in ("release","surface_target","release_target","output_slot")})
         validate(patched,d)
-    if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw"):
+    if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels"):
         from .direct_scene_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing direct scene allocation identity")
         d.update({k:pair_info[k] for k in ("scene_configuration","scene_apis","scene_target","scene_presentation_argc")})
@@ -100,7 +100,7 @@ def validate_descriptor(path):
         from .surface_lifetime import validate
         hook,stub,_=validate(x,d)
         return d,hook,stub
-    if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw"):
+    if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels"):
         from .direct_scene_probe import validate
         return d,*validate(x,d)
     if mode=="surface_observation":
@@ -166,7 +166,7 @@ def capture(path,monitor):
             raise DebugError("Paired surface hook changed during capture")
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
                 "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
-    if d["mode"] in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw"):
+    if d["mode"] in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels"):
         from .direct_scene_probe import capture as capture_scene
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
         if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
@@ -174,7 +174,17 @@ def capture(path,monitor):
         def verify():
             if any(raw is None or len(raw)!=16 or read(v,16)!=raw for v,raw in signatures):raise DebugError("Borrowed graphics API signatures differ")
             if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:raise DebugError("Scene allocation hook differs")
-        verify();result=capture_scene(read,d["storage"],d["scene_configuration"],binding="draw" if d["mode"]=="direct_scene_draw" else "state" if d["mode"]=="direct_scene_state" else d["mode"]=="direct_scene_binding");verify()
+        pixel_mode=d["mode"]=="direct_scene_pixels"
+        if pixel_mode:
+            running=monitor.running_image()
+            if running.rsplit("\\",1)[-1].casefold()!=d["output_filename"].casefold():
+                raise DebugError("Running executable name differs from the private pixel test")
+        verify()
+        result=capture_scene(read,d["storage"],d["scene_configuration"],
+            binding="pixels" if pixel_mode else "draw" if d["mode"]=="direct_scene_draw" else "state" if d["mode"]=="direct_scene_state" else d["mode"]=="direct_scene_binding",
+            excluded=[(s.vaddr,s.vaddr+s.vsize) for s in x.sections] if pixel_mode else ())
+        verify()
+        if pixel_mode and monitor.running_image()!=running:raise DebugError("Running executable changed during pixel capture")
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
                 "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),
                 "mode":d["mode"],**result}
