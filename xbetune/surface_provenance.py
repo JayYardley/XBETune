@@ -157,25 +157,29 @@ def flow(x,res,fn,ins,emit,helpers=None,audit=None):
             if rt and rt[0]=="surface":
                 emit("render_target_bindings",active,va,origin=rt[1],depth_origin=depth[1] if depth and depth[0]=="surface" else None)
                 bound=(rt[1],va)
+                if audit:audit("binding_depth_status",active,va,origin=rt[1],status="explicit_null" if depth==("imm",0) else "tracked" if depth and depth[0]=="surface" else "unknown")
                 if depth and depth[0]=="surface" and depth[1]!=rt[1] and rt[1] in sizes and depth[1] in sizes:
                     dims=sizes[rt[1]];z=sizes[depth[1]]
                     emit("paired_surface_arguments",active,va,origin=rt[1],depth_origin=depth[1],dimensions=dims,depth_dimensions=z)
                     emit("paired_dimensions_match" if dims==z else "paired_dimensions_differ",active,va,origin=rt[1],depth_origin=depth[1])
             last_copy=None
         elif name=="D3DDevice_SetViewport":
-            v=absolute_out(x,a.get("pViewport"))
+            v=absolute_out(x,a.get("pViewport"));recognized=False
             if bound and v is not None and all(slot(x,f"dword ptr [{v+i*4:#x}]") is not None and v+i*4 in local_scalars for i in range(6)):
                 left,top,w,h,zmin,zmax=(local_scalars[v+i*4] for i in range(6))
                 if all(type(n)==int and 0<=n<=4096 for n in (left,top)) and all(type(n)==int and 1<=n<=4096 for n in (w,h)) and zmin==0 and zmax==0x3f800000 and bound[0] in sizes:
                     dims=sizes[bound[0]]
                     kind="viewport_exceeds_surface" if left+w>dims[0] or top+h>dims[1] else "viewport_dimensions_match" if (left,top,w,h)==(0,0,*dims) else "viewport_other_dimensions"
                     emit(kind,active,va,origin=bound[0],binding_call=bound[1],viewport=(left,top,w,h),surface_dimensions=dims)
+                    recognized=True
+            if audit and bound and not recognized:audit("viewport_unknown",active,va,origin=bound[0],binding_call=bound[1])
             last_copy=None
         elif name=="D3DDevice_CopyRects":
             src,dst=a.get("pSourceSurface"),a.get("pDestinationSurface")
             if audit:
                 for role,v in (("copy_source",src),("copy_destination",dst)):
-                    if v and v[0]=="surface":audit(role,active,va,origin=v[1],other_origin=(dst if role=="copy_source" else src))
+                    if v and v[0]=="surface":audit(role,active,va,origin=v[1],other_origin=(dst if role=="copy_source" else src),
+                        whole=a.get("pSourceRectsArray")==("imm",0) and a.get("cRects")==("imm",0) and a.get("pDestPointsArray")==("imm",0))
             if src and dst and src[0]=="surface" and dst[0]=="backbuffer":
                 emit("copy_to_backbuffer",active,va,origin=src[1],backbuffer_origin=dst[1])
                 last_copy=(src[1],va,dst[1])
