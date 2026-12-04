@@ -137,9 +137,11 @@ def test_standard_debug_candidate(tmp_path):
     root=tmp_path/"standard";J.export(root,result,m)
     ini=(root/"xbetune.ini").read_bytes()
     manifest,sigs,size=load(root/"runtime-probe.json")
-    assert size==48 and manifest["standard_debug_version"]==1
+    assert size==48 and manifest["standard_debug_version"]==2
+    assert manifest["scratch_bytes"]==4608
+    assert manifest["diagnostic_budget"]["fits_payload"]
     patched=Xbe(result)
-    state=struct.pack("<12I",2,len(ini),1,1,16384,4096,733333333,64,233000000,0,zlib.crc32(ini)&0xffffffff,0x31444258)
+    state=struct.pack("<12I",2,len(ini),1,1,16384,4096,733333333,64,233000000,0,zlib.crc32(ini)&0xffffffff,0x32444258)
     def read(va,n,regions):
         if va==m["state_va"] and n==48:return state
         return patched.read_va(va,n)

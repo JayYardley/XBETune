@@ -107,6 +107,48 @@ def test_native_adapter_read_only_and_fallback(library):
     assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==0
     assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(733333333,64,233000000,0)
 
+    # Exercise streaming with short reads, CRLF split across chunks, late
+    # duplicate keys, full file fingerprint and strict EOF/size bounds.
+    import zlib
+    Query=ctypes.CFUNCTYPE(U,V)
+    @Query
+    def query(buf):
+        stats=(U*9).from_address(buf)
+        stats[1]=16384;stats[2]=4096
+        return 0
+    class KM(ctypes.Structure):
+        _fields_=[("core",K),("query",Query)]
+    km=KM(k,query)
+    stream=library.xbt_load_standard_debug_stream
+    stream.argtypes=[ctypes.POINTER(KM),ctypes.c_char_p,U,V,U,V,U,ctypes.POINTER(U)]
+    stream.restype=ctypes.c_int
+    stream_scratch=ctypes.create_string_buffer(R.STANDARD_STREAM_SCRATCH)
+    profile=("["+d["section"]+"]\r\ncpu_hz=1400000000\r\nram_mb=128\r\ngpu_hz=0\r\ntiming_mode=1").encode()
+    state["open_status"]=0
+    def streaming(raw,expected,read_ok=True):
+        state["raw"]=raw;state["events"].clear()
+        words=(U*11)()
+        assert stream(ctypes.byref(km),blob,len(blob),path,len(path),stream_scratch,len(stream_scratch),words)==expected
+        assert words[10]==0x32444258
+        assert words[2:5]==[1,16384,4096]
+        assert words[5:9]==([1400000000,128,233000000,1] if expected else [733333333,64,233000000,0])
+        assert words[0]==(len(raw) if read_ok else 0)
+        assert words[9]==((zlib.crc32(raw)&0xffffffff) if read_ok else 0)
+        assert state["events"][-1][0]=="close"
+    large=b"; comment\r\n"*3000+profile
+    streaming(large,1)
+    streaming(large+b"\r\nram_mb=64\n",0)
+    streaming(large+b"\r",0)
+    streaming(large+b"\n"+b";"+b"x"*4096+b"\n",0)
+    streaming(large+b"\n["+d["section"].encode()+b"]\n",0)
+    streaming(large+b"\n\x00",0)
+    full=profile+b"\n"
+    full+=b";"+b"x"*(R.MAX_INI_BYTES-len(full)-1) # malformed long line, full bounded read
+    streaming(full,0)
+    streaming(full+b"x",0,False)
+    state["close_status"]=1
+    streaming(large,0,False)
+
 
 def test_atomic_hardware_profile_parser(library):
     U=ctypes.c_uint

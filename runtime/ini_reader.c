@@ -379,3 +379,132 @@ int xbt_load_standard_debug(const xbt_kernel_memory *k,const unsigned char *blob
     out[10]=0x31444258u; /* XBD1, little-endian */
     return (int)ok;
 }
+
+
+/* Standard debug v2: bounded streaming profile parser. 4096-byte line
+ * storage plus a 512-byte I/O chunk, no large stack buffer. Consume the
+ * complete file even after syntax errors so the fingerprint describes
+ * the bytes actually read. Never publish a partially parsed profile. */
+#define XBT_STREAM_CHUNK 512u
+#define XBT_STREAM_SCRATCH (MAX_LINE+XBT_STREAM_CHUNK)
+typedef struct {
+    u32 seen,active,found,bad;
+    u32 values[4];
+} xbt_stream_profile;
+
+static int xbt_stream_line(xbt_stream_profile *p,const char *line,u32 n,const char *section) {
+    static const char *const keys[4]={"cpu_hz","ram_mb","gpu_hz","timing_mode"};
+    static const u32 limits[4]={2000000000u,256u,1000000000u,2u};
+    u32 a=0,b=n,k,e,i,v;
+    while(a<b && space(line[a]))a++;
+    while(b>a && space(line[b-1]))b--;
+    if(a==b || line[a]=='#' || line[a]==';')return 1;
+    if(line[a]=='['){
+        if(b-a<3 || line[b-1]!=']')return 0;
+        p->active=(u32)eq(line+a+1,b-a-2,section,length(section,MAX_SECTION+1));
+        if(p->active && ++p->seen>1)return 0;
+        return 1;
+    }
+    if(!p->active)return 1;
+    k=a;
+    while(k<b && line[k]!='=')k++;
+    if(k==b)return 0;
+    e=k;while(e>a && space(line[e-1]))e--;
+    for(i=0;i<4;i++)if(eq(line+a,e-a,keys[i],length(keys[i],16)))break;
+    if(i==4)return 1;
+    if(p->found&(1u<<i))return 0;
+    k++;while(k<b && space(line[k]))k++;
+    if(k==b || b-k>10)return 0;
+    v=0;
+    for(;k<b;k++){
+        u32 d;
+        if(line[k]<'0' || line[k]>'9')return 0;
+        d=(u32)(line[k]-'0');
+        if(v>429496729u || (v==429496729u && d>5u))return 0;
+        v=v*10u+d;
+    }
+    if(v>limits[i])return 0;
+    p->values[i]=v;p->found|=1u<<i;
+    return 1;
+}
+
+static int xbt_stream_hardware(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
+                              char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,
+                              xbt_hardware *out,u32 *bytes_read,u32 *crc_out) {
+    xbt_string name;xbt_object obj;xbt_io io;xbt_large pos;
+    xbt_stream_profile p={0,0,0,0,{0,0,0,0}};
+    void *handle=0;
+    u32 count=0,crc=0xffffffffu,n,status,ok=0,line_len=0,previous_cr=0,calls=0;
+    char *chunk;
+    const char *section;
+    *bytes_read=0;*crc_out=0;xbt_stock_hardware(out);
+    if(!k || !k->image || !k->open || !k->read || !k->close || !k->irql ||
+       !path || !scratch || scratch_capacity!=XBT_STREAM_SCRATCH ||
+       path_capacity<2 || path_capacity>2049 || k->irql()!=0)return 0;
+    if(!k->image->buffer || !k->image->len || k->image->len>k->image->capacity ||
+       k->image->len>2048)return 0;
+    if(!xbt_resolve_ini(blob,blob_len,k->image->buffer,k->image->len,path,path_capacity) || path[0]!='\\')return 0;
+    n=length(path,path_capacity);
+    if(n>=path_capacity)return 0;
+    section=xbt_section(blob);chunk=scratch+MAX_LINE;
+    name.len=(unsigned short)n;name.capacity=(unsigned short)(n+1);name.buffer=path;
+    obj.root=0;obj.name=&name;obj.attributes=0x40u;
+    io.status=0;io.information=0;
+    status=k->open(&handle,0x00100001u,&obj,&io,1u,0x60u);
+    if(status!=0 || !handle)return 0;
+    while(calls++<32768u){
+        u32 want=MAX_INI+1u-count,i,j;
+        if(want>XBT_STREAM_CHUNK)want=XBT_STREAM_CHUNK;
+        if(!want)break;
+        pos.lo=count;pos.hi=0;io.status=0;io.information=0;
+        status=k->read(handle,0,0,0,&io,chunk,want,&pos);
+        if(status==0xc0000011u || (status==0 && io.status==0 && io.information==0)){
+            ok=(count!=0 && count<=MAX_INI);break;
+        }
+        if(status!=0 || io.status!=0 || io.information>want)break;
+        n=(u32)io.information;
+        for(i=0;i<n;i++){
+            unsigned char ch=(unsigned char)chunk[i];
+            crc^=ch;
+            for(j=0;j<8;j++)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);
+            if(p.bad)continue;
+            if(previous_cr && ch!='\n'){p.bad=1;continue;}
+            previous_cr=(ch=='\r');
+            if(ch=='\n'){
+                if(!xbt_stream_line(&p,scratch,line_len,section))p.bad=1;
+                line_len=0;
+            }else if(!ch || (ch<32 && ch!='\t' && ch!='\r') || ch>126 || line_len>=MAX_LINE){
+                p.bad=1;
+            }else scratch[line_len++]=(char)ch;
+        }
+        count+=n;
+    }
+    status=k->close(handle);
+    if(!ok || status!=0)return 0;
+    *bytes_read=count;*crc_out=crc^0xffffffffu;
+    if(previous_cr || p.bad || (line_len && !xbt_stream_line(&p,scratch,line_len,section)) ||
+       p.seen!=1 || p.found!=15)return 0;
+    if((p.values[0] && p.values[0]<100000000u) ||
+       (p.values[1] && p.values[1]!=64 && p.values[1]!=128 && p.values[1]!=256) ||
+       (p.values[2] && p.values[2]<100000000u) ||
+       (p.values[3]==1 && !p.values[0]))return 0;
+    out->cpu_hz=p.values[0]?p.values[0]:XBT_STOCK_CPU_HZ;
+    out->ram_mb=p.values[1]?p.values[1]:XBT_STOCK_RAM_MB;
+    out->gpu_hz=p.values[2]?p.values[2]:XBT_STOCK_GPU_HZ;
+    out->timing_mode=p.values[3];
+    return 1;
+}
+
+int xbt_load_standard_debug_stream(const xbt_kernel_memory *k,const unsigned char *blob,u32 blob_len,
+                                   char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    xbt_hardware v;xbt_memory m;u32 count,crc;
+    int ok;
+    if(!k || !out)return 0;
+    ok=xbt_stream_hardware(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v,&count,&crc);
+    out[0]=count;
+    out[2]=(u32)xbt_memory_budget(k->query,k->core.irql,v.ram_mb,0,&m);
+    out[3]=m.total_pages;out[4]=m.available_pages;
+    out[5]=v.cpu_hz;out[6]=v.ram_mb;out[7]=v.gpu_hz;out[8]=v.timing_mode;
+    out[9]=crc;out[10]=0x32444258u; /* XBD2 */
+    return ok;
+}

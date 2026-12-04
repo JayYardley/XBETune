@@ -11,7 +11,9 @@ from urllib.parse import quote
 from .patch_config import ConfigError, section
 
 MAX_INI_BYTES=256*1024
-CURRENT_READER_BYTES=16*1024  # current injected/fixture scratch minus EOF probe
+CURRENT_READER_BYTES=16*1024  # legacy injected/fixture reader
+STANDARD_STREAM_SCRATCH=4096+512
+STANDARD_STREAM_MAX_BYTES=MAX_INI_BYTES
 MAX_PATH=1024
 MAX_SECTION=2048
 MAGIC=b"XBTC"

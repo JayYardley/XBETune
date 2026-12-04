@@ -39,7 +39,9 @@ def load(path):
     d=m["configuration"];blob=R.encode(d)
     source=P.hash_value(m["source_sha256"])
     patched=P.hash_value(m["patched_sha256"])
-    if d["source_sha256"]!=source or m.get("scratch_bytes")!=SCRATCH:
+    version=m.get("standard_debug_version",0)
+    scratch_bytes=R.STANDARD_STREAM_SCRATCH if version==2 else SCRATCH
+    if d["source_sha256"]!=source or m.get("scratch_bytes")!=scratch_bytes:
         raise DebugError("Runtime manifest identity differs")
     xfile=p.parent
     for part in d["path"].split("/"):
@@ -51,7 +53,7 @@ def load(path):
     if x.sha256()!=patched:raise DebugError("Exported XBE checksum differs")
     state,call,code,target=(m[k] for k in ("state_va","call_va","code_va","original_call_target"))
     timing="timing_va" in m
-    standard=m.get("standard_debug_version")==1
+    standard=version in (1,2)
     if "standard_debug_version" in m and not standard:raise DebugError("Unsupported standard debug ABI")
     memory="memory_success_va" in m
     if standard and (timing or not memory):raise DebugError("Invalid standard diagnostic capabilities")
@@ -94,7 +96,7 @@ def load(path):
         try:
             _span(x,entry,1,True)
             expected=trampoline(code,target,entry,slots,state,state+prefix,len(blob),
-                                path_va,scratch_va,timing_va,original,memory)
+                                path_va,scratch_va,timing_va,original,memory,scratch_bytes)
         except (ValueError,OverflowError,struct.error):continue
         if len(expected)<=256 and stub==expected+b"\xcc"*(256-len(expected)):
             candidates.append(entry)
@@ -111,7 +113,7 @@ def load(path):
     return m,signatures,prefix
 
 
-def decode_state(raw,timing=False,memory=False,divisor=None,standard=False):
+def decode_state(raw,timing=False,memory=False,divisor=None,standard=False,standard_version=1):
     expected=48 if standard else 24 if memory else 12
     if len(raw)!=expected:raise DebugError("Short runtime state")
     state,value,success,*extra=struct.unpack("<"+"I"*(expected//4),raw)
@@ -123,7 +125,9 @@ def decode_state(raw,timing=False,memory=False,divisor=None,standard=False):
     if state!=2:return out
     if standard:
         ok,total,available,cpu,ram,gpu,mode,crc,magic=extra
-        if magic!=0x31444258 or not 0<=value<=R.CURRENT_READER_BYTES or (not value and (crc or success)):
+        capacity=R.STANDARD_STREAM_MAX_BYTES if standard_version==2 else R.CURRENT_READER_BYTES
+        expected_magic=0x32444258 if standard_version==2 else 0x31444258
+        if magic!=expected_magic or not 0<=value<=capacity or (not value and (crc or success)):
             raise DebugError("Invalid standard diagnostic state")
         profile=H.validate(dict(cpu_hz=cpu,ram_mb=ram,gpu_hz=gpu,timing_mode=mode))
         if not success and profile!=H.stock():raise DebugError("Invalid standard fallback profile")
@@ -169,7 +173,7 @@ def capture(path,monitor):
         return raw,divisor
     first=sample()
     if first!=sample():raise DebugError("Runtime state changed during capture; retry")
-    measured=decode_state(first[0],timing,memory,first[1],standard=standard)
+    measured=decode_state(first[0],timing,memory,first[1],standard=standard,standard_version=m.get("standard_debug_version",1))
     verify()
     if monitor.running_image().casefold()!=loaded.casefold():raise DebugError("Running title changed")
     # Retrieval is last: a monitor refusing getfile may close the transport.
@@ -184,7 +188,8 @@ def capture(path,monitor):
         digest=hashlib.sha256(data).hexdigest()
         disk.update(status="retrieved",ini_sha256=digest,ini_bytes=len(data),
                     exported_revision_matches=digest==m.get("ini_sha256"))
-        if len(data)>R.CURRENT_READER_BYTES:
+        capacity=R.STANDARD_STREAM_MAX_BYTES if m.get("standard_debug_version")==2 else R.CURRENT_READER_BYTES
+        if len(data)>capacity:
             disk["reference_reader_status"]="exceeds_current_capacity"
         elif timing or standard:
             resolved=H.resolve(data,d["section"])
