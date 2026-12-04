@@ -85,7 +85,8 @@ def inspect(res,*,cancel=lambda:False):
     # Require at least two scalar fields with a shared decoded consumer.
     # For unindexed data, require at least two referenced records before
     # treating neighboring geometry as a table. Indexed leads stay speculative.
-    starts=sorted({va-i*4 for va in refs for i in range(4) if va>=i*4})
+    starts=sorted({va-i*4 for va in refs for i in range(4) if va>=i*4},
+                  key=lambda va:(-sum(va+4*i in refs for i in range(4)),va))
     seen=set();accepted=0;probes=0
     def read(va,canvas):
         nonlocal probes
