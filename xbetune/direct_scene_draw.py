@@ -8,6 +8,7 @@ import struct
 from . import direct_scene_binding as B,direct_scene_state as S,direct_composite_geometry as G
 from .runtime_graphics import u32,_rel32
 from .patch import PatchError
+from . import direct_scene_pixels as P
 
 APIS={**B.APIS,**S.APIS,
       "clear":("D3DDevice_Clear",6),"draw":("D3DDevice_DrawVerticesUP",4),
@@ -25,7 +26,7 @@ RESULTS={0:"not_attempted",1:"destination_hresult_failure",2:"destination_null",
          9:"draw_returned_busy",10:"state_restoration_mismatch",11:"original_restoration_mismatch",
          12:"ambiguous_destination_output"}
 
-def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
+def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False):
     def a(k):return u32(state+k)
     def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
     def load(k):c.emit(b"\xa1"+a(k))
@@ -125,17 +126,24 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
     c.label("draw_after_restore")
     cmp(QUARANTINE,0);jne("draw_finish")
     cmp(DEST_OWNED,1);jne("draw_finish")
+    if pixels:
+        cmp(STATUS,8);jne("pixel_release")
+        P.emit(c,state,apis,cfg,DEST)
+        cmp(P.STATUS,2);c.jump(b"\x0f\x84","draw_finish")
+        c.label("pixel_release")
     pushmem(DEST);call("release");put(DEST_RELEASED,1)
     c.label("draw_finish");put(DEST,0);put(PIXEL,0)
 
-def summarize(raw,allocation,cfg):
-    if len(raw)!=SIZE:raise PatchError("Incomplete offscreen draw observation")
+def summarize(raw,allocation,cfg,*,pixels=False):
+    if len(raw)!=(P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
     status,q,dest,hr,owned,released,clears,draw,idles,pixel,refs,rr=struct.unpack_from("<12I",raw,STATUS)
+    retained=pixels and struct.unpack_from("<I",raw,P.STATUS)[0]==2
+    if pixels:P.layout(raw,cfg)
     b=B.summarize(raw[:B.SIZE],allocation,cfg)
     sb_raw=bytes(48)+raw[SB_BASE+48:SB_BASE+S.SIZE]
     sb=S.summarize(sb_raw,{}, {**cfg,"dimensions":[1280,720]})
     if (status not in RESULTS or q not in (0,1) or dest or pixel or owned not in (0,1)
-        or released!=(0 if q else owned) or clears>2 or draw not in (0,1) or idles>3
+        or released!=(0 if q or retained else owned) or clears>2 or draw not in (0,1) or idles>3
         or refs>4 or refs!=rr or idles!=clears+draw
         or (status==0 and any((q,owned,clears,draw,idles,refs)))
         or (status in (1,2,3,12) and (owned or clears or draw))
@@ -143,6 +151,7 @@ def summarize(raw,allocation,cfg):
         or (status==8 and (not draw or clears!=2 or q or b["restoration_readback_matched"] is not True))
         or (status in (4,6,9,10,11) and not q)
         or (q and status not in (4,6,9,10,11))
+        or (pixels and struct.unpack_from("<I",raw,P.STATUS)[0]!=0 and status!=8)
         or (draw and (clears!=2 or not owned or sb["selected_mutation_matched"] is not True))
         or (b["restoration_readback_matched"] is False and status!=11)
         or (status==8 and sb["selected_final_matched"] is not True)
@@ -158,7 +167,8 @@ def summarize(raw,allocation,cfg):
             "selected_state_restored":sb["selected_final_matched"],
             "clear_calls_returned":clears,"draw_call_returned":bool(draw),
             "idle_wait_calls_returned":idles,"destination_release_returned":bool(released),
-            "resources_quarantined":bool(q),"restart_recommended":bool(q) or status in (3,12),
+            "resources_quarantined":bool(q),"restart_recommended":bool(q) or retained or status in (3,12),
+            "private_destination_retained":bool(retained),
             "offscreen_output_dimensions":[1280,720],"test_pattern_aspect":"4:3",
             "nominal_destination_pixel_bytes":1280*720*G.COLOR[cfg["color_format"]],
             "pixels_verified":False,"gpu_completion_verified":False,
