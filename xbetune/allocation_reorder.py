@@ -1,7 +1,8 @@
 """One evidence-gated allocation ordering experiment, not a general optimizer.
 
-Only two adjacent exact immediate ordinal-165 requests and distinct EAX
-stores are supported. The later request executes first, but its result
+Only two adjacent exact immediate requests of the same supported
+contiguous allocator family and distinct EAX stores are supported.
+Explicit constraints must match and fit the confirmed physical RAM. The later request executes first, but its result
 is published second. Extra stack use, allocator side effects and unknown
 asynchronous consumers remain risks. Never promote without a new test.
 """
@@ -32,10 +33,53 @@ def evidence(sample,ram):
     if len(rows)<4 or [(r["site"],r["event"]) for r in rows[:4]]!=[(1,"entry"),(1,"return"),(2,"entry"),(2,"return")]:raise PatchError("Observed allocation order differs")
     first,later=rows[0]["requested_bytes"],rows[2]["requested_bytes"]
     pressure=v.get("failure_pressure") or {};stats=pressure.get("statistics") or {}
-    if not 0<first<later or v["first_site_live_at_later_failures"]!=[first] or pressure.get("event_index")!=3 or stats.get("allocator_ordinal")!=165 or stats.get("classification")!="aggregate_sufficient_cause_unknown" or stats.get("total_pages")!=ram*256:raise PatchError("No matched aggregate-sufficient contiguous failure on the confirmed RAM configuration")
+    if not 0<first<later or v["first_site_live_at_later_failures"]!=[first] or pressure.get("event_index")!=3 or stats.get("allocator_ordinal") not in (165,166) or stats.get("classification")!="aggregate_sufficient_cause_unknown" or stats.get("total_pages")!=ram*256:raise PatchError("No matched aggregate-sufficient contiguous failure on the confirmed RAM configuration")
+    if stats["allocator_ordinal"]==166 and stats.get("constraint_class")!="window_not_disproven":raise PatchError("Explicit request constraints are invalid")
     return first,later
 
-def build(x,res,first,later,sizes,cave=None):
+def block(x,res,call,store,slot,size,ordinal):
+    """Decode exact immediate pushes, absolute import CALL and EAX store."""
+    ins=res.disasm_function(call)
+    index=next((i for i,r in enumerate(ins) if r[0]==call),None)
+    n={165:1,166:5}.get(ordinal)
+    if n is None or index is None or index<n or index+1>=len(ins):raise PatchError("Missing exact allocation instructions")
+    seq=ins[index-n:index+2]
+    if any(a[0]+a[1]!=b[0] for a,b in zip(seq,seq[1:])) or seq[-1][0]!=store:raise PatchError("Non-contiguous allocation block")
+    args=[]
+    for va,length,m,_ in seq[:-2]:
+        raw=x.read_va(va,length)
+        if m!="push" or not raw:raise PatchError("Non-immediate allocation argument")
+        if length==5 and raw[0]==0x68:args.append(struct.unpack_from("<I",raw,1)[0])
+        elif length==2 and raw[0]==0x6a:args.append(struct.unpack_from("<b",raw,1)[0]&0xffffffff)
+        else:raise PatchError("Unsupported allocation argument encoding")
+    args=tuple(reversed(args))
+    if args[0]!=size:raise PatchError("Allocation request differs from diagnostic")
+    raw=x.read_va(call,6)
+    if seq[-2][1:3]!=(6,"call") or not raw or raw[:2]!=b"\xff\x15":raise PatchError("Unsupported allocator call")
+    thunk=struct.unpack_from("<I",raw,2)[0]
+    if x.kernel_imports.get(thunk)!=ordinal or seq[-1][1:3]!=(5,"mov") or x.read_va(store,5)!=b"\xa3"+struct.pack("<I",slot):raise PatchError("Allocator or exact result store differs")
+    start=seq[0][0];end=store+5
+    return start,end,x.read_va(start,end-start),thunk,args
+
+def check_constraints(args,ram,statistics):
+    """Require identical explicit bounds, alignment and protection.
+    Packing two rounded requests in the clipped window is an arithmetic
+    prerequisite, never a claim about actual free runs.
+    """
+    a,b=args
+    if len(a)!=5 or len(b)!=5 or a[1:]!=b[1:]:raise PatchError("Explicit allocation constraints differ")
+    _,low,high,alignment,protect=b
+    if ram not in (64,128) or low>high or alignment>0x80000000 or (alignment and alignment&(alignment-1)):raise PatchError("Unsupported physical allocation constraints")
+    if not isinstance(statistics,dict) or statistics.get("allocator_ordinal")!=166 or statistics.get("physical_window_bytes")!=high-low+1 or statistics.get("alignment_bytes")!=alignment or statistics.get("constraint_class")!="window_not_disproven":raise PatchError("Explicit request constraints differ from recorded evidence")
+    align=max(4096,alignment)
+    first=(low+align-1)//align*align
+    upper=min(ram*1048576,(high+1)//4096*4096)
+    sizes=[(v[0]+4095)//4096*4096 for v in args]
+    for leading,trailing in (sizes,sizes[::-1]):
+        second=(first+leading+align-1)//align*align
+        if second+trailing>upper:raise PatchError("Combined rounded requests cannot fit the clipped aligned physical window")
+
+def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None):
     rows,limited=D.audit(x,res)
     matches=[r for r in rows if (r.earlier,r.later)==(first,later) and r.status=="local_independent_blocks" and r.larger_later]
     if limited or len(matches)!=1:raise PatchError("No unique complete local ordering lead")
@@ -45,18 +89,18 @@ def build(x,res,first,later,sizes,cave=None):
     for slot,store in zip(row.slots,row.stores):
         refs=consumers.get(slot,[])
         if [v.address for v in refs if v.kind=="expected_store"]!=[store] or any(v.kind not in ("expected_store","read_null_branch","read_null_check","read_dereference","read_leaf_dereference","read_release") for v in refs):raise PatchError("Additional writer, pointer escape or unresolved consumer")
-    start=first-5;end=later+11
+    if ordinal not in (165,166) or len(sizes)!=2 or not 0<sizes[0]<sizes[1]:raise PatchError("Unsupported request sizes or allocator")
+    # Both calls must belong to the same exact discovered function.
+    owners=[f for f in res.funcs.values() if any(va==first for va,_,_ in f.kernel_calls) and any(va==later for va,_,_ in f.kernel_calls)]
+    if len(owners)!=1:raise PatchError("Allocation function identity unresolved")
+    a=block(x,res,first,row.stores[0],row.slots[0],sizes[0],ordinal)
+    b=block(x,res,later,row.stores[1],row.slots[1],sizes[1],ordinal)
+    start,end=a[0],b[1];blocks=(a[2],b[2]);slots=(a[3],b[3])
+    if a[1]!=b[0] or not all(blocks) or slots[0]!=slots[1]:raise PatchError("Allocator blocks are not adjacent or thunk differs")
     old=x.read_va(start,end-start)
-    # exact 16-byte PUSH imm32 / CALL [thunk] / MOV [abs],EAX blocks
-    if later-first!=16 or not old or len(old)!=32:raise PatchError("Unsupported adjacent block length")
-    blocks=(old[:16],old[16:])
-    slots=[]
-    for block,slot,size in zip(blocks,row.slots,sizes):
-        if block[:1]!=b"\x68" or block[5:7]!=b"\xff\x15" or block[11:12]!=b"\xa3" or struct.unpack_from("<I",block,1)[0]!=size or struct.unpack_from("<I",block,12)[0]!=slot:raise PatchError("Exact allocation block differs from diagnostic")
-        thunk=struct.unpack_from("<I",block,7)[0]
-        if x.kernel_imports.get(thunk)!=165:raise PatchError("Only exact ordinal 165 supported")
-        slots.append(thunk)
-    if slots[0]!=slots[1]:raise PatchError("Allocator thunk differs")
+    if old!=blocks[0]+blocks[1]:raise PatchError("Allocation bytes changed")
+    if ordinal==166:check_constraints((a[4],b[4]),ram,statistics)
+    if ram is not None and (ram not in (64,128) or sum((v+4095)//4096*4096 for v in sizes)>ram*1048576):raise PatchError("Combined requests exceed confirmed RAM")
     # Refuse all indexed interior targets, including direct call destinations.
     destinations={t for f in res.funcs.values() for _,t in getattr(f,"calls",())}
     if any(start<v<end for v in destinations|set(res.branch_destinations)|set(res.xrefs)):raise PatchError("Alternate entry into moved code")
@@ -64,7 +108,9 @@ def build(x,res,first,later,sizes,cave=None):
     if not sec or not sec.executable or not sec.flags&2 or end>sec.vaddr+min(sec.vsize,sec.raw_size):raise PatchError("Unsupported code section")
     # Later allocation first; preserve its complete post-call register and
     # flags state across earlier allocation; publish original A then B.
-    body=blocks[1][:11]+b"\x9c\x60"+blocks[0]+b"\x61\x9d"+blocks[1][11:]
+    body=blocks[1][:-5]+b"\x9c\x60"+blocks[0]+b"\x61\x9d"+blocks[1][-5:]
+    # Preserve the small fixed-length journal replay contract.
+    if len(body)+5>64 or len(old)>64:raise PatchError("Expanded ordering patch exceeds replayable journal size")
     n=len(body)+5
     avoid=[(start,end)]+[(v,v+4) for v in (*row.slots,*slots)]
     if cave is None:
@@ -94,19 +140,21 @@ def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,pro
     retest=Retest(folder,s,packer,converter)
     retest.verify_local()
     d=retest.d
-    if d.get("patched_sha256")!=report["patched_sha256"] or d.get("ordinal")!=165 or d.get("later_ordinal")!=165 or "release" not in d or "stats_slot" not in d or retest.parent_manifest.get("target_resolution")!=[1280,720]:raise PatchError("Diagnostic descriptor or HD target differs")
+    if d.get("patched_sha256")!=report["patched_sha256"] or d.get("ordinal") not in (165,166) or d.get("later_ordinal")!=d.get("ordinal") or "release" not in d or "stats_slot" not in d or retest.parent_manifest.get("target_resolution")!=[1280,720]:raise PatchError("Diagnostic descriptor or HD target differs")
     with A.source_game(s["source"],packer,converter) as (x,media):
         A.checked_source(s,x)
         progress("Auditing allocation consumers and preparing isolated ordering edit…")
         res=Analyzer(retest.parent,learn=False,cancel=stopped).run()
-        edits=build(retest.parent,res,d["call"],d["later"],sizes)
+        statistics=clean(report["stage_probe"])["failure_pressure"]["statistics"]
+        if statistics["allocator_ordinal"]!=d["later_ordinal"]:raise PatchError("Diagnostic allocator family differs")
+        edits=build(retest.parent,res,d["call"],d["later"],sizes,ordinal=d["ordinal"],ram=s["hardware"]["ram_mb"],statistics=statistics)
         originals=[Recipe("parent-"+str(i),"Reproduce failed graphics edit",va,x.read_va(va,len(raw)),raw,category="tested graphics parent") for i,(va,raw) in enumerate(retest.spans)]
         if any(r.va<p.va+len(p.new) and p.va<r.va+len(r.new) for r in edits for p in originals):raise PatchError("Ordering overlaps parent edits")
         trial=checked_session(x,originals+edits)
         if trial.xbe.sha256()!=checked_session(retest.parent,edits).xbe.sha256():raise PatchError("Independent reconstruction differs")
         sha=trial.xbe.sha256();key="plan:"+R.plan_hash(originals+edits)
         if stopped() or any(v.get("sha256")==sha for v in s["history"]):raise PatchError("Cancelled or duplicate experiment")
-        meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":"Experimental HD allocation ordering","source_sha256":x.sha256(),"patched_sha256":sha,"plan_sha256":key[5:],"target_resolution":[1280,720],"output_filename":"default.xbe","ram_mb":s["hardware"]["ram_mb"],"av_cable":"component","quality":"UNVERIFIED","patch_ids":[v.id for v in originals+edits],"warnings":["Experimental request order only; unchanged total requested memory. No proven fragmentation or compatibility benefit."],"tests":[],"allocation_order_evidence":{"parent_sha256":h["sha256"],"diagnostic_sha256":d["patched_sha256"],"diagnostic_report_id":report["report_id"],"request_bytes":list(sizes)}}
+        meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":"Experimental HD allocation ordering","source_sha256":x.sha256(),"patched_sha256":sha,"plan_sha256":key[5:],"target_resolution":[1280,720],"output_filename":"default.xbe","ram_mb":s["hardware"]["ram_mb"],"av_cable":"component","quality":"UNVERIFIED","patch_ids":[v.id for v in originals+edits],"warnings":["Experimental request order only; unchanged total requested memory. No proven fragmentation or compatibility benefit."],"tests":[],"allocation_order_evidence":{"parent_sha256":h["sha256"],"diagnostic_sha256":d["patched_sha256"],"diagnostic_report_id":report["report_id"],"request_bytes":list(sizes),"allocator_ordinal":d["ordinal"]}}
         directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
         try:
             with out.open("xb") as f:f.write(trial.xbe.data)

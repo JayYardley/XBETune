@@ -35,3 +35,41 @@ def test_exact_reorder_and_atomic_bytes(monkeypatch):
     with pytest.raises(PatchError):O.build(x,res,a.earlier,a.later,(4*1048576,2*1048576),cave=TEXT+0xd00)
     res.branch_destinations.add(a.later)
     with pytest.raises(PatchError):O.build(x,res,a.earlier,a.later,(2*1048576,4*1048576),cave=TEXT+0xd00)
+
+
+def test_explicit_constraint_checks():
+    M=1048576
+    args=((2*M,0,0xffffffff,0,4),(4*M,0,0xffffffff,0,4))
+    stats={"allocator_ordinal":166,"physical_window_bytes":0x100000000,"alignment_bytes":0,"constraint_class":"window_not_disproven"}
+    O.check_constraints(args,64,stats)
+    with pytest.raises(PatchError):O.check_constraints((args[0],(4*M,0,0xffffffff,4096,4)),64,stats)
+    small=((2*M,0,5*M-1,0,4),(4*M,0,5*M-1,0,4))
+    with pytest.raises(PatchError):O.check_constraints(small,64,{**stats,"physical_window_bytes":5*M})
+    with pytest.raises(PatchError):O.check_constraints(args,64,{**stats,"physical_window_bytes":64*M})
+    aligned=((2*M,0,9*M-1,8*M,4),(4*M,0,9*M-1,8*M,4))
+    with pytest.raises(PatchError):O.check_constraints(aligned,64,{**stats,"physical_window_bytes":9*M,"alignment_bytes":8*M})
+
+def test_explicit_ordering_preserves_all_arguments(monkeypatch):
+    from types import SimpleNamespace
+    from tests.test_allocation_lifetime import fixture
+    from xbetune.xbe import Xbe
+    from xbetune.disasm import disasm
+    from xbetune.allocation_order import Order
+    x,_,_,_=fixture(166)
+    M=1048576
+    def block(size,slot):
+        return b"\x6a\x04\x6a\x00\x6a\xff\x6a\x00\x68"+struct.pack("<I",size)+b"\xff\x15"+struct.pack("<I",RDATA+8)+b"\xa3"+struct.pack("<I",slot)
+    a=block(2*M,DATA+0xc00);b=block(4*M,DATA+0xc04);code=a+b+b"\xc3"
+    raw=bytearray(x.data);raw[0x1000:0x1000+len(code)]=code;x=Xbe(bytes(raw))
+    first=TEXT+13;later=TEXT+len(a)+13
+    res=SimpleNamespace(funcs={TEXT:SimpleNamespace(va=TEXT,size=len(code),kernel_calls=[(first,166,""),(later,166,"")],calls=[])},branch_destinations=set(),xrefs={},disasm_function=lambda _:disasm(code,TEXT))
+    rows=[Order(first,later,2*M,4*M,"surface_link")];audits,limited=D.audit(x,res,rows)
+    assert not limited and audits[0].status=="local_independent_blocks"
+    monkeypatch.setattr(D,"audit",lambda *_:(audits,False))
+    res.func_at=lambda va:res.funcs[TEXT] if TEXT<=va<TEXT+len(code) else None
+    stats={"allocator_ordinal":166,"physical_window_bytes":0x100000000,"alignment_bytes":0,"constraint_class":"window_not_disproven"}
+    edits=O.build(x,res,first,later,(2*M,4*M),TEXT+0xd00,ordinal=166,ram=64,statistics=stats)
+    assert edits[0].new[:-5]==b[:-5]+b"\x9c\x60"+a+b"\x61\x9d"+b[-5:]
+    trial=checked_session(x,edits)
+    assert trial.xbe.read_va(TEXT,1)==b"\xe9"
+    with pytest.raises(PatchError):O.build(x,res,first,later,(2*M,4*M),TEXT+0xd00,ordinal=166,ram=64,statistics={**stats,"alignment_bytes":4096})
