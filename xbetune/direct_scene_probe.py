@@ -11,7 +11,7 @@ from .engine_experiments import direct_target,stack_abi,hook_recipes
 from .engine_discovery import PlacementIndex
 from .texture_composite_paths import api
 from .display_compatibility import COLOR,DEPTH
-from . import direct_scene_binding as B,direct_scene_state as S
+from . import direct_scene_binding as B,direct_scene_state as S,direct_scene_draw as G
 
 # All private words initially zero. Pointers are transient and erased before
 # committing a sample. The debugger must never export transient pointers.
@@ -42,18 +42,19 @@ def stage_apis(binding):
     if binding is False:return {}
     if binding is True:return B.APIS
     if binding=="state":return S.APIS
+    if binding=="draw":return G.APIS
     raise PatchError("Unknown scene experiment stage")
 
 def stage_mode(binding):
     stage_apis(binding)
-    return "direct_scene_state" if binding=="state" else "direct_scene_binding" if binding else "direct_scene_allocation"
+    return "direct_scene_draw" if binding=="draw" else "direct_scene_state" if binding=="state" else "direct_scene_binding" if binding else "direct_scene_allocation"
 
 def targets(x,res,*,binding=False):
     from .symbols import SIGS
     cfg=configuration(x,res);out={}
     required={**APIS,**stage_apis(binding)}
     for k,(name,n) in required.items():
-        if k=="depth" and cfg["depth_format"] is None:continue
+        if k=="depth" and cfg["depth_format"] is None and binding!="draw":continue
         sig=SIGS[name];matches=[]
         for va,s in res.symbols.items():
             if s.base!=name or s.ltcg or not s.sig or s.sig.get("conv")!="stdcall":continue
@@ -75,12 +76,12 @@ def targets(x,res,*,binding=False):
 
 def storage_size(binding=False):
     stage_apis(binding)
-    return S.SIZE if binding=="state" else B.SIZE if binding else SIZE
+    return G.SIZE if binding=="draw" else S.SIZE if binding=="state" else B.SIZE if binding else SIZE
 
 def blob(cave,target,state,apis,cfg,presentation_argc=1,*,binding=False):
     dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
     required=set(APIS)|set(stage_apis(binding))
-    if depth is None:required.remove("depth")
+    if depth is None and binding!="draw":required.remove("depth")
     if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
         or presentation_argc not in (1,4) or state%4 or set(apis)!=required):
         raise PatchError("Invalid scene allocation probe configuration")
@@ -122,9 +123,10 @@ def blob(cave,target,state,apis,cfg,presentation_argc=1,*,binding=False):
         put(OWNED,7)
     if binding is True:B.emit(c,state,apis,cfg,VIEW,DEPTH_PTR,TEX)
     elif binding=="state":S.emit(c,state,apis,cfg,TEX,VIEW,DEPTH_PTR)
+    elif binding=="draw":G.emit(c,state,apis,cfg,TEX,VIEW,DEPTH_PTR)
     c.emit(b"\xbe"+u32(2))
     if binding:
-        offset,quarantine=(S.STATUS,S.QUARANTINE) if binding=="state" else (B.ROUND,4)
+        offset,quarantine=(G.QUARANTINE,1) if binding=="draw" else (S.STATUS,S.QUARANTINE) if binding=="state" else (B.ROUND,4)
         c.emit(b"\x83\x3d"+a(offset)+bytes([quarantine]));c.jump(b"\x0f\x84","commit")
     c.jump(b"\xe9","cleanup")
     # A failure with nonzero output is ambiguous; do not release an
@@ -153,7 +155,7 @@ def summarize(raw,cfg,*,binding=False):
     if len(raw)!=storage_size(binding):raise PatchError("Incomplete scene allocation observation")
     status,th,dh,t,v,d,owned,released,rd,rv,rt,fault=struct.unpack_from("<12I",raw)
     stage=struct.unpack_from("<I",raw,S.STATUS if binding=="state" else B.ROUND)[0] if binding else 0
-    quarantined=binding and stage==(S.QUARANTINE if binding=="state" else 4)
+    quarantined=bool(struct.unpack_from("<I",raw,G.QUARANTINE)[0]) if binding=="draw" else binding and stage==(S.QUARANTINE if binding=="state" else 4)
     if status in (0,1):return {"status":"not_reached" if status==0 else "in_progress","complete":False}
     expected=7 if cfg["depth_format"] is not None else 3
     if (status not in RESULTS or t or v or d or (released!=0 if quarantined else owned!=released) or owned not in (0,1,3,7) or owned&~expected
@@ -170,7 +172,10 @@ def summarize(raw,cfg,*,binding=False):
             "nominal_requested_pixel_bytes":cfg["nominal_pixel_bytes"],
             "actual_physical_bytes_verified":False,"render_target_changed":False,
             "hd_output_verified":False,"resource_reclamation_verified":False}
-    if binding=="state":
+    if binding=="draw":
+        result=G.summarize(raw,result,cfg)
+        if quarantined:result["status"]="offscreen_composite_quarantined"
+    elif binding=="state":
         result=S.summarize(raw,result,cfg)
         if quarantined:result["status"]="stateblock_restore_mismatch"
     elif binding:
@@ -191,14 +196,14 @@ def recipes(x,res,cave,state,*,reviewed=False,binding=False):
         raise PatchError("Payload overlaps borrowed API")
     if any(call<a<call+5 for a in set(res.xrefs)|set(getattr(res,"branch_destinations",()))):
         raise PatchError("Interior of presentation CALL is referenced")
-    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-state" if binding=="state" else "sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
+    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-draw" if binding=="draw" else "sd-scene-state" if binding=="state" else "sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
                  "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
 
 def feasibility(x,res):
     """Non-writing, per-XBE stage readiness; no review or hardware claim."""
     stages={}
-    for name,binding in (("allocation",False),("binding_restore",True),("state_restore","state")):
+    for name,binding in (("allocation",False),("binding_restore",True),("state_restore","state"),("offscreen_draw","draw")):
         try:
             cfg,call,target,apis,argc=targets(x,res,binding=binding)
             code_bytes=len(blob(call,target,call&~3,apis,cfg,argc,binding=binding))
@@ -244,7 +249,7 @@ def validate(x,d):
     addresses=[call,cave,state,target,*apis.values()]
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in addresses) or len(set(addresses))!=len(addresses):
         raise PatchError("Invalid scene allocation addresses")
-    binding="state" if d["mode"]=="direct_scene_state" else d["mode"]=="direct_scene_binding";size=storage_size(binding)
+    binding="draw" if d["mode"]=="direct_scene_draw" else "state" if d["mode"]=="direct_scene_state" else d["mode"]=="direct_scene_binding";size=storage_size(binding)
     stub=blob(cave,target,state,apis,cfg,d["scene_presentation_argc"],binding=binding);hook=b"\xe8"+_rel32(call,cave)
     spans=[(call,5,True),(cave,len(stub),True),(state,size,False),(target,1,True)]+[(v,1,True) for v in apis.values()]
     for i,(va,n,execute) in enumerate(spans):
@@ -317,6 +322,6 @@ def prepare(path,out,*,reviewed=False,helper=None,binding=False,stopped=lambda:F
 def main():
     import argparse,json
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("xbe");p.add_argument("out")
-    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");stage=p.add_mutually_exclusive_group();stage.add_argument("--binding",action="store_true");stage.add_argument("--state-test",action="store_true");a=p.parse_args()
-    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder,binding="state" if a.state_test else a.binding),indent=2))
+    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");stage=p.add_mutually_exclusive_group();stage.add_argument("--binding",action="store_true");stage.add_argument("--state-test",action="store_true");stage.add_argument("--draw-test",action="store_true");a=p.parse_args()
+    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder,binding="draw" if a.draw_test else "state" if a.state_test else a.binding),indent=2))
 if __name__=="__main__":main()
