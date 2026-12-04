@@ -13,9 +13,11 @@ from .display_compatibility import COLOR
 
 SD=(640,480)
 HD=(1280,720)
-FIELDS={"BackBufferCount":1,"MultiSampleType":0x11,"EnableAutoDepthStencil":0,"Flags":0x40}
+FIELDS={"BackBufferCount":1,"SwapEffect":1,"MultiSampleType":0x11,"EnableAutoDepthStencil":0,"Flags":0x40}
 STATUS,TOTAL,RECT,VIEWPORT,DESC=0,4,8,24,48
-SIZE=76
+PRIVATE_DESC=76
+INPUT_VIEWPORT=104
+SIZE=128
 RESULTS={0:"not_attempted",1:"output_identity_mismatch",2:"output_layout_mismatch",
          3:"output_busy_before_copy",4:"output_copy_returned_busy",5:"output_copy_returned_nonbusy"}
 
@@ -93,7 +95,7 @@ def emit(c,state,apis,cfg,source):
     def jne(k):c.jump(b"\x0f\x85",k)
     def cmp(k,v):c.emit(b"\x81\x3d"+a(k)+u32(v))
     put(STATUS,1)
-    for k in range(VIEWPORT,SIZE,4):put(k,0)
+    for k in range(VIEWPORT,INPUT_VIEWPORT,4):put(k,0)
     push(0);call("backbuffer");c.emit(b"\x89\xc6")
     call("get_target");c.emit(b"\x89\xc7\x31\xdb\x85\xf6");je("hd_target_release")
     c.emit(b"\x39\xfe");jne("hd_target_release")
@@ -114,9 +116,11 @@ def emit(c,state,apis,cfg,source):
         cmp(DESC+4*i,v);jne("hd_release")
     cmp(DESC+12,1280*720*COLOR[cfg["color_format"]]);c.jump(b"\x0f\x82","hd_release")
     cmp(DESC+12,16*1024*1024);c.jump(b"\x0f\x87","hd_release")
-    # Independently recheck the private output surface descriptor too.
-    # Use RECT and additional scratch in the caller? The private output
-    # descriptor is checked by the caller before invoking this function.
+    push(state+PRIVATE_DESC);c.emit(b"\xff\x35"+u32(source));call("describe")
+    for i,v in ((0,cfg["color_format"]),(1,1),(4,0x11),(5,1280),(6,720)):
+        cmp(PRIVATE_DESC+4*i,v);jne("hd_release")
+    cmp(PRIVATE_DESC+12,1280*720*COLOR[cfg["color_format"]]);c.jump(b"\x0f\x82","hd_release")
+    cmp(PRIVATE_DESC+12,16*1024*1024);c.jump(b"\x0f\x87","hd_release")
     put(STATUS,3);call("idle");call("busy");c.emit(b"\x84\xc0");jne("hd_end")
     push(0);c.emit(b"\x56");push(0);push(0);c.emit(b"\xff\x35"+u32(source));call("copy")
     c.emit(b"\xff\x05"+a(TOTAL));put(STATUS,4)
@@ -130,9 +134,10 @@ def summarize(raw,cfg):
     status,total=struct.unpack_from("<2I",raw)
     rect=struct.unpack_from("<4I",raw,RECT)
     vp=struct.unpack_from("<6I",raw,VIEWPORT);d=struct.unpack_from("<7I",raw,DESC)
-    good=vp==(0,0,640,480,0,0x3f800000) and d[0]==cfg["color_format"] and d[1]==1 and 1280*720*COLOR[cfg["color_format"]]<=d[3]<=16*1024*1024 and d[4:]==(0x11,1280,720)
+    private=struct.unpack_from("<7I",raw,PRIVATE_DESC)
+    good=private[0]==cfg["color_format"] and private[1]==1 and 1280*720*COLOR[cfg["color_format"]]<=private[3]<=16*1024*1024 and private[4:]==(0x11,1280,720) and vp==(0,0,640,480,0,0x3f800000) and d[0]==cfg["color_format"] and d[1]==1 and 1280*720*COLOR[cfg["color_format"]]<=d[3]<=16*1024*1024 and d[4:]==(0x11,1280,720)
     if (status not in RESULTS or total>3 or rect not in ((0,0,0,0),(0,0,640,480))
-        or (status in (0,1) and (any(vp) or any(d))) or (status==2 and good)
+        or (status in (0,1) and (any(vp) or any(d) or any(private))) or (status==2 and good)
         or (status in (3,4,5) and not good) or (status in (4,5) and not total)):
         raise PatchError("Inconsistent HD backbuffer observation")
     return {"hd_backbuffer_copy_status":RESULTS[status],"hd_backbuffer_copy_calls_returned":total,
