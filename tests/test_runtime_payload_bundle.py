@@ -48,3 +48,8 @@ def test_relocation_table_and_native_link_match(tmp_path):
     r={"code_hex":raw.hex(),"code_sha256":B.digest(raw),"entry_offset":va-B.BASE,"absolute_offsets":offsets}
     expected,entry,_=B.link(source,"xbt_load_enabled",0x15000)
     assert B.relocate(r,0x15000)==(expected,entry)
+
+def test_cross_platform_source_identity():
+    assert B.source_digest(b"int x;\r\n")==B.source_digest(b"int x;\n")
+    assert B.source_digest(b"int y;\r\n")!=B.source_digest(b"int x;\n")
+    assert B.digest(b"int x;\r\n")!=B.digest(b"int x;\n")
