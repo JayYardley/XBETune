@@ -166,7 +166,7 @@ def summarize(raw,cfg,*,binding=False):
     if status in (0,1):return {"status":"not_reached" if status==0 else "in_progress","complete":False}
     expected=7 if cfg["depth_format"] is not None else 3
     if (status not in RESULTS or t or v or d or (released!=0 if quarantined else owned!=released) or owned not in (0,1,3,7) or owned&~expected
-        or (binding and ((status==2)!=(stage in (range(1,9) if binding=="state" else (1,2,3,4,5) if binding=="render" else (1,2,3,4)))))
+        or (binding and ((status==2)!=(stage in (range(1,9) if binding=="state" else (1,2,3,4,5,6) if binding=="render" else (1,2,3,4)))))
         or fault not in (0,1) or (status==2 and (owned!=expected or fault))
         or (status==3 and (owned or not th&0x80000000)) or (status==4 and owned)
         or (status==5 and owned!=1) or (status in (6,7) and (expected!=7 or owned!=3))
