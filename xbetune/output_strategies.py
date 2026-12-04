@@ -1,0 +1,82 @@
+"""Source-mode first strategy inventory; existing 720p is never a prerequisite.
+
+Direct backbuffer rendering is a positive local observation only; no
+absence-of-compositor inference. No injection authority is granted here.
+"""
+from .disasm import branch_target
+from .texture_composite_paths import scan as composite_scan
+from .scale_paths import scan as scale_scan
+
+LIMIT=256
+DRAW={"D3DDevice_DrawVerticesUP","D3DDevice_DrawVertices","D3DDevice_DrawIndexedVertices","D3DDevice_DrawIndexedVerticesUP"}
+PRESENT={"D3DDevice_Present","D3DDevice_Swap"}
+
+def inventory(x,res):
+    if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():raise ValueError("Analysis identity mismatch")
+    findings=[f for f in getattr(res,"findings",()) if f.category=="resolution_setup" and f.data.get("linked")]
+    sizes=sorted({(f.data.get("width"),f.data.get("height")) for f in findings[:LIMIT]
+                  if all(type(f.data.get(k))==int and 1<=f.data[k]<=4096 for k in ("width","height"))})
+    sd=[list(s) for s in sizes if s[1]<=576];hd=[list(s) for s in sizes if s[1]>=720]
+    composite=composite_scan(x,res);scaling=scale_scan(x,res)
+    known_sd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"][1]<=576]
+    known_hd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"]==[1280,720]]
+    direct=[]
+    # Positive draw/present sequence after explicit backbuffer binding:
+    # use conventional local argument provenance, not global symbol counts.
+    from .texture_composite_paths import api
+    from .surface_provenance import slot,absolute_out
+    from .disasm import split_ops,parse_imm
+    funcs=getattr(res,"funcs",{})
+    selected=[(va,f) for va,f in sorted(funcs.items()) if any(api(res,t) in ("D3DDevice_GetBackBuffer","D3DDevice_GetBackBuffer2") for _,t in f.calls)]
+    truncated=len(findings)>LIMIT or len(selected)>LIMIT or composite["truncated"] or scaling["truncated"]
+    total=0
+    for fn,f in selected[:LIMIT]:
+        if f.size>4096*15:truncated=True;continue
+        ins=res.disasm_function(fn)
+        if len(ins)>4096 or total+len(ins)>32768:truncated=True;continue
+        total+=len(ins);joins=set(getattr(res,"branch_destinations",()))
+        joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
+        args=[];regs={};slots={};bound=False;draw=None;binding=None;prev=None
+        def reset():
+            nonlocal bound,draw,binding
+            args.clear();regs.clear();slots.clear();bound=False;draw=binding=None
+        def value(op):
+            if op in ("eax","ebx","ecx","edx","esi","edi"):return regs.get(op)
+            v=parse_imm(op)
+            if v is not None:return ("imm",v)
+            a=slot(x,op)
+            return slots.get(a) if a is not None else None
+        for va,n,m,o in ins:
+            if (prev is not None and prev!=va) or va in joins:reset()
+            prev=va+n;p=split_ops(o)
+            if m=="nop":continue
+            if m=="mov" and len(p)==2 and not args:
+                v=value(p[1]);dst=p[0]
+                if dst in ("eax","ebx","ecx","edx","esi","edi"):
+                    regs[dst]=v;continue
+                a=slot(x,dst,write=True)
+                if a is not None and a not in slots:slots[a]=v;continue
+                reset();continue
+            if m=="push" and len(p)==1 and len(args)<16:args.append(value(p[0]));continue
+            if m!="call" or n!=5:reset();continue
+            name=api(res,branch_target(m,o));a=list(reversed(args));args.clear();regs.clear()
+            if name=="D3DDevice_GetBackBuffer2" and a==[("imm",0)]:regs["eax"]=("backbuffer",va)
+            elif name=="D3DDevice_GetBackBuffer" and len(a)==3 and a[:2]==[("imm",0),("imm",0)]:
+                addr=absolute_out(x,a[2])
+                if addr is None or addr in slots:reset();continue
+                slots[addr]=("backbuffer",va)
+            elif name=="D3DDevice_SetRenderTarget" and len(a)==2 and a[0] and a[0][0]=="backbuffer":
+                bound=True;binding=va;draw=None
+            elif name=="D3DDevice_DrawVerticesUP" and len(a)==4 and bound:draw=va
+            elif name in PRESENT:
+                if bound and draw is not None and len(a)==(1 if name=="D3DDevice_Swap" else 4) and all(v==("imm",0) for v in a):
+                    if len(direct)>=LIMIT:truncated=True;break
+                    direct.append({"function_va":fn,"binding_call_va":binding,"draw_call_va":draw,"presentation_call_va":va})
+                reset()
+            else:reset()
+    return {"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
+            "native_hd_conversion_lead":bool(sd or hd),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
+            "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],
+            "new_compositor_required_if_no_other_route":True,"new_compositor_implemented":False,
+            "existing_hd_required":False,"truncated":truncated,
+            "interpretation":"Original-source mode leads, not verified active rendering. Native direct conversion remains available without any compositor. Missing recognized paths do not prove absence."}
