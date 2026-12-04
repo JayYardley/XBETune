@@ -243,7 +243,12 @@ def feasibility(x,res):
     sampler={}
     try:sampler=sampler_inventory(x,res)
     except (PatchError,ValueError,AttributeError,TypeError,KeyError,RuntimeError):pass
+    from .pipeline_state_inventory import inventory as pipeline_inventory
+    pipeline={}
+    try:pipeline=pipeline_inventory(x,res)
+    except (PatchError,ValueError,AttributeError,TypeError,KeyError,RuntimeError):pass
     return {"schema":"xbetune-direct-scene-feasibility-v1","stages":stages,
+            "original_pipeline_state":pipeline,
             "sampler_contract":sampler,
             "composite_geometry_hypotheses":geometry,"aspect_resolved":False,
             "review_required":True,"guest_verified":False,"hd_output_implemented":False,
