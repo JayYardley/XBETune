@@ -44,7 +44,7 @@ def run_game_suite(source: str | Path, *, xemu: str | Path, xdvdfs: str,
                    output_report: str | Path | None = None,
                    progress: Callable[[str,int,int],None] | None = None,
                    cancel: Callable[[],bool] | None = None,
-                   headless: bool = True) -> dict:
+                   headless: bool = True, firmware=None) -> dict:
     """Attempt all parseable XBEs sequentially with source media left untouched.
 
     ISO building, game boot and GPU tracing are separate: no successful exit,
@@ -126,7 +126,8 @@ def run_game_suite(source: str | Path, *, xemu: str | Path, xdvdfs: str,
                     if not readback.is_file() or _digest(readback) != entry.sha256:
                         raise GameSourceError('Packed XBE does not match the intended entry')
                     notify('Running xemu: '+entry.path,index,len(entries))
-                    telemetry = run_unattended_xemu(xemu, packed, seconds=seconds, headless=headless, xdvdfs=str(packer))
+                    kwargs={"firmware":firmware} if firmware is not None else {}
+                    telemetry = run_unattended_xemu(xemu, packed, seconds=seconds, headless=headless, xdvdfs=str(packer), **kwargs)
                     test.update({'status':'attempted','media_hash_verified':True,'telemetry':telemetry,
                                  'note':('Alternate XBE forced to disc root; may require '
                                          'original launcher to initialize assets and launch parameters.'

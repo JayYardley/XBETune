@@ -361,3 +361,7 @@ Commercial Xbox executables and private firmware are not redistributed. Keep ups
 For private reference research, `python -m xbetune pair-study original.xbe candidate.xbe --report comparison.json` compares same-layout binaries, identifies exact changed ranges and stale section digests, and never promotes unverified reference edits. A manually reviewed SDK 12-byte mode table can be described using `--mode-table-va` and `--mode-table-count` for a structured dimension/control-field comparison.
 
 Automatic widescreen analysis follows recognized projection dataflow rather than requiring a reference patch from the user. Private `pair-study` / IPS commands are maintainer research tools only. See [widescreen development](docs/WIDESCREEN-DEVELOPMENT.md).
+
+### xemu testing setup and real Xbox debugging
+
+Settings → xemu testing setup (also in Test Lab and prompted at first emulator launch) lets users select their own MCPX boot ROM, BIOS, dedicated test HDD and optional EEPROM. Paths are saved locally only; XBETune does not distribute, download or upload firmware. Guided launch, Test Lab, whole-game and campaign GUI testing use disposable firmware/configuration and HDD snapshot mode. Use the [official xemu required-files guide](https://xemu.app/docs/required-files/). The existing Graphics workbench → Runtime debugger remains independent: connect to your own debug-enabled physical Xbox to inspect XBDM, stage probes and memory/arena checkpoints. Neither emulator nor a successful connection substitutes for exact hardware validation.

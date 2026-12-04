@@ -68,7 +68,8 @@ def interpret_trace(log: str, target: tuple[int,int] = (1280,720)) -> dict:
 def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: int = 25,
                         target: tuple[int,int] = (1280,720),
                         headless: bool = True,
-                        output_dir: str | Path | None = None, xdvdfs: str | None = None) -> dict:
+                        output_dir: str | Path | None = None, xdvdfs: str | None = None,
+                        firmware=None, ram_mb: int = 64) -> dict:
     """Run a bounded, independent xemu process with a read-only HDD snapshot.
 
     -display none is best-effort and can prevent host rendering. No run is a
@@ -90,12 +91,16 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
     from .media_dependencies import require_image
     try:dependency_report=require_image(disc,xdvdfs)
     except (ValueError,OSError) as exc:raise XemuTraceError(str(exc)) from exc
-    with tempfile.TemporaryDirectory(prefix='xbetune-xemu-') as work:
+    from contextlib import nullcontext
+    from .xemu_firmware import private_config
+    with tempfile.TemporaryDirectory(prefix='xbetune-xemu-') as work, (private_config(firmware, disc, ram_mb) if firmware is not None else nullcontext()) as config:
         event_file=Path(work)/'gpu-events.txt'
         event_file.write_text('\n'.join(_EVENTS)+'\n',encoding='utf-8')
         log_file=Path(work)/'xemu.log'
         args=[str(exe), '-dvd_path',str(disc), '-snapshot',
               '-trace', f'events={event_file}']
+        if config is not None:
+            args.extend(['-config_path',str(config),'-nic','none'])
         if headless:
             args.extend(['-display','none'])
         started=time.monotonic()

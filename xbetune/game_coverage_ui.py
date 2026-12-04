@@ -22,11 +22,12 @@ class CoverageWorker(QtCore.QThread):
     failed = QtCore.Signal(str)
 
     def __init__(self, mode, *, source, xdvdfs=None, converter=None,
-                 xemu=None, seconds=25, report=None, headless=True, parent=None):
+                 xemu=None, seconds=25, report=None, headless=True, parent=None, firmware=None):
         super().__init__(parent)
         self.mode, self.source, self.xdvdfs = mode, source, xdvdfs
         self.converter, self.xemu, self.seconds = converter, xemu, seconds
         self.report, self.headless = report, headless
+        self.firmware=firmware
         self.cancel_event = Event()
 
     def run(self):
@@ -39,11 +40,11 @@ class CoverageWorker(QtCore.QThread):
                                    cci_converter=self.converter, seconds=self.seconds,
                                    output_report=self.report, headless=self.headless,
                                    progress=self.progress.emit,
-                                   cancel=self.cancel_event.is_set)
+                                   cancel=self.cancel_event.is_set, firmware=self.firmware)
             else:
                 out=run_unattended_xemu(self.xemu,self.source,seconds=self.seconds,
                                         headless=self.headless,xdvdfs=self.xdvdfs,
-                                        output_dir=str(self.report) if self.report else None)
+                                        output_dir=str(self.report) if self.report else None, firmware=self.firmware)
             self.succeeded.emit(out)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -93,7 +94,9 @@ class GameCoverageDialog(W.QDialog):
         tools.addWidget(W.QLabel('Sampling'))
         tools.addWidget(self.duration)
         self.headless=W.QCheckBox('Display-less xemu (experimental)')
-        self.headless.setChecked(True)
+        self.headless.setChecked(False)
+        from .xemu_firmware_ui import configure_firmware
+        setup=W.QPushButton("xemu testing setup…");setup.clicked.connect(lambda:configure_firmware(self));tools.addWidget(setup)
         self.headless.setToolTip('Uses -display none. Some xemu builds will not produce GPU traces in this mode; '
                                  'an empty result is inconclusive, not a game failure.')
         tools.addWidget(self.headless)
@@ -188,7 +191,12 @@ class GameCoverageDialog(W.QDialog):
             if not converter:return None
         xemu=self._tool('xemu_path',('xemu',)) if want_xemu else None
         if want_xemu and not xemu:return None
-        return {'xdvdfs':xdvdfs,'converter':converter,'xemu':xemu}
+        firmware=None
+        if want_xemu:
+            from .xemu_firmware_ui import require_firmware
+            firmware=require_firmware(self)
+            if firmware is None:return None
+        return {'xdvdfs':xdvdfs,'converter':converter,'xemu':xemu,'firmware':firmware}
 
     def _start(self, mode, *, source, tools, report=None):
         if self.worker is not None and self.worker.isRunning():
@@ -196,7 +204,7 @@ class GameCoverageDialog(W.QDialog):
         self.worker=CoverageWorker(mode,source=source, xdvdfs=tools.get('xdvdfs'),
                                    converter=tools.get('converter'),xemu=tools.get('xemu'),
                                    seconds=self.duration.value(),report=report,
-                                   headless=self.headless.isChecked(),parent=self)
+                                   headless=self.headless.isChecked(),parent=self,firmware=tools.get("firmware"))
         self.scan_button.setEnabled(False)
         self.test_button.setEnabled(False)
         self.single_button.setEnabled(False)
@@ -236,7 +244,10 @@ class GameCoverageDialog(W.QDialog):
         if not xemu:return
         folder=W.QFileDialog.getExistingDirectory(self,'Save xemu observation in folder',str(Path.home()))
         if not folder:return
-        self._start('single',source=self.last_iso, tools={'xemu':xemu},report=folder)
+        from .xemu_firmware_ui import require_firmware
+        firmware=require_firmware(self)
+        if firmware is None:return
+        self._start('single',source=self.last_iso, tools={'xemu':xemu,'firmware':firmware},report=folder)
 
     def stop(self):
         if self.worker and self.worker.isRunning():

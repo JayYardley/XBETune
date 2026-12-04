@@ -588,7 +588,13 @@ class AutomaticWindow(W.QMainWindow):
             self.launch_ready(exe,disc)
         except Exception as e:self.error(str(e))
     def launch_ready(self,exe,disc):
-        self.render();subprocess.Popen([exe,"-dvd_path",str(disc)])
+        try:
+            from .xemu_firmware_ui import require_firmware
+            from .xemu_firmware import launch_private
+            firmware=require_firmware(self)
+            if firmware is None:return
+            self.render();launch_private(exe,disc,firmware,128 if self.profile.get("ram_mb")==128 else 64)
+        except (OSError,ValueError) as exc:self.error(str(exc))
     def configure_hardware(self):
         if self.session:
             W.QMessageBox.information(self,tr("Test hardware"),tr("Start a new session to change hardware. All tests in a session must use the same setup."));return

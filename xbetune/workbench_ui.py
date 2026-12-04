@@ -11,8 +11,8 @@ class CampaignWorker(QtCore.QThread):
     progress=QtCore.Signal(str)
     result=QtCore.Signal(object)
     failed=QtCore.Signal(str)
-    def __init__(self,records,game,packer,emulator,seconds,parent=None,adaptive=None):
-        super().__init__(parent);self.records=records;self.game=game;self.packer=packer;self.emulator=emulator;self.seconds=seconds;self.adaptive=adaptive
+    def __init__(self,records,game,packer,emulator,seconds,parent=None,adaptive=None,firmware=None,ram_mb=64):
+        super().__init__(parent);self.records=records;self.game=game;self.packer=packer;self.emulator=emulator;self.seconds=seconds;self.adaptive=adaptive;self.firmware=firmware;self.ram_mb=ram_mb
     def run(self):
         if self.adaptive:
             from .refinement import refine,refine_known
@@ -20,7 +20,7 @@ class CampaignWorker(QtCore.QThread):
                 folder=Path(rec["output"]).parent;iso=folder/"test.iso"
                 build_test_xiso(self.game,rec["output"],iso,self.packer,manifest_path=rec["manifest"])
                 if self.isInterruptionRequested():return {"state":"cancelled","exited_before_timeout":True}
-                obs=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer,headless=False)
+                obs=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer,headless=False,firmware=self.firmware,ram_mb=self.ram_mb)
                 self.result.emit((rec,obs));return obs
             try:
                 kind,args,external=self.adaptive
@@ -38,7 +38,7 @@ class CampaignWorker(QtCore.QThread):
                 build_test_xiso(self.game,rec["output"],iso,self.packer,manifest_path=rec["manifest"])
                 if self.isInterruptionRequested():break
                 self.progress.emit("Sampling "+rec["stage"])
-                observation=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer)
+                observation=run_unattended_xemu(self.emulator,iso,seconds=self.seconds,target=tuple(rec["target"]),output_dir=folder,xdvdfs=self.packer,headless=False,firmware=self.firmware,ram_mb=self.ram_mb)
                 self.result.emit((rec,observation))
             except Exception as e:self.failed.emit(f"{rec['stage']}: {e}")
 
@@ -135,7 +135,10 @@ class WorkbenchTab(W.QWidget):
         if not all(f.text().strip() for f in (self.game,self.packer,self.emulator)):
             return W.QMessageBox.warning(self,"Missing paths","Choose the extracted game, packer and xemu first")
         if W.QMessageBox.question(self,"Start campaign","Pack and run each new test image sequentially? This uses disk space and launches your selected xemu executable.")!=W.QMessageBox.StandardButton.Yes:return
-        self.worker=CampaignWorker(list(self.records),self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self)
+        from .xemu_firmware_ui import require_firmware
+        firmware=require_firmware(self)
+        if firmware is None:return
+        self.worker=CampaignWorker(list(self.records),self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,firmware=firmware,ram_mb=128 if self.ram.currentText()=="128" else 64)
         self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
@@ -159,7 +162,10 @@ class WorkbenchTab(W.QWidget):
         self.source_sha=self.host.xbe.sha256();self.baseline_trace=None;self.queue.clear()
         args=(self.host.xbe,match if match else self.host.res,self.profile(),tuple(self.target.currentData()),folder)
         external=QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool)
-        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=("known" if match else "generated",args,external))
+        from .xemu_firmware_ui import require_firmware
+        firmware=require_firmware(self)
+        if firmware is None:return
+        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=("known" if match else "generated",args,external),firmware=firmware,ram_mb=128 if self.ram.currentText()=="128" else 64)
         self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.iterate.setEnabled(False);self.stop.setEnabled(True);self.worker.start()

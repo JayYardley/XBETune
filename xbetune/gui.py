@@ -758,6 +758,8 @@ class MainWindow(W.QMainWindow):
         self.dark_chk.toggled.connect(self.set_dark)
         settings_menu = W.QMenu(self)
         settings_menu.addAction(tr("Open knowledge base…"), self.open_kb)
+        from .xemu_firmware_ui import configure_firmware
+        settings_menu.addAction(tr("xemu testing setup…"), lambda: configure_firmware(self))
         settings_menu.addSeparator()
         from .localization import LANGUAGES, preference
         language_menu=settings_menu.addMenu(tr("Language"))

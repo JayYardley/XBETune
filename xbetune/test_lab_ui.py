@@ -266,6 +266,8 @@ class TestLabTab(W.QWidget):
         self.xemu_btn = W.QPushButton(tr("Launch test disc in xemu…"))
         self.xemu_btn.clicked.connect(self.open_xemu)
         play.addWidget(self.xemu_btn)
+        from .xemu_firmware_ui import configure_firmware
+        b=W.QPushButton(tr("xemu testing setup…"));b.clicked.connect(lambda:configure_firmware(self));play.addWidget(b)
         self.compare_btn = W.QPushButton(tr("Compare screenshots"))
         self.compare_btn.clicked.connect(self.compare_screenshots)
         self.coverage_btn = W.QPushButton(tr("Game coverage && unattended checks…"))
@@ -638,10 +640,15 @@ class TestLabTab(W.QWidget):
             if confirm != W.QMessageBox.Yes:
                 return
         try:
-            subprocess.Popen([exe, "-dvd_path", iso])
+            from .xemu_firmware_ui import require_firmware
+            from .xemu_firmware import launch_private
+            firmware=require_firmware(self)
+            if firmware is None:return
+            ram=self.hardware.currentData()
+            launch_private(exe,iso,firmware,128 if ram==128 else 64)
             settings.setValue("xemu_path", exe)
             self.status.setText("xemu launched with the selected test disc. Record the results after testing.")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             W.QMessageBox.warning(self, "Cannot launch xemu", str(exc))
 
     def open_game_coverage(self):

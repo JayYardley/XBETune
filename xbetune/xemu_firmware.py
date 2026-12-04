@@ -1,0 +1,90 @@
+"""Private, user-supplied xemu firmware profile; no network or report integration."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from threading import Thread
+
+from .xemu_runner import config_text
+
+
+@dataclass(frozen=True)
+class Firmware:
+    mcpx: str = ""
+    bios: str = ""
+    hdd: str = ""
+    eeprom: str = ""
+
+    def validated(self):
+        paths = {}
+        for key, label, required in (("mcpx", "MCPX boot ROM", True),
+                                      ("bios", "Flash BIOS", True),
+                                      ("hdd", "Test hard disk image", True),
+                                      ("eeprom", "EEPROM", False)):
+            raw = getattr(self, key)
+            if not raw and not required:
+                continue
+            try:
+                if not raw:
+                    raise ValueError()
+                path = Path(raw).expanduser().resolve(strict=True)
+                size = path.stat().st_size
+                if not path.is_file() or size == 0:
+                    raise ValueError()
+                if key == "mcpx" and size != 512:
+                    raise ValueError()
+                if key == "bios" and size not in (256*1024, 512*1024, 1024*1024):
+                    raise ValueError()
+                if key == "eeprom" and size != 256:
+                    raise ValueError()
+                paths[key] = str(path)
+            except (OSError, ValueError):
+                raise ValueError("Select a readable " + label + " file of the expected size.") from None
+        if len(set(paths.values())) != len(paths):
+            raise ValueError("Select distinct files for each emulator input.")
+        return Firmware(**paths)
+
+
+@contextmanager
+def private_config(firmware, disc, ram=64):
+    """Disposable config/firmware/EEPROM; HDD protected by the caller's -snapshot."""
+    profile = firmware.validated()
+    with tempfile.TemporaryDirectory(prefix="xbetune-firmware-") as folder:
+        root = Path(folder)
+        boot, flash, ee = root/"mcpx.bin", root/"bios.bin", root/"eeprom.bin"
+        shutil.copyfile(profile.mcpx, boot)
+        shutil.copyfile(profile.bios, flash)
+        if profile.eeprom:
+            shutil.copyfile(profile.eeprom, ee)
+        config = root/"xemu.toml"
+        config.write_text(config_text(boot, flash, profile.hdd, ee, disc, ram)
+                          + "\n[net]\nenable = false\n", encoding="utf-8")
+        yield config
+
+
+def launch_private(executable, disc, firmware, ram=64):
+    """Start interactive xemu using the same private inputs as unattended testing."""
+    exe, image = Path(executable).resolve(strict=True), Path(disc).resolve(strict=True)
+    if not exe.is_file() or not image.is_file() or image.suffix.lower() not in (".iso", ".xiso"):
+        raise ValueError("Select an existing xemu executable and ISO/XISO.")
+    # Hold the context until xemu exits. A non-daemon waiter prevents premature
+    # deletion of the configuration/firmware if the GUI exits first.
+    context = private_config(firmware, image, ram)
+    config = context.__enter__()
+    try:
+        process = subprocess.Popen([str(exe), "-config_path", str(config),
+                                    "-dvd_path", str(image), "-snapshot", "-nic", "none"])
+    except BaseException:
+        context.__exit__(None, None, None)
+        raise
+
+    def cleanup():
+        try:
+            process.wait()
+        finally:
+            context.__exit__(None, None, None)
+
+    Thread(target=cleanup, name="xbetune-xemu-cleanup", daemon=False).start()
+    return process
