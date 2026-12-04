@@ -408,12 +408,18 @@ def validate_test_media(folder,s):
 def dependency_note(count):
     return (" "+str(count)+" unresolved static path references were already absent in the original; testing can continue. This does not prove every game stage works.") if count else ""
 
+def confirmed_baseline(s):
+    source=s.get("source_sha256")
+    return R.hashval(source) and s.get("hardware_confirmed") is True and any(
+        h.get("key")=="baseline" and h.get("outcome")=="works" and h.get("sha256")==source
+        for h in s.get("history",[]))
+
 def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
     """A folder is preferred for hardware, an independently checked disc for xemu."""
     c=s["current"];directory=Path(out).parent
     c["media_pending"]=True;save(folder,s)
     errors=[]
-    baseline_confirmed=any(h.get("key")=="baseline" and h.get("outcome")=="works" and h.get("sha256")==s["source_sha256"] for h in s["history"])
+    baseline_confirmed=confirmed_baseline(s)
     if packer and s["hardware"].get("environment")!="original_xbox" and not stopped():
         try:
             progress("Preparing test disc…")

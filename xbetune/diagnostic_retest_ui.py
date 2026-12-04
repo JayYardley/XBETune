@@ -58,7 +58,7 @@ class RetestDialog(W.QDialog):
         self.start(lambda:self.retest.prepare(reviewed=True),self.prepared)
     def prepared(self,path):
         self.output=path;self.sample=None
-        self.status.setText("Run this separate diagnostic build on the same Xbox, reproduce the failure, then read the diagnostic. "+str(path))
+        self.status.setText("Run this separate diagnostic build on the same Xbox, reproduce the failure, then read the diagnostic. "+str(path)+self.retest.media_note)
     def open_output(self):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self.output if self.output.is_dir() else self.output.parent)))
     def transfer_game(self):

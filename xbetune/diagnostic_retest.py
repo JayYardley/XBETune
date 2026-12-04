@@ -20,7 +20,7 @@ def eligible(s):
     last=history[-1] if history else {}
     return (s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") is True
             and s.get("hardware",{}).get("environment")=="original_xbox"
-            and any(h.get("key")=="baseline" and h.get("outcome")=="works" for h in history)
+            and A.confirmed_baseline(s)
             and str(last.get("key","")).startswith("plan:") and last.get("outcome") in FAILURES
             and len(s.get("reports",[]))<20)
 
@@ -110,12 +110,23 @@ class Retest:
             except Exception:
                 shutil.rmtree(self.root);raise
         self.verify_local()
+        self.media_note=""
         with A.source_game(self.s["source"],self.packer,self.converter) as (x,media):
             A.checked_source(self.s,x)
-            if media is not None and not (self.root/"game").exists():
-                A.prepare_game_copy(media,self.out,self.root/"game",self.meta)
-        if (self.root/"game").exists() and A.digest(self.root/"game"/"default.xbe")!=self.meta["patched_sha256"]:raise PatchError("Prepared diagnostic game changed")
-        return self.root/"game" if (self.root/"game").is_dir() else self.out
+            game=self.root/"game"
+            if media is not None:
+                confirmed=A.confirmed_baseline(self.s)
+                if not game.exists():
+                    dependency=A.prepare_game_copy(media,self.out,game,self.meta,baseline_confirmed=confirmed)
+                else:
+                    from .media_dependencies import require,require_copy
+                    if game.is_symlink() or A.digest(game/"default.xbe")!=self.meta["patched_sha256"]:
+                        raise PatchError("Prepared diagnostic game changed")
+                    dependency=require_copy(game,media) if confirmed else require(game)
+                self.media_note=A.dependency_note(len((dependency or {}).get("preexisting_unresolved_paths",[])))
+                return game
+            if game.exists():raise PatchError("Cannot verify cached diagnostic game without original media")
+        return self.out
     def deploy(self,host,username,password,drive,allow_unknown_space=False,*,approved=False,progress=lambda t:None,stopped=lambda:False):
         from .xbox_deploy import deploy
         self.verify_local()
