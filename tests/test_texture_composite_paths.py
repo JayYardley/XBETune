@@ -63,3 +63,82 @@ def test_branch_join_discards_resource_identity():
     x,r,ins,a=fixture()
     r.branch_destinations.add(next(v[0] for v in ins if v[2]=="call" and v[3]==hex(a["D3DDevice_SetTexture"])))
     assert not T.scan(x,r)["counts"]["quad_present_leads"]
+
+
+def linear_fixture():
+    x,r,ins,a=fixture()
+    ops=[(m,o) for _,_,m,o in ins]
+    ops[2]=("push","0x12");ops[5]=("push","720");ops[6]=("push","1280")
+    out=[]
+    binding=0;draw=0
+    for m,o in ops:
+        if m=="call" and o==hex(a["D3DDevice_SetRenderTarget"]):
+            binding+=1;out.append((m,o))
+            base=0x20020 if binding==1 else 0x20040
+            for i,v in enumerate((0,0,1280,720,0,0x3f800000)):
+                out.append(("mov",f"dword ptr [{base+i*4:#x}], {v:#x}"))
+            out.extend([("push",hex(base)),("call",hex(a["D3DDevice_SetViewport"]))])
+            continue
+        if m=="call" and o==hex(a["D3DDevice_DrawVerticesUP"]):
+            draw+=1
+            if draw==1:out[-3]=("push","0x22100")
+        out.append((m,o))
+    memory={};ins=[];va=0x10000;refs={}
+    from xbetune.disasm import parse_imm
+    for m,o in out:
+        raw=None
+        if m=="push":
+            n=parse_imm(o)
+            if n is not None:raw=b"\x68"+struct.pack("<I",n)
+        if m=="mov" and o.startswith("dword ptr [") and not o.endswith("eax"):
+            dst,src=o.split(", ");addr=int(dst[11:-1],16);n=int(src,16)
+            raw=b"\xc7\x05"+struct.pack("<II",addr,n)
+        if raw is None:raw=bytes(5)
+        ins.append((va,len(raw),m,o))
+        for i,v in enumerate(raw):memory[va+i]=v
+        if m=="push":
+            n=parse_imm(o)
+            if n is not None:refs.setdefault(n,[]).append(va)
+        va+=len(raw)
+    r.funcs[0x10000]=S(size=va-0x10000,calls=[(va,int(o,16)) for va,_,m,o in ins if m=="call"])
+    r.disasm_function=lambda va:ins
+    for addr in (0x20004,0x20008):
+        refs[addr]=[next(v[0] for v in ins if v[2]=="mov" and hex(addr) in v[3])]
+    r.xrefs=refs
+    vertices=b"".join(struct.pack("<6f",x,y,0.,1.,u,v) for x,y,u,v in
+                      [(0,0,0,0),(1280,0,1280,0),(0,720,0,720),(1280,720,1280,720)])
+    for i,v in enumerate(vertices):memory[0x22000+i]=v
+    oldsec=x.section_of_va
+    x.section_of_va=lambda va:S(executable=True,writable=False,flags=2,vaddr=0x10000,vsize=4096,raw_size=4096) if 0x10000<=va<0x11000 else oldsec(va)
+    for i,n in enumerate((1280,720)):
+        va=0x10800+i*8
+        raw=b"\x68"+struct.pack("<I",n)
+        for j,v in enumerate(raw):memory[va+j]=v
+    r.findings[0].data["sites"]=[{"role":role,"insn_va":0x10800+i*8,"insn_len":5,"imm_va":0x10801+i*8,"imm":n}
+        for i,(role,n) in enumerate((("width",1280),("height",720)))]
+    x.read_va=lambda va,n:bytes(memory[va+i] for i in range(n)) if all(va+i in memory for i in range(n)) else None
+    return x,r,ins,a
+
+def test_reviewed_linear_composite_changes_only_inner_dimensions_and_uv(monkeypatch):
+    from xbetune import internal_composite_experiment as E,test_lab
+    x,r,ins,a=linear_fixture()
+    result=T.scan(x,r);assert result["counts"]["explicit_viewport_composite"]==1
+    lead=result["rows"][-1]
+    assert lead["geometry"]["texel_uv_literals"] and not lead["geometry"]["normalized_uv_literals"]
+    monkeypatch.setattr(test_lab,"preflight",lambda *a:([],[]))
+    variants=E.variants(x,r)
+    assert len(variants)==3
+    c=variants[-1];assert c.target==(1280,720) and len(c.recipes)==8
+    assert len({v.group for v in c.recipes})==1
+    assert c.estimated_color_savings_bytes==1612800
+    assert not {s["imm_va"] for s in lead["output_viewport"]["sites"]}&{v.va for v in c.recipes}
+    assert all(v.expected==x.read_va(v.va,len(v.expected)) for v in c.recipes)
+    assert {struct.unpack("<f",v.new)[0] for v in c.recipes[4:]}=={960.,540.}
+    r.xrefs[0x22000].append(0x60000)
+    assert not E.variants(x,r)
+
+def test_explicit_viewport_composite_requires_resolved_depth_and_viewport():
+    x,r,ins,a=linear_fixture()
+    bind=next(i for i,v in enumerate(ins) if v[2]=="call" and v[3]==hex(a["D3DDevice_SetRenderTarget"]))
+    va,n,m,o=ins[bind-2];ins[bind-2]=(va,n,m,"eax")
+    assert not T.scan(x,r)["counts"]["explicit_viewport_composite"]
