@@ -1,10 +1,11 @@
-"""Reviewed-only 720p output / smaller linear render texture experiment.
+"""Bounded 720p output / smaller linear render texture experiments.
 
 This is deliberately not a general native resolution patch. Require a
 single conditional composite path, exact checked allocation and viewport
 immediates and literal texel UVs. Preserve output geometry and format.
 """
 import struct
+from dataclasses import replace
 from .patch import Recipe
 from .texture_composite_paths import scan,LINEAR_COLOR
 from .research_patch import _checked_immediate
@@ -14,7 +15,7 @@ TARGET=(1280,720)
 SCALES=((1152,648),(1024,576),(960,540))
 LINEAR_DEPTH=(0x2e,0x2f,0x30,0x31)
 
-def _variants(x,res,*,target=TARGET,cable="component"):
+def _variants(x,res,*,target=TARGET,cable="component",parent_recipes=()):
     from .test_lab import Experiment
     if target!=TARGET or cable!="component" or getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():return []
     refs=getattr(res,"xrefs",None)
@@ -69,6 +70,15 @@ def _variants(x,res,*,target=TARGET,cable="component"):
         if not p:return []
         display_sites.extend(p)
     if overlaps([(a,a+4) for a in addresses],display_sites):return []
+    # Parent changes must not affect the recognized compositor, its static
+    # resource/viewport storage, geometry, or output resolution immediates.
+    # Never splice a reduction into an already altered rendering path.
+    if parent_recipes:
+        f=getattr(res,"funcs",{}).get(r["function_va"])
+        if f is None or not 0<f.size<=4096*15:return []
+        protected=[(r["function_va"],r["function_va"]+f.size),(vertex,vertex+96)]+display_sites
+        protected.extend((a,a+4) for a in related)
+        if overlaps([(v.va,v.va+len(v.new)) for v in parent_recipes],protected):return []
     raw=x.read_va(vertex,96)
     if raw is None or len(raw)!=96:return []
     verts=list(struct.iter_unpack("<6f",raw))
@@ -108,15 +118,45 @@ def variants(x,res,*,target=TARGET,cable="component"):
     from .test_lab import preflight
     return [e for e in _variants(x,res,target=target,cable=cable) if not preflight(x,res,e)[0]]
 
+RECOVERY_PREFIX="research-memory-recovery-composite-"
+
+def is_composite(r):
+    return (r.group or "").startswith("internal-composite-") or r.id.startswith("internal-composite-")
+
+def recovery_key(recipes):
+    from .reports import plan_hash
+    return RECOVERY_PREFIX+plan_hash(recipes)[:16]
+
+def recovery_variants(x,res,parent,*,cable="component"):
+    """Add one whole composite group to an independently reconstructed parent.
+
+    Caller must supply a failed exact local parent and eligible diagnostic
+    evidence. This function does not grant authority based on telemetry.
+    """
+    from .test_lab import preflight as lab_preflight
+    if not getattr(parent,"ready",False) or not parent.recipes or parent.target!=TARGET or any(is_composite(r) for r in parent.recipes):return []
+    out=[]
+    for inner in _variants(x,res,target=parent.target,cable=cable,parent_recipes=parent.recipes):
+        recipes=tuple(parent.recipes)+inner.recipes
+        e=replace(inner,key=recovery_key(recipes),title=inner.title+" · recovery",
+                  description="Retain the exact failed parent edits and test one independently checked coordinated internal-resolution reduction.",
+                  recipes=recipes,evidence=parent.evidence+inner.evidence,
+                  warnings=parent.warnings+inner.warnings,
+                  touched=tuple(sorted(set(parent.touched)|set(inner.touched))))
+        if not lab_preflight(x,res,e)[0]:out.append(e)
+    return out
+
 def preflight(x,res,experiment):
     """Reconstruct the complete exact reviewed composite group, not just a label."""
-    def is_composite(r):
-        return (r.group or "").startswith("internal-composite-") or r.id.startswith("internal-composite-")
-    if not experiment.key.startswith("internal-composite-") and not any(is_composite(r) for r in experiment.recipes):return []
+    recovery=experiment.key.startswith(RECOVERY_PREFIX)
+    if not recovery and not experiment.key.startswith("internal-composite-") and not any(is_composite(r) for r in experiment.recipes):return []
     def identity(r):
         return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
-    selected=sorted(identity(r) for r in experiment.recipes)
-    if not any(e.key==experiment.key and sorted(identity(r) for r in e.recipes)==selected
-               for e in _variants(x,res,target=experiment.target)):
+    parent=tuple(r for r in experiment.recipes if not is_composite(r)) if recovery else ()
+    if recovery and (not parent or recovery_key(experiment.recipes)!=experiment.key):
+        return ["Internal composite recovery requires a complete identified parent and group."]
+    selected=sorted(identity(r) for r in experiment.recipes if not recovery or is_composite(r))
+    if not any((recovery or e.key==experiment.key) and sorted(identity(r) for r in e.recipes)==selected
+               for e in _variants(x,res,target=experiment.target,parent_recipes=parent)):
         return ["Internal composite experiment must match the complete reconstructed coordinated recipe group."]
     return []
