@@ -38,7 +38,7 @@ def pair(x,f):
 
 def overlaps(a,b):return any(x<v and u<y for x,y in a for u,v in b)
 
-def scan(x,res,ram_mb=64):
+def scan(x,res,ram_mb=64,*,include_provenance=True):
     if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():raise ValueError("Analysis does not match executable")
     if ram_mb not in (64,128,256):raise ValueError("Unsupported RAM profile")
     counts=Counter({k:0 for k in COUNTS});rows=[];truncated=False
@@ -104,13 +104,13 @@ def scan(x,res,ram_mb=64):
                      "proposals":proposals,"blockers":["Linear descriptor not linked to a specific display or offscreen resource.",
                                                       "Nominal descriptor delta is not observed free RAM or a safe allocation reduction."]})
     from .surface_provenance import scan as scan_flow
-    provenance=scan_flow(x,res)
+    provenance=scan_flow(x,res) if include_provenance else None
     return {"surface_provenance":provenance,"counts":dict(counts),"truncated":truncated,"display_dimensions":display_dims,
             "rows":rows,"scale_options":[{"dimensions":v,"pixel_fraction":v[0]*v[1]/(1280*720)} for v in SCALES],
             "interpretation":"Static feasibility only. No independently scalable internal surface or working upscale path is proven."}
 
 def summary(x,res,ram_mb=64):
-    result=scan(x,res,ram_mb)
+    result=scan(x,res,ram_mb,include_provenance=False)
     return {"counts":result["counts"],"truncated":result["truncated"]}
 
 def clean(v):

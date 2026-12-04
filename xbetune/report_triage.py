@@ -62,6 +62,10 @@ def recognition(r):
         if provenance["truncated"]:tags.append("surface_provenance:incomplete")
         for k in ("render_target_bindings","copy_to_backbuffer","copy_then_present"):
             if provenance["counts"][k]:tags.append("surface_provenance:"+k)
+        cross=provenance.get("cross_function",{})
+        if cross.get("truncated"):tags.append("cross_function:incomplete")
+        for k,n in cross.get("counts",{}).items():
+            if n:tags.append("cross_function:"+k)
     return sorted(set(tags))
 
 def build(records):
