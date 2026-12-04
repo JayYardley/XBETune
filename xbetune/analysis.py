@@ -812,6 +812,8 @@ class Analyzer:
         report["coordinate_offsets"]=coordinate_offsets(self.res)
         from .viewport_mapping import inspect as viewport_inspect
         report["viewport_layouts"]=viewport_inspect(self.res,report["computed_camera"]["guarded_ratios"])
+        from .screen_space import inspect as screen_space_inspect
+        report["screen_space"]=screen_space_inspect(self.res,report["viewport_layouts"]["layouts"])
         for row in report["viewport_layouts"]["layouts"]:
             self.add("viewport_layout_table","Inset full-screen and multi-view viewport layout table",row["pointer_table_va"],row["function_va"],"probable",["Pointer-backed rectangular layout records feed computed camera dimensions; preserve per-mode origin and forward/inverse coordinate mapping"],row,patchable=False)
         for row in report["computed_camera"]["guarded_ratios"]:

@@ -177,6 +177,8 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
     ws_paths = [f for f in findings if f.category == "widescreen_path"]
     inset_ids={f.data.get("finding_id") for f in findings if f.category=="screen_framing"}
     verified_ratio=any(f.category=="projection_ratio_flow" and f.data.get("candidate_eligible") for f in findings)
+    from .screen_space import automatic_ratio_blocker
+    ratio_blocker=automatic_ratio_blocker(findings,opts.backbuffer,opts.viewport) if opts.projection_evidence_only else ""
     base0 = base_resolution(findings)
     bb = opts.backbuffer
     vp = opts.viewport or bb
@@ -270,14 +272,14 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
                 nd = inner[0] if match["axis"] == "x" else inner[1]
                 od = w0 if match["axis"] == "x" else h0
                 new = old * (nd / od) if match["power"] > 0 else old * (od / nd)
-                rows.append(_float_row(f, base, old, None, new, opts.scale_screen_floats and (opts.include_speculative or len(f.data["xrefs"]) <= 6),
+                rows.append(_float_row(f, base, old, None, new, opts.scale_screen_floats and not opts.projection_evidence_only and (opts.include_speculative or len(f.data["xrefs"]) <= 6),
                                        "screenfloat", f"Screen-space constant ({match['axis']}-axis, {match['frac']:g}x{'/' if match['power'] < 0 else ''}{match['dim']}) @0x{f.va:X}",
                                        "speculative: also used for non-screen maths in some games"))
         # ---- FOV / aspect / near / far
         elif cat == "projection_ratio_flow" and f.data.get("const"):
             v=f.data["value"]
             new=(1/opts.aspect_to if f.data["representation"]=="inverse_aspect" else opts.aspect_to) if opts.aspect_to else v
-            rows.append(_float_row(f,base,v,None,new,bool(opts.aspect_to) and f.data.get("candidate_eligible") and not ws_paths and abs(new-v)>1e-5,"aspect",f"Linked horizontal projection ratio @0x{f.va:X}","Preserve vertical projection scale; verify camera modes and culling in game"))
+            rows.append(_float_row(f,base,v,None,new,bool(opts.aspect_to) and f.data.get("candidate_eligible") and not ws_paths and not ratio_blocker and abs(new-v)>1e-5,"aspect",f"Linked horizontal projection ratio @0x{f.va:X}",ratio_blocker or "Preserve vertical projection scale; verify camera modes and culling in game"))
         elif cat == "fov_constant" and (f.data.get("const") or f.data.get("sites")):
             v, u = f.data.get("value"), f.data.get("units", "rad")
             if v is None:
