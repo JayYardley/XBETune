@@ -1,0 +1,64 @@
+import struct
+import pytest
+from xbetune.reviewed_heartbeat import ReviewedHeartbeat,DebugError
+
+class FakeMonitor:
+    def __init__(self):
+        self.path="D:\\default.xbe"
+        self.sock=self;self.sent=[];self.memory={0x11000:b"code",0x12000:bytes(32)}
+        self.protect=4;self.reply=200;self.closed=False
+    def running_image(self):return self.path
+    def readable_regions(self):return [(0x11000,4096,0x20),(0x12000,4096,self.protect)]
+    def read_probe_bytes(self,va,n,regions):
+        for base,raw in self.memory.items():
+            if base<=va and va+n<=base+len(raw):return raw[va-base:va-base+n]
+        raise DebugError("Unexpected address")
+    def sendall(self,raw):
+        self.sent.append(raw)
+        if self.reply==200:
+            assert raw.startswith(b"setmem addr=0x00012000 data=")
+            seq=bytes.fromhex(raw.decode().strip().split("=")[-1])
+            assert len(seq)==4
+            self.memory[0x12000]=seq+self.memory[0x12000][4:]
+    def status(self):return self.reply,"fixture"
+    def close(self):self.closed=True
+
+def reviewed_fixture():
+    # Exercise only the transport here. The constructor independently
+    # reconstructs the overlay; generated machine code has separate tests.
+    h=ReviewedHeartbeat.__new__(ReviewedHeartbeat)
+    h.console_path="D:\\default.xbe";h.mailbox=0x12000
+    h.candidate_sha256="a"*64;h.signatures=((0x11000,b"code"),)
+    h.last_refresh=None
+    return h
+
+def test_refresh_only_dedicated_word_and_rate_limit():
+    h=reviewed_fixture();m=FakeMonitor()
+    r=h.refresh(m)
+    assert r["sequence"]==1 and r["write_readback_verified"]
+    assert not r["guest_connected_verified"] and not r["full_running_image_hash_verified"]
+    assert m.sent==[b"setmem addr=0x00012000 data=01000000\r\n"]
+    with pytest.raises(DebugError,match="rate"):h.refresh(m)
+    h.last_refresh=None
+    m.memory[0x12000]=struct.pack("<I",0xffffffff)+bytes(28)
+    assert h.refresh(m)["sequence"]==1
+
+@pytest.mark.parametrize("fault",["wrong_path","wrong_code","readonly","guard"])
+def test_reject_before_write(fault):
+    h=reviewed_fixture();m=FakeMonitor()
+    if fault=="wrong_path":m.path="D:\\other.xbe"
+    if fault=="wrong_code":m.memory[0x11000]=b"fail"
+    if fault=="readonly":m.protect=2
+    if fault=="guard":m.protect=0x104
+    with pytest.raises(DebugError):h.refresh(m)
+    assert not m.sent
+
+def test_refused_write_closes_transport():
+    h=reviewed_fixture();m=FakeMonitor();m.reply=400
+    with pytest.raises(DebugError):h.refresh(m)
+    assert m.closed and m.memory[0x12000]==bytes(32)
+
+def test_explicit_review_is_required():
+    with pytest.raises(DebugError,match="opt-in"):
+        ReviewedHeartbeat(None,None,None,call=0,cave=0,state=0,clear=0,
+                          width=640,height=480,mode="basic",console_path="D:\\default.xbe")
