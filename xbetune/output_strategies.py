@@ -78,17 +78,21 @@ def inventory(x,res):
     injection=feasibility(x,res)
     from .frame_lifecycle import inventory as lifecycle_inventory
     lifecycle=lifecycle_inventory(x,res,direct)
-    from .persistent_scene_probe import identities,payloads,SIZE as REUSE_SIZE
+    from .persistent_scene_probe import identities,payloads,storage_size
     from .xploder_adapter import shared_plan
     from .patch import PatchError
-    try:
-        identity=identities(x,res)
-        call=identity[1];n=len(payloads(call,call&~3,*identity)[0])
-        shared_plan([("reuse-code","code",n),("reuse-state","data",REUSE_SIZE)])
-        lifecycle["bounded_reuse_experiment"]={"eligible_for_review":True,"code_bytes":n,"data_bytes":REUSE_SIZE,
-             "known_device_boundary_sites":len(identity[-1]),"presentation_limit":3,"guest_verified":False}
-    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
-        lifecycle["bounded_reuse_experiment"]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
+    from .display_compatibility import COLOR
+    for label,draw in (("bounded_reuse_experiment",False),("bounded_draw_reuse_experiment",True)):
+        try:
+            identity=identities(x,res,draw=draw)
+            cfg,call=identity[:2];n=len(payloads(call,call&~3,*identity)[0])
+            shared_plan([("reuse-code","code",n),("reuse-state","data",storage_size(cfg))])
+            lifecycle[label]={"eligible_for_review":True,"code_bytes":n,"data_bytes":storage_size(cfg),
+                "known_device_boundary_sites":len(identity[-1]),"presentation_limit":3,
+                "nominal_private_pixel_bytes":cfg["nominal_pixel_bytes"]+(1280*720*COLOR[cfg["color_format"]] if draw else 0),
+                "guest_verified":False,"display_mode_changed":False}
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+            lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
     return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
             "native_hd_conversion_lead":bool(sd or hd),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
             "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],
