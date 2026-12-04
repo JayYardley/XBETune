@@ -75,12 +75,12 @@ class ReviewedHeartbeat:
             code,_=monitor.status()
             if code!=200 or read(self.mailbox,4)!=struct.pack("<I",sequence):
                 raise DebugError("Heartbeat write refused or readback differs")
+            observed=read(self.mailbox+C.HB_SEEN,4)
+            status=read(self.mailbox+C.HB_STATUS,4)
             check_path()
         except (OSError,DebugError):
             monitor.close()
             raise
-        observed=read(self.mailbox+C.HB_SEEN,4)
-        status=read(self.mailbox+C.HB_STATUS,4)
         guest=(observed==struct.pack("<I",sequence) and status==struct.pack("<I",1))
         return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
                 "write_readback_verified":True,"guest_connected_verified":guest,
