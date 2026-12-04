@@ -31,6 +31,9 @@ def test_select_smallest_single_validated_reduction(monkeypatch):
          (1,exp((b,),1)),(1,exp((a,b),None)),(1,exp((a,b),1,(640,480)))])
     monkeypatch.setattr(M.lab,"preflight",lambda *a:([],[]))
     assert M.select_variant(None,None,parent) is small
+    assert M.select_variant(None,None,parent,{M.R.plan_hash(small.recipes)}) is large
+    with pytest.raises(PatchError,match="No independently"):
+        M.select_variant(None,None,parent,{M.R.plan_hash(small.recipes),M.R.plan_hash(large.recipes)})
     monkeypatch.setattr(M.lab,"preflight",lambda *a:(["invalid"],[]))
     with pytest.raises(PatchError,match="No independently"):M.select_variant(None,None,parent)
 
@@ -81,3 +84,44 @@ def test_recovery_queued_after_isolation_then_completes_once(tmp_path,monkeypatc
     assert s["phase"]=="complete" and "multi_recovery" not in s
     assert s["multi_recovery_history"]["status"]=="tested"
     assert s["multi_recovery_history"]["game_outcome"]=="works"
+
+def test_bounded_sibling_attempts_stop_on_success_or_budget():
+    q={"parent":{"sha256":"a"*64},"target_id":"b"*64,"clean_sha256":"c"*64,
+       "diagnostic_index_sha256":"d"*64,"run_id":"e"*32,"attempts":[]}
+    def candidate(i):
+        return {"directory":"test-multi-"+str(i),"sha256":str(i)*64}
+    def manifest(i):
+        return {"members":[{"status":"patched","target_id":q["target_id"],
+                "patched_sha256":str(i+3)*64,"recovery":{
+                 "attempt":i,"variant_plan_sha256":str(i)*64,"parent_bundle_sha256":q["parent"]["sha256"],
+                 "parent_xbe_sha256":q["clean_sha256"],"diagnostic_index_sha256":q["diagnostic_index_sha256"],
+                 "run_id":q["run_id"]}}]}
+    first,retry=M.completed_attempt(q,candidate(1),manifest(1),"black_screen","report1")
+    assert retry and first["parent"]==q["parent"] and len(first["attempts"])==1
+    works,retry=M.completed_attempt(first,candidate(2),manifest(2),"works","report2")
+    assert not retry and works["status"]=="tested" and len(works["attempts"])==2
+    second,retry=M.completed_attempt(first,candidate(2),manifest(2),"freeze","report2")
+    assert retry
+    third,retry=M.completed_attempt(second,candidate(3),manifest(3),"crash","report3")
+    assert not retry and len(third["attempts"])==3
+    with pytest.raises(PatchError):M.completed_attempt(third,candidate(4),manifest(4),"crash","report4")
+    with pytest.raises(PatchError):M.completed_attempt(first,candidate(1),manifest(1),"crash","report1")
+    assert not M.completed_attempt(q,candidate(1),manifest(1),"unknown","report1")[1]
+
+def test_recheck_previous_sibling_observations(tmp_path,monkeypatch):
+    import json
+    from xbetune import multi_game as G
+    q={"parent":{"sha256":"a"*64},"target_id":"b"*64,"clean_sha256":"c"*64,
+       "diagnostic_index_sha256":"d"*64,"run_id":"e"*32}
+    c={"directory":"test-multi-first","diagnostic_recovery":True}
+    row={"status":"patched","target_id":q["target_id"],"patched_sha256":"f"*64,
+         "recovery":{"attempt":1,"variant_plan_sha256":"1"*64,
+                     "parent_xbe_sha256":q["clean_sha256"],"diagnostic_index_sha256":q["diagnostic_index_sha256"],"run_id":q["run_id"]}}
+    m={"members":[row],"diagnostic_recovery":True,"parent_bundle_sha256":q["parent"]["sha256"],"isolated_target":q["target_id"]}
+    q["attempts"]=[{"control":c,"plan_sha256":"1"*64,"patched_sha256":"f"*64,"game_outcome":"freeze","report_id":"r1"}]
+    d=tmp_path/c["directory"];d.mkdir();obs={"bundle":m,"hardware":{},"outcome":"freeze","report_id":"r1"}
+    op=d/"observation.json";op.write_text(json.dumps(obs))
+    monkeypatch.setattr(G,"verify",lambda *a:(None,m))
+    assert M.checked_attempts(tmp_path,{"hardware":{}},q)==({"1"*64},{"f"*64})
+    op.write_text(json.dumps({**obs,"outcome":"works"}))
+    with pytest.raises(PatchError,match="outcome differs"):M.checked_attempts(tmp_path,{"hardware":{}},q)
