@@ -24,3 +24,27 @@ def test_matched_allocation_and_invalid_counts():
         s={"schema":"xbetune-stage-sample-v1","patched_sha256":"b"*64,**probe,**change}
         assert not R.add_probe_sample(report(),s)
     assert not D.classify(report({**probe,"allocator_ordinal":15}))["memory_priority"]
+
+def test_surface_observation_scoped_routing():
+    sample={"schema":"xbetune-stage-sample-v1","source_sha256":"a"*64,
+            "patched_sha256":"b"*64,"mode":"surface_observation","surface_kind":"creation",
+            "observed_requests":3,"argument_changes":1,"coverage_incomplete":False,
+            "actual_render_target_verified":False,"last_requested_dimensions":[640,480],
+            "last_requested_format":6,"pointer":123456}
+    r=report()
+    assert R.add_probe_sample(r,sample)
+    assert "pointer" not in r["stage_probe"]
+    assert D.classify(r)["code"]=="surface_creation_observed"
+    assert not D.classify(r)["memory_priority"]
+    assert D.classify(report({**sample,"coverage_incomplete":True}))["code"]=="inconclusive"
+    assert not R.add_probe_sample(report(),{**sample,"source_sha256":"f"*64})
+    assert not R.add_probe_sample(report(),{**sample,"actual_render_target_verified":True})
+
+def test_refinement_rejects_unmatched_configuration_revision():
+    r=report({"mode":"return","entered":1,"returned":1,"last_hresult":0})
+    h={"key":"plan:"+"c"*64,"sha256":"b"*64,"report_id":r["report_id"],"outcome":"black_screen"}
+    identity={"ini_sha256":"d"*64,"ini_name":"xbetune.ini","relative_xbe_sha256":"e"*64}
+    r["configuration_identity"]=identity
+    assert D.matched(r,h,"a"*64,HW) is None
+    assert D.matched(r,{**h,"configuration_identity":identity},"a"*64,HW)["code"]=="graphics_call_returned"
+    assert D.matched(r,{**h,"configuration_identity":{**identity,"ini_sha256":"f"*64}},"a"*64,HW) is None
