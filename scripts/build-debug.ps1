@@ -1,6 +1,11 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    # CI generates this artifact from the exact checked-out runtime source.
+    # Local Windows packaging is explicit: supply the matching CI bundle
+    # or build it in a Linux checkout with python -m xbetune.runtime_payload_bundle.
+    py -3.11 -c "from xbetune.runtime_payload_bundle import BUNDLE, SOURCE, ENTRIES, load; [load(BUNDLE,e,0x20100,source=SOURCE) for e in ENTRIES]"
+    if ($LASTEXITCODE -ne 0) { throw 'Missing or invalid runtime_payloads.json; generate or copy the matching CI payload bundle into xbetune before packaging' }
     py -3.11 -m pip install -r requirements.txt pyinstaller
     $helper = Join-Path (Get-Location).Path 'build/xploder'
     ./scripts/build-xploder.ps1 -OutputDirectory $helper
