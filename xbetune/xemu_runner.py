@@ -52,6 +52,36 @@ def query_status(address):
     except (OSError,ValueError,KeyError,TypeError):
         return None
 
+def query_guest_image(address):
+    """Read-only QMP: sample exactly the guest kernel loaded-image name."""
+    from .guest_observer import observe,parse_hmp_bytes,summarize_path
+    try:
+        deadline=time.monotonic()+1.5
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(.3)
+            sock.connect(str(address))
+            with sock.makefile("rwb") as stream:
+                def recv():
+                    if time.monotonic()>=deadline:raise ValueError("Guest sample timeout")
+                    return json.loads(stream.readline(65536))
+                if "QMP" not in recv():return None
+                def cmd(name,arguments=None):
+                    msg={"execute":name}
+                    if arguments is not None:msg["arguments"]=arguments
+                    stream.write(json.dumps(msg).encode()+b"\n");stream.flush()
+                    for _ in range(16):
+                        reply=recv()
+                        if "error" in reply:raise ValueError("Monitor request rejected")
+                        if "return" in reply:return reply["return"]
+                    raise ValueError("Too many asynchronous events")
+                cmd("qmp_capabilities")
+                if not cmd("query-status").get("running"):return None
+                def read(va,n):
+                    return parse_hmp_bytes(cmd("human-monitor-command",{"command-line":f"x /{n}bx 0x{va:08x}"}),va,n)
+                return summarize_path(observe(read))
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        return None
+
 def capture_x11(work,env):
     """Capture the actual virtual display, not a simulated guest image."""
     try:
@@ -98,7 +128,8 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
             args=[xvfb,"-a","-s","-screen 0 1280x720x24",sys.executable,"-c",wrapper,str(work/"display.json")]+args
         else:args+=["-display","none"]
         log=work/"run.log";start=time.monotonic()
-        timed=False;log_limit=False;status=None;running_seen=False;next_query=0;image_bytes=None
+        timed=False;log_limit=False;status=None;running_seen=False;next_query=0;next_image=0;image_bytes=None
+        images=[];image_samples=0;last_image=None;image_trace_truncated=False
         with log.open("wb") as stream:
             proc=subprocess.Popen(args,env=env,cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True)
             try:
@@ -116,6 +147,15 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
                         if value is not None:
                             status=value
                             running_seen=running_seen or value["running"]
+                    if now>=next_image and len(images)<256:
+                        next_image=now+.5
+                        image=query_guest_image(qmp)
+                        if image is not None:
+                            image_samples+=1
+                            if image!=last_image:
+                                images.append({**image,"elapsed_seconds":round(time.monotonic()-start,3)})
+                                last_image=image
+                    elif len(images)>=256:image_trace_truncated=True
                     time.sleep(.1)
             finally:
                 # Terminate the entire group, including Xvfb and AppImage children.
@@ -137,6 +177,9 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
         result.update({"runner":"isolated_linux_xemu","disc_sha256":_sha(disc),"emulator_sha256":_sha(exe),
                        "ram_mb":ram_mb,"qmp_status":status,"guest_cpu_running_observed":running_seen,
                        "screenshot_captured":image_bytes is not None,
+                       "guest_image_samples":image_samples,"guest_images":images,
+                       "guest_image_trace_truncated":image_trace_truncated,
+                       "guest_image_observation":"kernel_export_326_read_only_qmp",
                        "display_mode":display,"run_seconds":round(time.monotonic()-start,2),
                        "sample_window_reached":timed,"log_limit_reached":log_limit,"exit_code":proc.returncode,
                        "boot_verified":False,"scene_rendering_verified":False,"native_720p_verified":False,

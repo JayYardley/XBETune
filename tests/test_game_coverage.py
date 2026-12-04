@@ -151,3 +151,10 @@ def test_disc_root_paths_do_not_select_nested_same_name():
     assert g._resolve_ref('Demos/launcher.xbe','default.xbe',paths)==('Demos/default.xbe','present')
     assert g._resolve_ref('Demos/launcher.xbe',r'D:\default.xbe',{'demos/default.xbe':'Demos/default.xbe'})==(None,'missing_or_external')
     assert g._resolve_ref('Demos/launcher.xbe',r'E:\default.xbe',paths)==(None,'missing_or_external')
+
+
+def test_native_launch_page_semicolon_paths():
+    paths={"engine/game.xbe":"Engine/game.xbe","extras/demos/game.xbe":"Extras/Demos/game.xbe"}
+    assert g._resolve_ref("default.xbe",r"\Device\CdRom0;Engine\game.xbe",paths)==("Engine/game.xbe","present")
+    assert g._resolve_ref("Engine/game.xbe",r"\Device\CdRom0\Extras\Demos;game.xbe",paths)==("Extras/Demos/game.xbe","present")
+    assert g._resolve_ref("default.xbe",r"\Device\CdRom0;missing\game.xbe",paths)==(None,"missing_or_external")

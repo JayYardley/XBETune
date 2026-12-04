@@ -35,6 +35,8 @@ jobs:
           cd nxdk
           eval "$(./bin/activate -s)"
           make NXDK_ONLY=y -j"$(nproc)"
+          cmake -S tools/extract-xiso -B tools/extract-xiso/build
+          cmake --build tools/extract-xiso/build -j4
           cd ..
           python -m fixtures.guest_matrix.build "$GITHUB_WORKSPACE/nxdk" "$RUNNER_TEMP/guest-matrix"
           cd "$RUNNER_TEMP/guest-matrix"

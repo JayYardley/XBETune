@@ -182,9 +182,9 @@ def _resolve_ref(entry: str, text: str, all_paths: dict[str, str]) -> tuple[str 
     # D: and the CD-ROM device refer to the game root, never the
     # launcher's containing subdirectory. Other explicit device/drive
     # paths are external leads, not matches by basename.
-    disc_root = re.match(r'(?i)^(?:d:/|/Device/CdRom0/)', normalized)
+    disc_root = re.match(r'(?i)^(?:d:/|/Device/CdRom0[;/])', normalized)
     if disc_root:
-        candidate = posixpath.normpath(normalized[disc_root.end():]).casefold()
+        candidate = posixpath.normpath(normalized[disc_root.end():].replace(';','/')).casefold()
         if candidate in all_paths and not candidate.startswith('../'):
             return all_paths[candidate], 'present'
         return None, 'missing_or_external'
