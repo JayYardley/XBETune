@@ -434,15 +434,18 @@ class AutomaticWindow(W.QMainWindow):
             if mode=="none":radio.setChecked(True)
         hint=W.QLabel(tr("No overlay is the clean test. Basic and Advanced make separate experimental copies; unsupported games keep the clean test unchanged."))
         hint.setWordWrap(True);layout.addWidget(hint)
+        heartbeat=W.QCheckBox(tr("Show red/green PC debugger connection"));heartbeat.setEnabled(False);layout.addWidget(heartbeat)
         button=W.QPushButton(tr("Prepare selected overlay copy…"));button.setEnabled(False)
-        self.overlay_group.idToggled.connect(lambda i,on:button.setEnabled(i!=0) if on else None)
-        button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0]))
+        def change_overlay(i,on):
+            if on:button.setEnabled(i!=0);heartbeat.setEnabled(i!=0)
+        self.overlay_group.idToggled.connect(change_overlay)
+        button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
         layout.addWidget(button);self.actions.addWidget(panel)
 
-    def prepare_overlay(self,mode):
+    def prepare_overlay(self,mode,heartbeat=False):
         if self.busy() or not self.session or mode=="none":return
         if W.QMessageBox.question(self,tr("Optional testing overlay"),tr("Prepare a separate overlay copy? The rendering hook and overhead require hardware testing. The clean patch is preserved; you will return to it after reporting. If the game is unsupported no overlay is installed."))==W.QMessageBox.Yes:
-            self.start_worker("overlay_checkout",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),mode),self.advanced_result)
+            self.start_worker("overlay_checkout",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),mode,heartbeat),self.advanced_result)
 
     def restore_no_overlay(self):
         if self.busy() or not self.session:return
