@@ -92,6 +92,8 @@ def frequency_helpers(xbe,res):
     from .disasm import branch_target
     pattern=re.compile(rb"\x8b\x44\x24\x04\x83\x60\x04\x00\xc7\x00("+re.escape(struct.pack("<I",STOCK_HZ))+b"|"+re.escape(struct.pack("<I",733000000))+rb")\x33\xc0\x40\xc2\x04\x00")
     result=[];scanned=0;truncated=False
+    if not all(hasattr(res,k) for k in ("funcs","callers","disasm_function")):
+        return {"schema":"xbetune-frequency-helper-leads-v1","helpers":[],"bytes_scanned":0,"truncated":False,"status":"analysis_unavailable"}
     for sec in xbe.sections:
         if not sec.executable or not sec.flags&2:continue
         remaining=MAX_SCAN_BYTES-scanned

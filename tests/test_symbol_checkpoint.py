@@ -25,3 +25,11 @@ def test_missing_or_failed_symbol_scan_not_negative_evidence(monkeypatch):
     monkeypatch.setattr(S,"helper_path",lambda:"helper")
     monkeypatch.setattr(S.subprocess,"run",lambda *a,**k:SimpleNamespace(returncode=2,stdout='{"name":"bad","va":69632}'))
     assert S.scan_checkpoint(x)[1]["status"]=="failed"
+
+
+def test_legacy_partial_analysis_has_explicit_unknown_checkpoint():
+    from xbetune.executable_state import describe
+    x=Xbe(build())
+    info=describe(x,SimpleNamespace(findings=[]))
+    assert info["symbol_checkpoint"]=={"status":"unknown","symbols":0}
+    assert info["frequency_helpers"]["status"]=="analysis_unavailable"
