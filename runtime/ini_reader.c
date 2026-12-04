@@ -74,3 +74,82 @@ int xbt_ini_u32(const char *data,u32 len,const char *section,const char *key,
     *out=value;
     return 1;
 }
+
+
+/* Resolve the shared INI from a verified absolute loaded-image name.
+ * Descriptor v1: XBTC, version, three little-endian lengths, then
+ * NUL-terminated relative XBE path, relative INI, stable section.
+ * ASCII Xbox paths only; fail closed for unsupported encodings.
+ * No output writes before complete validation.
+ */
+static u32 le16(const unsigned char *p) { return (u32)p[0]|((u32)p[1]<<8); }
+static char lower(char c) { return c>='A' && c<='Z' ? (char)(c+32) : c; }
+static int ieq(const char *a,const char *b,u32 n) {
+    u32 i;
+    for(i=0;i<n;i++) if(lower(a[i])!=lower(b[i]))return 0;
+    return 1;
+}
+static int path_parts(const char *s,u32 n) {
+    u32 i=0,start=0;
+    if(!n)return 0;
+    for(i=0;i<=n;i++) {
+        if(i==n || s[i]=='\\') {
+            u32 size=i-start;
+            if(!size || (size==1 && s[start]=='.') ||
+               (size==2 && s[start]=='.' && s[start+1]=='.'))return 0;
+            start=i+1;
+        } else {
+            unsigned char c=(unsigned char)s[i];
+            if(c<32 || c>126 || c==':' || c=='/' || c=='<' || c=='>' ||
+               c=='"' || c=='|' || c=='?' || c=='*')return 0;
+        }
+    }
+    return 1;
+}
+static u32 root_prefix(const char *s,u32 n) {
+    u32 i;
+    if(n>=3 && lower(s[0])>='a' && lower(s[0])<='z' && s[1]==':' && s[2]=='\\')return 3;
+    if(n>=15 && ieq(s,"\\Device\\CdRom0\\",15))return 15;
+    if(n>27 && ieq(s,"\\Device\\Harddisk0\\Partition",27)) {
+        i=27;
+        while(i<n && s[i]>='0' && s[i]<='9')i++;
+        if(i>27 && i<n && s[i]=='\\')return i+1;
+    }
+    return 0;
+}
+int xbt_resolve_ini(const unsigned char *blob,u32 blob_len,const char *loaded,u32 loaded_len,
+                    char *out,u32 out_capacity) {
+    u32 pn,rn,sn,root,start,i,depth=0,offset=0,nn;
+    const char *path,*rel,*name,*section;
+    if(!blob || !loaded || !out || blob_len<15 || loaded_len>2048 || !loaded_len ||
+       !eq((const char*)blob,4,"XBTC",4) || le16(blob+4)!=1)return 0;
+    pn=le16(blob+6);rn=le16(blob+8);sn=le16(blob+10);
+    if(!pn || pn>1024 || !rn || rn>1024 || !sn || sn>2048 ||
+       blob_len!=15+pn+rn+sn)return 0;
+    path=(const char*)blob+12;rel=path+pn+1;section=rel+rn+1;
+    if(path[pn] || rel[rn] || section[sn] || !path_parts(path,pn))return 0;
+    if(pn<4 || !ieq(path+pn-4,".xbe",4))return 0;
+    for(i=0;i<sn;i++) if((unsigned char)section[i]<32 || (unsigned char)section[i]>126)return 0;
+    if(sn<8 || !eq(section,8,"runtime:",8))return 0;
+    for(i=0;i<pn;i++)if(path[i]=='\\')depth++;
+    for(i=0;i<depth;i++) {
+        if(offset+3>rn || !eq(rel+offset,3,"..\\",3))return 0;
+        offset+=3;
+    }
+    name=rel+offset;nn=rn-offset;
+    if(nn<11 || nn>16 || !eq(name,7,"xbetune",7) ||
+       !eq(name+nn-4,4,".ini",4))return 0;
+    if(nn!=11) {
+        if(nn<13 || name[7]!='-' || name[8]<'1' || name[8]>'9')return 0;
+        for(i=9;i<nn-4;i++)if(name[i]<'0' || name[i]>'9')return 0;
+    }
+    root=root_prefix(loaded,loaded_len);
+    if(!root || loaded_len<root+pn || !path_parts(loaded+root,loaded_len-root))return 0;
+    start=loaded_len-pn;
+    if(start<root || (start>root && loaded[start-1]!='\\') || !ieq(loaded+start,path,pn))return 0;
+    if(start+nn+1>out_capacity)return 0;
+    for(i=0;i<start;i++)out[i]=loaded[i];
+    for(i=0;i<nn;i++)out[start+i]=name[i];
+    out[start+nn]=0;
+    return 1;
+}

@@ -487,6 +487,11 @@ def cmd_xemu(a):
 
 
 
+def cmd_xemu_preflight(a):
+    from .xemu_host import inspect
+    print(json.dumps(inspect(xemu=a.xemu,xdvdfs=a.xdvdfs,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd),indent=2))
+
+
 def cmd_game_coverage(a):
     """Read-only game-wide XBE inventory or an opt-in complete test sweep."""
     from .game_coverage import GameSourceError, inventory_game, save_coverage
@@ -553,6 +558,9 @@ def build_parser():
     s.add_argument("--timeout", type=float, default=900.0, help="seconds before a stuck file is killed and reported")
     s.add_argument("--no-learn", action="store_true"); s.add_argument("--no-kb", action="store_true")
     s.set_defaults(fn=cmd_scan)
+    s = sub.add_parser('xemu-preflight', help='inspect host headless test readiness without launching or installing anything')
+    for name in ('xemu','xdvdfs','mcpx','bios','hdd'):s.add_argument('--'+name)
+    s.set_defaults(fn=cmd_xemu_preflight)
     s = sub.add_parser('game-coverage', help='inventory every XBE in a folder/ISO/CCI; optionally smoke-test all through xemu')
     s.add_argument('source', help='game folder, ISO/XISO or CCI image')
     s.add_argument('--xdvdfs', help='path to xdvdfs packer/extractor (required for disc images/tests)')

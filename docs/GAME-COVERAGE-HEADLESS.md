@@ -113,3 +113,7 @@ Sources: https://xemu.app/docs/cli/ ,
 https://xemu.app/docs/dev/debug/guest/ ,
 https://github.com/xemu-project/xemu/blob/master/hw/xbox/nv2a/trace-events ,
 https://github.com/blank-query/xverter
+
+## Headless host readiness (new)
+
+`python -m xbetune xemu-preflight --xemu /path/to/xemu --xdvdfs /path/to/xdvdfs --mcpx /path/to/mcpx --bios /path/to/bios --hdd /path/to/hdd` reports executable availability, file presence/size, display and virtual display helpers, GPU render nodes and KVM accessibility without launching tools or exposing firmware paths. Omit flags to inspect PATH and report missing firmware inputs. Presence is not a verified boot. A dedicated persistent Linux runner with legitimate user-supplied dumps and complete game media is still required; do not store game/firmware in public GitHub, CI artifacts or logs. Prefer an isolated HDD snapshot and virtual display/software rendering when display-less mode is inconclusive. No emulator installation or remote runner is implied by preflight.

@@ -42,14 +42,15 @@ def parser(tmp_path_factory):
     subprocess.run([cc,"-shared","-fPIC","-O2","-Wall","-Wextra","-Werror",str(source),"-o",str(lib)],check=True)
     # Compile exactly the same source to freestanding Xbox-class x86 object.
     obj=temp/"reader.o"
-    subprocess.run([cc,"-m32","-ffreestanding","-fno-stack-protector","-fno-pic","-fno-pie","-Os","-Wall","-Wextra","-Werror","-c",str(source),"-o",str(obj)],check=True)
+    subprocess.run([cc,"-m32","-ffreestanding","-fno-stack-protector","-fno-pic","-fno-pie","-fno-asynchronous-unwind-tables","-fno-unwind-tables","-Os","-Wall","-Wextra","-Werror","-c",str(source),"-o",str(obj)],check=True)
     assert obj.read_bytes()[:5]==b"\x7fELF\x01"
     f=ctypes.CDLL(str(lib)).xbt_ini_u32
     f.argtypes=[ctypes.c_char_p,ctypes.c_uint,ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint,ctypes.c_uint,ctypes.POINTER(ctypes.c_uint)]
     f.restype=ctypes.c_int
-    return f
+    return f, lib, obj
 
 def test_native_parser_exact_section_and_defaults(parser):
+    parser=parser[0]
     def read(raw,section=b"runtime:one",minimum=0,maximum=1):
         value=ctypes.c_uint(77)
         ok=parser(raw,len(raw),section,b"enabled",minimum,maximum,ctypes.byref(value))
@@ -64,6 +65,7 @@ def test_native_parser_exact_section_and_defaults(parser):
     assert read(b"x"*(R.MAX_INI_BYTES+1))==(0,77)
 
 def test_native_parser_generated_configuration(tmp_path,parser):
+    parser=parser[0]
     meta={"source_sha256":"a"*64,"patched_sha256":"b"*64,"patch_ids":["resolution"]}
     rows=[C.single_row("default.xbe",meta),C.single_row("demos/default.xbe",meta)]
     f=C.write(tmp_path,rows)
@@ -72,3 +74,70 @@ def test_native_parser_generated_configuration(tmp_path,parser):
     out=ctypes.c_uint(123)
     assert parser(data,len(data),d["section"].encode(),b"enabled",0,1,ctypes.byref(out))==1
     assert out.value==0
+
+
+def test_native_loaded_image_resolution(parser):
+    f=ctypes.CDLL(str(parser[1])).xbt_resolve_ini
+    f.argtypes=[ctypes.c_char_p,ctypes.c_uint,ctypes.c_char_p,ctypes.c_uint,ctypes.c_void_p,ctypes.c_uint]
+    f.restype=ctypes.c_int
+    d=R.descriptor("Extras/Demos/game.xbe","a"*64,"resolution","xbetune-1.ini")
+    blob=R.encode(d)
+    for prefix in ("D:\\","E:\\Games\\Test\\","\\Device\\CdRom0\\","\\Device\\Harddisk0\\Partition6\\Games\\Test\\"):
+        loaded=prefix+"Extras\\Demos\\game.xbe"
+        out=ctypes.create_string_buffer(2048)
+        assert f(blob,len(blob),loaded.encode(),len(loaded),out,len(out))==1
+        assert out.value.decode()==R.resolve_ini(d,loaded)
+    for loaded in ("D:\\game.xbe","D:\\..\\Extras\\Demos\\game.xbe","Extras\\Demos\\game.xbe"):
+        out=ctypes.create_string_buffer(b"unchanged",128)
+        assert f(blob,len(blob),loaded.encode(),len(loaded),out,len(out))==0
+        assert out.value==b"unchanged"
+    out=ctypes.create_string_buffer(b"unchanged",128)
+    assert f(blob,len(blob)-1,b"D:\\Extras\\Demos\\game.xbe",24,out,len(out))==0
+    assert out.value==b"unchanged"
+
+def test_freestanding_i386_machine_code_in_unicorn(parser,tmp_path):
+    import struct
+    unicorn=pytest.importorskip("unicorn")
+    from unicorn import x86_const as X
+    obj=parser[2]
+    objcopy=shutil.which("objcopy")
+    nm=shutil.which("nm")
+    if not objcopy or not nm:pytest.skip("Binutils unavailable")
+    code=tmp_path/"reader.bin"
+    subprocess.run([objcopy,"-O","binary","-j",".text",str(obj),str(code)],check=True)
+    symbols={}
+    for line in subprocess.check_output([nm,"-n",str(obj)],text=True).splitlines():
+        parts=line.split()
+        if len(parts)==3 and parts[2] in ("xbt_ini_u32","xbt_resolve_ini"):
+            symbols[parts[2]]=int(parts[0],16)
+    raw=code.read_bytes()
+    base=0x100000;stop=base+0xf000
+    assert len(raw)<0xf000
+    uc=unicorn.Uc(unicorn.UC_ARCH_X86,unicorn.UC_MODE_32)
+    uc.mem_map(base,0x10000);uc.mem_write(base,raw)
+    uc.mem_map(0x200000,0x10000);uc.mem_map(0x300000,0x10000)
+    def invoke(symbol,args):
+        sp=0x30f000
+        uc.mem_write(sp,struct.pack("<"+"I"*(1+len(args)),stop,*args))
+        uc.reg_write(X.UC_X86_REG_ESP,sp)
+        for r in (X.UC_X86_REG_EBX,X.UC_X86_REG_ESI,X.UC_X86_REG_EDI,X.UC_X86_REG_EBP):
+            uc.reg_write(r,0x12345678)
+        uc.emu_start(base+symbols[symbol],stop,count=1000000)
+        assert uc.reg_read(X.UC_X86_REG_EIP)==stop
+        assert uc.reg_read(X.UC_X86_REG_ESP)==sp+4
+        for r in (X.UC_X86_REG_EBX,X.UC_X86_REG_ESI,X.UC_X86_REG_EDI,X.UC_X86_REG_EBP):
+            assert uc.reg_read(r)==0x12345678
+        return uc.reg_read(X.UC_X86_REG_EAX)
+    data=b"[runtime:one]\nenabled=1\n"
+    uc.mem_write(0x200000,data);uc.mem_write(0x201000,b"runtime:one\0")
+    uc.mem_write(0x202000,b"enabled\0");uc.mem_write(0x203000,struct.pack("<I",77))
+    assert invoke("xbt_ini_u32",[0x200000,len(data),0x201000,0x202000,0,1,0x203000])==1
+    assert struct.unpack("<I",uc.mem_read(0x203000,4))[0]==1
+    uc.mem_write(0x201000,b"runtime:two\0");uc.mem_write(0x203000,struct.pack("<I",77))
+    assert invoke("xbt_ini_u32",[0x200000,len(data),0x201000,0x202000,0,1,0x203000])==0
+    assert struct.unpack("<I",uc.mem_read(0x203000,4))[0]==77
+    d=R.descriptor("Extras/Demos/game.xbe","a"*64,"resolution","xbetune.ini")
+    blob=R.encode(d);loaded=b"E:\\Games\\Example\\Extras\\Demos\\game.xbe"
+    uc.mem_write(0x200000,blob);uc.mem_write(0x201000,loaded)
+    assert invoke("xbt_resolve_ini",[0x200000,len(blob),0x201000,len(loaded),0x203000,1024])==1
+    assert bytes(uc.mem_read(0x203000,64)).split(b"\0",1)[0]==b"E:\\Games\\Example\\xbetune.ini"

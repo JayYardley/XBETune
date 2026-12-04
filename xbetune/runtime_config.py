@@ -5,7 +5,6 @@ the game root. The final binary hash is deliberately excluded from all
 baked identities (it would create a self-referential hash).
 """
 import hashlib
-import ntpath
 import re
 import struct
 from urllib.parse import quote
