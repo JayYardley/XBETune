@@ -92,8 +92,15 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
     E.inventory(folder,s,inventory["members"])
     evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
     isolation=s.get("multi_isolation")
+    recovery=s.get("multi_recovery")
     selected=None;previous=None;parent_dir=None
-    if isolation:
+    if recovery and recovery.get("status")=="ready" and not isolation:
+        selected=recovery["target_id"]
+        previous_current=recovery["parent"]
+        _,previous=verify(folder,{**s,"current":previous_current})
+        parent_dir=folder/previous_current["directory"]
+        if not any(r.get("target_id")==selected and r["status"]=="patched" for r in previous["members"]):raise A.PipelineError("Recovery target missing")
+    elif isolation:
         if not isolation.get("pending"):raise A.PipelineError("No remaining isolation test")
         selected=isolation["pending"][0]
         previous_current=isolation["parent"]
@@ -119,6 +126,20 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                     src_patch=safe(parent_dir/"patches",prior["patch"])
                     if A.digest(src_patch)!=prior["patched_sha256"]:raise A.PipelineError("Stored candidate changed")
                     out=patches/str(i)/"default.xbe";out.parent.mkdir()
+                    if recovery and recovery.get("status")=="ready" and not isolation:
+                        from . import multi_recovery as MR
+                        try:
+                            meta,provenance=MR.build(folder,s,previous,prior,src,out,kb_path,evidence,progress,stopped)
+                            E.note_candidate(folder,target,meta,"plan:"+meta["plan_sha256"])
+                            row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",
+                                       author="XBETune",reason="",configuration=C.binding(rel,meta),recovery=provenance)
+                        except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError) as exc:
+                            if stopped():raise A.PipelineError("Cancelled")
+                            row["reason"]="Recovery unavailable: "+str(exc)[:300]
+                            for p in out.parent.glob(out.name+"*"):p.unlink()
+                        target["last_preparation"]={"status":row["status"],"reason":row["reason"],"development_revision":A.DEVELOPMENT_REVISION}
+                        if row["status"]=="patched":row["debug_coverage"]=E.note_debug_coverage(folder,target,row,ini_name)
+                        E.save(folder,target);rows.append(row);continue
                     shutil.copy2(src_patch,out)
                     for suffix in (".xbetune-lab.json",".xbetune-patch.json"):
                         side=Path(str(src_patch)+suffix)
@@ -157,7 +178,12 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
         s["multi_summary"]={"found":len(rows),"patched":len(changed),"missing":len(inventory["missing_targets"])}
         if not changed:
             A.atomic(folder/"multi-results.json",{"members":rows,"missing_targets":inventory["missing_targets"]})
-            shutil.rmtree(directory);s["phase"]="blocked";s["message"]="All available executables checked. No eligible patch found.";s["development_revision"]=A.DEVELOPMENT_REVISION;A.save(folder,s);return s,None
+            shutil.rmtree(directory)
+            if recovery and recovery.get("status")=="ready" and not isolation:
+                s["multi_recovery_history"]={**recovery,"status":"unavailable","reason":next((r["reason"] for r in rows if r["target_id"]==selected),"No eligible reduction")}
+                s.pop("multi_recovery",None);s["phase"]="exhausted";s["message"]="No safe diagnostic-led reduction could be generated. Earlier tests are preserved."
+            else:s["phase"]="blocked";s["message"]="All available executables checked. No eligible patch found."
+            s["development_revision"]=A.DEVELOPMENT_REVISION;A.save(folder,s);return s,None
         if shutil.disk_usage(directory).free<sum(p.stat().st_size for p in paths)+64*1024*1024:raise A.PipelineError("Not enough space for test game")
         game=directory/"game";game.mkdir()
         for base,dirs,_ in os.walk(media,followlinks=False):
@@ -175,13 +201,18 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
         configuration=C.write(directory,rows,media,name=ini_name,hardware=s["hardware"])
         C.copy(directory,game,configuration)
         manifest={"configuration":configuration,"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
-        if selected is not None:manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=isolation["parent"]["sha256"]
+        if selected is not None:
+            manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=previous_current["sha256"]
+            if recovery and recovery.get("status")=="ready" and not isolation:manifest["diagnostic_recovery"]=True
         elif len(changed)==1:manifest["isolated_target"]=changed[0]["target_id"]
         A.atomic(directory/"bundle.json",manifest);key=A.digest(directory/"bundle.json")
         c={"directory":directory.name,"key":"multi:"+key,"sha256":key,"title":"Whole-game patch test","author":"Multiple executable candidates","disc":"","game_folder":"game","media_pending":False,"media_note":"Start the game normally. Check menus and the gameplay you normally launch."}
         if selected is not None:
             c["media_note"]="Testing one change separately after the combined test failed. Start the game normally and check the same gameplay."
             c["isolation_target"]=selected
+            if manifest.get("diagnostic_recovery"):
+                c["diagnostic_recovery"]=True;c["title"]="Isolated graphics-memory experiment"
+                c["media_note"]="Testing one validated presentation-cost reduction. Check the same gameplay and report the result."
         if s["hardware"].get("environment")!="original_xbox":
             if packer:
                 try:c["disc_stamp"]=pack(directory,rows,packer,progress,configuration);c["disc"]="test.iso"
@@ -227,6 +258,19 @@ def record(folder,s,outcome,obs):
     s["current"]=None;s["phase"]="complete" if outcome=="works" else "exhausted"
     s["message"]="Combined test result saved. Individual executable compatibility remains unverified." if outcome=="works" else "Combined test did not pass. Original game unchanged; individual patch manifest and observation saved for investigation."
     isolation=s.get("multi_isolation")
+    from . import multi_recovery as MR
+    if c.get("diagnostic_recovery"):
+        q=s.get("multi_recovery")
+        if not q or not m.get("diagnostic_recovery") or c.get("isolation_target")!=q["target_id"] or m.get("parent_bundle_sha256")!=q["parent"]["sha256"]:
+            raise A.PipelineError("Recovery test identity differs")
+        s["multi_recovery_history"]={**q,"status":"tested","directory":c["directory"],"report_id":r["report_id"],"game_outcome":outcome}
+        s.pop("multi_recovery",None)
+        s["message"]="Diagnostic-led experiment result saved. Individual compatibility remains unverified."
+        if s.get("multi_recovery",{}).get("status")=="queued" and not s.get("multi_isolation"):
+        s["multi_recovery"]["status"]="ready";s["phase"]="prepare";s["message"]="Preparing one isolated graphics-memory experiment from matching local diagnostic evidence."
+    A.save(folder,s);return r
+    q=MR.request(s,m,leads,outcome,c)
+    if q:s["multi_recovery"]=q
     if isolation:
         target=c.get("isolation_target")
         if not isolation["pending"] or target!=isolation["pending"][0] or m.get("isolated_target")!=target:raise A.PipelineError("Isolation result identity differs")
