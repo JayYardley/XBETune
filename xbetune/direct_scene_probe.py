@@ -60,12 +60,12 @@ def targets(x,res):
     if name not in ("D3DDevice_Present","D3DDevice_Swap"):raise PatchError("Presentation target differs")
     stack_abi(res,target,4 if name.endswith("Swap") else 16)
     if target in out.values():raise PatchError("Presentation target overlaps allocation API")
-    return cfg,call,target,out
+    return cfg,call,target,out,1 if name.endswith("Swap") else 4
 
-def blob(cave,target,state,apis,cfg):
+def blob(cave,target,state,apis,cfg,presentation_argc=1):
     dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
     if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
-        or state%4 or set(apis)!=(set(APIS) if depth is not None else set(APIS)-{"depth"})):
+        or presentation_argc not in (1,4) or state%4 or set(apis)!=(set(APIS) if depth is not None else set(APIS)-{"depth"})):
         raise PatchError("Invalid scene allocation probe configuration")
     c=Code(cave)
     def a(k):return u32(state+k)
@@ -79,8 +79,13 @@ def blob(cave,target,state,apis,cfg):
         c.label(label);c.emit(b"\xbe"+u32(code));c.jump(b"\xe9","cleanup")
     def nonnull(k,label):
         load(k);c.emit(b"\x85\xc0");c.jump(b"\x0f\x84",label)
+    # Do not allocate on partial/non-default presentation calls. Original
+    # arguments start at saved stack + 40 (pushfd, pushad, return address).
+    c.emit(b"\x9c\x60")
+    for i in range(presentation_argc):
+        c.emit(b"\x83\x7c\x24"+bytes([40+4*i])+b"\x00");c.jump(b"\x0f\x85","done")
     # Atomic one-shot claim. Reentrant calls do not wait or modify state.
-    c.emit(b"\x9c\x60\x31\xc0\xb9\x01\x00\x00\x00\xf0\x0f\xb1\x0d"+a(STATUS))
+    c.emit(b"\x31\xc0\xb9\x01\x00\x00\x00\xf0\x0f\xb1\x0d"+a(STATUS))
     c.jump(b"\x0f\x85","done")
     # Preserve x87/MMX/SSE and caller GPRs/flags across the borrowed APIs.
     c.emit(b"\x89\xe5\x83\xe4\xf0\x81\xec\x00\x02\x00\x00\x0f\xae\x04\x24\xfc")
@@ -141,8 +146,8 @@ def summarize(raw,cfg):
 
 def recipes(x,res,cave,state,*,reviewed=False):
     if reviewed is not True:raise PatchError("Explicit presentation context and allocation API review required")
-    cfg,call,target,apis=targets(x,res)
-    payload=blob(cave,target,state,apis,cfg)
+    cfg,call,target,apis,argc=targets(x,res)
+    payload=blob(cave,target,state,apis,cfg,argc)
     for va,n,execute in ((cave,len(payload),True),(state,SIZE,False)):
         sec=x.section_of_va(va)
         if not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable) or va+n>sec.vaddr+min(sec.vsize,sec.raw_size):
@@ -153,11 +158,11 @@ def recipes(x,res,cave,state,*,reviewed=False):
         raise PatchError("Interior of presentation CALL is referenced")
     recs=hook_recipes(x,res,call,cave,payload,"sd-scene-allocation",(state,bytes(SIZE)))
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
-                 "state_va":state,"apis":apis,"code_bytes":len(payload)}
+                 "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
 
 def select(x,res,*,reviewed=False):
-    cfg,call,target,apis=targets(x,res)
-    n=len(blob(call,target,call&~3,apis,cfg));idx=PlacementIndex(res)
+    cfg,call,target,apis,argc=targets(x,res)
+    n=len(blob(call,target,call&~3,apis,cfg,argc));idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,limit=12):
         for state in idx.find(SIZE,writable=True,exclude=[(cave,cave+n)],limit=12):
             try:return recipes(x,res,cave,state,reviewed=reviewed)
@@ -175,7 +180,7 @@ def validate(x,d):
     addresses=[call,cave,state,target,*apis.values()]
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in addresses) or len(set(addresses))!=len(addresses):
         raise PatchError("Invalid scene allocation addresses")
-    stub=blob(cave,target,state,apis,cfg);hook=b"\xe8"+_rel32(call,cave)
+    stub=blob(cave,target,state,apis,cfg,d["scene_presentation_argc"]);hook=b"\xe8"+_rel32(call,cave)
     spans=[(call,5,True),(cave,len(stub),True),(state,SIZE,False),(target,1,True)]+[(v,1,True) for v in apis.values()]
     for i,(va,n,execute) in enumerate(spans):
         sec=x.section_of_va(va)
@@ -210,7 +215,7 @@ def prepare(path,out,*,reviewed=False,stopped=lambda:False):
     try:
         exe=out/src.name;exe.write_bytes(trial.xbe.data)
         d=descriptor(x,trial.xbe,exe.name,info["call_va"],info["code_va"],info["state_va"],"direct_scene_allocation",
-                     pair_info={"scene_configuration":info["configuration"],"scene_apis":info["apis"],"scene_target":info["original_target"]})
+                     pair_info={"scene_configuration":info["configuration"],"scene_apis":info["apis"],"scene_target":info["original_target"],"scene_presentation_argc":info["presentation_argc"]})
         meta={"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"direct-scene-allocation",
               "patch_ids":[r.id for r in recs],"target_resolution":[]}
         row={"path":exe.name,"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],
