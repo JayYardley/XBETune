@@ -104,7 +104,7 @@ def initialization_candidate(x,res):
     for f in res.findings:
         if f.category!="d3d_callsite" or f.data.get("callee") not in names:continue
         if not any(g.category=="resolution_setup" and g.data.get("linked")==f.data["callee"]
-                   and any(f"at 0x{f.va:X}" in text for text in g.evidence)
+                   and any(text.endswith(f"at 0x{f.va:X}") for text in g.evidence)
                    for g in res.findings):continue
         try:
             _,target=direct_target(x,res,f.va)
