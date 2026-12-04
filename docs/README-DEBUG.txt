@@ -1,11 +1,12 @@
-XBETune Beta 10 (0.6.2-beta.10) - Windows x64
+XBETune Beta 11 (0.6.2-beta.11) - Windows x64
 =========================================
 
 1. Extract ALL files from XBETune-Debug-windows-x64.zip.
 2. Open the XBETune-Debug folder and double-click XBETune-Debug.exe.
-3. Open your original game's default.xbe and choose Patch this game.
-4. Select an available patch and save a separate XBE. Review hardware/RAM warnings.
-5. Test patched XBEs in xemu or on an Original Xbox before recording "Works".
+3. Open your original complete game folder or supported disc image in Automatic game testing.
+4. Confirm the hardware profile and test the original before testing generated outputs.
+5. Record the result in the guided session. Preserve the original and working outputs.
+6. Enable Advanced research tools in Settings only for diagnostics or experimental controls.
 
 This is an unsigned TEST BUILD, not a verified production release. Windows may
 show a SmartScreen warning for an unrecognized application. Only download from

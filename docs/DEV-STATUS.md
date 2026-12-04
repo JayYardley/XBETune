@@ -394,3 +394,8 @@ Recognizes exact symbol-backed non-LTCG stdcall SetBackBufferScale sites and ind
 ### Isolated existing-scale experiment (milestone 52, research branch)
 
 Opt-in Internal resolution lab action requires a unique recognized existing SetBackBufferScale call, two exact 1.0 float immediate arguments, supported decoded stdcall return cleanup, no alternate interior entries, non-overlapping linked 720p display dimensions and an explicit confirmed working parent. Two discrete experimental factors 0.875/0.75; no display, viewport or allocation edits. Existing lab exporter creates exclusive output and rollback journal; original directory prohibited. Uses existing diagnostic tools for separate comparative testing, not automatic measured comparisons or promotion. API factors are not verified resolution ratios. Synthetic XBE byte and rollback tests, rejection tests; Linux 396 passed for corrected milestone 50, Windows pending. Milestones 51–52 research only at start; physical hardware validation outstanding.
+
+
+### Beta 11 release freeze
+
+Consolidates milestones through 52. Windows x64 portable ZIP only; Linux and Windows tests and packaged Qt startup required before publication. Version 0.6.2-beta.11, tested main commit targeted, archive integrity and SHA256 file verified; one-off Beta 10 recovery workflow retired. Hardware verification outstanding, symbol-dependent features may require optional helper. Prior 396-test Linux result covers milestone 50, not complete Beta 11.

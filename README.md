@@ -1,12 +1,12 @@
-# Automatic game testing (development preview)
+# Automatic game testing (Beta 11)
 
 **Open original game → confirm it works → test the automatically produced output → select the result.** XBETune automatically selects the next experiment, saves reports and remembers the session across restarts. The old workbench is only available through Settings → Advanced research tools. Select a complete extracted game folder for a ready-to-transfer copy, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune cannot generate a defensible patch, it records a no-patch report and stops rather than guessing. Optional public report drafts open in the user's browser; actual posting requires confirmation.
 
 ---
 
-# XBETune Beta 10
+# XBETune Beta 11
 
-**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug.exe`. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 10 release notes](docs/BETA-10.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
+**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug.exe`. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 11 release notes](docs/BETA-11.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
 
 ---
 
