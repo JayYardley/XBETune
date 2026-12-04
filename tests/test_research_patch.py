@@ -233,16 +233,21 @@ def test_targeted_memory_recovery_preserves_failed_plan(tmp_path):
     x=Xbe(bytes(data));res=Analyzer(x,symbols=False).run()
     parent=next(c for _,c in D.discover(x,res,(1280,720)) if c.key.startswith("research-present-structure") and any(v.va==TEXT+10 for v in c.recipes))
     vv=variants(x,res,parent)
-    assert len(vv)==3
-    strongest=next(c for n,c in vv if n==2)
+    assert len(vv)==5
+    strongest=max((c for _,c in vv),key=lambda c:c.estimated_color_savings_bytes)
     assert strongest.target==parent.target and strongest.recipes[:len(parent.recipes)]==parent.recipes
     assert {struct.unpack("<I",v.new)[0] for v in strongest.recipes[len(parent.recipes):]}=={1,MSAA_CODES["none"]}
     assert not variants(x,res,strongest)
     assert strongest.estimated_color_savings_bytes==1280*720*4*7
-    assert sorted(c.estimated_color_savings_bytes for _,c in vv)==[1280*720*4*n for n in (4,6,7)]
+    assert sorted(c.estimated_color_savings_bytes for _,c in vv)==[1280*720*4*n for n in (4,4,6,6,7)]
+    assert strongest.estimated_depth_savings_bytes==1280*720*4*3
+    assert len(variants(x,res,parent,graduated=False))==3
+    assert any(struct.pack("<I",MSAA_CODES["2x"])==v.new for _,c in vv for v in c.recipes[len(parent.recipes):])
     out=tmp_path/"lean.xbe";lab.save_experiment(x,res,strongest,out,ram_mb=64,active_mode="auto")
     assert bytes(x.data)==bytes(data)
-    assert json.loads(Path(str(out)+".xbetune-lab.json").read_text())["estimated_color_savings_bytes"]==1280*720*4*7
+    manifest=json.loads(Path(str(out)+".xbetune-lab.json").read_text())
+    assert manifest["estimated_color_savings_bytes"]==1280*720*4*7
+    assert manifest["estimated_depth_savings_bytes"]==1280*720*4*3
     key="plan:"+R.plan_hash(parent.recipes)
     report=R.manifest_report({"source_sha256":x.sha256(),"patched_sha256":"b"*64,"plan_sha256":key[5:],"stage":parent.key},{"outcome":"black_screen","baseline":"yes","environment":HW["environment"]},HW)
     hist={"key":key,"sha256":"b"*64,"report_id":report["report_id"],"stage":parent.key,"outcome":"black_screen"}
@@ -301,3 +306,15 @@ def test_allocation_inventory_does_not_invent_surface_link():
     leads,_=inventory(x,res)
     assert any(v.ordinal==166 for v in leads)
     assert not any(v.context=="surface_link" for v in leads)
+
+
+def test_nominal_depth_estimates_preserve_stencil_and_reject_unknown_formats():
+    from xbetune.memory_recovery import nominal_depth_savings as depth
+    from xbetune.plan import MSAA_CODES as M
+    t=(1280,720)
+    assert depth(t,(1,0x2a,M["4x"]),(1,0x2a,M["none"]))==1280*720*4*3
+    assert depth(t,(1,0x30,M["4x"]),(1,0x30,M["2x"]))==1280*720*2*2
+    assert depth(t,(1,0x2a,M["4x"]),(1,0x2c,M["none"])) is None
+    assert depth(t,(0,0x2a,M["4x"]),(0,0x2a,M["none"])) is None
+    assert depth(t,(1,0xff,M["4x"]),(1,0xff,M["none"])) is None
+    assert depth(t,(1,0x2a,M["none"]),(1,0x2a,M["4x"])) is None

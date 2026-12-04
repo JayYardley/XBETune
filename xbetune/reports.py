@@ -319,8 +319,8 @@ def reduced_variants(experiment,xbe,res):
         recs=tuple(r for r in experiment.recipes if r.id not in remove)
         if not recs:continue
         c=replace(experiment,key=experiment.key+"-reduce-"+str(i),title="Diagnostic: omit "+name,recipes=recs,
-                  estimated_color_savings_bytes=None,
-                  evidence=tuple(v for v in experiment.evidence if not v.startswith("Nominal color-backbuffer storage reduction:")),
+                  estimated_color_savings_bytes=None,estimated_depth_savings_bytes=None,
+                  evidence=tuple(v for v in experiment.evidence if not v.startswith(("Nominal color-backbuffer storage reduction:","Nominal automatic depth storage reduction:"))),
                   description="Controlled removal experiment, not a complete HD patch. Compare with the original and the failed parent variant.")
         if not preflight(xbe,res,c)[0]:out.append(c)
     return out[:24]

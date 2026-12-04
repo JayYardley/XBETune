@@ -43,18 +43,18 @@ def variants(x,res,manifest,parent,ram):
     second=L.experiments(rr,ram_mb=ram,active_mode="480p",cable="component")[0]
     if plan_hash(parent.recipes)!=plan_hash(heap+display.recipes) or plan_hash(display.recipes)!=plan_hash(second.recipes):
         raise PatchError("Combined parent no longer matches the original and isolated heap plans")
-    other={plan_hash(e.recipes):e for _,e in M.variants(reduced,rr,second)}
+    other={plan_hash(e.recipes):e for _,e in M.variants(reduced,rr,second,graduated=False)}
     before,limited=arena_capacity.scan(reduced,rr)
     if limited:raise PatchError("Incomplete arena scan")
     result=[]
-    for n,e in M.variants(x,res,display):
+    for n,e in M.variants(x,res,display,graduated=False):
         match=other.get(plan_hash(e.recipes))
         if match is None or not e.estimated_color_savings_bytes or n not in (1,2):continue
         recipes=heap+e.recipes
         suffix=plan_hash(recipes)[:16]
         candidate=replace(parent,key=PREFIX+suffix,title="Experimental combined recovery — "+e.title.removeprefix("Experimental memory recovery · "),
             recipes=recipes,touched=tuple(sorted(set(parent.touched)|set(e.touched))),
-            estimated_color_savings_bytes=e.estimated_color_savings_bytes,
+            estimated_color_savings_bytes=e.estimated_color_savings_bytes,estimated_depth_savings_bytes=e.estimated_depth_savings_bytes,
             evidence=parent.evidence+e.evidence,
             warnings=parent.warnings+("Same heap capacity; reduced recognized graphics settings only. Failure cause remains unknown.",))
         if L.preflight(x,res,candidate)[0]:continue

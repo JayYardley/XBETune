@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=10
+DEVELOPMENT_REVISION=11
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -200,8 +200,8 @@ def generated_candidates(xbe,res,s,evidence):
         hint=bool(retest and retest["memory_priority"])
         for strength,recovery in recovery_variants(xbe,res,c):
             k=R.plan_hash(recovery.recipes)
-            savings=recovery.estimated_color_savings_bytes
-            bonus=min(9,(savings or 0)//(4*1024*1024))
+            savings=(recovery.estimated_color_savings_bytes or 0)+(recovery.estimated_depth_savings_bytes or 0)
+            bonus=min(9,savings//(4*1024*1024))
             score=110+strength*5+(20 if measured else 10 if hint else 0)+bonus
             if k in memory and score<=scores[k]:continue
             if k not in memory and len(memory)>=24:continue

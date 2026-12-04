@@ -44,6 +44,7 @@ class Experiment:
     touched: tuple[str, ...]
     target: tuple[int, int]
     estimated_color_savings_bytes: int | None = None
+    estimated_depth_savings_bytes: int | None = None
 
     @property
     def ready(self) -> bool:
@@ -257,6 +258,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     if strategy is not None:manifest["strategy_signature"]=strategy
     if experiment.estimated_color_savings_bytes is not None:
         manifest["estimated_color_savings_bytes"] = experiment.estimated_color_savings_bytes
+    if experiment.estimated_depth_savings_bytes is not None:
+        manifest["estimated_depth_savings_bytes"] = experiment.estimated_depth_savings_bytes
     # Create the target exclusively. In case of any failed sidecar write, remove
     # only files created by this operation; never delete a preexisting file.
     made = []
