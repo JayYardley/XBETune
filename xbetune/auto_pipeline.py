@@ -118,6 +118,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         return record(folder,s,report_dir,m,outcome,obs)
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
     if phase=="test":
+        c=s["current"]
+        if c.get("configuration"):
+            C.verify(Path(folder)/c["directory"],c["configuration"])
+            R.bind_configuration(r,c["configuration"],"default.xbe")
         probe=Path(folder)/s["current"]["directory"]/"default.xbe.xbetune-probe-sample.json"
         try:
             if probe.is_file() and probe.stat().st_size<16384:R.add_probe_sample(r,json.loads(probe.read_text(encoding="utf-8")))
@@ -131,7 +135,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     dest=Path(report_dir)/ (r["report_id"]+".json")
     if dest.exists():
         prior=json.loads(dest.read_text(encoding="utf-8"))
-        if not R.valid(prior) or prior.get("outcome")!=outcome or prior.get("patched_sha256")!=m["patched_sha256"] or prior.get("gameplay_symptom")!=r.get("gameplay_symptom"):raise PipelineError("A conflicting result already exists; restore the saved session.")
+        if not R.valid(prior) or prior.get("outcome")!=outcome or prior.get("patched_sha256")!=m["patched_sha256"] or prior.get("gameplay_symptom")!=r.get("gameplay_symptom") or prior.get("configuration_identity")!=r.get("configuration_identity"):raise PipelineError("A conflicting result already exists; restore the saved session.")
         r=prior
     else:R.store(report_dir,r)
     if phase=="test":

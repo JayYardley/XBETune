@@ -90,3 +90,22 @@ class RemoteScopeTests(unittest.TestCase):
             monitor.running_image=lambda:r"E:\Other\Extras\game.xbe"
             with self.assertRaises(ValueError):D.observe_remote(monitor,scope)
             with self.assertRaises(ValueError):D.verified_remote(scope,before,"different")
+
+
+class ScopedReportTests(unittest.TestCase):
+    def test_only_exact_sealed_configuration_attaches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"xbetune.ini"
+            path.write_bytes(data())
+            scope=D.matching(path,A,B)[0]
+            sample=D.attach(ledger(),scope)
+            report={"source_sha256":B,"patched_sha256":A}
+            R.bind_configuration(report,{"name":"xbetune.ini","sha256":scope["ini_sha256"]},scope["relative_xbe"])
+            self.assertTrue(R.add_probe_sample(report,sample))
+            self.assertFalse(R.add_probe_sample(report,ledger()))
+            p=C.append(None,sample,"startup",same_run_attested=True)
+            self.assertTrue(R.add_memory_checkpoints(report,p))
+            self.assertNotIn("debug_configuration",report["memory_checkpoints"])
+            self.assertNotIn("relative_xbe",report["configuration_identity"])
+            report["configuration_identity"]["ini_sha256"]="c"*64
+            self.assertFalse(R.add_probe_sample(report,sample))

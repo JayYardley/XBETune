@@ -268,6 +268,10 @@ def valid(r):
     if any(not isinstance(h.get(k),str) for k in ("environment","encoder","cable","bios","region")):return False
     if not isinstance(r.get("stage"),str) or len(r["stage"])>120:return False
     if not isinstance(r.get("patch_ids"),list) or len(r["patch_ids"])>128 or any(not isinstance(i,str) or len(i)>120 for i in r["patch_ids"]):return False
+    if "configuration_identity" in r:
+        from .ini_editor import NAME
+        identity=r["configuration_identity"]
+        if not isinstance(identity,dict) or set(identity)!={"ini_sha256","ini_name","relative_xbe_sha256"} or not hashval(identity["ini_sha256"]) or not hashval(identity["relative_xbe_sha256"]) or not NAME.fullmatch(str(identity["ini_name"])):return False
     return True
 
 def plan_hash(recipes):
@@ -328,8 +332,10 @@ def aggregate(reports):
     unique={r["report_id"]:r for r in reports if valid(r)}
     groups={}
     for r in unique.values():
-        key=(r["source_sha256"],r["patched_sha256"],hardware_key(r))
+        config=r.get("configuration_identity")
+        key=(r["source_sha256"],r["patched_sha256"],hardware_key(r),tuple(sorted(config.items())) if config else ())
         row=groups.setdefault(key,{"source_sha256":key[0],"patched_sha256":key[1],"hardware":r["hardware"],"outcomes":Counter(),"issues":[]})
+        if config:row["configuration_identity"]=config
         row["outcomes"][r["outcome"]]+=1
         if isinstance(r.get("issue"),int):row["issues"].append(r["issue"])
     return {"total":len(unique),"outcomes":dict(Counter(r["outcome"] for r in unique.values())),"groups":list(groups.values())}
@@ -381,13 +387,14 @@ def combined_reports(local,shared):
     # Local observations take precedence over copied public issues with same ID.
     return list({v["report_id"]:v for v in list(shared)+list(local) if valid(v)}.values())
 
-def evidence_score(reports,source,hardware,*,plan=None,option=None,revision=None):
+def evidence_score(reports,source,hardware,*,plan=None,option=None,revision=None,configuration_identity=None):
     h=hardware_key({"hardware":hardware})
     if any(v is None or v=="unknown" for v in h):return (0,0)
     passed=failed=0
     for r in combined_reports(reports,[]):
         if r.get("stage") in ("diagnostic-retest","allocation-order-diagnostic","storage-expansion-control","testing-overlay-control"):continue
         if r["source_sha256"]!=source or hardware_key(r)!=h or r.get("baseline")!="yes":continue
+        if r.get("configuration_identity")!=configuration_identity:continue
         if plan:
             if r.get("plan_sha256")!=plan or r.get("author")!="XBETune":continue
         elif option is not None:
@@ -531,19 +538,44 @@ def clean_arena_usage(sample):
     if any(type(sample.get(k))!=bool for k in ("scan_truncated","stopped_early")):return None
     return {"mode":"arena_usage",**c,"scan_truncated":sample["scan_truncated"],"stopped_early":sample["stopped_early"]}
 
+def _scope_matches_report(report,sample):
+    """Do not publish local relative paths; bind scope to sealed report identity."""
+    expected=report.get("configuration_identity")
+    scope=sample.get("debug_configuration")
+    if expected is None:return scope is None
+    if scope is None:return False
+    from .debug_configuration import clean
+    s=clean(scope,report.get("patched_sha256"))
+    return bool(s and s["source_sha256"]==report.get("source_sha256") and
+        expected=={"ini_sha256":s["ini_sha256"],"ini_name":s["ini_name"],
+                   "relative_xbe_sha256":sha256(s["relative_xbe"].casefold().encode("utf-8")).hexdigest()})
+
+
+def bind_configuration(report,descriptor,relative_xbe):
+    from .patch_config import section
+    from .ini_editor import NAME
+    if not hashval(descriptor.get("sha256")) or not NAME.fullmatch(str(descriptor.get("name",""))):
+        raise ValueError("Invalid sealed configuration identity")
+    section(relative_xbe,report.get("source_sha256"))
+    report["configuration_identity"]={"ini_sha256":descriptor["sha256"],"ini_name":descriptor["name"],
+        "relative_xbe_sha256":sha256(relative_xbe.casefold().encode("utf-8")).hexdigest()}
+
+
 def add_memory_checkpoints(report,profile):
     from .memory_checkpoints import clean_profile
     cleaned=clean_profile(profile,report.get("patched_sha256"))
     if cleaned is None:return False
     # Shared report v1 has no trusted configuration identity. Keep scoped
     # captures local rather than dropping scope or publishing them as XBE-only.
-    if "debug_configuration" in cleaned:return False
+    if not _scope_matches_report(report,cleaned):return False
+    if "debug_configuration" in cleaned:
+        cleaned={k:v for k,v in cleaned.items() if k!="debug_configuration"}
     report["memory_checkpoints"]=cleaned
     return True
 
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
-    if "debug_configuration" in sample:return False
+    if not _scope_matches_report(report,sample):return False
     mode=sample.get("mode")
     if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","allocation_order_trace","reservation_outcome","arena_usage","arena_highwater","arena_multi"):return False
     if mode=="reservation_outcome":

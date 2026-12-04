@@ -6,8 +6,8 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime
     def run(self):
         try:
             from . import debug_configuration as DC
@@ -15,6 +15,9 @@ class QueryWorker(QtCore.QThread):
             scope=self.configuration[1] if self.configuration else None
             before=None
             with Monitor(self.host) as m:
+                if self.runtime:
+                    from .runtime_readback import capture
+                    self.success.emit(capture(self.runtime,m));return
                 if scope and self.verify_remote:before=DC.observe_remote(m,scope)
                 if self.arena:
                     from .arena_sampler import capture_file
@@ -54,6 +57,7 @@ class DebuggerTab(W.QWidget):
         v.addWidget(self.remote_check)
         self.out=W.QPlainTextEdit();self.out.setReadOnly(True);v.addWidget(self.out,1)
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
+        self.runtime_btn=W.QPushButton("Read active INI runtime state…");self.runtime_btn.clicked.connect(self.read_runtime);v.addWidget(self.runtime_btn)
         row=W.QHBoxLayout()
         self.arena_btn=W.QPushButton("Sample arena usage from running XBE…");self.arena_btn.clicked.connect(self.read_arena);row.addWidget(self.arena_btn)
         self.stop_btn=W.QPushButton("Stop sampling");self.stop_btn.setEnabled(False);self.stop_btn.clicked.connect(self.stop_arena);row.addWidget(self.stop_btn);v.addLayout(row)
@@ -97,7 +101,7 @@ class DebuggerTab(W.QWidget):
         self.worker.finished.connect(self.ready);self.worker.start()
     def ready(self):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
-        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.pending_checkpoint=None
+        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.pending_checkpoint=None
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -118,6 +122,15 @@ class DebuggerTab(W.QWidget):
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def stop_arena(self):
         if self.busy() and self.worker.arena:self.worker.requestInterruption()
+    def read_runtime(self):
+        if self.busy():return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select reviewed runtime-probe.json bundle","","Runtime probe (runtime-probe.json)")
+        if not p:return
+        if W.QMessageBox.question(self,"Confirm running runtime probe","Run the exact exported experimental XBE on your own debug-enabled Xbox. The debugger verifies its signatures, retrieves the matching remote INI automatically and reads bounded runtime state without writes.")!=W.QMessageBox.Yes:return
+        self.probe_path=None;self.snapshot=None
+        self.runtime_btn.setEnabled(False);self.out.setPlainText("Reading verified probe state and deployed configuration…")
+        self.worker=QueryWorker(self.host.text(),self,runtime=p)
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def read_probe(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select instrumented XBE probe descriptor","","XBETune probe (*.xbetune-probe.json)")
@@ -176,6 +189,8 @@ class DebuggerTab(W.QWidget):
             except (OSError,ValueError) as e:W.QMessageBox.warning(self,"Memory checkpoint not saved",str(e))
             return
         self.snapshot=result
+        if result.get("schema")=="xbetune-runtime-readback-v1":
+            self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-stage-sample-v1":
             self.out.setPlainText(json.dumps(result,indent=2))
             if self.probe_path:

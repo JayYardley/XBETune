@@ -89,3 +89,28 @@ def test_timing_requires_real_writable_divisor_and_reference():
     raw[0x1040:0x1046]=b"\xf7\x35"+struct.pack("<I",0x13300)
     x=Xbe(raw)
     with pytest.raises(PatchError,match="decoded direct reference"):J.build(x,a,**kw,timing_reviewed=True)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"),reason="Linux i386 compiler required")
+def test_runtime_debug_readback_existing_export(tmp_path):
+    from xbetune.runtime_readback import load,capture,decode_state
+    x,a=fixture()
+    result,m=J.build(x,a,path="demos/game.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=0x11100,reviewed=True)
+    root=tmp_path/"probe";J.export(root,result,m)
+    manifest,signatures,size=load(root/"runtime-probe.json")
+    assert size==12
+    patched=Xbe(result)
+    def read(va,n,regions):
+        if va==m["state_va"] and n==12:return struct.pack("<III",2,1,1)
+        return patched.read_va(va,n)
+    monitor=SimpleNamespace(running_image=lambda:r"D:\demos\game.xbe",
+        readable_regions=lambda:[],read_probe_bytes=read,
+        read_xbetune_ini=lambda name:(root/"xbetune.ini").read_bytes())
+    sample=capture(root/"runtime-probe.json",monitor)
+    assert sample["observed_runtime"]["diagnostic_enabled"] is True
+    assert sample["disk_configuration"]["exported_revision_matches"] is True
+    assert sample["loaded_ini_hash_verified"] is False
+    monitor.read_xbetune_ini=lambda name:b"changed"
+    assert capture(root/"runtime-probe.json",monitor)["disk_configuration"]["exported_revision_matches"] is False
+    assert decode_state(struct.pack("<IIIIII",2,0,1,1,16384,2048),memory=True)["kernel_memory_at_initialization"]["available_mib"]==8
+    assert decode_state(struct.pack("<III",2,1400000000,1),timing=True,divisor=1400000000)["timing_slot_matches_applied_request"]
