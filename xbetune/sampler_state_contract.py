@@ -46,7 +46,7 @@ def inventory(x,res):
     for va,s in getattr(res,"symbols",{}).items():
         if s.base!=NAME or s.ltcg:continue
         f=getattr(res,"funcs",{}).get(va)
-        if not f or not 39<=f.size<=128:continue
+        if not f or not 41<=f.size<=128:continue
         raw=x.read_va(va,f.size)
         sec=x.section_of_va(va)
         if not raw or len(raw)!=f.size or not sec or not sec.executable or not sec.flags&2:continue
