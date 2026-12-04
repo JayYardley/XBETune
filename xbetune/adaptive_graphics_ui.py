@@ -55,6 +55,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         p=W.QWidget();v=W.QVBoxLayout(p)
         note=W.QLabel("Internal render-resolution feasibility. Output and surface arguments may be separate, but resource ownership and scaling must be established before changing them. No automatic writes.");note.setWordWrap(True);v.addWidget(note)
         b=W.QPushButton("Inspect internal resolution leads");b.clicked.connect(self.inspect_internal_resolution);v.addWidget(b)
+        b=W.QPushButton("Prepare isolated existing-scale experiment…");b.clicked.connect(self.export_scale_experiment);v.addWidget(b)
         self.internal_details=W.QPlainTextEdit(readOnly=True);v.addWidget(self.internal_details,1)
         tabs.addTab(p,"Internal resolution")
         # Diagnostics
@@ -164,6 +165,21 @@ class AdaptiveGraphicsTab(W.QWidget):
             values = (f"{r['width']}×{r['height']}", r["total_buffers"], r["msaa"], f"{r['video_mib']:.2f}",
                       f"{r['remaining_mib']:.2f}", "Within estimate" if r["fits"] else "Over budget")
             for j,value in enumerate(values): self.budget.setItem(i,j,W.QTableWidgetItem(str(value)))
+    def export_scale_experiment(self):
+        try:
+            x,res=self.host.xbe,self.host.res
+            if not x or not res:raise ValueError("Scan a working 720p game first")
+            from . import scale_experiment as S
+            value,ok=W.QInputDialog.getItem(self,"Experimental API factor","Choose a factor (not a verified rendering resolution)",["0.875","0.75"],0,False)
+            if not ok:return
+            factor=float(value);ram=int(self.ram.currentText())
+            exp=S.experiment(x,res,factor)
+            if W.QMessageBox.question(self,"Review isolated scaling test","Confirm the selected game already works at 720p on this Xbox. The experiment changes only two existing scale arguments. Image geometry, allocation sizes and performance are unverified. Use a separate complete game copy and compare the same scene against the working original. Proceed?")!=W.QMessageBox.Yes:return
+            path,_=W.QFileDialog.getSaveFileName(self,"Save experimental executable","scale-test.xbe","Xbox executable (*.xbe)")
+            if not path:return
+            result=S.export(x,res,factor,path,ram_mb=ram,approved=True)
+            self.internal_details.setPlainText(json.dumps(result,indent=2)+"\nTest both builds on the same console, video mode and scene. Compare image, HUD, game speed, audio, measured presentation activity and available physical pages using existing diagnostics. Record a separate result; do not assume a smaller render surface.")
+        except Exception as exc:W.QMessageBox.warning(self,"Scale experiment refused",str(exc))
     def inspect_internal_resolution(self):
         try:
             if not self.host.xbe or not self.host.res:raise ValueError("Scan the game first")
