@@ -23,7 +23,7 @@ SIZE=124
 RESULTS={0:"not_attempted",1:"original_context_mismatch",2:"binding_mismatch_restored",
          3:"binding_and_restore_readback_matched",4:"restore_readback_mismatch"}
 
-def emit(c,state,apis,cfg,scene_view,scene_depth,scene_texture):
+def emit(c,state,apis,cfg,scene_view,scene_depth,scene_texture,*,on_bound=None):
     """Insert after successful allocation. ESI belongs to the caller.
     The caller sets allocation success and performs cleanup after we return.
     All borrowed calls must preserve nonvolatile registers (stdcall).
@@ -91,6 +91,7 @@ def emit(c,state,apis,cfg,scene_view,scene_depth,scene_texture):
     readback(scene_view,scene_depth,"new")
     put(ROUND,2);c.emit(b"\x85\xdb");je("round_restore")
     put(ROUND,3)
+    if on_bound is not None:on_bound()
     c.label("round_restore")
     bind(ORIGINAL_TARGET,ORIGINAL_DEPTH)
     readback(ORIGINAL_TARGET,ORIGINAL_DEPTH,"old")
