@@ -61,3 +61,27 @@ def test_shared_runtime_and_overlay_composition(tmp_path,monkeypatch):
         S.compose(p,**{**kw,"init_call":0x11040})
     with pytest.raises(PatchError,match="review"):
         S.compose(p,**{**kw,"reviewed":False})
+
+@pytest.mark.skipif(not BUNDLE.is_file() and (not sys.platform.startswith("linux") or not shutil.which("gcc")),reason="Verified runtime bundle or Linux i386 compiler required")
+def test_export_control_bundle_preserves_clean_and_binds_heartbeat_parent(tmp_path,monkeypatch):
+    import json
+    from xbetune import diag_overlay_patcher
+    raw=input_fixture();p=tmp_path/"original.xbe";p.write_bytes(raw)
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    monkeypatch.setattr(S,"Analyzer",lambda x,**kw:SimpleNamespace(run=lambda:analysis(x)))
+    monkeypatch.setattr(S,"initialization_candidate",lambda *a:0x11000)
+    monkeypatch.setattr(diag_overlay_patcher,"dimensions",lambda *a:(640,480))
+    out=tmp_path/"controls"
+    result=S.export_reviewed(p,out,relative_xbe="default.xbe",helper=helper,
+                              runner=fake,reviewed=True,heartbeat=True)
+    assert p.read_bytes()==(out/"clean/default.xbe").read_bytes()==raw
+    assert result["mapped_bytes"]==32768 and not result["guest_verified"]
+    e=json.loads((out/"composition.json").read_text())
+    assert X.restore((out/"storage-only/default.xbe").read_bytes(),e["workspace_journal"])==raw
+    m,_,_=load(out/"combined/runtime-probe.json")
+    assert m["patched_sha256"]==result["patched_sha256"]
+    hb=json.loads((out/"combined/default.xbe.xbetune-overlay-tool.json").read_text())
+    assert hb["source_sha256"]==Xbe.load(str(out/"runtime-only/default.xbe")).sha256()
+    assert hb["patched_sha256"]==result["patched_sha256"]
+    with pytest.raises(PatchError):
+        S.export_reviewed(p,out,reviewed=True)
