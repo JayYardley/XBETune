@@ -78,3 +78,16 @@ def test_live_telemetry_never_infers_actual_framebuffer_or_cpu():
     with pytest.raises(DebugError):decode_telemetry(struct.pack("<16I",*words),"advanced")
     words[6]=0xffffffff
     assert decode_telemetry(struct.pack("<16I",*words),"advanced")["kernel_free_ram_mib"] is None
+
+def test_physical_memory_context_is_bounded_not_gpu_attribution():
+    from xbetune.reviewed_heartbeat import memory_context
+    initial={"total_pages":16384,"available_pages":12000}
+    overlay={"kernel_free_ram_mib":40,"kernel_total_ram_mib":64}
+    ledger={"coverage_incomplete":False,"nominal_live_pixel_bytes":3686400}
+    v=memory_context(initial,overlay,ledger)
+    assert v["later_available_pages_range"]==[10240,10495]
+    assert v["net_used_bytes_change_range"]==[1505*4096,1760*4096]
+    assert v["nominal_tracked_surface_bytes"]==3686400
+    assert not v["physical_gpu_attribution_verified"] and not v["simultaneous_samples"]
+    assert memory_context(initial,{**overlay,"kernel_total_ram_mib":128},ledger) is None
+    assert memory_context(initial,overlay,{**ledger,"coverage_incomplete":True})["nominal_tracked_surface_bytes"] is None
