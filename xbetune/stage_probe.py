@@ -29,6 +29,11 @@ def return_recipes(xbe,analysis,call,cave,storage):
 def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
     d={"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
             "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
+    if mode=="surface_lifetime":
+        from .surface_lifetime import validate
+        if not isinstance(pair_info,dict):raise PatchError("Missing paired surface identity")
+        d.update({k:pair_info[k] for k in ("release","surface_target","release_target","output_slot")})
+        validate(patched,d)
     if mode=="surface_observation":
         from .surface_runtime_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing surface observation identity")
@@ -86,6 +91,10 @@ def validate_descriptor(path):
     call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
     mode=d.get("mode")
+    if mode=="surface_lifetime":
+        from .surface_lifetime import validate
+        hook,stub,_=validate(x,d)
+        return d,hook,stub
     if mode=="surface_observation":
         from .surface_runtime_probe import validate
         return d,*validate(x,d)
@@ -136,6 +145,17 @@ def capture(path,monitor):
     def read(va,n):return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
     if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
         raise DebugError("Running title does not contain the exact probe hook")
+    if d["mode"]=="surface_lifetime":
+        from .surface_lifetime import validate,capture as capture_lifetime
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,other=validate(x,d)
+        if read(d["release"],len(other))!=other:raise DebugError("Running title lacks matching release hook")
+        result=capture_lifetime(read,d["storage"])
+        if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub or read(d["release"],len(other))!=other:
+            raise DebugError("Paired surface hook changed during capture")
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
+                "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
     if d["mode"]=="surface_observation":
         from .surface_runtime_probe import capture as capture_surface
         result=capture_surface(read,d["storage"],d["surface_kind"])
