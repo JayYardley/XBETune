@@ -160,3 +160,29 @@ def preflight(x,res,experiment):
                for e in _variants(x,res,target=experiment.target,parent_recipes=parent)):
         return ["Internal composite experiment must match the complete reconstructed coordinated recipe group."]
     return []
+
+
+def scoped_recovery(x,res,parent,history,session,report,retest=None):
+    """Single-XBE guided flow: require local matching report and reproduced parent."""
+    from .failure_diagnosis import matched,matched_retest
+    from .memory_recovery import FAILURES
+    from .reports import plan_hash
+    from .patch import PatchSession,PatchError
+    from .xbe import Xbe
+    from .runtime_graphics import digest_recipes
+    if (history.get("outcome") not in FAILURES or history.get("report_id") not in session.get("reports",())
+        or history.get("key")!="plan:"+plan_hash(parent.recipes)
+        or session.get("hardware",{}).get("cable")!="component"
+        or session.get("source_sha256")!=x.sha256()):return []
+    direct=matched(report,history,session["source_sha256"],session["hardware"])
+    if direct is None:return []
+    hint=matched_retest(retest,history,report,session) if retest else None
+    if not (direct["memory_priority"] or direct["code"] in ("surface_creation_error","paired_surface_error") or
+            (hint and hint["memory_priority"])):return []
+    try:
+        trial=PatchSession(Xbe(bytes(x.data)),res)
+        trial.apply(list(parent.recipes),allow_warnings=True)
+        trial.apply(digest_recipes(x,trial.xbe))
+        if trial.xbe.sha256()!=history.get("sha256"):return []
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError):return []
+    return recovery_variants(x,res,parent)
