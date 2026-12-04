@@ -31,3 +31,11 @@ LTCG, missing symbols and unsupported layouts may prevent injection.
 General patch workspace consumers and INI runtime hooks remain outstanding.
 Test cold startup, menus, FMV, gameplay and transitions on hardware.
 Compare the same scene with the uninstrumented executable.
+
+Permanent acknowledgements
+--------------------------
+mulzoffh — for their extensive research with Xbox HD Patcher.
+https://github.com/mulzoffh/xbox-hd-patcher
+Grimdoomer — for their tool XboxImageXploder.
+https://github.com/grimdoomer/XboxImageXploder
+Original authorship remains with the respective creators.

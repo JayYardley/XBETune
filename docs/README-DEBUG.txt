@@ -28,3 +28,11 @@ See the Xbox HD Patcher workspace for original options, notes and attribution.
 
 Report failed tests in Test Lab. Optional public submission is previewed first.
 https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22
+
+Permanent acknowledgements
+--------------------------
+mulzoffh — for their extensive research with Xbox HD Patcher.
+https://github.com/mulzoffh/xbox-hd-patcher
+Grimdoomer — for their tool XboxImageXploder.
+https://github.com/grimdoomer/XboxImageXploder
+Original authorship remains with the respective creators.

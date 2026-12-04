@@ -1,4 +1,15 @@
-# Automatic game testing (Beta 11)
+# XBETune
+
+## Special thanks and acknowledgements
+
+XBETune gratefully acknowledges two important contributions to original Xbox research and tooling:
+
+- **[mulzoffh](https://github.com/mulzoffh)** — for their extensive research with [Xbox HD Patcher](https://github.com/mulzoffh/xbox-hd-patcher), which informs XBETune's graphics analysis and patching.
+- **[Grimdoomer](https://github.com/grimdoomer)** — for [XboxImageXploder](https://github.com/grimdoomer/XboxImageXploder), the external XBE section-expansion tool used by XBETune's shared patch workspace.
+
+These acknowledgements are permanent and must remain visible in the application and README in every future revision. Original authorship remains with the respective creators.
+
+## Automatic game testing (Beta 11)
 
 **Open original game → confirm it works → test the automatically produced output → select the result.** XBETune automatically selects the next experiment, saves reports and remembers the session across restarts. The old workbench is only available through Settings → Advanced research tools. Select a complete extracted game folder for a ready-to-transfer copy, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune cannot generate a defensible patch, it records a no-patch report and stops rather than guessing. Optional public report drafts open in the user's browser; actual posting requires confirmation.
 

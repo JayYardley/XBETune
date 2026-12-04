@@ -1,0 +1,47 @@
+"""Permanent author acknowledgements shared by all XBETune frontends.
+
+Do not remove these credits when redesigning the UI or updating releases.
+See AGENTS.md for the mandatory project attribution policy.
+"""
+from html import escape
+from PySide6 import QtCore as C, QtWidgets as W
+from .localization import tr
+
+CONTRIBUTORS=(
+    ("mulzoffh","Xbox HD Patcher","https://github.com/mulzoffh/xbox-hd-patcher",
+     "For their extensive research with Xbox HD Patcher, which informs XBETune's graphics analysis and patching."),
+    ("Grimdoomer","XboxImageXploder","https://github.com/grimdoomer/XboxImageXploder",
+     "For XboxImageXploder, the XBE section-expansion tool used by XBETune's shared patch workspace."),
+)
+
+def credits_panel(parent=None):
+    panel=W.QGroupBox(tr("Special thanks"),parent)
+    panel.setObjectName("permanentCredits")
+    layout=W.QVBoxLayout(panel);layout.setContentsMargins(10,8,10,8);layout.setSpacing(4)
+    for name,tool,url,reason in CONTRIBUTORS:
+        label=W.QLabel(panel);label.setObjectName("credit_"+name)
+        label.setTextFormat(C.Qt.RichText)
+        label.setText(f'<b>{escape(name)}</b> — <a href="{url}">{escape(tool)}</a><br>{escape(tr(reason))}')
+        label.setWordWrap(True);label.setOpenExternalLinks(True)
+        label.setTextInteractionFlags(C.Qt.TextBrowserInteraction)
+        layout.addWidget(label)
+    return panel
+
+class AboutDialog(W.QDialog):
+    def __init__(self,parent=None,product="XBETune"):
+        super().__init__(parent)
+        from . import __version__
+        self.setWindowTitle(tr("About")+" "+product);self.resize(540,300)
+        layout=W.QVBoxLayout(self)
+        title=W.QLabel(f"<b>{escape(product)}</b> · {escape(__version__)}")
+        layout.addWidget(title)
+        desc=W.QLabel(tr("Original Xbox executable analysis, diagnostics and patching."));desc.setWordWrap(True);layout.addWidget(desc)
+        layout.addWidget(credits_panel(self))
+        source=W.QLabel('<a href="https://github.com/JayYardley/XBETune">XBETune — GitHub</a>');source.setOpenExternalLinks(True);layout.addWidget(source)
+        layout.addStretch()
+        buttons=W.QDialogButtonBox(W.QDialogButtonBox.Close);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+
+def about_button(parent=None,product="XBETune"):
+    b=W.QPushButton(tr("About"),parent);b.setObjectName("aboutXBETune")
+    b.clicked.connect(lambda:AboutDialog(parent,product).exec())
+    return b

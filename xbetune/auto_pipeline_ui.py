@@ -105,7 +105,8 @@ class AutomaticWindow(W.QMainWindow):
         for code,label in LANGUAGES.items():
             a=languages.addAction(tr(label));a.setCheckable(True);a.setChecked(preference()==code);group.addAction(a)
             a.triggered.connect(lambda checked,code=code:(set_preference(code),W.QMessageBox.information(self,tr("Language"),tr("Restart XBETune to apply the new language. Your current session is unchanged."))) if checked else None)
-        self.settings_btn.setMenu(menu);top.addWidget(self.settings_btn);outer.addLayout(top)
+        from .credits import credits_panel, about_button
+        self.settings_btn.setMenu(menu);top.addWidget(self.settings_btn);top.addWidget(about_button(self));outer.addLayout(top)
         self.step=W.QLabel();self.step.setStyleSheet("font-size:13px;font-weight:600;color:#8795a8");outer.addWidget(self.step)
         self.game=W.QLabel();self.game.setTextFormat(C.Qt.PlainText);self.game.setWordWrap(True);self.game.setStyleSheet("font-size:14px;font-weight:500");outer.addWidget(self.game)
         scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame);outer.addWidget(scroll,1)
@@ -116,6 +117,7 @@ class AutomaticWindow(W.QMainWindow):
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
         self.actions=W.QVBoxLayout();self.actions.setSpacing(9);self.body.addLayout(self.actions)
         self.body.addStretch()
+        self.body.addWidget(credits_panel(body))
         self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
         footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)

@@ -777,6 +777,8 @@ class MainWindow(W.QMainWindow):
         settings.setPopupMode(W.QToolButton.InstantPopup)
         settings.setMenu(settings_menu)
         tb.addWidget(settings)
+        from .credits import credits_panel, about_button
+        tb.addWidget(about_button(self))
         self.tabs = W.QTabWidget(); self.setCentralWidget(self.tabs)
         self.tabs.currentChanged.connect(self._on_workspace_tab)
 
@@ -830,6 +832,7 @@ class MainWindow(W.QMainWindow):
         bottom.addWidget(raw_btn)
         bottom.addStretch(1)
         sv.insertLayout(5,bottom)
+        sv.addWidget(credits_panel(sm))
         self.tabs.addTab(sm, tr("Home"))
         # External patch archaeology: parse JMP+INI and compare structures
         # without touching the opened XBE or automatically promoting findings.

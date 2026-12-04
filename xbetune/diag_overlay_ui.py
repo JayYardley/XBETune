@@ -45,7 +45,9 @@ class OverlayWindow(W.QWidget):
         self.helper_browse=W.QPushButton(tr("Browse allocator…"));self.helper_browse.clicked.connect(self.browse_helper);helper_row.addWidget(self.helper_browse);layout.addLayout(helper_row)
         self.helper.editingFinished.connect(lambda:self.settings.setValue("xploder_path",self.helper.text().strip()))
         self.storage=W.QPushButton(tr("Prepare 64 KiB storage-only test…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
-        layout.addWidget(W.QLabel(tr("XboxImageXploder by Grimdoomer — bundled allocator")))
+        from .credits import credits_panel, about_button
+        layout.addWidget(credits_panel(self))
+        layout.addWidget(about_button(self,"XBETune Diagnostic Overlay Patcher"))
         self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
         self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse)
     def mode(self):return OPTIONS[self.modes.checkedId()][0]
