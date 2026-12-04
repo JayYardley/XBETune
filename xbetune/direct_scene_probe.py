@@ -171,7 +171,7 @@ def summarize(raw,cfg,*,binding=False):
             "actual_physical_bytes_verified":False,"render_target_changed":False,
             "hd_output_verified":False,"resource_reclamation_verified":False}
     if binding=="state":
-        result=S.summarize(raw,result)
+        result=S.summarize(raw,result,cfg)
         if quarantined:result["status"]="stateblock_restore_mismatch"
     elif binding:
         result=B.summarize(raw,result,cfg)
@@ -191,7 +191,7 @@ def recipes(x,res,cave,state,*,reviewed=False,binding=False):
         raise PatchError("Payload overlaps borrowed API")
     if any(call<a<call+5 for a in set(res.xrefs)|set(getattr(res,"branch_destinations",()))):
         raise PatchError("Interior of presentation CALL is referenced")
-    recs=hook_recipes(x,res,call,cave,payload,stage_mode(binding).replace("_","-"),(state,bytes(size)))
+    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-state" if binding=="state" else "sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
                  "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
 
