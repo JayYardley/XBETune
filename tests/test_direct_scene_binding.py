@@ -100,3 +100,61 @@ def test_summary_rejects_false_restore_and_uncleared_pointer():
     assert D.summarize(sample(),cfg,binding=True)["restoration_readback_matched"]
     for raw in (sample(ptr=0x30000),sample(released=0),sample(query_released=1),sample(stage=4)):
         with pytest.raises(PatchError):D.summarize(raw,cfg,binding=True)
+
+
+def test_structural_export_reconstruction_and_read_only_capture(tmp_path):
+    from types import SimpleNamespace as S
+    import json
+    from tests.synth import build,TEXT,DATA
+    from xbetune.xbe import Xbe
+    from xbetune.symbols import SIGS
+    from xbetune.runtime_graphics import checked_session,_rel32
+    from xbetune import stage_probe
+    from xbetune.xbdm_reader import DebugError
+    from xbetune.patch import rollback_from_journal
+    x=Xbe(build())
+    off=x.va_to_off(TEXT);x.data[off:off+4096]=bytes(4096)
+    call=TEXT+0x10;target=TEXT+0x40;cave=TEXT+0x600;state=DATA+0xe00
+    apis={k:TEXT+0x100+i*32 for i,k in enumerate({**D.APIS,**B.APIS})}
+    specs={**D.APIS,**B.APIS,"present":("D3DDevice_Swap",1)}
+    addresses={**apis,"present":target}
+    def write(va,b):
+        off=x.va_to_off(va);x.data[off:off+len(b)]=b
+    write(call,b"\xe8"+_rel32(call,target))
+    funcs={call:S(va=call,size=5,calls=[(call,target)])}
+    symbols={};decoded={call:[(call,5,"call",hex(target))]}
+    for k,va in addresses.items():
+        name,n=specs[k];raw=b"\xc2"+struct.pack("<H",4*n) if n else b"\xc3"
+        write(va,raw)
+        funcs[va]=S(va=va,size=len(raw),calls=[])
+        decoded[va]=[(va,len(raw),"ret",hex(4*n) if n else "")]
+        symbols[va]=S(base=name,ltcg=False,sig=SIGS[name])
+    r=S(xbe=x,funcs=funcs,symbols=symbols,xrefs={},branch_destinations=set(),
+        disasm_function=lambda va:decoded.get(va,[]),
+        findings=[S(category="resolution_setup",data={"linked":True,"width":640,"height":480,
+                    "fields":{"BackBufferFormat":6,"EnableAutoDepthStencil":1,"AutoDepthStencilFormat":0x2a}})])
+    with pytest.raises(PatchError):D.recipes(x,r,cave,state,binding=True)
+    recipes,info=D.recipes(x,r,cave,state,reviewed=True,binding=True)
+    trial=checked_session(x,recipes);out=tmp_path/"default.xbe";out.write_bytes(trial.xbe.data)
+    d=stage_probe.descriptor(x,trial.xbe,out,call,cave,state,"direct_scene_binding",
+         pair_info={"scene_configuration":info["configuration"],"scene_apis":info["apis"],
+                    "scene_target":target,"scene_presentation_argc":1})
+    path=tmp_path/"default.xbe.xbetune-probe.json";path.write_text(json.dumps(d))
+    assert stage_probe.validate_descriptor(path)[0]==d
+    viewport=struct.pack("<6I",0,0,640,480,0,0x3f800000)
+    live=struct.pack("<12I",2,0,0,0,0,0,7,7,0,0,0,0)+struct.pack("<5I",3,0,0,2,2)+viewport*2+struct.pack("<2I",4,4)
+    class Monitor:
+        def readable_regions(self):return []
+        def read_probe_bytes(self,va,n,regions):
+            assert n<=64
+            if state<=va<state+B.SIZE:return live[va-state:va-state+n]
+            return trial.xbe.read_va(va,n)
+    assert stage_probe.capture(path,Monitor())["restoration_readback_matched"]
+    class Wrong(Monitor):
+        def read_probe_bytes(self,va,n,regions):
+            if va==apis["get_target"]:return bytes(n)
+            return super().read_probe_bytes(va,n,regions)
+    with pytest.raises(DebugError,match="API signatures"):stage_probe.capture(path,Wrong())
+    jp=tmp_path/"journal.json";jp.write_text(json.dumps(trial.journal()))
+    restored=tmp_path/"restored.xbe";rollback_from_journal(str(out),str(jp),str(restored))
+    assert restored.read_bytes()==bytes(x.data)
