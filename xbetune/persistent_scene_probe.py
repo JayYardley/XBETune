@@ -14,8 +14,8 @@ from .frame_lifecycle import inventory,NAMES
 
 LIMIT=3
 MAX_BOUNDARIES=12
-LOCK,PHASE,FAULT,ATTEMPTS,SUCCESSES,BATCHES,OWNED,RELEASED,TEX,VIEW,DEPTH_PTR,HR,BOUNDARIES=range(124,176,4)
-SIZE=176
+LOCK,PHASE,FAULT,ATTEMPTS,SUCCESSES,BATCHES,OWNED,RELEASED,TEX,VIEW,DEPTH_PTR,HR,BOUNDARIES,BOUNDARY_ACTIVE=range(124,180,4)
+SIZE=180
 # phase: 0 untouched, 1 retained, 2 completed, 3 stopped and cleaned,
 # 4 quarantined. FAULT=1 lifecycle boundary, 2 overlap, 4 uncertain output.
 def blob(cave,target,state,apis,cfg,argc):
@@ -47,7 +47,9 @@ def blob(cave,target,state,apis,cfg,argc):
         c.emit(b"\x83\x7c\x24"+bytes([40+4*i])+b"\x00");jne("done")
     c.emit(b"\xb8\x01\x00\x00\x00\x87\x05"+a(LOCK)+b"\x85\xc0");jne("contention")
     cmp(PHASE,1);c.jump(b"\x0f\x87","unlock")
-    cmp(FAULT,0);jne("invalidate")
+    cmp(BOUNDARY_ACTIVE,0);je("boundary_clear")
+    fault(1);put(BOUNDARIES,1)
+    c.label("boundary_clear");cmp(FAULT,0);jne("invalidate")
     # Preserve original CPU state across all borrowed APIs.
     c.emit(b"\x89\xe5\x83\xe4\xf0\x81\xec\x00\x02\x00\x00\x0f\xae\x04\x24\xfc")
     inc(ATTEMPTS)
@@ -109,11 +111,12 @@ def blob(cave,target,state,apis,cfg,argc):
     c.emit(b"\xe9"+_rel32(c.va+len(c.data),target))
     return c.finish()
 
-def boundary_blob(cave,target,state):
-    # Boundary entries before the first attempt and after a completed
-    # transaction are harmless. While held/in flight, invalidate future use.
+def boundary_blob(cave,target,state,argc):
+    # Count in-flight selected device transitions as well as entry. Copy
+    # stdcall arguments, preserve result/flags, never block original call.
+    if argc not in (0,1,6):raise PatchError("Unsupported lifecycle ABI")
     c=Code(cave)
-    c.emit(b"\x9c\x60")
+    c.emit(b"\x9c\x60\xf0\xff\x05"+u32(state+BOUNDARY_ACTIVE))
     c.emit(b"\x83\x3d"+u32(state+PHASE)+b"\x02");c.jump(b"\x0f\x83","end")
     c.emit(b"\x83\x3d"+u32(state+LOCK)+b"\x00");c.jump(b"\x0f\x85","invalidate")
     c.emit(b"\x83\x3d"+u32(state+PHASE)+b"\x01");c.jump(b"\x0f\x85","end")
@@ -121,7 +124,10 @@ def boundary_blob(cave,target,state):
     c.emit(b"\xf0\x83\x0d"+u32(state+FAULT)+b"\x01")
     c.emit(b"\xc7\x05"+u32(state+BOUNDARIES)+u32(1))
     c.label("end");c.emit(b"\x61\x9d")
-    c.emit(b"\xe9"+_rel32(c.va+len(c.data),target))
+    c.emit((b"\xff\x74\x24"+bytes([argc*4]))*argc)
+    c.emit(b"\xe8"+_rel32(c.va+len(c.data),target))
+    c.emit(b"\x9c\xf0\xff\x0d"+u32(state+BOUNDARY_ACTIVE)+b"\x9d")
+    c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
     return c.finish()
 
 def identities(x,res):
@@ -147,15 +153,15 @@ def payloads(cave,state,cfg,call,target,apis,argc,rows):
         raise PatchError("Invalid reuse boundary identities")
     code=bytearray(blob(cave,target,state,apis,cfg,argc))
     hooks=[(call,b"\xe8"+_rel32(call,cave))]
-    for a,t,_ in rows:
-        va=cave+len(code);code.extend(boundary_blob(va,t,state));hooks.append((a,b"\xe8"+_rel32(a,va)))
+    for a,t,name in rows:
+        va=cave+len(code);code.extend(boundary_blob(va,t,state,NAMES[name][1]));hooks.append((a,b"\xe8"+_rel32(a,va)))
     return bytes(code),hooks
 
 def summarize(raw,cfg):
     if len(raw)!=SIZE:raise PatchError("Invalid reuse state length")
-    lock,phase,fault,attempts,successes,batches,owned,released,tex,view,depth,hr,boundaries=struct.unpack_from("<13I",raw,LOCK)
+    lock,phase,fault,attempts,successes,batches,owned,released,tex,view,depth,hr,boundaries,active=struct.unpack_from("<14I",raw,LOCK)
     expected=7 if cfg["depth_format"] is not None else 3
-    if (lock or phase not in range(5) or fault&~7 or not 0<=successes<=attempts<=LIMIT
+    if (lock or active or phase not in range(5) or fault&~7 or not 0<=successes<=attempts<=LIMIT
         or batches not in (0,1) or owned not in (0,1,3,7) or owned&~expected or released&~owned
         or boundaries not in (0,1) or (boundaries and not fault&1)
         or (phase==0 and any((attempts,successes,batches,owned,released,tex,view,depth)))
