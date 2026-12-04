@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=42
+DEVELOPMENT_REVISION=43
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -79,6 +79,10 @@ def current_manifest(folder,s):
         from .storage_expansion import verify_output
         if m.get("stage")!="storage-expansion-control" or c.get("key")!="storage:"+m["patched_sha256"]:raise PipelineError("Invalid storage control identity")
         verify_output(p,m)
+    if m.get("stage")=="testing-overlay-control" or str(c.get("key","")).startswith("overlay:"):
+        from .overlay_checkout import verify
+        if m.get("stage")!="testing-overlay-control":raise PipelineError("Invalid overlay test stage")
+        verify(folder,s,p,m)
     return p,m
 
 def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None):
@@ -93,6 +97,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    if phase=="test" and m.get("stage")=="testing-overlay-control":
+        from .overlay_checkout import record
+        return record(folder,s,report_dir,m,outcome,obs)
     if phase=="test" and m.get("stage")=="storage-expansion-control":
         from .storage_control import record
         return record(folder,s,report_dir,m,outcome,obs)

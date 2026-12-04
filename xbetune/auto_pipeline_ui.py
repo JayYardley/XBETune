@@ -48,6 +48,9 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action=="overlay_checkout":
+                    from .overlay_checkout import prepare
+                    self.done.emit(prepare(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="storage_control":
                     from .storage_control import prepare
                     self.done.emit(prepare(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
@@ -197,7 +200,9 @@ class AutomaticWindow(W.QMainWindow):
                 self.title.setText(tr("Finishing test preparation"));self.description.setText(tr("The game copy is not ready. Your original game and current patch are preserved. Retry preparation after correcting the problem."))
                 self.output.hide();self.retry_btn.setEnabled(not self.busy());self.retry_btn.show()
                 self.button("View preparation details…",lambda:self.preparation_details(c["media_note"]))
-                self.status.setText(tr("No result can be recorded until the complete test is ready."));return
+                self.status.setText(tr("No result can be recorded until the complete test is ready."))
+                if s.get("overlay_parent"):self.button("Return to no-overlay test",self.restore_no_overlay)
+                return
             from .test_guidance import automatic_test
             self.description.setText(self.description.text()+"\n\n"+automatic_test())
             self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
@@ -214,6 +219,18 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Freezes or crashes",lambda:self.record_failure("freeze"))
                 self.button("Picture, audio or gameplay changed",lambda:self.record_failure("distorted"))
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
+            if c["key"].startswith("overlay:"):
+                self.title.setText(tr("Testing overlay — separate diagnostic copy"))
+                self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames."))
+                self.button("Overlay works and game behaves normally",lambda:self.record("works"))
+                self.button("Black screen",lambda:self.record_failure("black_screen"))
+                self.button("Freezes or crashes",lambda:self.record_failure("freeze"))
+                self.button("Overlay missing or picture incorrect",lambda:self.record_failure("distorted"))
+                self.button("Runs poorly",lambda:self.record_failure("slow"))
+                self.button("Return to no-overlay test",self.restore_no_overlay)
+                return
+            from .overlay_checkout import eligible as can_overlay
+            if can_overlay(s):self.overlay_choices()
             self.button("Works — picture and gameplay look right",lambda:self.record("works"))
             self.button("Black screen",lambda:self.record_failure("black_screen"))
             self.button("Black screen, but audio plays",lambda:self.record_failure("black_screen",audio="yes"))
@@ -352,6 +369,33 @@ class AutomaticWindow(W.QMainWindow):
     def retry_development(self):
         try:P.resume_development(self.folder,self.session);self.analysis=None;self.render();C.QTimer.singleShot(0,self.advance)
         except Exception as e:self.error(str(e))
+    def overlay_choices(self):
+        panel=W.QGroupBox(tr("Testing overlay"));layout=W.QVBoxLayout(panel)
+        self.overlay_group=W.QButtonGroup(panel)
+        from .overlay_choices import OPTIONS
+        for i,(mode,label,detail) in enumerate(OPTIONS):
+            radio=W.QRadioButton(tr(label));self.overlay_group.addButton(radio,i);layout.addWidget(radio)
+            radio.setToolTip(tr(detail))
+            if mode=="none":radio.setChecked(True)
+        hint=W.QLabel(tr("No overlay is the clean test. Basic and Advanced make separate experimental copies; unsupported games keep the clean test unchanged."))
+        hint.setWordWrap(True);layout.addWidget(hint)
+        button=W.QPushButton(tr("Prepare selected overlay copy…"));button.setEnabled(False)
+        self.overlay_group.idToggled.connect(lambda i,on:button.setEnabled(i!=0) if on else None)
+        button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0]))
+        layout.addWidget(button);self.actions.addWidget(panel)
+
+    def prepare_overlay(self,mode):
+        if self.busy() or not self.session or mode=="none":return
+        if W.QMessageBox.question(self,tr("Optional testing overlay"),tr("Prepare a separate overlay copy? The rendering hook and overhead require hardware testing. The clean patch is preserved; you will return to it after reporting. If the game is unsupported no overlay is installed."))==W.QMessageBox.Yes:
+            self.start_worker("overlay_checkout",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),mode),self.advanced_result)
+
+    def restore_no_overlay(self):
+        if self.busy() or not self.session:return
+        try:
+            from .overlay_checkout import restore_clean
+            restore_clean(self.folder,self.session);self.render()
+        except Exception as e:self.error(str(e))
+
     def loading(self,title):
         self.clear_actions();self.retry_btn.hide();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False)
@@ -360,7 +404,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control") else "Opening original game")
+        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))

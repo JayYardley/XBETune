@@ -1,0 +1,113 @@
+"""Opt-in separate overlay copy of a prepared uninstrumented test.
+
+Never modify the pending clean candidate. No implicit instrumentation,
+no overlay result in normal patch history, no extra framebuffer. Existing
+padding only; expanded sections need separate verified integration.
+"""
+import copy,json,tempfile,shutil,hashlib
+from pathlib import Path
+from . import auto_pipeline as A,reports as R,compact_overlay as C
+from .analysis import Analyzer
+from .runtime_graphics import checked_session
+from .patch import PatchError,Recipe
+from .xbe import Xbe
+
+STAGE="testing-overlay-control"
+
+def eligible(s):
+    c=s.get("current") or {}
+    return (s.get("phase")=="test" and A.confirmed_baseline(s) and not s.get("overlay_parent")
+        and not c.get("media_pending") and str(c.get("key","")).startswith(("hd:","plan:")))
+
+def clean(v):
+    if not isinstance(v,dict) or v.get("mode") not in C.LIMITS or not R.hashval(v.get("parent_sha256")):return None
+    mode=v["mode"];a,b=C.LIMITS[mode]
+    if type(v.get("code_bytes"))!=int or not 0<v["code_bytes"]<=a or type(v.get("state_bytes"))!=int or not 0<v["state_bytes"]<=b or v.get("clear_calls_per_present")!=1:return None
+    return {k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
+
+def target(res,manifest):
+    from .research_patch import _checked_immediate
+    sizes=set()
+    for f in res.findings:
+        if f.category!="resolution_setup" or not f.data.get("linked"):continue
+        sites=f.data.get("sites",())
+        values={s["role"]:s["imm"] for s in sites if s.get("role") in ("width","height") and _checked_immediate(res.xbe,s)}
+        if set(values)=={"width","height"}:sizes.add((values["width"],values["height"]))
+    if len(sizes)!=1:raise PatchError("Cannot establish a unique linked backbuffer size for this overlay")
+    w,h=next(iter(sizes))
+    if [w,h]!=manifest.get("target_resolution") or (w,h) not in ((640,480),(720,480),(1280,720)):raise PatchError("Backbuffer and test target differ; keep the clean test")
+    return w,h
+
+def prepare(folder,s,packer="",converter="",mode="none",*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
+    if mode=="none":return s,None
+    if mode not in C.LIMITS or reviewed is not True or not eligible(s):raise PatchError("Overlay requires a prepared clean test and explicit review")
+    folder=Path(folder).resolve();parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
+    x=Xbe.load(str(parent))
+    progress("Finding compatible presentation, Clear, and diagnostic storage…")
+    res=Analyzer(x,learn=False,cancel=stopped).run()
+    w,h=target(res,meta)
+    _,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode)
+    trial=checked_session(x,recs)
+    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget})
+    if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
+    # Local verification descriptor uses only bounded equal-length changes.
+    edits=[{"va":r.va,"expected":r.expected.hex(),"new":r.new.hex(),"id":r.id} for r in recs]
+    with A.source_game(s["source"],packer,converter) as (source,media):
+        A.checked_source(s,source)
+        directory=Path(tempfile.mkdtemp(prefix="test-overlay-",dir=folder));out=directory/"default.xbe"
+        overlay={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":mode.title()+" testing overlay",
+            "source_sha256":s["source_sha256"],"patched_sha256":trial.xbe.sha256(),"target_resolution":meta["target_resolution"],
+            "output_filename":"default.xbe","quality":"UNVERIFIED","patch_ids":[],"testing_overlay":info,"tests":[]}
+        try:
+            with out.open("xb") as f:f.write(trial.xbe.data)
+            for suffix,data in ((".xbetune-patch.json",trial.journal()),(".xbetune-lab.json",overlay),(".xbetune-overlay.json",edits)):
+                with Path(str(out)+suffix).open("x",encoding="utf-8") as f:json.dump(data,f,indent=2)
+            if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
+        except Exception:
+            shutil.rmtree(directory);raise
+        s["overlay_parent"]=copy.deepcopy(s["current"])
+        s["current"]={"directory":directory.name,"key":"overlay:"+trial.xbe.sha256(),"sha256":trial.xbe.sha256(),"title":overlay["stage_title"],"author":"XBETune",
+            "disc":"","media_pending":bool(media),"media_note":"Separate instrumented copy. The clean patch remains ready for testing."}
+        A.save(folder,s)
+        if media:A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
+    return s,None
+
+def verify(folder,s,path,m):
+    info=clean(m.get("testing_overlay"));p=s.get("overlay_parent")
+    if not info or not isinstance(p,dict) or not str(p.get("key","")).startswith(("hd:","plan:")) or p.get("sha256")!=info["parent_sha256"] or s["current"]["key"]!="overlay:"+m["patched_sha256"]:raise PatchError("Invalid overlay parent identity")
+    parent_s={**s,"current":p};parent,meta=A.current_manifest(folder,parent_s);A.validate_test_media(folder,parent_s)
+    if meta.get("stage")==STAGE or meta.get("target_resolution")!=m.get("target_resolution"):raise PatchError("Overlay parent target differs")
+    desc=Path(str(path)+".xbetune-overlay.json")
+    if desc.is_symlink() or desc.stat().st_size>131072:raise PatchError("Invalid overlay descriptor")
+    rows=json.loads(desc.read_text(encoding="utf-8"));x=Xbe.load(str(parent))
+    if not isinstance(rows,list) or len(rows)!=3:raise PatchError("Invalid overlay edit count")
+    recs=[]
+    sizes=(info["state_bytes"],info["code_bytes"],5)
+    for row,size,suffix in zip(rows,sizes,("-state","-code","-hook")):
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str) or not row["id"].endswith(suffix) or type(row.get("va"))!=int:raise PatchError("Invalid overlay edit identity")
+        try:a,b=bytes.fromhex(row["expected"]),bytes.fromhex(row["new"])
+        except (KeyError,TypeError,ValueError):raise PatchError("Invalid overlay bytes")
+        if len(a)!=size or len(b)!=size or x.read_va(row["va"],size)!=a:raise PatchError("Overlay edit extent differs")
+        recs.append(Recipe(row["id"],"Verified overlay replay",row["va"],a,b,category="diagnostics"))
+    if checked_session(x,recs).xbe.sha256()!=m["patched_sha256"]:raise PatchError("Overlay replay differs")
+    return info
+
+def restore_clean(folder,s):
+    parent=s.get("overlay_parent")
+    if not parent or not str((s.get("current") or {}).get("key","")).startswith("overlay:"):raise PatchError("No pending overlay copy")
+    parent_s={**s,"current":parent};A.current_manifest(folder,parent_s);A.validate_test_media(folder,parent_s)
+    s["current"]=s.pop("overlay_parent");A.save(folder,s);return s
+
+def record(folder,s,report_dir,m,outcome,obs):
+    r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
+    r["report_id"]=R.sha256((s["id"]+":overlay:"+m["patched_sha256"]).encode()).hexdigest()[:32]
+    dest=Path(report_dir)/(r["report_id"]+".json")
+    if dest.exists():
+        if dest.stat().st_size>65536:raise PatchError("Oversized overlay report")
+        old=json.loads(dest.read_text(encoding="utf-8"))
+        if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("stage","source_sha256","patched_sha256","hardware","outcome","testing_overlay")):raise PatchError("Conflicting overlay result")
+        r=old
+    else:R.store(report_dir,r)
+    if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
+    restore_clean(folder,s)
+    return r

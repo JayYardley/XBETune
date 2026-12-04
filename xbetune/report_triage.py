@@ -94,6 +94,8 @@ def build(records):
             row["reservation_outcome"]=clean_reservation(r.get("stage_probe"))
             from .storage_expansion import clean as clean_storage
             row["storage_expansion"]=clean_storage(r.get("storage_expansion")) if r.get("stage")=="storage-expansion-control" else None
+            from .overlay_checkout import clean as clean_overlay
+            row["testing_overlay"]=clean_overlay(r.get("testing_overlay")) if r.get("stage")=="testing-overlay-control" else None
             from .memory_checkpoints import clean_profile
             profile=clean_profile(r.get("memory_checkpoints"),r["patched_sha256"])
             row["memory_checkpoints"]=profile["summary"] if profile else None
@@ -109,8 +111,11 @@ def build(records):
         else:indexed[rid]=row
     rows=[r for rid,r in sorted(indexed.items()) if rid not in conflicts]
     by_id={r["report_id"]:r for r in rows}
-    groups=defaultdict(list);cohorts=defaultdict(set);diagnostics=[];storage_controls=[]
+    groups=defaultdict(list);cohorts=defaultdict(set);diagnostics=[];storage_controls=[];overlay_controls=[]
     for r in rows:
+        if r["stage"]=="testing-overlay-control":
+            overlay_controls.append({"report_id":r["report_id"],"source_sha256":r["source_sha256"],"patched_sha256":r["patched_sha256"],"hardware":r["hardware"],"outcome":r["outcome"],"testing_overlay":r["testing_overlay"],"issues":r["issues"]})
+            continue
         if r["stage"]=="storage-expansion-control":
             storage_controls.append({"report_id":r["report_id"],"source_sha256":r["source_sha256"],"patched_sha256":r["patched_sha256"],"hardware":r["hardware"],"outcome":r["outcome"],"baseline":r["baseline"],"storage_expansion":r["storage_expansion"],"issues":r["issues"]})
             continue
@@ -163,7 +168,7 @@ def build(records):
     structural=[{"pattern":tag,"revision_count":len(revs),"revisions":sorted(revs)[:MAX_MEMBERS],"members_truncated":len(revs)>MAX_MEMBERS} for tag,revs in sorted(cohorts.items())]
     return {"schema":"xbetune-maintainer-triage-v1","self_reported":True,"input_truncated":truncated,"invalid_reports":invalid,
             "conflicting_report_ids":sorted(conflicts),"unique_reports":len(rows),"investigations":investigations,
-            "diagnostic_links":diagnostics,"storage_controls":storage_controls,"structural_recognition_leads":structural,
+            "diagnostic_links":diagnostics,"storage_controls":storage_controls,"overlay_controls":overlay_controls,"structural_recognition_leads":structural,
             "strategy_leads":[{"kind":kind,"signature":sig,"revision_count":len(revs),"revisions":sorted(revs)[:MAX_MEMBERS],"members_truncated":len(revs)>MAX_MEMBERS} for (kind,sig),revs in sorted(strategies.items())],
             "limitations":["Self-reported observations; not verified compatibility.","Structural categories do not identify shared engines or prove common causes.","Instrumented results do not count toward parent compatibility."]}
 

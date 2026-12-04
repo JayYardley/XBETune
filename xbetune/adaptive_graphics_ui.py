@@ -559,6 +559,11 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.external_telemetry=W.QCheckBox("I can measure FPS / RAM myself (Cerbios debug, XBDM or other tools)")
         self.external_telemetry.setChecked(QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool))
         v.addWidget(self.external_telemetry)
+        from .overlay_choices import OPTIONS
+        self.ov_modes=W.QButtonGroup(self)
+        for i,(mode,label,detail) in enumerate(OPTIONS):
+            radio=W.QRadioButton(label);radio.setToolTip(detail);self.ov_modes.addButton(radio,i);v.addWidget(radio)
+            if mode=="none":radio.setChecked(True)
         self.ov_fields={}
         for key,label in (("call","Before-present direct CALL VA"),("cave","Large executable padding VA"),
                           ("state","Writable overlay storage VA"),("clear","Verified Clear function VA"),
@@ -578,6 +583,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         v.addWidget(self.ov_confirm)
         self.overlay_export=W.QPushButton("Export XBETune diagnostics overlay XBE…"); self.overlay_export.clicked.connect(self.export_overlay); v.addWidget(self.overlay_export)
         self.external_telemetry.toggled.connect(self.set_external_telemetry)
+        self.ov_modes.idToggled.connect(lambda *_:self.set_external_telemetry(self.external_telemetry.isChecked()))
         self.set_external_telemetry(self.external_telemetry.isChecked())
         self.ov_info=W.QLabel("Compact XBETUNE: one foreground-only Clear per selected presentation call; cached FPS (presentation-call rate) and current free MiB updated approximately once per second. No textures, additional framebuffer or runtime allocation. Optional experimental adapter; actual FPS, rendering safety and overhead require hardware testing. Leave off when using Cerbios debug or another profiler.")
         info=self.ov_info
@@ -654,7 +660,7 @@ class AdaptiveGraphicsTab(W.QWidget):
     def suggest_overlay(self):
         try:
             if self.external_telemetry.isChecked() or not self.host.xbe or not self.host.res:raise ValueError("Scan the game and enable the optional overlay first")
-            fields,_,budget=co.suggest(self.host.xbe,self.host.res,self.ov_x.value(),self.ov_y.value(),self.ov_scale.value(),self.ov_w.value(),self.ov_h.value())
+            fields,_,budget=co.suggest(self.host.xbe,self.host.res,self.ov_x.value(),self.ov_y.value(),self.ov_scale.value(),self.ov_w.value(),self.ov_h.value(),mode=self.overlay_mode())
             for key,value in zip(("call","cave","state","clear"),fields):self.ov_fields[key].setText(hex(value))
             self.ov_fields["flags"].setText(hex(co.COLOR_FLAGS))
             self.ov_confirm.setChecked(False)
@@ -669,7 +675,7 @@ class AdaptiveGraphicsTab(W.QWidget):
             recs=co.recipes(self.host.xbe,self.host.res,
                 *(int(self.ov_fields[key].text(),16) for key in ("call","cave","state","clear")),
                 self.ov_x.value(),self.ov_y.value(),self.ov_scale.value(),int(self.ov_fields["flags"].text(),16),
-                self.ov_w.value(),self.ov_h.value())
+                self.ov_w.value(),self.ov_h.value(),mode=self.overlay_mode())
             session=rg.checked_session(self.host.xbe,recs)
             path=self._new_output("Save experimental overlay")
             if path:
@@ -678,8 +684,13 @@ class AdaptiveGraphicsTab(W.QWidget):
         except Exception as exc:
             W.QMessageBox.warning(self,"Overlay refused",str(exc))
 
+    def overlay_mode(self):
+        from .overlay_choices import OPTIONS
+        return OPTIONS[self.ov_modes.checkedId()][0]
+
     def set_external_telemetry(self,on):
         QtCore.QSettings("xbetune","xbetune").setValue("external_telemetry",bool(on))
-        self.overlay_export.setEnabled(not on)
-        self.overlay_suggest.setEnabled(not on)
-        if on:self.ov_confirm.setChecked(False)
+        enabled=not on and self.overlay_mode()!="none"
+        self.overlay_export.setEnabled(enabled)
+        self.overlay_suggest.setEnabled(enabled)
+        self.ov_confirm.setEnabled(enabled);self.ov_confirm.setChecked(False)

@@ -17,14 +17,15 @@ def test_compact_size_and_clear_budget():
     with pytest.raises(PatchError):C.blob(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,2,3)
 
 @pytest.mark.parametrize("stats_ok",[True,False])
-def test_execute_cached_overlay(stats_ok):
+@pytest.mark.parametrize("mode",["basic","advanced"])
+def test_execute_cached_overlay(stats_ok,mode):
     u=pytest.importorskip("unicorn")
     from unicorn.x86_const import (UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_ESP,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI,UC_X86_REG_EFLAGS)
     cave,target,clear,thunk,state=0x11000,0x12000,0x13000,0x14000,0x15000
     qpc,qpf,stats=0x16000,0x16100,0x16200
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
-    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2)
-    initial=C.initial_state(16,16,2);em.mem_write(state,initial);em.mem_write(cave,code)
+    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,mode=mode)
+    initial=C.initial_state(16,16,2,mode);em.mem_write(state,initial);em.mem_write(cave,code)
     em.mem_write(thunk,struct.pack("<III",qpc,qpf,stats))
     em.mem_write(qpc,b"\xc3");em.mem_write(qpf,b"\xc3");em.mem_write(stats,b"\xc2\x04\x00");em.mem_write(clear,b"\xc2\x18\x00")
     regs=(UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI)
@@ -44,10 +45,11 @@ def test_execute_cached_overlay(stats_ok):
             machine.reg_write(UC_X86_REG_EAX,0 if stats_ok else 1)
         else:
             n,ptr,flags,color,z,stencil=struct.unpack("<6I",bytes(machine.mem_read(esp+4,24)))
-            assert len(C.labels(16,16,2))<=n<=len(C.labels(16,16,2))+42
-            assert (ptr,flags,color,z,stencil)==(state+32,C.COLOR_FLAGS,C.COLOR,0,0)
+            fixed=len(C.labels(16,16,2,mode))
+            assert fixed<=n<=fixed+21*len(C.mode_sources(mode))
+            assert (ptr,flags,color,z,stencil)==(state+C.header(mode),C.COLOR_FLAGS,C.COLOR,0,0)
             rects=list(struct.iter_unpack("<4i",bytes(machine.mem_read(ptr,16*n))))
-            assert all(16<=a<b<=16+192 and 16<=c<d<=16+44 for a,c,b,d in rects)
+            assert all(16<=a<b<=16+192 and 16<=c<d<=16+C.strip_height(mode)*2 for a,c,b,d in rects)
             drawn.append(rects)
         # Simulate volatile register/flag clobbers for the renderer.
         if address==clear:
@@ -66,3 +68,13 @@ def test_execute_cached_overlay(stats_ok):
     h=struct.unpack("<8I",bytes(em.mem_read(state,32)))
     assert h[0]==0 and h[5]==4 and h[6]==(8 if stats_ok else 0xffffffff)
     assert drawn[4]!=drawn[0]
+
+    if mode=="advanced":
+        assert struct.unpack("<II",bytes(em.mem_read(state+32,8)))==((64,8) if stats_ok else (0xffffffff,0xffffffff))
+
+def test_advanced_budget_and_geometry():
+    args=(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,2)
+    a,_=C.blob(*args);b,_=C.blob(*args,mode="advanced")
+    assert len(a)<len(b)<=8192
+    assert len(C.initial_state(16,16,2))<len(C.initial_state(16,16,2,"advanced"))<=8192
+    with pytest.raises(PatchError):C.blob(*args,mode="none")
