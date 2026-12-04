@@ -28,6 +28,10 @@ def configure_firmware(parent):
     link = W.QLabel('<a href="https://xemu.app/docs/getting-started/">xemu required files and setup guide</a>')
     link.setOpenExternalLinks(True)
     layout.addWidget(link)
+    disk_link = W.QLabel('<a href="https://github.com/xemu-project/xemu-hdd-image/releases">Download the free test HDD image</a> — xemu project / Matt Borgerson and contributors. Extract the QCOW2 file and select it below.')
+    disk_link.setWordWrap(True)
+    disk_link.setOpenExternalLinks(True)
+    layout.addWidget(disk_link)
     form = W.QFormLayout()
     fields = {}
     current = current_firmware()

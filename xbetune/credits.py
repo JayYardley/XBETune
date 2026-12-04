@@ -16,6 +16,8 @@ CONTRIBUTORS=(
      "For SDK function signatures used by the integrated analysis checkpoints."),
     ("xemu contributors","xemu","https://github.com/xemu-project/xemu",
      "For original Xbox emulation and controlled guest verification."),
+    ("xemu project / Matt Borgerson and contributors","Copyright-Free Xbox HDD Image","https://github.com/xemu-project/xemu-hdd-image/releases",
+     "For the publicly available test HDD image, separate from the user-supplied MCPX ROM and BIOS."),
     ("antangelo and contributors","xdvdfs","https://github.com/antangelo/xdvdfs","For Xbox disc image extraction and packaging."),
     ("blank-query and contributors","xverter","https://github.com/blank-query/xverter","For CCI and Xbox disc image conversion."),
     ("XboxDev contributors","nxdk","https://github.com/XboxDev/nxdk","For kernel ABI documentation and original guest test builds."),
