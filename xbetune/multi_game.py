@@ -81,6 +81,15 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
     folder=Path(folder);media=Path(media);paths=_safe_tree(media)
     E.inventory(folder,s,inventory["members"])
     evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
+    isolation=s.get("multi_isolation")
+    selected=None;previous=None;parent_dir=None
+    if isolation:
+        if not isolation.get("pending"):raise A.PipelineError("No remaining isolation test")
+        selected=isolation["pending"][0]
+        previous_current=isolation["parent"]
+        _,previous=verify(folder,{**s,"current":previous_current})
+        parent_dir=folder/previous_current["directory"]
+        if not any(r.get("target_id")==selected and r["status"]=="patched" for r in previous["members"]):raise A.PipelineError("Isolation target missing")
     directory=Path(tempfile.mkdtemp(prefix="test-multi-",dir=folder));rows=[]
     try:
         patches=directory/"patches";patches.mkdir()
@@ -91,7 +100,20 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             target=E.open_target(folder,s,e,digest)
             row={"path":rel,"target_id":target["target_id"],"source_sha256":digest,"patched_sha256":digest,"status":"unchanged","reason":"No eligible patch found"}
             progress(f"Checking executable {i+1} of {len(inventory['members'])}: {src.name}")
-            if e["valid"]:
+            if selected is not None:
+                row["reason"]="Original executable retained for isolated test"
+                if target["target_id"]==selected:
+                    prior=next(r for r in previous["members"] if r.get("target_id")==selected)
+                    if prior["source_sha256"]!=digest or prior["path"]!=rel:raise A.PipelineError("Isolation source changed")
+                    src_patch=safe(parent_dir/"patches",prior["patch"])
+                    if A.digest(src_patch)!=prior["patched_sha256"]:raise A.PipelineError("Stored candidate changed")
+                    out=patches/str(i)/"default.xbe";out.parent.mkdir()
+                    shutil.copy2(src_patch,out)
+                    for suffix in (".xbetune-lab.json",".xbetune-patch.json"):
+                        side=Path(str(src_patch)+suffix)
+                        if side.is_file() and not side.is_symlink():shutil.copy2(side,Path(str(out)+suffix))
+                    row.update(status="patched",patched_sha256=prior["patched_sha256"],patch=str(i)+"/default.xbe",author=prior.get("author","XBETune"),reason="")
+            elif e["valid"]:
                 out=patches/str(i)/"default.xbe";out.parent.mkdir()
                 try:
                     x=Xbe.load(str(src))
@@ -127,8 +149,13 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             if r and (A.digest(p)!=r["source_sha256"] or A.digest(dest)!=r["patched_sha256"]):raise A.PipelineError("Executable copy differs")
         require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
         manifest={"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
+        if selected is not None:manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=isolation["parent"]["sha256"]
+        elif len(changed)==1:manifest["isolated_target"]=changed[0]["target_id"]
         A.atomic(directory/"bundle.json",manifest);key=A.digest(directory/"bundle.json")
         c={"directory":directory.name,"key":"multi:"+key,"sha256":key,"title":"Whole-game patch test","author":"Multiple executable candidates","disc":"","game_folder":"game","media_pending":False,"media_note":"Start the game normally. Check menus and the gameplay you normally launch."}
+        if selected is not None:
+            c["media_note"]="Testing one change separately after the combined test failed. Start the game normally and check the same gameplay."
+            c["isolation_target"]=selected
         if s["hardware"].get("environment")!="original_xbox":
             if packer:
                 try:c["disc_stamp"]=pack(directory,rows,packer,progress);c["disc"]="test.iso"
@@ -161,4 +188,22 @@ def record(folder,s,outcome,obs):
     s["multi_result"]={"directory":c["directory"],"outcome":outcome,"report_id":r["report_id"]}
     s["current"]=None;s["phase"]="complete" if outcome=="works" else "exhausted"
     s["message"]="Combined test result saved. Individual executable compatibility remains unverified." if outcome=="works" else "Combined test did not pass. Original game unchanged; individual patch manifest and observation saved for investigation."
+    isolation=s.get("multi_isolation")
+    if isolation:
+        target=c.get("isolation_target")
+        if not isolation["pending"] or target!=isolation["pending"][0] or m.get("isolated_target")!=target:raise A.PipelineError("Isolation result identity differs")
+        isolation["completed"].append({"target_id":target,"outcome":outcome,"directory":c["directory"],"report_id":r["report_id"]})
+        isolation["pending"].pop(0)
+        if isolation["pending"]:
+            s["phase"]="prepare";s["message"]="Preparing the next individual change."
+        else:
+            s["phase"]="exhausted";s["message"]="Individual change tests finished. Results are saved separately for each executable. Whether each executable actually ran remains unverified."
+            s["multi_isolation_history"]=isolation;s.pop("multi_isolation")
+    elif outcome!="works":
+        changed=[v["target_id"] for v in m["members"] if v["status"]=="patched" and v.get("target_id")]
+        if len(changed)>1:
+            # Bounded automatic isolation. No assumption that a failure belongs
+            # to a specific member; start each variant from all original files.
+            s["multi_isolation"]={"parent":dict(c),"pending":changed[:A.MAX_TESTS],"completed":[],"remaining_unattempted":max(0,len(changed)-A.MAX_TESTS)}
+            s["phase"]="prepare";s["message"]="The combined test failed. XBETune will check changes separately."
     A.save(folder,s);return r

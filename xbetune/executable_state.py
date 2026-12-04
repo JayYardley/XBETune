@@ -64,7 +64,7 @@ def describe(x,res):
     summary["analysis_kind"]="independent_scan" if res is not None else "header_and_catalog"
     if res is not None:
         # Retain each bounded, independently recognised lead and its location.
-        summary["leads"]=[{"category":f.category,"title":str(f.title)[:160],"va":getattr(f,"va",None)} for f in res.findings[:512]]
+        summary["leads"]=[{"category":f.category,"title":str(getattr(f,"title",f.category))[:160],"va":getattr(f,"va",None)} for f in list(res.findings)[:512]]
     return summary
 
 def append_unique(rows,value,field):
@@ -93,3 +93,18 @@ def observe(folder,s,manifest,report):
         scope="isolated_change_game_observation" if manifest.get("isolated_target")==tid else "combined_game_observation"
         value={"report_id":report["report_id"],"bundle_sha256":s["current"]["sha256"],"patched_sha256":row["patched_sha256"],"role":row["status"],"scope":scope,"game_outcome":report["outcome"],"execution_confirmed":False,"individual_compatibility":"unverified"}
         append_unique(r["observations"],value,"report_id");save(folder,r)
+
+def note_single(folder,s,m,report):
+    """Attach regular single-XBE reports where the identity record exists."""
+    index=Path(folder)/"executable-identities.json"
+    if not index.is_file():return
+    data=json.loads(index.read_text(encoding="utf-8"))
+    if data.get("session")!=s["id"] or len(data.get("targets",{}))!=1:return
+    path,tid=next(iter(data["targets"].items()))
+    p=file(folder,tid)
+    if not p.is_file():return
+    r=json.loads(p.read_text(encoding="utf-8"))
+    if r.get("source_sha256")!=m["source_sha256"] or r.get("hardware")!=s["hardware"] or tid!=target_id(path,m["source_sha256"]):raise A.PipelineError("Single executable observation identity differs")
+    if not any(v["patched_sha256"]==m["patched_sha256"] for v in r["candidates"]):return
+    value={"report_id":report["report_id"],"bundle_sha256":None,"patched_sha256":m["patched_sha256"],"role":"patched","scope":"single_executable_game_observation","game_outcome":report["outcome"],"execution_confirmed":False,"individual_compatibility":"unverified"}
+    append_unique(r["observations"],value,"report_id");save(folder,r)

@@ -199,6 +199,7 @@ class AutomaticWindow(W.QMainWindow):
             self.title.setText(tr("Game test results"));self.description.setText(s.get("message",""))
             result=s.get("multi_result")
             if result:self.button("Open test and report",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/result["directory"]))),True)
+            if s.get("multi_isolation_history"):self.button("Open individual test results",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(self.folder))))
             self.button("Open another game",self.new_game);return
         if phase=="baseline":
             self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))

@@ -335,3 +335,5 @@ Unknown games: the automatic pipeline now develops new isolated, speculative res
 ### Independent executable records
 
 Each automatic game session maintains local per-executable records under `executables/`, keyed by relative path and original SHA-256. Each retains its own library/section/import inventory, independently discovered findings, candidate plans and exact exported patch hashes. Multi-XBE outcomes are associated with the exact bundle and never promoted to individual compatibility evidence. The automatic workflow leaves unavailable references and unsupported executables advisory or unchanged. Original identity changes require a new session. The interface exposes concise per-file progress in optional details.
+
+If an initial combined game test fails, up to 12 independently changed executables are tested one at a time in separate complete game copies, reusing the exact candidate bytes and leaving all other XBEs original. Each test is resumed from saved state. These are isolated-change game observations, not proof that the changed executable ran; additional independent refinement and runtime launch evidence remain necessary.
