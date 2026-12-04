@@ -33,7 +33,13 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
                 em.mem_write(mask+4*idx,struct.pack("<I",1<<i));em.mem_write(slot,struct.pack("<I",original))
             cfg[key+"_contract"]={"build":3911,"setter":setter,"mask_base":mask,"dirty":dirty,"cache_base":cache,"fields":rows,"body":body.hex()}
             apis[key+"_deferred"]=setter;em.mem_write(setter,body)
+    if normalized:
+        from xbetune.xploder_adapter import shared_plan
+        assert N.protected(cfg)
+        overlap={**cfg,"sampler_contract":{**cfg["sampler_contract"],"cache_base":cfg["render_contract"]["cache_base"]+4*82}}
+        with pytest.raises(PatchError,match="overlap"):N.protected(overlap)
     payload=D.blob(cave,target,state,apis,cfg,binding=mode)
+    if normalized:assert shared_plan([("scene-code","code",len(payload)),("scene-state","data",N.SIZE)])["capacity_bytes"]==32768
     assert len(payload)<0x10000
     em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
     for k,va in apis.items():
