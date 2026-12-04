@@ -43,7 +43,7 @@ def slot(x,op,*,write=False):
 def absolute_out(x,v):
     return slot(x,f"dword ptr [{v[1]:#x}]",write=True) if v and v[0]=="imm" else None
 
-def flow(x,res,fn,ins,emit,helpers=None):
+def flow(x,res,fn,ins,emit,helpers=None,audit=None):
     # Reset on all joins, branch/unknown operations, unrecognized calls and
     # arbitrary writes. No claim across functions, loops or aliasing.
     joins=set(getattr(res,"branch_destinations",()))
@@ -52,6 +52,9 @@ def flow(x,res,fn,ins,emit,helpers=None):
     gprs={"eax","ebx","ecx","edx","esi","edi"}
     def reset():
         nonlocal last_copy,bound
+        if audit:
+            for origin in set(slots.values())|set(regs.values()):
+                if origin[0]=="surface":audit("flow_lost",active,prev or fn,origin=origin[1])
         regs.clear();slots.clear();scalars.clear();sizes.clear();args.clear();last_copy=None;bound=None
     def value(op):
         if op in gprs:return regs.get(op)
@@ -91,8 +94,12 @@ def flow(x,res,fn,ins,emit,helpers=None):
                 continue
             a=slot(x,dst,write=True)
             if a is not None:
-                v=value(src);slots.pop(a,None);scalars.pop(a,None)
-                if v and v[0] in ("surface","backbuffer"):slots[a]=v
+                v=value(src)
+                prior=slots.pop(a,None);scalars.pop(a,None)
+                if audit and prior and prior[0]=="surface":audit("slot_overwrite",active,va,origin=prior[1],slot=a)
+                if v and v[0] in ("surface","backbuffer"):
+                    slots[a]=v
+                    if audit and v[0]=="surface":audit("alias_slot",active,va,origin=v[1],slot=a)
                 elif v and v[0]=="imm":scalars[a]=v[1]
                 continue
             reset();continue
@@ -101,6 +108,16 @@ def flow(x,res,fn,ins,emit,helpers=None):
         if m!="call" or n!=5:reset();continue
         target=branch_target(m,ops);sy=symbol(res,target)
         if not sy:
+            if audit:
+                release=getattr(res,"symbols",{}).get(target)
+                sig=getattr(release,"sig",None) or {}
+                if (release and not release.ltcg and release.base=="D3DResource_Release"
+                    and sig.get("conv")=="stdcall" and tuple(p["name"] for p in sig.get("params",()))==("pThis",)
+                    and len(args)==1 and args[0] and args[0][0]=="surface"):
+                    audit("release_return_unknown",active,va,origin=args[0][1])
+                else:
+                    for origin in set(v for v in args if v and v[0]=="surface"):
+                        audit("opaque_argument",active,va,origin=origin[1])
             if helpers and target in helpers and len(stack)==1 and not args:
                 regs.clear();return_va=va+n
                 stack.append(iter(walk(target,helpers[target])))
@@ -121,9 +138,14 @@ def flow(x,res,fn,ins,emit,helpers=None):
                 if not w or not h or w[0]!="imm" or h[0]!="imm" or not all(1<=v[1]<=4096 for v in (w,h)):reset();continue
                 origin=("surface",va);sizes[va]=(w[1],h[1])
                 emit("surface_origins",active,va,dimensions=[w[1],h[1]])
+                if audit:
+                    fmt=a.get("Format");audit("creation_slot",active,va,origin=va,slot=out,
+                        dimensions=(w[1],h[1]),format=fmt[1] if fmt and fmt[0]=="imm" else None)
             else:
                 if a.get("BackBuffer")!=("imm",0):reset();continue
                 origin=("backbuffer",va);emit("backbuffer_origins",active,va)
+            prior=slots.get(out)
+            if audit and prior and prior[0]=="surface":audit("slot_overwrite",active,va,origin=prior[1],slot=out)
             slots[out]=origin;last_copy=None;bound=None
         elif name=="D3DDevice_GetBackBuffer2":
             if a.get("BackBuffer")!=("imm",0):reset();continue
@@ -131,6 +153,7 @@ def flow(x,res,fn,ins,emit,helpers=None):
         elif name in ("D3DDevice_SetRenderTarget","D3DDevice_SetRenderTargetFast"):
             rt=a.get("pRenderTarget");depth=a.get("pNewZStencil")
             bound=None
+            if audit and depth and depth[0]=="surface":audit("depth_binding",active,va,origin=depth[1],color_origin=rt[1] if rt and rt[0]=="surface" else None)
             if rt and rt[0]=="surface":
                 emit("render_target_bindings",active,va,origin=rt[1],depth_origin=depth[1] if depth and depth[0]=="surface" else None)
                 bound=(rt[1],va)
@@ -150,6 +173,9 @@ def flow(x,res,fn,ins,emit,helpers=None):
             last_copy=None
         elif name=="D3DDevice_CopyRects":
             src,dst=a.get("pSourceSurface"),a.get("pDestinationSurface")
+            if audit:
+                for role,v in (("copy_source",src),("copy_destination",dst)):
+                    if v and v[0]=="surface":audit(role,active,va,origin=v[1],other_origin=(dst if role=="copy_source" else src))
             if src and dst and src[0]=="surface" and dst[0]=="backbuffer":
                 emit("copy_to_backbuffer",active,va,origin=src[1],backbuffer_origin=dst[1])
                 last_copy=(src[1],va,dst[1])
