@@ -55,6 +55,9 @@ def manifest_report(m,obs,hardware,identity=None):
     if heaps is not None:report["heap_inventory"]=heaps
     arenas=clean_arena_capacity(m.get("arena_capacity"))
     if arenas is not None:report["arena_capacity"]=arenas
+    from .internal_resolution import clean as clean_internal
+    internal=clean_internal(m.get("internal_resolution_inventory"))
+    if internal is not None:report["internal_resolution_inventory"]=internal
     from .frame_analysis import clean as clean_timing
     timing=clean_timing(m.get("timing_inventory"))
     if timing is not None:report["timing_inventory"]=timing

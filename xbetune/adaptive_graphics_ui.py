@@ -52,6 +52,11 @@ class AdaptiveGraphicsTab(W.QWidget):
         self.tree = W.QTreeWidget(); self.tree.setHeaderLabels(["Function / finding", "VA", "Evidence type", "Detail"])
         self.tree.setColumnWidth(0, 290); v.addWidget(self.tree)
         tabs.addTab(p, "Engine evidence")
+        p=W.QWidget();v=W.QVBoxLayout(p)
+        note=W.QLabel("Internal render-resolution feasibility. Output and surface arguments may be separate, but resource ownership and scaling must be established before changing them. No automatic writes.");note.setWordWrap(True);v.addWidget(note)
+        b=W.QPushButton("Inspect internal resolution leads");b.clicked.connect(self.inspect_internal_resolution);v.addWidget(b)
+        self.internal_details=W.QPlainTextEdit(readOnly=True);v.addWidget(self.internal_details,1)
+        tabs.addTab(p,"Internal resolution")
         # Diagnostics
         p = W.QWidget(); v = W.QVBoxLayout(p); form = W.QFormLayout()
         self.call = W.QLineEdit(); self.cave = W.QLineEdit(); self.counter = W.QLineEdit()
@@ -159,6 +164,12 @@ class AdaptiveGraphicsTab(W.QWidget):
             values = (f"{r['width']}×{r['height']}", r["total_buffers"], r["msaa"], f"{r['video_mib']:.2f}",
                       f"{r['remaining_mib']:.2f}", "Within estimate" if r["fits"] else "Over budget")
             for j,value in enumerate(values): self.budget.setItem(i,j,W.QTableWidgetItem(str(value)))
+    def inspect_internal_resolution(self):
+        try:
+            if not self.host.xbe or not self.host.res:raise ValueError("Scan the game first")
+            from .internal_resolution import scan
+            self.internal_details.setPlainText(json.dumps(scan(self.host.xbe,self.host.res,int(self.ram.currentText())),indent=2))
+        except (ValueError,TypeError,AttributeError) as exc:self.internal_details.setPlainText(str(exc))
     def refresh_evidence(self):
         self.tree.clear()
         for category, rows in ag.evidence(self.host.res).items():
@@ -169,7 +180,7 @@ class AdaptiveGraphicsTab(W.QWidget):
     def reset_context(self):
         self.confirm.setChecked(False)
         for field in (self.call, self.cave, self.counter): field.clear()
-        self.refresh_budget(); self.tree.clear()
+        self.refresh_budget(); self.tree.clear(); self.internal_details.clear()
         self.revisions.clear(); self.samples.clear()
         for flag in (self.mem_verified,self.grow_confirm,self.scalar_confirm,self.ov_confirm): flag.setChecked(False)
         for field in self.ov_fields.values(): field.clear()

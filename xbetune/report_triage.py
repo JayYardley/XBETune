@@ -50,6 +50,12 @@ def recognition(r):
         if data["truncated"]:tags.append(k+":incomplete")
         for field in fields:
             if data["counts"].get(field,0)>0:tags.append(field)
+    from .internal_resolution import clean as clean_internal
+    internal=clean_internal(r.get("internal_resolution_inventory"))
+    if internal:
+        if internal["truncated"]:tags.append("internal_resolution:incomplete")
+        for key in ("separate_target_arguments","unambiguous_scale_layout","copy_or_draw_lead"):
+            if internal["counts"][key]:tags.append("internal_resolution:"+key)
     return sorted(set(tags))
 
 def build(records):

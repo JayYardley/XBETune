@@ -239,6 +239,8 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     manifest["heap_inventory"] = heap_summary(xbe,res)
     from .arena_capacity import summary as arena_summary
     manifest["arena_capacity"] = arena_summary(xbe,res)
+    from .internal_resolution import summary as internal_summary
+    if getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256():manifest["internal_resolution_inventory"]=internal_summary(xbe,res,ram_mb)
     from .frame_analysis import summary as timing_summary
     timing=timing_summary(res)
     if timing is not None:manifest["timing_inventory"]=timing
