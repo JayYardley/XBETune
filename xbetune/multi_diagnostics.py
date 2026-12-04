@@ -44,7 +44,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
     if reviewed is not True or not A.confirmed_baseline(session) or session.get("phase")!="test":
         raise PatchError("Reviewed diagnostic preparation requires a confirmed clean game test")
     folder=Path(folder).resolve();out=Path(out)
-    if out.parent.resolve()!=folder or out.exists() or out.is_symlink():
+    if out.parent.resolve()!=folder or not out.name.startswith("diagnostic-controls-") or out.exists() or out.is_symlink():
         raise PatchError("Choose a new isolated diagnostic directory")
     _,manifest=M.verify(folder,session)
     clean_root=folder/session["current"]["directory"]/"game"
@@ -90,7 +90,19 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             record.update(status="instrumented",ledger=v["ledger"],reason=v.get("ledger_unavailable_reason") or "",
                           controls={stage:e[key] for stage,key in zip(STAGES,KEYS)})
             results.append(record);prepared[rel]=(control,e)
-        if not prepared:raise PatchError("No compatible executable diagnostic hooks found; clean game remains unchanged.")
+        if not prepared:
+            result={"schema":"xbetune-multi-diagnostics-v1","parent_bundle_sha256":session["current"]["sha256"],
+                    "members":results,"missing_targets":manifest.get("missing_targets",[]),
+                    "controls":[],"guest_verified":False,"aggregate_reserved_bytes":0}
+            M.verify(folder,session)
+            if stopped():raise PatchError("Cancelled")
+            out.mkdir()
+            try:A.atomic(out/"multi-diagnostics.json",result)
+            except BaseException:shutil.rmtree(out);raise
+            return {"schema":"xbetune-multi-diagnostics-export-v1","output_directory":str(out),
+                    "instrumented":0,"retained":len(rows),"members":results,
+                    "media":{"ready":0,"controls":[],"reason":"No compatible executable diagnostic hooks found; clean game remains unchanged."},
+                    "guest_verified":False}
         raw=merge_ini(records);cfg={"name":ini_name,"sha256":hashlib.sha256(raw).hexdigest()}
         # Every local runtime manifest identifies the exact merged deployed INI.
         for control,e in prepared.values():
@@ -99,13 +111,19 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
                 (d/ini_name).write_bytes(raw);m["ini_sha256"]=cfg["sha256"]
                 A.atomic(mp,m);load(mp);C.verify(d,cfg)
         total=sum(p.stat().st_size for p in paths)
-        if shutil.disk_usage(root).free<4*(total+32768*len(prepared))+128*1024*1024:
+        copies=8 if session["hardware"].get("environment")=="xemu" else 4
+        if shutil.disk_usage(root).free<copies*(total+32768*len(prepared)+len(raw))+128*1024*1024:
             raise PatchError("Not enough space for four complete diagnostic game copies")
         controls=[]
         for stage,key in zip(STAGES,KEYS):
             if stopped():raise PatchError("Cancelled")
             directory=root/stage;directory.mkdir();game=directory/"game";game.mkdir()
             stage_rows=[]
+            for base,dirs,_ in __import__("os").walk(clean_root,followlinks=False):
+                for name in dirs:
+                    d=Path(base)/name
+                    if d.is_symlink():raise PatchError("Clean game directory changed")
+                    (game/d.relative_to(clean_root)).mkdir(parents=True,exist_ok=True)
             for p in paths:
                 if stopped():raise PatchError("Cancelled")
                 rel=p.relative_to(clean_root).as_posix();dest=game/rel;dest.parent.mkdir(parents=True,exist_ok=True)
@@ -119,12 +137,14 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             active_cfg=cfg if stage in ("runtime-only","combined") else None
             if active_cfg:
                 (directory/ini_name).write_bytes(raw);C.copy(directory,game,cfg)
+            if base_cfg.get("name"):C.verify(game,base_cfg)
             require_copy(game,clean_root,changed_executables={r["path"].casefold() for r in stage_rows if r["path"] in prepared and stage!="clean"})
             output="game";status="ready"
             if session["hardware"].get("environment")=="xemu":
                 try:
                     if not packer:raise PatchError("Verified xdvdfs packer required")
-                    M.pack(directory,stage_rows,packer,progress,active_cfg,canonical_config=False)
+                    M.pack(directory,stage_rows,packer,progress,active_cfg,canonical_config=False,
+                           extra_configuration=base_cfg if base_cfg.get("name") else None)
                     output="test.iso"
                 except Exception as exc:
                     status="blocked";output="game"
