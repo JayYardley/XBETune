@@ -34,6 +34,11 @@ class ReviewedHeartbeat:
                 or self.mailbox+32>sec.vaddr+min(sec.vsize,sec.raw_size)):
             raise DebugError("Invalid dedicated heartbeat storage")
         self.signatures=tuple((r.va,bytes(r.new)) for r in recs if not r.id.endswith("-state"))
+        # The immutable connection label geometry also binds the mailbox to
+        # this specific generated state block; do not compare mutable counters.
+        geometry=self.mailbox+32
+        size=16*len(C.heartbeat_rects(origin_x,origin_y,scale))
+        self.signatures+=((geometry,candidate.read_va(geometry,size)),)
         self.last_refresh=None
 
     def refresh(self,monitor):
@@ -74,6 +79,9 @@ class ReviewedHeartbeat:
         except (OSError,DebugError):
             monitor.close()
             raise
+        observed=read(self.mailbox+C.HB_SEEN,4)
+        status=read(self.mailbox+C.HB_STATUS,4)
+        guest=(observed==struct.pack("<I",sequence) and status==struct.pack("<I",1))
         return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
-                "write_readback_verified":True,"guest_connected_verified":False,
+                "write_readback_verified":True,"guest_connected_verified":guest,
                 "full_running_image_hash_verified":False}
