@@ -29,6 +29,11 @@ def return_recipes(xbe,analysis,call,cave,storage):
 def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
     d={"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
             "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
+    if mode=="surface_observation":
+        from .surface_runtime_probe import validate
+        if not isinstance(pair_info,dict):raise PatchError("Missing surface observation identity")
+        d.update({k:pair_info[k] for k in ("surface_kind","surface_target")})
+        validate(patched,d)
     if mode in ("allocation","allocation_pressure"):
         old=source.read_va(call,6)
         if not old or old[:2]!=b"\xff\x15":raise PatchError("Invalid original allocator hook")
@@ -81,6 +86,9 @@ def validate_descriptor(path):
     call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
     mode=d.get("mode")
+    if mode=="surface_observation":
+        from .surface_runtime_probe import validate
+        return d,*validate(x,d)
     if mode in ("memory_pair","memory_trace","memory_ledger"):
         from .paired_memory_probe import validate
         hook,stub,_=validate(x,d);return d,hook,stub
@@ -128,6 +136,14 @@ def capture(path,monitor):
     def read(va,n):return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
     if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
         raise DebugError("Running title does not contain the exact probe hook")
+    if d["mode"]=="surface_observation":
+        from .surface_runtime_probe import capture as capture_surface
+        result=capture_surface(read,d["storage"],d["surface_kind"])
+        if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
+            raise DebugError("Surface observation hook changed during capture")
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
+                "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),
+                "mode":"surface_observation",**result}
     if d["mode"] in ("memory_pair","memory_trace","memory_ledger"):
         from .runtime_graphics import _rel32
         from .paired_memory_probe import probe_blobs
