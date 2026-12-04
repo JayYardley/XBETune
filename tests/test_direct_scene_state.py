@@ -110,6 +110,8 @@ def test_summary_rejects_forged_success_and_raw_handles():
         for k,v in {"STATUS":5,"ORIGINAL_REFS":2,"RELEASED_REFS":2,"QUERY_REFS":9,"QUERY_RELEASED":9,
                     "DELETE_RETURNED":1,"MUTATION_MASK":S.ALL,"APPLY_MASK":S.ALL,"FINAL_MASK":S.ALL,**kw}.items():
             struct.pack_into("<I",b,getattr(S,k),v)
+        vp=struct.pack("<6I",0,0,640,480,0,0x3f800000)
+        b[S.VIEWPORT:S.VIEWPORT+24]=vp;b[S.READ_VIEWPORT:S.READ_VIEWPORT+24]=vp
         return b
     assert D.summarize(sample(),CFG,binding="state")["selected_final_matched"]
     for b in (sample(FINAL_MASK=3),sample(TOKEN=123),sample(STREAM=123),sample(QUERY_RELEASED=8),sample(APPLY_MASK=0),sample(DELETE_RETURNED=0)):
