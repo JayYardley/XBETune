@@ -17,6 +17,7 @@ def _zero_run(x,va,limit):
     if sec is not None:limit=min(limit,sec.vaddr+min(sec.vsize,sec.raw_size)-va)
     elif x.base<=va<x.base+x.size_of_headers:limit=min(limit,x.base+x.size_of_headers-va)
     else:return 0
+    if limit<=0:return 0
     raw=x.read_va(va,limit)
     if raw is None or len(raw)!=limit:return 0
     return next((i for i,b in enumerate(raw) if b),len(raw))
@@ -36,6 +37,7 @@ def thunk_end(x):
 def inspect(x):
     end=x.sections_addr+56*x.num_sections
     table_pad=_zero_run(x,end,56*4)
+    if not x.sections:return {"structure_error":"No mapped sections","new_section_review_required":True,"thunk_extension_review_required":True}
     last=max(x.sections,key=lambda s:s.vaddr)
     report={"section_header_tail_zero_bytes":table_pad,"section_header_tail_slots":table_pad//56,
             "last_section":last.name,"last_section_writable":last.writable,
@@ -68,7 +70,9 @@ def extend_imports(x,analysis,ordinals,*,reviewed=False):
     if any(start<f.va+f.size and f.va<end for f in analysis.funcs.values()):
         raise PatchError("Thunk padding overlaps a discovered function")
     payload=struct.pack("<"+"I"*(len(missing)+1),*[0x80000000|i for i in missing],0)
-    changed=checked_session(x,[Recipe("runtime-extend-thunks","Append reviewed imports",start,bytes(needed),payload)]).xbe
+    session=checked_session(x,[Recipe("runtime-extend-thunks","Append reviewed imports",start,bytes(needed),payload)])
+    # PatchSession changes bytes in-place; cached parsed imports are stale.
+    changed=Xbe(bytes(session.xbe.data))
     expected={**x.kernel_imports,**{start+4*i:v for i,v in enumerate(missing)}}
     if changed.kernel_imports!=expected or changed.thunk_addr!=x.thunk_addr:
         raise PatchError("Existing kernel import slots changed")
