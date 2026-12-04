@@ -114,6 +114,29 @@ def summarize(raw,kind):
         result.update(last_requested_dimensions=dims,last_requested_format=c if dims else None)
     return result
 
+def clean(v):
+    """Fixed-field public observation, without addresses or arbitrary text."""
+    if not isinstance(v,dict) or v.get("mode")!="surface_observation" or v.get("surface_kind") not in KINDS:return None
+    kind=v["surface_kind"]
+    n=v.get("observed_requests");changes=v.get("argument_changes")
+    if (type(n)!=int or not 0<=n<=0xffffffff or type(changes)!=int or not 0<=changes<=max(0,n-1)
+        or type(v.get("coverage_incomplete"))!=bool or v.get("actual_render_target_verified") is not False):return None
+    out={"mode":"surface_observation","surface_kind":kind,"observed_requests":n,
+         "argument_changes":changes,"coverage_incomplete":v["coverage_incomplete"],
+         "actual_render_target_verified":False}
+    if kind=="binding":
+        for k in ("last_color_target_nonnull","last_depth_target_nonnull"):
+            value=v.get(k)
+            if (n and type(value)!=bool) or (not n and value is not None):return None
+            out[k]=value
+    else:
+        dims=v.get("last_requested_dimensions");fmt=v.get("last_requested_format")
+        if dims is not None:
+            if not n or not isinstance(dims,list) or len(dims)!=2 or any(type(a)!=int or not 1<=a<=4096 for a in dims) or type(fmt)!=int or not 0<=fmt<=0xffffffff:return None
+        elif fmt is not None:return None
+        out.update(last_requested_dimensions=dims,last_requested_format=fmt)
+    return out
+
 def capture(read,state,kind):
     a=read(state,SIZE)
     if a!=read(state,SIZE):raise PatchError("Surface sample changed during capture")
@@ -132,11 +155,11 @@ def prepare(path,out,kind,*,reviewed=False,stopped=lambda:False):
     if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
     out.mkdir()
     try:
-        exe=out/"default.xbe";exe.write_bytes(trial.xbe.data)
+        exe=out/src.name;exe.write_bytes(trial.xbe.data)
         d=descriptor(x,trial.xbe,exe.name,call,cave,state,"surface_observation",
                      pair_info={"surface_kind":kind,"surface_target":target})
-        (out/"default.xbe.xbetune-probe.json").write_text(json.dumps(d,indent=2),encoding="utf-8")
-        (out/"default.xbe.xbetune-patch.json").write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
+        (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
+        (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
         if Xbe.load(str(exe)).sha256()!=d["patched_sha256"]:raise PatchError("Candidate readback differs")
     except Exception:
         shutil.rmtree(out);raise
