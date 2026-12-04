@@ -664,7 +664,7 @@ class AdaptiveGraphicsTab(W.QWidget):
             for key,value in zip(("call","cave","state","clear"),fields):self.ov_fields[key].setText(hex(value))
             self.ov_fields["flags"].setText(hex(co.COLOR_FLAGS))
             self.ov_confirm.setChecked(False)
-            self.ov_info.setText(f"Candidate: {budget['code_bytes']} bytes code/table + {budget['state_bytes']} bytes cached state; 1 colour-only Clear per selected presentation. No extra framebuffer. Verify target and ABI before export.")
+            self.ov_info.setText(f"Candidate: {budget['code_bytes']} bytes code/table + {budget['state_bytes']} bytes cached state; 1 colour-only Clear per selected presentation. No extra framebuffer. Advanced: MS is presentation interval, FBEST is estimated framebuffer MiB, FAIL counts null returns at one selected allocator (dashes until observed), CPU is unavailable. Verify target and ABI before export.")
         except Exception as exc:W.QMessageBox.warning(self,"No compatible compact overlay",str(exc))
 
     def export_overlay(self):

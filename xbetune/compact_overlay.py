@@ -23,15 +23,20 @@ MAX_STATE=4096
 ENTRY=29
 MODES=("none","basic","advanced")
 LIMITS={"basic":(4096,4096),"advanced":(8192,8192)}
-TOTAL,MINIMUM=32,36
+TOTAL,MINIMUM,FRAME_MS,CPU,FB_EST,FAIL,PREV_LO,PREV_HI=range(32,64,4)
+OBS=64
+HISTORY=80
+HISTORY_COUNT=24
+ADV_HEADER=HISTORY+4*HISTORY_COUNT
+GRAPH_HEIGHT=26
 
-def header(mode):return 40 if mode=="advanced" else HEADER
-def strip_height(mode):return STRIP_HEIGHT*(2 if mode=="advanced" else 1)
+def header(mode):return ADV_HEADER if mode=="advanced" else HEADER
+def strip_height(mode):return STRIP_HEIGHT*4+GRAPH_HEIGHT if mode=="advanced" else STRIP_HEIGHT
 def origin(x,y,s,row,col):return digit_origin(x,y+(row//2)*STRIP_HEIGHT*s,s,row%2,col)
 
 def mode_sources(mode):
     if mode not in LIMITS:raise PatchError("Choose Basic or Advanced overlay")
-    return (FPS,FREE,TOTAL,MINIMUM) if mode=="advanced" else (FPS,FREE)
+    return (FPS,FREE,TOTAL,MINIMUM,FRAME_MS,CPU,FB_EST,FAIL) if mode=="advanced" else (FPS,FREE)
 # lock, frequency, window start (lo,hi), calls, fps, available MiB, rect count
 LOCK,FREQ,LO,HI,CALLS,FPS,FREE,COUNT=range(0,32,4)
 
@@ -41,17 +46,22 @@ def labels(x,y,s,mode="basic"):
             +label_rects("FPS",x+34*s,y+s,s)
             +label_rects("FREE",x+65*s,y+s,s))
     if mode=="advanced":
-        result+=label_rects("RAM",x+34*s,y+(STRIP_HEIGHT+1)*s,s)
-        result+=label_rects("MIN",x+65*s,y+(STRIP_HEIGHT+1)*s,s)
+        for i,pair in enumerate((("RAM","MIN"),("MS","CPU"),("FBEST","FAIL")),1):
+            for col,label in enumerate(pair):
+                result+=label_rects(label,x+(34+31*col)*s,y+(i*STRIP_HEIGHT+1)*s,s)
+        result+=label_rects("MS",x+2*s,y+(4*STRIP_HEIGHT+1)*s,s)
     return result
 
-def initial_state(x,y,s,mode="basic"):
+def initial_state(x,y,s,mode="basic",*,fb_est=None):
     fixed=labels(x,y,s,mode)
     initial=struct.pack("<8I",0,0,0,0,0,0xffffffff,0xffffffff,len(fixed))
-    if mode=="advanced":initial+=u32(0xffffffff)*2
-    return initial+b"".join(struct.pack("<4i",*r) for r in fixed)+bytes(len(mode_sources(mode))*21*16)
+    if mode=="advanced":
+        if fb_est is not None and (type(fb_est)!=int or not 0<=fb_est<=999):raise PatchError("Invalid framebuffer estimate")
+        initial+=u32(0xffffffff)*4+u32(0xffffffff if fb_est is None else fb_est)+u32(0xffffffff)
+        initial+=bytes(24)+u32(0xffffffff)*HISTORY_COUNT
+    return initial+b"".join(struct.pack("<4i",*r) for r in fixed)+bytes((len(mode_sources(mode))*21+(HISTORY_COUNT if mode=="advanced" else 0))*16)
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic"):
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False):
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
     sources=mode_sources(mode);h=header(mode)
     fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[]
@@ -68,12 +78,30 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","bad_frequency")
     c.emit(b"\x3d"+u32(1000000000));c.jump(b"\x0f\x87","bad_frequency")
     c.emit(b"\xa3"+addr(FREQ)+b"\xff\x15"+u32(qpc)+b"\xa3"+addr(LO)+b"\x89\x15"+addr(HI))
+    if mode=="advanced":c.emit(b"\xa3"+addr(PREV_LO)+b"\x89\x15"+addr(PREV_HI))
     c.jump(b"\xe9","sample_ram")
     c.label("bad_frequency");mov(FREQ,0xffffffff);c.jump(b"\xe9","rebuild")
     c.label("running")
-    c.emit(b"\xff\x05"+addr(CALLS)+b"\xf6\x05"+addr(CALLS)+b"\x03")
-    c.jump(b"\x0f\x85","draw")
-    c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7\x2b\x05"+addr(LO)+b"\x1b\x15"+addr(HI)+b"\x85\xd2")
+    c.emit(b"\xff\x05"+addr(CALLS))
+    if mode=="basic":
+        c.emit(b"\xf6\x05"+addr(CALLS)+b"\x03")
+        c.jump(b"\x0f\x85","draw")
+    c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7")
+    if mode=="advanced":
+        # Each interval uses the full counter delta, not the reciprocal
+        # of the averaged FPS. Clamp valid intervals to 999 ms; invalid
+        # counter movement inserts a missing sample. No per-frame allocation.
+        c.emit(b"\x2b\x05"+addr(PREV_LO)+b"\x1b\x15"+addr(PREV_HI)+b"\x89\x35"+addr(PREV_LO)+b"\x89\x3d"+addr(PREV_HI)+b"\x85\xd2")
+        c.jump(b"\x0f\x85","invalid_interval")
+        c.emit(b"\xb9"+u32(1000)+b"\xf7\xe1\x3b\x15"+addr(FREQ))
+        c.jump(b"\x0f\x83","invalid_interval")
+        c.emit(b"\xf7\x35"+addr(FREQ)+b"\x3d"+u32(999))
+        c.jump(b"\x0f\x86","record_interval")
+        c.emit(b"\xb8"+u32(999));c.jump(b"\xe9","record_interval")
+        c.label("invalid_interval");c.emit(b"\xb8"+u32(0xffffffff))
+        c.label("record_interval");c.emit(b"\xa3"+addr(FRAME_MS)+b"\x56\x57\xbe"+addr(HISTORY+4)+b"\xbf"+addr(HISTORY)+b"\xb9"+u32(HISTORY_COUNT-1)+b"\xfc\xf3\xa5\xab\x5f\x5e")
+        c.emit(b"\x89\xf0\x89\xfa")
+    c.emit(b"\x2b\x05"+addr(LO)+b"\x1b\x15"+addr(HI)+b"\x85\xd2")
     c.jump(b"\x0f\x85","clock_reset")
     c.emit(b"\x3b\x05"+addr(FREQ))
     c.jump(b"\x0f\x82","draw")
@@ -101,10 +129,20 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         c.emit(b"\xa3"+addr(MINIMUM))
     c.label("ram_done");c.emit(b"\x83\xc4\x24")
     c.label("rebuild")
+    if mode=="advanced" and observe_alloc:
+        # Selected allocator only. Don't show a zero count before a return.
+        mov(FAIL,0xffffffff)
+        c.emit(b"\x83\x3d"+addr(OBS+8)+b"\x00")
+        c.jump(b"\x0f\x84","failure_ready")
+        c.emit(b"\xa1"+addr(OBS+12)+b"\x3d"+u32(999))
+        c.jump(b"\x0f\x86","failure_value")
+        c.emit(b"\xb8"+u32(999))
+        c.label("failure_value");c.emit(b"\xa3"+addr(FAIL))
+        c.label("failure_ready")
     mov(COUNT,fixed)
     c.emit(b"\xbf"+u32(state+h+fixed*16)+b"\xfc")
-    # Rebuild six digits once per update. Each table entry uses 29 bytes
-    # rather than 116; all coordinates are relative to the small strip.
+    # All digits share one compact table. Per-digit origins are loaded
+    # after division; EBX and EDX survive the local append helper.
     for row,source in enumerate(sources):
         for col,div in enumerate((100,10,1)):
             tag=f"{row}_{col}"
@@ -115,8 +153,24 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.jump(b"\xe9","digit"+tag)
             c.label("dash"+tag);c.emit(b"\xb8\x0a\x00\x00\x00")
             c.label("digit"+tag)
-            c.emit(b"\x6b\xc0"+bytes([ENTRY])+b"\x05");tables.append((len(c.data),row,col));c.emit(bytes(4))
-            c.emit(b"\x89\xc6");c.jump(b"\xe8","append")
+            c.emit(b"\x6b\xc0"+bytes([ENTRY])+b"\x05");tables.append(len(c.data));c.emit(bytes(4))
+            ox,oy=origin(x,y,scale,row,col)
+            c.emit(b"\x89\xc6\xbb"+u32(ox)+b"\xba"+u32(oy));c.jump(b"\xe8","append")
+    if mode=="advanced":
+        # Last 24 presentation intervals, refreshed with numeric geometry.
+        # Graph scale: 4 ms/pixel, clipped at 100 ms. Missing samples blank.
+        bottom=y+(4*STRIP_HEIGHT+25)*scale
+        for i in range(HISTORY_COUNT):
+            label="bar_done"+str(i)
+            c.emit(b"\xa1"+addr(HISTORY+i*4)+b"\x83\xf8\xff");c.jump(b"\x0f\x84",label)
+            c.emit(b"\xc1\xe8\x02\x40\x83\xf8\x19")
+            c.jump(b"\x0f\x86","bar_height"+str(i))
+            c.emit(b"\xb8"+u32(25));c.label("bar_height"+str(i))
+            if scale==2:c.emit(b"\x01\xc0")
+            c.emit(b"\xba"+u32(bottom)+b"\x29\xc2")
+            left=x+(24+3*i)*scale
+            c.emit(b"\xb8"+u32(left)+b"\xab\x89\xd0\xab\xb8"+u32(left+2*scale)+b"\xab\xb8"+u32(bottom)+b"\xab\xff\x05"+addr(COUNT))
+            c.label(label)
     c.label("draw")
     # Single colour-only operation, no background fill and no depth/stencil.
     c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
@@ -127,16 +181,15 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     c.label("append")
     c.emit(b"\x0f\xb6\x0e\x46\x01\x0d"+addr(COUNT))
     c.label("rect")
-    for origin in (x,y,x,y):
-        c.emit(b"\x0f\xb6\x06\x46\x05"+u32(origin)+b"\xab")
+    for add in (b"\x01\xd8",b"\x01\xd0",b"\x01\xd8",b"\x01\xd0"):
+        c.emit(b"\x0f\xb6\x06\x46"+add+b"\xab")
     c.emit(b"\x49");c.jump(b"\x0f\x85","rect")
     c.emit(b"\xc3")
     instructions=len(c.data);result=bytearray(c.finish())
-    for off,row,col in tables:
-        struct.pack_into("<I",result,off,cave+len(result))
-        for digit in range(11):
-            rects=glyph_rects(digit,*origin(0,0,scale,row,col),scale)
-            result.extend(bytes([len(rects)])+b"".join(bytes(r) for r in rects)+bytes((7-len(rects))*4))
+    for off in tables:struct.pack_into("<I",result,off,cave+len(result))
+    for digit in range(11):
+        rects=glyph_rects(digit,0,0,scale)
+        result.extend(bytes([len(rects)])+b"".join(bytes(r) for r in rects)+bytes((7-len(rects))*4))
     max_code,max_state=LIMITS[mode]
     if len(result)>max_code or len(initial_state(x,y,scale,mode))>max_state:raise PatchError("Overlay budget exceeded")
     return bytes(result),instructions
@@ -173,30 +226,85 @@ def identity(x,res):
     if clear==target or any(call<v<call+5 for v in set(res.xrefs)|set(res.branch_destinations)):raise PatchError("Unsupported presentation hook")
     return call,old,target,clear,imports(x)
 
+def framebuffer_estimate(x,res,width,height):
+    """Nominal linked front/back/automatic depth footprint, not live GPU usage."""
+    import math
+    from .display_compatibility import COLOR,DEPTH,AA
+    from .budget import video_bytes
+    from .research_patch import _checked_immediate
+    matches=[]
+    for f in res.findings:
+        if f.category!="resolution_setup" or not f.data.get("linked"):continue
+        sites=f.data.get("sites",());fields=f.data.get("fields") or {}
+        values={}
+        for role in ("width","height","BackBufferFormat","BackBufferCount","MultiSampleType","EnableAutoDepthStencil","AutoDepthStencilFormat"):
+            rows=[s for s in sites if s.get("role")==role]
+            if len(rows)!=1 or not _checked_immediate(x,rows[0]):continue
+            v=rows[0]["imm"]
+            if role in ("width","height") or fields.get(role)==v:values[role]=v
+        if (values.get("width"),values.get("height"))!=(width,height):continue
+        fmt=values.get("BackBufferFormat");count=values.get("BackBufferCount");aa=values.get("MultiSampleType");enabled=values.get("EnableAutoDepthStencil")
+        depth=values.get("AutoDepthStencilFormat")
+        if fmt not in COLOR or count not in (1,2,3) or aa not in AA or enabled not in (0,1) or enabled and depth not in DEPTH:continue
+        sx,sy=AA[aa]
+        n=math.ceil(sum(video_bytes(width,height,COLOR[fmt],count,DEPTH[depth] if enabled else 0,sx*sy).values())/1048576)
+        if 0<=n<=999:matches.append(n)
+    return matches[0] if len(matches)==1 else None
+
+def allocator_candidate(x,res):
+    from .allocation_inventory import inventory
+    from .allocation_probe import import_at
+    leads,limited=inventory(x,res)
+    if limited:return None
+    for v in leads[:32]:
+        if v.context not in ("surface_link","graphics_context"):continue
+        try:
+            old,slot,ordinal=import_at(x,res,v.call)
+            sec=x.section_of_va(v.call);thunk=x.section_of_va(slot)
+            if sec and thunk and sec.flags&2 and thunk.flags&2 and not any(v.call<r<v.call+6 for r in res.xrefs):
+                return v.call,slot,ordinal,old
+        except PatchError:continue
+    return None
+
 def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic"):
     site,old,target,callee,slots=identity(x,res)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode)
-    data=initial_state(origin_x,origin_y,scale,mode)
+    allocator=allocator_candidate(x,res) if mode=="advanced" else None
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None)
+    extra=[]
+    if allocator:
+        from .allocation_probe import blob as alloc_blob
+        ac,slot,ordinal,old_alloc=allocator;wrapper=cave+len(payload)
+        payload+=alloc_blob(wrapper,slot,state+OBS,ordinal)
+        extra=[("alloc-hook",ac,old_alloc,b"\xe8"+_rel32(ac,wrapper)+b"\x90")]
+    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None)
+    if len(payload)>LIMITS[mode][0]:raise PatchError("Overlay and allocator wrapper exceed code budget")
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
     spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots]]
+    if allocator:spans.extend([(allocator[0],6),(allocator[1],4)])
     for i,(va,n) in enumerate(spans):
         sec=x.section_of_va(va)
         if not sec or not sec.flags&2 or va+n>sec.vaddr+min(sec.vsize,sec.raw_size) or (i==2 and sec.executable):raise PatchError("Requires disjoint preloaded code and writable data")
         if any(va<b+m and b<va+n for b,m in spans[:i]):raise PatchError("Overlay spans overlap")
     key=f"compact-overlay-{call:x}" if mode=="basic" else f"advanced-overlay-{call:x}"
-    members=[("state",state,before,data),("code",cave,pad,payload),("hook",call,old,b"\xe8"+_rel32(call,cave))]
+    members=[("state",state,before,data),("code",cave,pad,payload),("hook",call,old,b"\xe8"+_rel32(call,cave))]+extra
     return [Recipe(key+"-"+name,"Optional compact FPS and free RAM diagnostics",va,a,b,category="diagnostics",group=key,depends_on=[key+"-"+other for other,*_ in members if other!=name]) for name,va,a,b in members]
 
 def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic"):
     call,_,target,clear,slots=identity(x,res)
-    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode)[0]);size=len(initial_state(origin_x,origin_y,scale,mode))
-    avoid=[(call,call+5)]+[(v,v+4) for v in slots];idx=PlacementIndex(res)
+    allocator=allocator_candidate(x,res) if mode=="advanced" else None
+    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None)[0]);size=len(initial_state(origin_x,origin_y,scale,mode))
+    avoid=[(call,call+5)]+[(v,v+4) for v in slots]
+    if allocator:
+        from .allocation_probe import blob as alloc_blob
+        n+=len(alloc_blob(call,allocator[1],call,allocator[2]))
+        avoid.extend([(allocator[0],allocator[0]+6),(allocator[1],allocator[1]+4)])
+    idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             try:
                 recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode)
-                return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":1}
+                return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":1,"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue
     raise PatchError("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")

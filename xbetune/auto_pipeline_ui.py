@@ -221,7 +221,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Testing overlay — separate diagnostic copy"))
-                self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames."))
+                self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames. Advanced: MS and the 24-sample graph measure presentation intervals (graph clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL is null returns at a selected allocator, capped at 999, not all game failures. Dashes indicate unavailable data. CPU usage is not yet measured."))
                 self.button("Overlay works and game behaves normally",lambda:self.record("works"))
                 self.button("Black screen",lambda:self.record_failure("black_screen"))
                 self.button("Freezes or crashes",lambda:self.record_failure("freeze"))

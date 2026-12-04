@@ -23,7 +23,12 @@ def clean(v):
     if not isinstance(v,dict) or v.get("mode") not in C.LIMITS or not R.hashval(v.get("parent_sha256")):return None
     mode=v["mode"];a,b=C.LIMITS[mode]
     if type(v.get("code_bytes"))!=int or not 0<v["code_bytes"]<=a or type(v.get("state_bytes"))!=int or not 0<v["state_bytes"]<=b or v.get("clear_calls_per_present")!=1:return None
-    return {k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
+    result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
+    if "tracked_allocation_sites" in v or "framebuffer_estimate_mib" in v:
+        sites=v.get("tracked_allocation_sites");estimate=v.get("framebuffer_estimate_mib")
+        if type(sites)!=int or sites not in (0,1) or (estimate is not None and (type(estimate)!=int or not 0<=estimate<=999)) or mode=="basic" and (sites or estimate is not None):return None
+        result.update(tracked_allocation_sites=sites,framebuffer_estimate_mib=estimate)
+    return result
 
 def target(res,manifest):
     from .research_patch import _checked_immediate
@@ -80,10 +85,12 @@ def verify(folder,s,path,m):
     desc=Path(str(path)+".xbetune-overlay.json")
     if desc.is_symlink() or desc.stat().st_size>131072:raise PatchError("Invalid overlay descriptor")
     rows=json.loads(desc.read_text(encoding="utf-8"));x=Xbe.load(str(parent))
-    if not isinstance(rows,list) or len(rows)!=3:raise PatchError("Invalid overlay edit count")
+    tracked=info.get("tracked_allocation_sites",0)
+    if not isinstance(rows,list) or len(rows)!=3+tracked:raise PatchError("Invalid overlay edit count")
     recs=[]
-    sizes=(info["state_bytes"],info["code_bytes"],5)
-    for row,size,suffix in zip(rows,sizes,("-state","-code","-hook")):
+    sizes=(info["state_bytes"],info["code_bytes"],5)+((6,) if tracked else ())
+    suffixes=("-state","-code","-hook")+(("-alloc-hook",) if tracked else ())
+    for row,size,suffix in zip(rows,sizes,suffixes):
         if not isinstance(row,dict) or not isinstance(row.get("id"),str) or not row["id"].endswith(suffix) or type(row.get("va"))!=int:raise PatchError("Invalid overlay edit identity")
         try:a,b=bytes.fromhex(row["expected"]),bytes.fromhex(row["new"])
         except (KeyError,TypeError,ValueError):raise PatchError("Invalid overlay bytes")

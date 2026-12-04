@@ -46,7 +46,7 @@ def test_execute_cached_overlay(stats_ok,mode):
         else:
             n,ptr,flags,color,z,stencil=struct.unpack("<6I",bytes(machine.mem_read(esp+4,24)))
             fixed=len(C.labels(16,16,2,mode))
-            assert fixed<=n<=fixed+21*len(C.mode_sources(mode))
+            assert fixed<=n<=fixed+21*len(C.mode_sources(mode))+(C.HISTORY_COUNT if mode=="advanced" else 0)
             assert (ptr,flags,color,z,stencil)==(state+C.header(mode),C.COLOR_FLAGS,C.COLOR,0,0)
             rects=list(struct.iter_unpack("<4i",bytes(machine.mem_read(ptr,16*n))))
             assert all(16<=a<b<=16+192 and 16<=c<d<=16+C.strip_height(mode)*2 for a,c,b,d in rects)
@@ -63,7 +63,7 @@ def test_execute_cached_overlay(stats_ok,mode):
         assert em.reg_read(UC_X86_REG_ESP)==sp
         assert tuple(em.reg_read(reg) for reg in regs)==values
         assert em.reg_read(UC_X86_REG_EFLAGS)&0x8d5==0x203&0x8d5
-    assert calls.count(clear)==9 and calls.count(qpf)==1 and calls.count(qpc)==3 and calls.count(stats)==3
+    assert calls.count(clear)==9 and calls.count(qpf)==1 and calls.count(qpc)==(9 if mode=="advanced" else 3) and calls.count(stats)==3
     assert drawn[0]==drawn[1]==drawn[2]==drawn[3] and drawn[4]==drawn[5]==drawn[6]==drawn[7]
     h=struct.unpack("<8I",bytes(em.mem_read(state,32)))
     assert h[0]==0 and h[5]==4 and h[6]==(8 if stats_ok else 0xffffffff)
@@ -71,6 +71,10 @@ def test_execute_cached_overlay(stats_ok,mode):
 
     if mode=="advanced":
         assert struct.unpack("<II",bytes(em.mem_read(state+32,8)))==((64,8) if stats_ok else (0xffffffff,0xffffffff))
+        assert struct.unpack("<4I",bytes(em.mem_read(state+C.FRAME_MS,16)))==(250,0xffffffff,0xffffffff,0xffffffff)
+        hist=struct.unpack("<"+"I"*C.HISTORY_COUNT,bytes(em.mem_read(state+C.HISTORY,C.HISTORY_COUNT*4)))
+        assert hist==((0xffffffff,)*(C.HISTORY_COUNT-8)+(250,)*8)
+        assert any(r[1]==16+4*C.STRIP_HEIGHT*2 and r[3]==16+(4*C.STRIP_HEIGHT+25)*2 for r in drawn[-1])
 
 def test_advanced_budget_and_geometry():
     args=(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,2)
@@ -78,3 +82,14 @@ def test_advanced_budget_and_geometry():
     assert len(a)<len(b)<=8192
     assert len(C.initial_state(16,16,2))<len(C.initial_state(16,16,2,"advanced"))<=8192
     with pytest.raises(PatchError):C.blob(*args,mode="none")
+
+
+def test_advanced_optional_measurements():
+    from xbetune.overlay_checkout import clean
+    s=C.initial_state(16,16,2,"advanced",fb_est=12)
+    assert struct.unpack_from("<I",s,C.FB_EST)[0]==12
+    assert struct.unpack_from("<I",s,C.CPU)[0]==0xffffffff
+    v={"mode":"advanced","parent_sha256":"a"*64,"code_bytes":4096,"state_bytes":4096,"clear_calls_per_present":1,"tracked_allocation_sites":1,"framebuffer_estimate_mib":12}
+    assert clean(v)==v
+    assert clean({**v,"tracked_allocation_sites":2}) is None
+    assert clean({**v,"mode":"basic"}) is None
