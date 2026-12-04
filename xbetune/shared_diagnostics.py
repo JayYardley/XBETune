@@ -94,3 +94,85 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
                     "clear":clear,"width":width,"height":height,"mode":mode,"scale":scale,
                     "origin_x":origin_x,"origin_y":origin_y}}
     return final,m,evidence,workspace,runtime
+
+def initialization_candidate(x,res):
+    """A unique linked conventional device-creation lead, never automatic
+    proof of initialization order or permission to perform file I/O."""
+    from .engine_experiments import direct_target,stack_abi
+    names={"Direct3D_CreateDevice","Direct3D_CreateDevice_16","Direct3D_CreateDevice_4"}
+    candidates=set()
+    for f in res.findings:
+        if f.category!="d3d_callsite" or f.data.get("callee") not in names:continue
+        if not any(g.category=="resolution_setup" and g.data.get("linked")==f.data["callee"]
+                   and any(f"at 0x{f.va:X}" in text for text in g.evidence)
+                   for g in res.findings):continue
+        try:
+            _,target=direct_target(x,res,f.va)
+            sym=res.symbols.get(target)
+            if not sym or sym.ltcg or sym.base!=f.data["callee"] or not sym.sig or sym.sig.get("conv")!="stdcall":continue
+            stack_abi(res,target,4*len(sym.sig["params"]))
+            if any(f.va<v<f.va+5 for v in set(res.xrefs)|set(res.branch_destinations)):continue
+            candidates.add(f.va)
+        except PatchError:continue
+    if len(candidates)!=1:raise PatchError("No unique linked conventional device initialization lead. Keep the clean patch.")
+    return next(iter(candidates))
+
+def export_reviewed(path,out,*,mode="basic",heartbeat=False,helper=None,reviewed=False,
+                    relative_xbe=None,ini_name="xbetune.ini",hardware=None,progress=lambda t:None,
+                    stopped=lambda:False,runner=None):
+    """Separate portable research bundle with source, storage-only,
+    runtime-only and combined controls. Never replace an active clean test.
+    Each runtime-bearing control has its own manifest and INI."""
+    import json,shutil,tempfile
+    from .diag_overlay_patcher import dimensions,SCHEMA
+    from .runtime_readback import load
+    if reviewed is not True:raise PatchError("Explicit experimental initialization and overlay review required")
+    src=Path(path);out=Path(out)
+    if not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or out.is_symlink() or not out.parent.is_dir():
+        raise PatchError("Choose an isolated new output directory")
+    x=Xbe.load(str(src));relative_xbe=relative_xbe or src.name
+    progress("Checking for a unique compatible initialization and presentation path…")
+    res=Analyzer(x,learn=False,cancel=stopped).run()
+    init_call=initialization_candidate(x,res)
+    width,height=dimensions(x,res)
+    if stopped():raise PatchError("Cancelled")
+    progress("Preparing shared 32 KiB diagnostic controls…")
+    final,m,e,storage,runtime=compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
+        source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,helper=helper,
+        reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped)
+    if X.restore(storage,e["workspace_journal"])!=bytes(x.data):raise PatchError("Storage rollback differs")
+    # Build the entire export privately and publish only after readback.
+    with tempfile.TemporaryDirectory(prefix="xbetune-composition-",dir=out.parent) as tmp:
+        root=Path(tmp)/"bundle";root.mkdir()
+        for name,raw in (("clean",bytes(x.data)),("storage-only",storage)):
+            file=root/name/Path(*relative_xbe.split("/"));file.parent.mkdir(parents=True);file.write_bytes(raw)
+        runtime_m={k:v for k,v in m.items() if k not in ("shared_workspace","combined_overlay","guest_verified")}
+        runtime_m["patched_sha256"]=e["runtime_only_sha256"]
+        J.export(root/"runtime-only",runtime,runtime_m,hardware=hardware)
+        J.export(root/"combined",final,m,hardware=hardware)
+        for name,expected in (("runtime-only",e["runtime_only_sha256"]),("combined",e["patched_sha256"])):
+            manifest,_,_=load(root/name/"runtime-probe.json")
+            if manifest["patched_sha256"]!=expected:raise PatchError("Runtime control readback differs")
+        if heartbeat:
+            exe=root/"combined"/Path(*relative_xbe.split("/"))
+            # The immediate overlay parent is the runtime-only control.
+            local={"schema":SCHEMA,"source_sha256":e["runtime_only_sha256"],
+                   "patched_sha256":e["patched_sha256"],"heartbeat_review":e["overlay_review"],
+                   "heartbeat_reviewed":True,"mode":mode}
+            Path(str(exe)+".xbetune-overlay-tool.json").write_text(json.dumps(local,indent=2),encoding="utf-8")
+        (root/"composition.json").write_text(json.dumps(e,indent=2),encoding="utf-8")
+        for name,expected in (("clean",e["source_sha256"]),("storage-only",e["storage_sha256"]),
+                              ("runtime-only",e["runtime_only_sha256"]),("combined",e["patched_sha256"])):
+            if Xbe.load(str(root/name/Path(*relative_xbe.split("/")))).sha256()!=expected:
+                raise PatchError("Control executable readback differs")
+        if stopped() or Xbe.load(str(src)).sha256()!=x.sha256() or out.exists():raise PatchError("Cancelled or source/output changed")
+        # Reserve destination without overwriting another directory.
+        out.mkdir()
+        try:
+            for child in root.iterdir():shutil.move(str(child),str(out/child.name))
+        except BaseException:
+            shutil.rmtree(out);raise
+    return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
+            "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
+            "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"guest_verified":False,
+            "controls":["clean","storage-only","runtime-only","combined"]}
