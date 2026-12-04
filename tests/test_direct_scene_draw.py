@@ -5,7 +5,7 @@ from xbetune.patch import PatchError
 from xbetune import direct_scene_pixels as P,normalized_scene_state as N
 from xbetune import deferred_render_state as R,deferred_sampler_state as T,persistent_scene_probe as L
 
-@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")])
+@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized","normalized_pixels") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")]+[("retained",s) for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail","reset","late_busy")]+[("game",s) for s in ("ok","wrong_backbuffer","bad_args","reset","late_busy")])
 def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     pixel_mode=mode in ("pixels","normalized_pixels");normalized=mode in ("normalized","normalized_pixels")
     u=pytest.importorskip("unicorn")
@@ -14,8 +14,12 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
     cave,target,state,sp,stop=0x11000,0x21000,0x24000,0x58000,0x59000
     cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":None,"nominal_pixel_bytes":640*480*4}
     names={**D.APIS,**G.APIS,**(P.APIS if pixel_mode else {})};apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
-    retained=mode=="retained";draw_base=state+L.DRAW_BASE if retained else state
+    game=mode=="game";retained=mode in ("retained","game");draw_base=state+L.DRAW_BASE if retained else state
     if retained:cfg["reuse_draw"]=True
+    if game:
+        cfg["capture_game_draw"]=True
+        names["backbuffer"]=("D3DDevice_GetBackBuffer2",1);apis["backbuffer"]=0x22f00
+        target=apis["draw"]
     originals={};setter_calls=0
     if normalized:
         for key,M,base,fields in (("render",R,0x30000,R.FIELDS),("sampler",T,0x34000,T.FIELDS)):
@@ -42,28 +46,29 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
         with pytest.raises(PatchError,match="overlap"):N.protected(overlap)
     if retained:
         rows=[[0x10010,0x23000,"Direct3D_CreateDevice"],[0x10020,0x23100,"D3DDevice_Reset"]]
-        payload,hooks=L.payloads(cave,state,cfg,0x10000,target,apis,1,rows)
+        payload,hooks=L.payloads(cave,state,cfg,0x10000,target,apis,4 if game else 1,rows)
         from xbetune.xploder_adapter import shared_plan
         assert shared_plan([("reuse-code","code",len(payload)),("reuse-state","data",L.storage_size(cfg))])["capacity_bytes"]==32768
         em.mem_write(0x23000,b"\xc2\x18\x00");em.mem_write(0x23100,b"\xc2\x04\x00")
     else:payload=D.blob(cave,target,state,apis,cfg,binding=mode)
     if normalized:assert shared_plan([("scene-code","code",len(payload)),("scene-state","data",D.storage_size(mode))])["capacity_bytes"]==32768
     assert len(payload)<0x10000
-    em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
+    em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x10\x00" if game else b"\xc2\x04\x00")
     for k,va in apis.items():
         if k not in names:continue
         n=names[k][1];em.mem_write(va,b"\xc2"+struct.pack("<H",4*n) if n else b"\xc3")
     tex,view,dest,original,t0,stream=0x61000,0x62000,0x63000,0x64000,0x65000,0x66000
     current=original;depth=0;vp=(0,0,640,480,0,0x3f800000)
     textures=[t0,0,0,0];fvf=2;refs=dict.fromkeys((tex,view,dest,original,t0,stream),0)
-    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0;allocations=[]
+    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0;allocations=[];replays=[]
+    game_args=(5,3,0x40000,12) if scenario!="bad_args" else (5,3,0x40001,12)
     def acquire(v):
         if v:refs[v]+=1
         return v
     def hook(m,va,size,user):
         nonlocal current,depth,vp,textures,fvf,captured,sets,setter_calls
         top=m.reg_read(U.UC_X86_REG_ESP)
-        if va==target:
+        if va==target and not game:
             original_calls.append(m.reg_read(U.UC_X86_REG_EAX));return
         k=next((k for k,v in apis.items() if va==v),None)
         if k is None:return
@@ -87,6 +92,8 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
             elif scenario=="dest_alias":m.mem_write(args[-1],struct.pack("<I",original))
             else:m.mem_write(args[-1],struct.pack("<I",acquire(dest)))
         elif k=="get_target":result=acquire(current)
+        elif k=="backbuffer":
+            assert args==(0,);result=acquire(t0 if scenario=="wrong_backbuffer" else original)
         elif k=="get_depth":result=acquire(depth)
         elif k=="get_viewport":m.mem_write(args[0],struct.pack("<6I",*vp))
         elif k=="set_target":
@@ -119,6 +126,11 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
             if scenario!="state_fail":textures,fvf=captured
         elif k=="block_delete":pass
         elif k=="draw":
+            if game and args==game_args:
+                if current==view:replays.append(args)
+                else:
+                    assert current==original;original_calls.append(args)
+                m.reg_write(U.UC_X86_REG_EAX,0);return
             assert current==dest and depth==0 and vp==(0,0,1280,720,0,0x3f800000)
             assert textures==[tex,0,0,0] and fvf==0x104
             assert args==(6,4,draw_base+G.VERTICES,24)
@@ -145,10 +157,22 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
             em.mem_write(sp,struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
             em.emu_start(entry,stop,count=5000)
             assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
-        em.mem_write(sp,struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.mem_write(sp,struct.pack("<5I",stop,*game_args) if game else struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
         em.reg_write(U.UC_X86_REG_EAX,0x12345678);em.reg_write(U.UC_X86_REG_EFLAGS,0x203)
         em.emu_start(cave,stop,count=25000)
-        assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+(20 if game else 8)
+    if game:
+        summary=L.summarize(bytes(em.mem_read(state,L.storage_size(cfg))),cfg)
+        assert summary["status"]=={"ok":"completed","wrong_backbuffer":"stopped","bad_args":"not_reached","reset":"quarantined","late_busy":"quarantined"}[scenario]
+        assert original_calls==[game_args]*5
+        n={"ok":3,"wrong_backbuffer":0,"bad_args":0,"reset":1,"late_busy":2}[scenario]
+        assert replays==[game_args]*n and draws==[dest]*n
+        assert summary["original_game_draw_replays_returned"]==n
+        assert summary["original_backbuffer_identity_mismatch"]==(scenario=="wrong_backbuffer")
+        assert allocations==([] if scenario=="bad_args" else ["texture"] if scenario=="wrong_backbuffer" else ["texture","destination"])
+        assert not summary["complete_game_scene_captured"] and not summary["hd_output_verified"]
+        if scenario in ("ok","wrong_backbuffer","bad_args"):assert all(v==0 for v in refs.values())
+        return
     if retained:
         raw=bytes(em.mem_read(state,L.storage_size(cfg)));summary=L.summarize(raw,cfg)
         expected={"ok":"completed","dest_failure":"stopped","dest_alias":"quarantined","bind_ignored":"stopped","pixel_shader":"stopped","draw_busy":"quarantined","state_fail":"quarantined","restore_fail":"quarantined","reset":"quarantined","late_busy":"quarantined"}[scenario]
