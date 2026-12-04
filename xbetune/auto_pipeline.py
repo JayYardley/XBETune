@@ -141,7 +141,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test":
         from .executable_state import note_single
         note_single(folder,s,m,r)
-    s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else ""})
+    s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else "",**({"configuration_identity":r["configuration_identity"]} if r.get("configuration_identity") else {})})
     s["reports"].append(r["report_id"]);s["current"]=None
     from .failure_diagnosis import classify
     s["last_diagnosis"]=classify(r)
