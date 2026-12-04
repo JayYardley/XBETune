@@ -42,6 +42,38 @@ def ranked_arena_choices(x,res,ram_mib):
     choices=[v for v in arena_multi.suggestions(res,limit=128) if v[2] in ranked]
     return sorted(choices,key=lambda v:ranked[v[2]])
 
+def active_trial(root,source_sha256):
+    """Resolve the active trial without moving or replacing previous evidence."""
+    root=Path(root);pointer=root/"active-trial.json"
+    if not pointer.exists():return root
+    if pointer.is_symlink():raise ValueError("Invalid active trial pointer")
+    p=H.load_json(pointer)
+    name=p.get("directory")
+    import re
+    if p.get("schema")!="xbetune-arena-trial-v1" or p.get("source_sha256")!=source_sha256 or not isinstance(name,str) or not re.fullmatch(r"trial-[0-9]+",name):
+        raise ValueError("Invalid active trial identity")
+    trial=root/name
+    if trial.is_symlink() or not trial.is_dir() or not (trial/"reduced.xbe.xbetune-lab.json").is_file():
+        raise ValueError("Active trial is incomplete")
+    return trial
+
+def smaller_trial(plan,current,result,*,complete):
+    """Only reduce the aggressiveness after a reproducible comparison failure.
+
+    Never use a failed original, incomplete/unknown-only result, emulation,
+    or partial recovery to authorize a different heap trial.
+    """
+    if complete is not True or result.get("environment")!="original_xbox" or result.get("status")!="compatibility_failure":return None
+    rows=result.get("rows",())
+    if len(rows)!=2*len(H.STAGES) or not all(r.get("original_outcome")=="works" for r in rows):return None
+    if not any(r.get("reduced_outcome") in ("black_screen","freeze","crash","distorted","slow","hud","fmv") for r in rows):return None
+    if type(current)!=int or current<=0:return None
+    maximum=plan["maximum_trial_reduction_bytes"]
+    for divisor in H.TRIAL_DIVISORS:
+        n=maximum//divisor//H.PAGE*H.PAGE
+        if 0<n<current:return divisor
+    return None
+
 class Workspace:
     def __init__(self,folder,s,packer="",converter=""):
         if not eligible(s):raise ValueError("Requires a failed automatic HD test with a working original and confirmed compatible hardware")
@@ -57,9 +89,12 @@ class Workspace:
         self.res=Analyzer(self.x,symbols=False).run()
         self.descriptor=self.root/"arena.xbe.xbetune-probe.json"
         self.measurements=self.root/"arena-checkpoints.json"
-        self.manifest=self.root/"reduced.xbe.xbetune-lab.json"
-        self.pair=self.root/"pair"/"pair.json"
         self.combined=self.root/"combined-720p.xbe"
+        self.set_trial(active_trial(self.root,self.x.sha256()))
+    def set_trial(self,trial):
+        self.trial=trial
+        self.manifest=trial/"reduced.xbe.xbetune-lab.json"
+        self.pair=trial/"pair"/"pair.json"
     def prepare_arena(self,*,reviewed=False):
         if reviewed is not True:raise ValueError("Expert verification of unused storage and single-owner arena required")
         choices=ranked_arena_choices(self.x,self.res,self.ram)
@@ -110,7 +145,48 @@ class Workspace:
     def plan(self,**settings):
         return H.plan(H.source_identity(self.x,self.res,self.descriptor),self.samples(),attested=True,ram_mib=self.ram,**settings)
     def reduce(self,*,reviewed=False,**settings):
-        return arena_resize.export(self.x,self.res,self.descriptor,self.samples(),self.root/"reduced.xbe",reviewed=reviewed,attested=True,ram_mib=self.ram,**settings)
+        return arena_resize.export(self.x,self.res,self.descriptor,self.samples(),self.trial/"reduced.xbe",reviewed=reviewed,attested=True,ram_mib=self.ram,**settings)
+    def retry_option(self,session_path):
+        from . import guided_heap,heap_comparison
+        if self.combined.exists():return None
+        ids=heap_comparison.identity(self.x,self.res,self.manifest)
+        pair=self.verified_pair()
+        session=guided_heap.Session.restore(pair,session_path)
+        # Retain the original trial's graphics assumptions, but recalculate
+        # limits from exact source-bound arena observations.
+        meta=H.load_json(self.manifest)["heap_reduction_plan"]
+        settings=meta.get("graphics_assumptions",{})
+        if not isinstance(settings,dict) or set(settings)!={"color_bpp","depth_bpp","msaa","back_buffers"}:raise ValueError("Invalid trial assumptions")
+        plan=self.plan(**settings)
+        current=ids["nominal_reduction_bytes"]
+        if session.result()["patched_sha256"]!=ids["patched_sha256"]:raise ValueError("Comparison identity changed")
+        divisor=smaller_trial(plan,current,session.result(),complete=session.current is None)
+        if divisor is None:return None
+        n=plan["maximum_trial_reduction_bytes"]//divisor//H.PAGE*H.PAGE
+        trial=self.root/f"trial-{n}"
+        if trial.exists():return None
+        return divisor,n,settings
+    def retry_smaller(self,session_path,*,reviewed=False):
+        if reviewed is not True:raise ValueError("Review the isolated follow-up trial before exporting")
+        option=self.retry_option(session_path)
+        if option is None:raise ValueError("No untested smaller trial justified by this comparison")
+        divisor,n,settings=option
+        trial=self.root/f"trial-{n}"
+        trial.mkdir()
+        try:
+            result=arena_resize.export(self.x,self.res,self.descriptor,self.samples(),trial/"reduced.xbe",reviewed=True,attested=True,ram_mib=self.ram,trial_divisor=divisor,**settings)
+            if result["nominal_reduction_bytes"]!=n:raise ValueError("Trial reduction changed")
+            # Keep a local audit copy even if the selected saved session was
+            # stored outside the original pair folder.
+            with (trial/"previous-comparison.json").open("x",encoding="utf-8") as f:
+                json.dump(H.load_json(session_path),f,indent=2)
+            A.atomic(self.root/"active-trial.json",{"schema":"xbetune-arena-trial-v1","directory":trial.name,"source_sha256":self.x.sha256()})
+        except Exception:
+            import shutil
+            shutil.rmtree(trial)
+            raise
+        self.set_trial(trial)
+        return result
     def prepare_pair(self,*,reviewed=False):
         return paired_pages.prepare(self.x,self.res,self.manifest,self.pair.parent,reviewed=reviewed)
     def verified_pair(self):
@@ -138,8 +214,9 @@ def promote(folder,s,session_path,packer="",converter="",*,refine=False,progress
     if not (F.eligible(s) if refine else eligible(s)):raise A.PipelineError("Memory recovery is not eligible for this session")
     folder=Path(folder).resolve()
     root=folder/"memory-recovery"
-    manifest=root/"reduced.xbe.xbetune-lab.json"
-    pair_path=root/"pair"/"pair.json"
+    trial=active_trial(root,s["source_sha256"])
+    manifest=trial/"reduced.xbe.xbetune-lab.json"
+    pair_path=trial/"pair"/"pair.json"
     expected=root/"combined-720p.xbe"
     if not expected.is_file():raise A.PipelineError("Export the approved combined experiment first")
     with A.source_game(s["source"],packer,converter) as (x,media):

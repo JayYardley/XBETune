@@ -269,7 +269,8 @@ class AutomaticWindow(W.QMainWindow):
 
     def refine_recovery(self):
         if self.busy() or not self.session:return
-        root=Path(self.folder)/"memory-recovery"/"pair"
+        from .recovery_workspace import active_trial
+        root=active_trial(Path(self.folder)/"memory-recovery",self.session["source_sha256"])/"pair"
         path,_=W.QFileDialog.getOpenFileName(self,tr("Select completed guided session"),str(root),"Guided session (guided-session-*.json)")
         if path and W.QMessageBox.question(self,tr("Prepare lean combined test"),tr("Retain the same heap capacity and 720p dimensions. Try a smaller recognized graphics allocation setting as a separate unverified test?"))==W.QMessageBox.Yes:
             self.start_worker("refine_recovery",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),path),self.advanced_result)
@@ -293,7 +294,9 @@ class AutomaticWindow(W.QMainWindow):
         d.exec()
         root=Path(self.folder)/"memory-recovery"
         if (root/"combined-720p.xbe").is_file() and W.QMessageBox.question(self,tr("Prepare combined test"),tr("Prepare the approved combined experiment as the next regular test? The original game is unchanged."))==W.QMessageBox.Yes:
-            path,_=W.QFileDialog.getOpenFileName(self,tr("Select completed guided session"),str(root/"pair"),"Guided session (guided-session-*.json)")
+            from .recovery_workspace import active_trial
+            trial=active_trial(root,self.session["source_sha256"])
+            path,_=W.QFileDialog.getOpenFileName(self,tr("Select completed guided session"),str(trial/"pair"),"Guided session (guided-session-*.json)")
             if path:self.start_worker("recovery",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),path),self.advanced_result)
 
     def retry_development(self):

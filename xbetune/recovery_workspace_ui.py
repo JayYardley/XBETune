@@ -67,7 +67,7 @@ class RecoveryDialog(W.QDialog):
                 self.info.setText(H.describe(plan)+"\n\nNo reduction is considered safe until the original-resolution comparison passes.")
                 self.next.setEnabled(plan["status"]=="review_only")
             except Exception as e:self.info.setText("Reduction unavailable: "+str(e));self.next.setEnabled(False)
-        elif phase=="compare":self.info.setText("Run both matched diagnostic builds at original resolution. The guided session saves progress and verifies the running build. After a successful completed session, choose the saved session to export a combined experiment.")
+        elif phase=="compare":self.info.setText("Run both matched diagnostic builds in "+str(self.ws.pair.parent)+" at original resolution. The guided session saves progress and verifies the running build. If only the reduced build fails, XBETune can offer a smaller trial. A successful completed comparison is required before any combined experiment.")
         elif phase=="review":self.info.setText(str(self.ws.combined)+" — UNVERIFIED, test separately. Original game unchanged.")
     def confirm(self,title,text):
         return W.QMessageBox.question(self,title,text)==W.QMessageBox.Yes
@@ -104,13 +104,25 @@ class RecoveryDialog(W.QDialog):
                 if self.confirm("Expert diagnostic approval","Confirm matching unused code/data storage and single-owner existing statistics buffer in both builds."):
                     self.start(lambda:ws.prepare_pair(reviewed=True),lambda r:self.out.appendPlainText("Matching diagnostic pair prepared."))
             elif phase=="compare":
-                mode,ok=W.QInputDialog.getItem(self,"Next action","Choose",["Run / resume guided comparison","Export combined 720p from completed session"],0,False)
+                mode,ok=W.QInputDialog.getItem(self,"Next action","Choose",["Run / resume guided comparison","Retry smaller reduction from failed comparison","Export combined 720p from completed session"],0,False)
                 if not ok:return
                 if mode.startswith("Run"):
                     pair=ws.verified_pair()
                     d=GuidedDialog(pair,ws.pair,self);d.host.setText(self.host.text())
                     if d.exec() and d.result_data:
                         self.out.setPlainText(heap_comparison.describe(d.result_data))
+                        option=ws.retry_option(d.path)
+                        if option:
+                            _,n,_=option
+                            if self.confirm("Try smaller reduction",f"The original build passed and the reduced build failed. XBETune recommends a less aggressive {n/H.MIB:.3f} MiB nominal reduction. Previous builds and results will be preserved. Review the same capacity consumers and prepare a separate original-resolution trial?"):
+                                self.start(lambda:ws.retry_smaller(d.path,reviewed=True),lambda r:self.out.appendPlainText("Smaller trial prepared: "+r["output"]))
+                elif mode.startswith("Retry"):
+                    path,_=W.QFileDialog.getOpenFileName(self,"Select failed completed guided session",str(ws.pair.parent),"Guided session (guided-session-*.json)")
+                    if path:
+                        option=ws.retry_option(path)
+                        if option is None:raise ValueError("No untested smaller trial justified by this comparison")
+                        if self.confirm("Review smaller reduction",f"Prepare a separate original-resolution trial with {option[1]/H.MIB:.3f} MiB nominal reduction? Previous results are preserved. Review all capacity consumers first."):
+                            self.start(lambda:ws.retry_smaller(path,reviewed=True),lambda r:self.out.appendPlainText("Smaller trial prepared: "+r["output"]))
                 else:
                     path,_=W.QFileDialog.getOpenFileName(self,"Select completed guided session",str(ws.pair.parent),"Guided session (guided-session-*.json)")
                     if path and self.confirm("Approve isolated HD test","Confirm original-mode testing was on the same Xbox in 480p, component connection, 720p enabled. Export a separate UNVERIFIED combined XBE?"):

@@ -39,3 +39,36 @@ def test_arena_ranking_only_supported_reduction_candidates(tmp_path,monkeypatch)
     monkeypatch.setattr(R.arena_capacity,"scan",lambda *args:([a],True))
     import pytest
     with pytest.raises(ValueError,match="incomplete"):R.ranked_arena_choices(x,res,64)
+
+
+def test_smaller_trial_requires_completed_original_hardware_failure():
+    from xbetune import guided_heap as G
+    from tests.test_paired_pages import PAIR,captures
+    s=G.Session(PAIR)
+    while s.current:
+        i,role=s.current
+        if role=="reduced":s.record("freeze")
+        else:s.record("works",captures()[i,role])
+    result=s.result()
+    plan={"maximum_trial_reduction_bytes":4*R.H.MIB}
+    assert R.smaller_trial(plan,4*R.H.MIB,result,complete=True)==2
+    assert R.smaller_trial(plan,2*R.H.MIB,result,complete=True)==4
+    assert R.smaller_trial(plan,R.H.MIB,result,complete=True) is None
+    assert R.smaller_trial(plan,4*R.H.MIB,result,complete=False) is None
+    assert R.smaller_trial(plan,4*R.H.MIB,{**result,"environment":"xemu"},complete=True) is None
+    result["rows"][0]["original_outcome"]="freeze"
+    assert R.smaller_trial(plan,4*R.H.MIB,result,complete=True) is None
+
+def test_active_trial_preserves_legacy_and_rejects_invalid_pointer(tmp_path):
+    import json,pytest
+    sha="a"*64
+    assert R.active_trial(tmp_path,sha)==tmp_path
+    trial=tmp_path/"trial-4096";trial.mkdir()
+    (trial/"reduced.xbe.xbetune-lab.json").touch()
+    p=tmp_path/"active-trial.json"
+    data={"schema":"xbetune-arena-trial-v1","directory":trial.name,"source_sha256":sha}
+    p.write_text(json.dumps(data))
+    assert R.active_trial(tmp_path,sha)==trial
+    for change in ({"source_sha256":"b"*64},{"directory":"../trial-4096"},{"directory":"trial-8192"}):
+        p.write_text(json.dumps({**data,**change}))
+        with pytest.raises(ValueError):R.active_trial(tmp_path,sha)
