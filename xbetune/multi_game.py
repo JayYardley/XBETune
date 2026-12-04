@@ -213,6 +213,15 @@ def record(folder,s,outcome,obs):
     r={"schema":"xbetune-multi-observation-v1","report_id":R.sha256((s["id"]+":"+c["key"]).encode()).hexdigest()[:32],"outcome":outcome,"hardware":s["hardware"],"observation":obs,"bundle":m,"scope":"combined_game_test_not_individual_executable_evidence"}
     from . import executable_state as E
     E.observe(folder,s,m,r)
+    from . import multi_refinement as F
+    leads,warnings=F.collect(folder,s,m)
+    # Diagnostic records are separate local observations of a different
+    # instrumented revision. They cannot populate the individual outcome.
+    try:F.persist(folder,s,leads)
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+        warnings.append("Could not persist local diagnostic leads: "+str(exc)[:200])
+    r["diagnostic_investigations"]=[v for v in leads.values()]
+    r["diagnostic_warnings"]=warnings[:16]
     A.atomic(Path(folder)/c["directory"]/"observation.json",r)
     s["multi_result"]={"directory":c["directory"],"outcome":outcome,"report_id":r["report_id"]}
     s["current"]=None;s["phase"]="complete" if outcome=="works" else "exhausted"
@@ -231,8 +240,10 @@ def record(folder,s,outcome,obs):
     elif outcome!="works":
         changed=[v["target_id"] for v in m["members"] if v["status"]=="patched" and v.get("target_id")]
         if len(changed)>1:
+            changed=F.order(changed,leads)
             # Bounded automatic isolation. No assumption that a failure belongs
             # to a specific member; start each variant from all original files.
             s["multi_isolation"]={"parent":dict(c),"pending":changed[:A.MAX_TESTS],"completed":[],"remaining_unattempted":max(0,len(changed)-A.MAX_TESTS)}
             s["phase"]="prepare";s["message"]="The combined test failed. XBETune will check changes separately."
+            if any(F.rank(leads.get(tid)) for tid in changed):s["message"]+=" Local diagnostic observations prioritize the order, not the outcome."
     A.save(folder,s);return r
