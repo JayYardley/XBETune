@@ -5,7 +5,7 @@ Only reconstructed heartbeat code can authorize the dedicated sequence
 word write. Observations are local, revision-scoped and not compatibility
 or GPU attribution claims. Unknown/retained members never get writes.
 """
-import hashlib,json,time
+import json
 from pathlib import Path
 from uuid import uuid4
 from datetime import datetime,timezone
@@ -37,8 +37,8 @@ class Session:
         if reviewed is not True:raise DebugError("Explicit local diagnostic session opt-in required")
         self.root=Path(bundle).resolve()
         self.index=self.root/"multi-diagnostics.json"
-        self.index_sha=A.digest(self.index)
         self.meta=read_json(self.index)
+        self.index_sha=A.digest(self.index)
         if self.meta.get("schema")!="xbetune-multi-diagnostics-v1":raise DebugError("Select a multi-XBE diagnostic export")
         self.bundle_sha=C.hash_value(self.meta["parent_bundle_sha256"])
         rows=self.meta.get("members")
@@ -74,8 +74,9 @@ class Session:
     def member(self,row,path):
         tid=row["target_id"];rel=row["path"]
         base=self.root/"targets"/tid
-        if base.is_symlink():raise DebugError("Linked target directory")
+        if base.is_symlink() or base.parent.is_symlink() or (base/"combined").is_symlink() or (base/"runtime-only").is_symlink():raise DebugError("Linked target directory")
         mp=base/"combined"/"runtime-probe.json"
+        if mp.is_symlink():raise DebugError("Linked runtime manifest")
         m,_,n=load(mp)
         if (n!=48 or m["source_sha256"]!=row["clean_sha256"] or m["patched_sha256"]!=row["controls"]["combined"]
             or m["configuration"]["path"]!=rel or m["configuration"]["ini_name"]!=self.cfg["name"]
@@ -87,6 +88,7 @@ class Session:
             if A.digest(parent)!=row["controls"]["runtime-only"]:raise DebugError("Heartbeat parent differs")
             hb=ReviewedHeartbeat.from_files(parent,candidate,path,reviewed=True)
         probe=Path(str(candidate)+".xbetune-probe.json")
+        if probe.is_symlink() or row.get("ledger") and not probe.is_file():raise DebugError("Missing or linked ledger probe")
         return mp,hb,probe
 
     def tick(self,monitor):
@@ -101,8 +103,10 @@ class Session:
         # every sample. Never transfer a heartbeat mailbox between titles.
         mp,hb,probe=self.member(row,path) if changed or key not in self.cache else self.cache[key]
         self.cache[key]=(mp,hb,probe)
-        m,_,_=load(mp)
-        if m["patched_sha256"]!=row["controls"]["combined"] or m["ini_sha256"]!=self.cfg["sha256"]:
+        m,_,n=load(mp)
+        if (n!=48 or m["source_sha256"]!=row["clean_sha256"] or m["configuration"]["path"]!=row["path"]
+            or m["configuration"]["ini_name"]!=self.cfg["name"] or m["patched_sha256"]!=row["controls"]["combined"]
+            or m["ini_sha256"]!=self.cfg["sha256"] or C.verify(mp.parent,self.cfg)!=self.ini):
             raise DebugError("Local member revision changed")
         remote=R.resolve_ini(m["configuration"],path)
         def verify_remote():
