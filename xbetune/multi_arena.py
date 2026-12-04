@@ -11,6 +11,7 @@ from . import heap_reduction as H,heap_comparison as C,arena_capacity,arena_mult
 from .analysis import Analyzer
 from .runtime_graphics import checked_session
 from .xbe import Xbe
+from .patch import PatchError
 
 STAGE="multi-arena-reduction-only"
 DIRECTORY="multi-heap"
@@ -83,11 +84,11 @@ def choices(root,x,res,ram):
             if snap.get("complete") is not True or not isinstance(r,dict) or r.get("environment")!="original_xbox" or r.get("status") not in ("partial_observed_recovery","review_hd_experiment"):continue
             p=component(x,res,root,rel)
             if p[2]["ram_mib"]==ram:candidates.append((rel,p))
-        except (OSError,ValueError,KeyError,TypeError):continue
+        except (OSError,ValueError,KeyError,TypeError,PatchError):continue
     candidates.sort(key=lambda v:(-v[1][4]["minimum_observed_delta_bytes"],v[0]))
     for a,b in combinations(candidates,2):
         try:compose(x,res,[a[1],b[1]])
-        except (ValueError,RuntimeError):continue
+        except (ValueError,RuntimeError,PatchError):continue
         return [a[0],b[0]]
     return None
 
