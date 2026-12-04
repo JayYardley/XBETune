@@ -197,6 +197,15 @@ def generated_candidates(xbe,res,s,evidence):
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}
     candidates.extend(c for _,c in hypotheses)
+    # SD-origin compositors are a separate output-only strategy, not a
+    # dependency on an existing HD rendering path. Native HD remains first.
+    from .sd_composite_experiment import variants as sd_composite_variants
+    from .patch import PatchError
+    try:sd=sd_composite_variants(xbe,res,target=target,cable=cable)
+    except (PatchError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):sd=[]
+    for c in sd:
+        candidates.append(c)
+        scores[R.plan_hash(c.recipes)]=35
     # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.
     tried={h["key"]:h for h in s["history"] if h["key"]!="baseline"}
     # Deduplicate on each pass and preserve all bounded discovery leads.
