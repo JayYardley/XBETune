@@ -1,9 +1,8 @@
-"""Reviewed SD-first scene allocation experiment at a selected presentation CALL.
+"""Reviewed SD-first allocation and optional target round-trip experiment.
 
-One-shot, no target rebinding or drawing. Exercise creation of an additional
-linear scene texture, its level-zero view, and optional matching depth.
-Release owned references in reverse order before tail-calling presentation.
-The result is evidence about this allocation attempt, not HD compatibility.
+One-shot, no drawing or HD mode change. Exercise temporary scene allocation
+and, in a separate reviewed variant, binding and restoration readback.
+Results are observations of selected APIs, not proof of HD compatibility.
 """
 import struct
 from .patch import PatchError
@@ -178,6 +177,25 @@ def recipes(x,res,cave,state,*,reviewed=False,binding=False):
     recs=hook_recipes(x,res,call,cave,payload,"sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
                  "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
+
+def feasibility(x,res):
+    """Non-writing, per-XBE stage readiness; no review or hardware claim."""
+    stages={}
+    for name,binding in (("allocation",False),("binding_restore",True)):
+        try:
+            cfg,call,target,apis,argc=targets(x,res,binding=binding)
+            code_bytes=len(blob(call,target,call&~3,apis,cfg,argc,binding=binding))
+            from .xploder_adapter import shared_plan
+            budget=shared_plan([("scene-code","code",code_bytes),("scene-state","data",storage_size(binding))])
+            stages[name]={"eligible_for_review":True,"source_dimensions":cfg["dimensions"],
+                          "nominal_scene_pixel_bytes":cfg["nominal_pixel_bytes"],
+                          "code_bytes":code_bytes,"data_bytes":storage_size(binding),
+                          "shared_workspace_fits":budget["capacity_bytes"]==32768}
+        except (PatchError,ValueError,AttributeError,TypeError,KeyError,RuntimeError) as exc:
+            stages[name]={"eligible_for_review":False,"reason":str(exc)[:240]}
+    return {"schema":"xbetune-direct-scene-feasibility-v1","stages":stages,
+            "review_required":True,"guest_verified":False,"hd_output_implemented":False,
+            "normal_native_conversion_blocked":False}
 
 class PlacementUnavailable(PatchError):pass
 
