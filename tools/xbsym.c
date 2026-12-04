@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
+#include <wchar.h>
 #include "libXbSymbolDatabase.h"
 
 static void on_symbol(const char *lib, uint32_t lib_flag, uint32_t xref, const char *sym, xbaddr addr, uint32_t build, uint32_t type, uint32_t call_type, uint32_t param_count, const XbSDBSymbolParam *params) {
@@ -13,9 +15,22 @@ static void on_symbol(const char *lib, uint32_t lib_flag, uint32_t xref, const c
 }
 static void on_msg(xb_output_message lvl, const char *msg) { (void)lvl; (void)msg; }
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && wcscmp(argv[1], L"--version")==0) {
+#else
 int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: xbsym game.xbe\n"); return 2; }
+    if (argc == 2 && strcmp(argv[1], "--version")==0) {
+#endif
+        printf("XbSymbolDatabase %u (20eced544726f5558c5a408458f38a086cc4e543)\n", XbSDB_LibraryVersion());
+        return 0;
+    }
+    if (argc != 2) { fprintf(stderr, "usage: xbsym game.xbe\n"); return 2; }
+#ifdef _WIN32
+    FILE *f = _wfopen(argv[1], L"rb");
+#else
     FILE *f = fopen(argv[1], "rb");
+#endif
     if (!f) { perror("open"); return 2; }
     if (fseek(f, 0, SEEK_END)) { fclose(f); return 2; }
     long n = ftell(f);

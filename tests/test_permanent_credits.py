@@ -5,13 +5,13 @@ os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1]
-REQUIRED=("mulzoffh","Xbox HD Patcher","Grimdoomer","XboxImageXploder")
+REQUIRED=("mulzoffh","Xbox HD Patcher","Grimdoomer","XboxImageXploder","XbSymbolDatabase","xemu","xdvdfs","xverter","nxdk")
 
 def assert_credits(text):
     for item in REQUIRED:assert item in text, item
 
 def test_permanent_repository_and_package_attribution():
-    for name in ("README.md","AGENTS.md","docs/README-DEBUG.txt","docs/README-DIAG-OVERLAY.txt"):
+    for name in ("README.md","AGENTS.md","docs/README-DEBUG.txt","docs/README-DIAG-OVERLAY.txt","docs/README-INI-EDITOR.txt","docs/THIRD-PARTY-NOTICES.md"):
         content=(ROOT/name).read_text(encoding="utf-8")
         assert_credits(content)
         assert "extensive research" in content

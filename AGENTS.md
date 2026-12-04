@@ -57,3 +57,21 @@ Reviewed import relocation may rewrite exact SHA-bound direct absolute operands 
 Distinguish a reviewed relative CALL opcode collision from an actual thunk operand; require explicit collision approval and decoded target, and verify original CALL bytes unchanged. GPU trace address reuse is only a lead, never a safe aliasing or memory-saving claim without allocator lifetime and ownership evidence.
 
 Do not equate an XBE executable section flag with verified code boundaries (mixed sections may contain tables and data). Keep discovered function overlaps as blockers until independently resolved. Recognized frequency-output helpers are research leads, not automatic timing writes. Report one/two/three-section header capacity separately; allow bounded high-section-count files and consider in-place metadata extension and credited external allocator preflight, without guessing unused storage. Do not transfer supplied retail binaries or firmware to hosted analysis; build source-only offline kits and analyze privately. XbSymbolDatabase by Cxbx-Reloaded (pinned 20eced544726f5558c5a408458f38a086cc4e543) is MIT-licensed; preserve the actual upstream license and source attribution.
+
+Third-party acknowledgements and provenance
+
+XBETune builds upon the work of the following projects. Credits identify upstream work, not a claim that all components are bundled or that all patches originate with XBETune.
+
+- **mulzoffh — Xbox HD Patcher**: extensive research and game-specific definitions integrated with permission as recorded by the maintainer. https://github.com/mulzoffh/xbox-hd-patcher
+- **Grimdoomer — XboxImageXploder**: section allocation helper. https://github.com/grimdoomer/XboxImageXploder
+- **XbSymbolDatabase authors / Cxbx-Reloaded contributors** (Aaron Robinson / Caustik, PatrickvL, Luke Usher, RadWolfie, jarupxx and other contributors): integrated native SDK symbol recognition. https://github.com/Cxbx-Reloaded/XbSymbolDatabase — pinned 20eced544726f5558c5a408458f38a086cc4e543, MIT; packaged scanner ships upstream license and revision notice.
+- **xemu contributors**: emulator, NV2A observations and guest verification. https://github.com/xemu-project/xemu — managed official upstream releases, currently 0.8.139; not redistributed in the main Windows archive. Respect upstream licenses and notices in the official distribution.
+- **antangelo and contributors — xdvdfs**: extraction and XISO packaging. https://github.com/antangelo/xdvdfs — managed optional upstream release.
+- **blank-query and contributors — xverter**: CCI conversion. https://github.com/blank-query/xverter — managed optional upstream release.
+- **XboxDev contributors — nxdk**: original homebrew fixtures and kernel ABI reference. https://github.com/XboxDev/nxdk
+- **Ryan Miceli and Doom**: Halo 2 HD research and hardware assistance. https://icode4.coffee/?p=738
+- **Capstone contributors** (https://github.com/capstone-engine/capstone), **NumPy** (https://numpy.org/), **Pillow** (https://python-pillow.org/), **Qt for Python / PySide6** (https://doc.qt.io/qtforpython-6/), **PyInstaller** (https://pyinstaller.org/), **Unicorn** (https://www.unicorn-engine.org/), **Ghidra** (https://github.com/NationalSecurityAgency/ghidra): analysis, GUI, packaging and testing tools. Their respective upstream licenses apply. This acknowledgement is not a substitute for distribution license compliance.
+
+Commercial Xbox executables and private firmware are not redistributed. Keep upstream notices and licenses intact; managed downloads retain upstream distribution terms. XBETune's own generated patches remain separately attributed.
+
+Mandatory: XbSymbolDatabase is built into portable analysis distributions as a pinned native companion, not an optional manual installation. Each full analysis records an exact-source symbol checkpoint with complete/failed/unavailable/timeout/disabled status; missing symbols never mean a game lacks a feature. Preserve all shared credits in main, automatic, diagnostic and INI About surfaces, package readmes and release notices. Executable-only user uploads are static research inputs: do not fabricate gameplay or boot-failure outcomes from incomplete media.

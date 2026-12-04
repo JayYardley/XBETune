@@ -200,7 +200,7 @@ and do not hardcode a 720p mode or overwrite existing KB discoveries.
 ## What changed in 0.2
 - **Bulk scanning**: `scan` takes any mix of files/folders, runs a process pool, prints one table, writes CSV/JSON.
   Workers read a KB snapshot; the parent is the only KB writer. Bad XBEs are reported, not fatal. `--skip-known`.
-- **XbSymbolDatabase** (via the `xbsym` helper, optional): names D3D/XAPI functions by signature. Call sites are then
+- **XbSymbolDatabase** (via the bundled `xbsym` helper in Windows packages): names D3D/XAPI functions by signature. Call sites are then
   argument-labelled from `xbox.h` signatures (`xbetune/d3d_sigs.json`, 223 functions, regenerate with
   `tools/gen_sigs.py xbox.h`), and the `D3DPRESENT_PARAMETERS*` / `D3DVIEWPORT8*` passed to
   `Direct3D_CreateDevice*`, `D3DDevice_Reset`, `D3DDevice_SetViewport` is **traced back to the stores that filled it**
@@ -341,3 +341,19 @@ If an initial combined game test fails, up to 12 independently changed executabl
 ### Standalone INI editor
 
 The debug workflow also packages `xbetune-ini-editor-windows-x64.zip`. Open a deployed game's XBETune INI, select hardware presets or per-XBE settings, and save with an automatic backup. Existing runtime consumers determine which settings actually work; the INI format remains provisional.
+
+Third-party acknowledgements and provenance
+
+XBETune builds upon the work of the following projects. Credits identify upstream work, not a claim that all components are bundled or that all patches originate with XBETune.
+
+- **mulzoffh — Xbox HD Patcher**: extensive research and game-specific definitions integrated with permission as recorded by the maintainer. https://github.com/mulzoffh/xbox-hd-patcher
+- **Grimdoomer — XboxImageXploder**: section allocation helper. https://github.com/grimdoomer/XboxImageXploder
+- **XbSymbolDatabase authors / Cxbx-Reloaded contributors** (Aaron Robinson / Caustik, PatrickvL, Luke Usher, RadWolfie, jarupxx and other contributors): integrated native SDK symbol recognition. https://github.com/Cxbx-Reloaded/XbSymbolDatabase — pinned 20eced544726f5558c5a408458f38a086cc4e543, MIT; packaged scanner ships upstream license and revision notice.
+- **xemu contributors**: emulator, NV2A observations and guest verification. https://github.com/xemu-project/xemu — managed official upstream releases, currently 0.8.139; not redistributed in the main Windows archive. Respect upstream licenses and notices in the official distribution.
+- **antangelo and contributors — xdvdfs**: extraction and XISO packaging. https://github.com/antangelo/xdvdfs — managed optional upstream release.
+- **blank-query and contributors — xverter**: CCI conversion. https://github.com/blank-query/xverter — managed optional upstream release.
+- **XboxDev contributors — nxdk**: original homebrew fixtures and kernel ABI reference. https://github.com/XboxDev/nxdk
+- **Ryan Miceli and Doom**: Halo 2 HD research and hardware assistance. https://icode4.coffee/?p=738
+- **Capstone contributors** (https://github.com/capstone-engine/capstone), **NumPy** (https://numpy.org/), **Pillow** (https://python-pillow.org/), **Qt for Python / PySide6** (https://doc.qt.io/qtforpython-6/), **PyInstaller** (https://pyinstaller.org/), **Unicorn** (https://www.unicorn-engine.org/), **Ghidra** (https://github.com/NationalSecurityAgency/ghidra): analysis, GUI, packaging and testing tools. Their respective upstream licenses apply. This acknowledgement is not a substitute for distribution license compliance.
+
+Commercial Xbox executables and private firmware are not redistributed. Keep upstream notices and licenses intact; managed downloads retain upstream distribution terms. XBETune's own generated patches remain separately attributed.

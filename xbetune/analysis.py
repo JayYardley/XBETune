@@ -535,12 +535,14 @@ class Analyzer:
     def load_symbols(self):
         a = self.symbols_arg
         if a is False:
+            self.res.stats["symbol_checkpoint"]={"status":"disabled","symbols":0}
             return {}
         if isinstance(a, dict):
+            self.res.stats["symbol_checkpoint"]={"status":"provided","symbols":len(a)}
             return a
-        if self.xbe.path and symmod.available():
-            return symmod.scan(self.xbe.path)
-        return {}
+        syms,checkpoint=symmod.scan_checkpoint(self.xbe)
+        self.res.stats["symbol_checkpoint"]=checkpoint
+        return syms
 
     @staticmethod
     def _struct_key(struct, delta=0):
@@ -1200,7 +1202,7 @@ class Analyzer:
         self.progress("findings", 0.66)
         def graphics():
             self.find_libs(); self.find_resolution(); self.find_projection()
-            self.apply_symbols(); self.find_floats(); self.find_kernel()
+            stage("symbol_analysis_checkpoint",self.apply_symbols); self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
             self.find_media_dependencies()
             self.res.timing_inventory.finish(self.xbe,self.res)

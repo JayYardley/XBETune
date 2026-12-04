@@ -9,6 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import hashlib
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Optional
 
@@ -60,8 +63,13 @@ def normalize(name: str):
 
 
 def helper_path() -> Optional[str]:
-    for p in (os.environ.get("XBSYM"), os.path.join(_HERE, "bin", "xbsym"), os.path.join(_HERE, "bin", "xbsym.exe"),
-              shutil.which("xbsym")):
+    bundled=Path(sys.executable).resolve().parent/"tools"/"XbSymbolDatabase" if getattr(sys,"frozen",False) else Path(_HERE)/"bin"
+    names=("xbsym.exe","xbsym") if os.name=="nt" else ("xbsym","xbsym.exe")
+    paths=[str(bundled/n) for n in names]
+    # Packaged releases prioritize the shipped helper. Developer overrides
+    # remain available for source runs, not packaged user sessions.
+    if not getattr(sys,"frozen",False):paths=[os.environ.get("XBSYM")]+paths+[shutil.which("xbsym")]
+    for p in paths:
         if p and os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return None
@@ -81,20 +89,53 @@ def parse_lines(text: str) -> dict:
             d = json.loads(line)
         except ValueError:
             continue
-        base, ltcg = normalize(d["name"])
-        s = Symbol(d["name"], base, d.get("lib", ""), int(d.get("build", 0)), int(d["va"]), ltcg)
+        try:
+            if not isinstance(d,dict) or not isinstance(d.get("name"),str) or not 0<len(d["name"])<=512:continue
+            base, ltcg = normalize(d["name"])
+            s = Symbol(d["name"], base, str(d.get("lib", ""))[:32], int(d.get("build", 0)), int(d["va"]), ltcg)
+            if not 0<s.va<=0xffffffff:continue
+        except (ValueError,TypeError,KeyError):continue
         old = out.get(s.va)
         if old is None or (old.ltcg and not s.ltcg):
             out[s.va] = s
     return out
 
 
-def scan(xbe_path: str, timeout: float = 180.0) -> dict:
-    h = helper_path()
-    if not h:
-        return {}
+REVISION="20eced544726f5558c5a408458f38a086cc4e543"
+SOURCE="https://github.com/Cxbx-Reloaded/XbSymbolDatabase"
+
+def scan_checkpoint(xbe,timeout=180.0):
+    """Scan the exact bytes analysed, not a possibly changed original path.
+
+    A missing/failed scanner is explicit degraded evidence, not a negative
+    symbol result. The native process receives only a private temporary XBE.
+    """
+    meta={"backend":"XbSymbolDatabase","source":SOURCE,"revision":REVISION,
+          "source_sha256":xbe.sha256(),"status":"unavailable","symbols":0}
+    h=helper_path()
+    if not h:return {},meta
+    if len(xbe.data)>64*1024*1024:
+        meta["status"]="size_limit";return {},meta
     try:
-        r = subprocess.run([h, xbe_path], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    return parse_lines(r.stdout or "") if r.returncode==0 else {}
+        with tempfile.TemporaryDirectory(prefix="xbetune-symbols-") as tmp:
+            path=Path(tmp)/"scan.xbe";path.write_bytes(xbe.data)
+            r=subprocess.run([h,str(path)],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout,
+                             creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        if r.returncode!=0:meta["status"]="failed";return {},meta
+        result={va:s for va,s in parse_lines(r.stdout or "").items() if xbe.va_to_off(va) is not None}
+        meta.update(status="complete",symbols=len(result))
+        return result,meta
+    except subprocess.TimeoutExpired:meta["status"]="timeout"
+    except OSError:meta["status"]="failed"
+    return {},meta
+
+def scan(xbe_path: str, timeout: float = 180.0) -> dict:
+    from .xbe import Xbe
+    return scan_checkpoint(Xbe.load(xbe_path),timeout)[0]
+
+def verify_packaged_helper():
+    h=helper_path()
+    if not h:raise RuntimeError("Required packaged XbSymbolDatabase helper is missing")
+    r=subprocess.run([h,"--version"],capture_output=True,text=True,timeout=15,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    if r.returncode or REVISION not in r.stdout:raise RuntimeError("Packaged XbSymbolDatabase revision check failed")
+    return r.stdout.strip()

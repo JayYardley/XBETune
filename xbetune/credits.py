@@ -12,6 +12,13 @@ CONTRIBUTORS=(
      "For their extensive research with Xbox HD Patcher, which informs XBETune's graphics analysis and patching."),
     ("Grimdoomer","XboxImageXploder","https://github.com/grimdoomer/XboxImageXploder",
      "For XboxImageXploder, the XBE section-expansion tool used by XBETune's shared patch workspace."),
+    ("XbSymbolDatabase authors / Cxbx-Reloaded","XbSymbolDatabase","https://github.com/Cxbx-Reloaded/XbSymbolDatabase",
+     "For SDK function signatures used by the integrated analysis checkpoints."),
+    ("xemu contributors","xemu","https://github.com/xemu-project/xemu",
+     "For original Xbox emulation and controlled guest verification."),
+    ("antangelo and contributors","xdvdfs","https://github.com/antangelo/xdvdfs","For Xbox disc image extraction and packaging."),
+    ("blank-query and contributors","xverter","https://github.com/blank-query/xverter","For CCI and Xbox disc image conversion."),
+    ("XboxDev contributors","nxdk","https://github.com/XboxDev/nxdk","For kernel ABI documentation and original guest test builds."),
 )
 
 def credits_panel(parent=None):
@@ -31,12 +38,12 @@ class AboutDialog(W.QDialog):
     def __init__(self,parent=None,product="XBETune"):
         super().__init__(parent)
         from . import __version__
-        self.setWindowTitle(tr("About")+" "+product);self.resize(540,300)
+        self.setWindowTitle(tr("About")+" "+product);self.resize(620,520)
         layout=W.QVBoxLayout(self)
         title=W.QLabel(f"<b>{escape(product)}</b> · {escape(__version__)}")
         layout.addWidget(title)
         desc=W.QLabel(tr("Original Xbox executable analysis, diagnostics and patching."));desc.setWordWrap(True);layout.addWidget(desc)
-        layout.addWidget(credits_panel(self))
+        scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(credits_panel(self));layout.addWidget(scroll,1)
         source=W.QLabel('<a href="https://github.com/JayYardley/XBETune">XBETune — GitHub</a>');source.setOpenExternalLinks(True);layout.addWidget(source)
         layout.addStretch()
         buttons=W.QDialogButtonBox(W.QDialogButtonBox.Close);buttons.rejected.connect(self.reject);layout.addWidget(buttons)

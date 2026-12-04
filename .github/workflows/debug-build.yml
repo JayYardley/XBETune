@@ -17,6 +17,9 @@ on:
       - 'tools/launch_ini_editor.py'
       - 'docs/README-INI-EDITOR.txt'
       - 'scripts/build-xploder.ps1'
+      - 'scripts/build-xbsym.ps1'
+      - 'tools/xbsym.c'
+      - 'docs/THIRD-PARTY-NOTICES.md'
       - 'scripts/build-debug.ps1'
       - '.github/workflows/debug-build.yml'
   pull_request:
@@ -34,6 +37,9 @@ on:
       - 'tools/launch_ini_editor.py'
       - 'docs/README-INI-EDITOR.txt'
       - 'scripts/build-xploder.ps1'
+      - 'scripts/build-xbsym.ps1'
+      - 'tools/xbsym.c'
+      - 'docs/THIRD-PARTY-NOTICES.md'
       - 'scripts/build-debug.ps1'
       - '.github/workflows/debug-build.yml'
   workflow_dispatch:
@@ -113,6 +119,12 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
           ./scripts/build-xploder.ps1 -OutputDirectory $folder
           "XBETUNE_TEST_XPLODER=$(Join-Path $folder 'XboxImageXploder.exe')" >> $env:GITHUB_ENV
+      - name: Build required pinned XbSymbolDatabase helper
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'xbetune-xbsym'
+          ./scripts/build-xbsym.ps1 -OutputDirectory $folder
+          Copy-Item "$folder/xbsym.exe" 'xbetune/bin/xbsym.exe' -Force
       - name: Windows tests (headless Qt)
         env:
           QT_QPA_PLATFORM: offscreen
@@ -129,6 +141,12 @@ jobs:
             --name XBETune-Debug --collect-data xbetune --collect-binaries xbetune `
             --hidden-import capstone tools/launch_gui.py
           if (!(Test-Path 'dist/XBETune-Debug/XBETune-Debug.exe')) { throw 'Missing built exe' }
+      - name: Install required symbol scanner in portable GUI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force 'dist/XBETune-Debug/tools' | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'xbetune-xbsym') 'dist/XBETune-Debug/tools/XbSymbolDatabase' -Recurse -Force
+          Copy-Item 'docs/THIRD-PARTY-NOTICES.md' 'dist/XBETune-Debug/THIRD-PARTY-NOTICES.md'
       - name: Smoke-test the packaged Qt window
         shell: pwsh
         env:
@@ -156,6 +174,8 @@ jobs:
           New-Item -ItemType Directory -Force 'dist/diag-overlay-patcher/tools' | Out-Null
           Copy-Item $helper 'dist/diag-overlay-patcher/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DIAG-OVERLAY.txt' 'dist/diag-overlay-patcher/README.txt'
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'xbetune-xbsym') 'dist/diag-overlay-patcher/tools/XbSymbolDatabase' -Recurse -Force
+          Copy-Item 'docs/THIRD-PARTY-NOTICES.md' 'dist/diag-overlay-patcher/THIRD-PARTY-NOTICES.md'
           Compress-Archive -Path 'dist/diag-overlay-patcher' -DestinationPath 'dist/diag-overlay-patcher-windows-x64.zip' -Force
       - name: Build and smoke-test standalone INI editor
         shell: pwsh
@@ -169,6 +189,7 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'INI editor startup timeout' }
           if ($p.ExitCode -ne 0) { throw 'INI editor startup failed' }
           Copy-Item 'docs/README-INI-EDITOR.txt' 'dist/xbetune-ini-editor/README.txt'
+          Copy-Item 'docs/THIRD-PARTY-NOTICES.md' 'dist/xbetune-ini-editor/THIRD-PARTY-NOTICES.md'
           Compress-Archive -Path 'dist/xbetune-ini-editor' -DestinationPath 'dist/xbetune-ini-editor-windows-x64.zip' -Force
       - name: Package portable debug build
         shell: pwsh
@@ -264,5 +285,5 @@ jobs:
           gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$(dirname "$ASSET")/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "XBETune $RELEASE_TAG" \
-            --notes "Windows x64 portable debug build. Includes the guided GUI and analysis engine. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
+            --notes "Windows x64 portable debug build. Includes the guided GUI, pinned XbSymbolDatabase scanner and analysis engine. Credits: Mulzoffh, Grimdoomer, XbSymbolDatabase/Cxbx-Reloaded, xemu, xdvdfs, xverter, nxdk; see bundled THIRD-PARTY-NOTICES.md. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
             --prerelease

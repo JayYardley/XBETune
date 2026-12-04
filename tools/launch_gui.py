@@ -22,6 +22,9 @@ def _self_test() -> None:
         catalog = load_catalog(code)
         if not all(catalog.get(k) for k in ("Home", "Settings", "Graphics Test Lab")):
             raise RuntimeError(f"Missing packaged translation catalog: {code}")
+    if getattr(sys,"frozen",False):
+        from xbetune.symbols import verify_packaged_helper
+        verify_packaged_helper()
     if not load_hd_catalog():
         raise RuntimeError("Missing packaged Xbox HD Patcher definitions")
     with tempfile.TemporaryDirectory(prefix="xbetune-smoke-") as tmp:

@@ -9,6 +9,8 @@ class IniWindow(W.QWidget):
         super().__init__();self.doc=None;self.path=None;self.active=None;self.loading=False;self.dirty=False;self.changed_fields=False
         self.setWindowTitle("XBETune — INI Editor");self.resize(720,520);self.setAcceptDrops(True)
         layout=W.QVBoxLayout(self)
+        from .credits import about_button
+        layout.addWidget(about_button(self,"XBETune INI Editor"))
         title=W.QLabel(tr("XBETune INI editor"));font=title.font();font.setPointSize(18);font.setBold(True);title.setFont(font);layout.addWidget(title)
         intro=W.QLabel(tr("Open the INI from your game folder. Choose your Xbox hardware, then save. No XBE patching or analysis is required."));intro.setWordWrap(True);layout.addWidget(intro)
         r=W.QHBoxLayout();self.file=W.QLineEdit();self.file.setReadOnly(True);self.file.setPlaceholderText(tr("Drop xbetune.ini here or browse…"));r.addWidget(self.file)
