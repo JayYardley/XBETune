@@ -7,6 +7,7 @@ from xbetune import shared_diagnostics as S,runtime_inject as J,runtime_io as I
 from xbetune import xploder_adapter as X
 from xbetune.runtime_readback import load
 from xbetune.patch import PatchError
+from xbetune.runtime_payload_bundle import BUNDLE
 from xbetune.xbe import Xbe
 
 def input_fixture():
@@ -35,7 +36,7 @@ def analysis(x):
     return SimpleNamespace(xbe=x,funcs=funcs,xrefs={},branch_destinations=(),
                            findings=[],disasm_function=lambda va:rows.get(va,[]))
 
-@pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"),reason="Linux i386 compiler required")
+@pytest.mark.skipif(not BUNDLE.is_file() and (not sys.platform.startswith("linux") or not shutil.which("gcc")),reason="Verified runtime bundle or Linux i386 compiler required")
 def test_shared_runtime_and_overlay_composition(tmp_path,monkeypatch):
     from xbetune import diag_overlay_patcher
     raw=input_fixture();p=tmp_path/"original.xbe";p.write_bytes(raw)
