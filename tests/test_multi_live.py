@@ -76,3 +76,17 @@ def test_root_validation():
     assert L.root_path("D:\\")=="D:\\"
     with pytest.raises(DebugError):L.root_path("Games\\Test")
     with pytest.raises(DebugError):L.root_path("E:\\Games\\..\\Other")
+
+def test_summary_keeps_counter_maxima_not_restart_sums():
+    r={k:"fixture" for k in ("target_id","relative_xbe","original_sha256","clean_sha256","patched_sha256","ini_sha256","ini_name")}
+    r["sequence"]=1
+    ledger={"mode":"surface_ledger","events":3,"successful_creations":1,"failed_creations":2,
+            "matched_zero_release_returns":0,"fault_flags":0,"coverage_incomplete":False,
+            "observed_live_resources":1,"nominal_live_pixel_bytes":4096,"nominal_peak_pixel_bytes":4096,
+            "actual_gpu_bytes_verified":False,"complete_lifetime_verified":False}
+    a=L.update_summary(None,{**r,"surface_ledger":ledger})
+    b=L.update_summary(a,{**r,"sequence":2,"surface_ledger":ledger})
+    assert b["samples"]==2 and b["max_observed_failed_creations"]==2
+    assert b["next_investigation"]=="isolate_surface_dimensions_and_format"
+    assert not b["automatic_patch_authorized"]
+    with pytest.raises(DebugError):L.update_summary(b,{**r,"patched_sha256":"different"})
