@@ -22,7 +22,9 @@ def fake(args,**kw):
     p.write_bytes(data);return SimpleNamespace(returncode=0)
 
 def fixture():
-    raw=image();struct.pack_into("<I",raw,0x110,0x178);return raw
+    raw=image();struct.pack_into("<I",raw,0x110,0x178)
+    struct.pack_into("<II",raw,0x170,0x10480,4);raw[0x480:0x484]=b"LOGO"
+    return raw
 
 def test_external_control_exact_restore(tmp_path):
     raw=fixture()
@@ -77,8 +79,10 @@ def real_fixture():
     full=b"C:\\synthetic\\test.xbe\0";wide="test.xbe\0".encode("utf-16le")
     raw[0x580:0x580+len(full)]=full;raw[0x5c0:0x5c0+len(wide)]=wide
     raw[0x640:0x644]=b"\x01\x02\x03\x04"
-    for o,v in ((0x108,0x700),(0x10c,0x5000),(0x110,0x178),(0x118,base+0x184),(0x120,base+0x400),(0x14c,base+0x580),(0x150,base+0x580+len(full)-len(b"test.xbe\0")),(0x154,base+0x5c0),(0x164,base+0x540),(0x168,base+0x540),(0x16c,base+0x550),(0x170,base+0x640),(0x174,4)):
+    for o,v in ((0x108,0x700),(0x10c,0x5000),(0x110,0x184),(0x118,base+0x184),(0x120,base+0x400),(0x14c,base+0x580),(0x150,base+0x580+len(full)-len(b"test.xbe\0")),(0x154,base+0x5c0),(0x164,base+0x540),(0x168,base+0x540),(0x16c,base+0x550),(0x170,base+0x640),(0x174,4)):
         struct.pack_into("<I",raw,o,v)
+    raw[0x650:0x660]=b"FEATURE\0"+bytes(8)
+    struct.pack_into("<III",raw,0x178,base+0x650,1,0x11000)
     return bytes(raw)
 
 def test_real_upstream_allocator_when_built(tmp_path):
@@ -90,6 +94,8 @@ def test_real_upstream_allocator_when_built(tmp_path):
     e=X.export(p,out,helper)
     assert e["mapped_bytes"]==65536 and len(out.read_bytes())==len(raw)+65536
     x=Xbe.load(str(out))
+    assert X.header_region(x,0x178,16)==b"FEATURE\0"+bytes(8)
+    assert X.u32(x.data,0x180)==0x11000
     assert [(s.name,s.flags,s.raw_size) for s in x.sections[-2:]]==[(".xbtcod",6,32768),(".xbtdat",3,32768)]
     restored=tmp_path/"restored.xbe";D.restore(out,restored)
     assert p.read_bytes()==restored.read_bytes()==raw
@@ -104,3 +110,28 @@ def test_bundled_location_and_explicit_override(tmp_path,monkeypatch):
     assert X.configured_helper()==exe.resolve()
     override=tmp_path/"override.exe";override.write_bytes(b"fixture")
     assert X.configured_helper(override)==override.resolve()
+
+
+def test_tight_header_preflight_refuses_without_helper_call(tmp_path):
+    raw=bytearray(real_fixture())
+    struct.pack_into("<III",raw,0x108,0x1000,0x5000,0x184)
+    struct.pack_into("<II",raw,0x170,0x10f00,226)
+    x=Xbe(raw)
+    with pytest.raises(PatchError,match="30 bytes available"):X.preflight(x)
+    p=tmp_path/"tight.xbe";p.write_bytes(raw);helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    with pytest.raises(PatchError,match="header capacity"):X.workspace(p,helper,runner=lambda *a,**k:pytest.fail("must refuse before invoking helper"))
+
+def test_batch_storage_isolated_results(tmp_path,monkeypatch):
+    import json
+    p=tmp_path/"good.xbe";p.write_bytes(fixture());q=tmp_path/"bad.xbe";q.write_bytes(b"invalid")
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    original=X.export
+    monkeypatch.setattr(X,"export",lambda *a,**kw:original(*a,**kw,runner=fake))
+    result=D.batch_storage([p,q,p],tmp_path,helper=helper)
+    assert result["completed"]==2
+    assert [r["status"] for r in result["results"]]==["structurally_verified","blocked"]
+    folder=Path(result["folder"])
+    assert (folder/"001/default.xbe").is_file()
+    assert not (folder/"002/default.xbe").exists()
+    assert json.loads((folder/"report.json").read_text())["completed"]==2
+    assert p.read_bytes()==bytes(fixture()) and q.read_bytes()==b"invalid"

@@ -39,3 +39,12 @@ https://github.com/mulzoffh/xbox-hd-patcher
 Grimdoomer — for their tool XboxImageXploder.
 https://github.com/grimdoomer/XboxImageXploder
 Original authorship remains with the respective creators.
+
+Batch test XBE expansion: select up to 256 local XBEs, choose an output
+folder, and the standalone tool prepares independently verified storage
+controls in numbered subfolders. report.json lists structural results and
+specific blockers without uploading game files. A pass is not a boot test.
+The preflight now detects tight header capacity and verifies relocated
+library-feature metadata, debug names, preserved PE bytes and CodeView
+pointer restoration where the original target is file-backed. No fallback
+to another section allocator is attempted.

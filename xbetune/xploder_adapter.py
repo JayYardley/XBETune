@@ -37,6 +37,56 @@ def validate(x):
     if not rr:raise PatchError("No raw sections")
     return min(a for a,b in rr)
 
+def header_region(x,field,n):
+    if n==0:return b""
+    off=u32(x.data,field)-x.base
+    if not 0<=off<=x.size_of_headers-n:raise PatchError("Header metadata outside mapped headers")
+    return bytes(x.data[off:off+n])
+
+def debug_string(x,field,wide=False):
+    ptr=u32(x.data,field)
+    if not ptr:return None
+    off=ptr-x.base;step=2 if wide else 1
+    if not 0<=off<=x.size_of_headers-step:raise PatchError("Debug name outside headers")
+    for end in range(off,x.size_of_headers-step+1,step):
+        if x.data[end:end+step]==bytes(step):return bytes(x.data[off:end])
+    raise PatchError("Unterminated debug name")
+
+def preflight(x,name=".xbtcod"):
+    """Check the pinned allocator's one-section header and append requirements."""
+    first=validate(x);h=u32(x.data,0x110)
+    if h not in (0x178,0x180,0x184):raise PatchError("Unsupported fixed header extent")
+    cert=x.cert_addr-x.base
+    if not 0<=cert<=x.size_of_headers-4:raise PatchError("Invalid certificate pointer")
+    n=u32(x.data,cert)
+    if not 0x1d0<=n<=0x1ec or cert+n>x.size_of_headers:raise PatchError("Unsupported certificate extent")
+    if x.num_libs>64 or u32(x.data,0x15c):raise PatchError("Unsupported library count or non-kernel imports")
+    header_region(x,0x164,16*x.num_libs)
+    if h>=0x180:
+        count=u32(x.data,0x17c)
+        if count>64:raise PatchError("Unsupported library feature count")
+        header_region(x,0x178,count*16)
+    for field in (0x168,0x16c):
+        if u32(x.data,field):header_region(x,field,16)
+    for field in (0x14c,0x150,0x154):debug_string(x,field,field==0x154)
+    logo_size=u32(x.data,0x174);logo_off=u32(x.data,0x170)-x.base
+    if not 0<=logo_off<=x.size_of_headers-logo_size:raise PatchError("Invalid logo extent")
+    limit=x.sections[0].vaddr-x.base
+    if limit!=first or limit>MAX_HEADER:raise PatchError("Allocator header extent differs from first raw section")
+    for sec in x.sections:
+        off=u32(x.data,sec.header_off+20)-x.base
+        if not 0<=off<x.size_of_headers or x.data.find(b"\0",off,min(x.size_of_headers,off+64))<0:raise PatchError("Invalid section name extent")
+    remaining=limit-logo_off-logo_size
+    required=(56+len(name)+16+3)&~3
+    if remaining<required:raise PatchError(f"XboxImageXploder header capacity: {remaining} bytes available, {required} required for another section")
+    pe=u32(x.data,0x13c)
+    if pe:
+        off=pe-x.base
+        if not 0<=off<=len(x.data)-2:raise PatchError("PE pointer outside file")
+        if x.data[off:off+2]==b"MZ" and (off>limit or off<logo_off+logo_size or off-logo_off-logo_size<required):
+            raise PatchError("Expansion would discard or overlap embedded PE headers")
+    return {"header_margin_bytes":remaining,"required_header_bytes":required}
+
 def compare(before,after,name,length):
     """Require one correctly sized appended section and unchanged old body.
     Reject unknown metadata changes rather than silently adopting them."""
@@ -57,9 +107,24 @@ def compare(before,after,name,length):
     h=u32(before.data,0x110)
     if not 0x178<=h<=0x184 or u32(after.data,0x110)!=h:raise PatchError("Unsupported fixed header extent")
     relocation={0x108,0x10c,0x118,0x11c,0x120,0x14c,0x150,0x154,0x164,0x168,0x16c,0x170}
+    if h>=0x180:relocation.add(0x178)
+    if h>=0x184:
+        # The upstream allocator clears CodeViewDebugInfoAddress. Restore
+        # it only when it points into unchanged, file-backed original data.
+        cv=u32(before.data,0x180);out_cv=u32(after.data,0x180)
+        if out_cv not in (0,cv):raise PatchError("Unexpected CodeView pointer change")
+        if cv and (before.section_of_va(cv) is None or before.read_va(cv,1) is None or after.read_va(cv,1)!=before.read_va(cv,1)):raise PatchError("Cannot preserve CodeView debug pointer")
+        relocation.add(0x180)
     for off in range(0x104,h,4):
         if off not in relocation and u32(before.data,off)!=u32(after.data,off):raise PatchError("Unexpected fixed header change at "+hex(off))
-    if u32(before.data,0x15c) or h>0x17c and u32(before.data,0x17c):raise PatchError("Additional import/library metadata not yet verified")
+    if u32(before.data,0x15c):raise PatchError("Non-kernel import metadata not yet verified")
+    if h>=0x180:
+        n=u32(before.data,0x17c)
+        if n>64 or header_region(before,0x178,n*16)!=header_region(after,0x178,n*16):raise PatchError("Library feature metadata changed")
+    for field in (0x14c,0x150,0x154):
+        if debug_string(before,field,field==0x154)!=debug_string(after,field,field==0x154):raise PatchError("Debug filename metadata changed")
+    pe=u32(before.data,0x13c)-before.base
+    if 0<=pe<first and before.data[pe:pe+2]==b"MZ" and before.data[pe:first]!=after.data[pe:first]:raise PatchError("Embedded PE header bytes changed")
     def region(x,field,n):
         ptr=u32(x.data,field)
         if n==0:return b""
@@ -91,6 +156,7 @@ def allocate(path,helper,kind="code",size=4096,*,runner=None):
     if not exe.is_file() or exe.suffix.lower()!=".exe":raise PatchError("Choose a trusted XboxImageXploder.exe")
     if not src.is_file() or src.stat().st_size>256*MAX_BYTES:raise PatchError("Invalid input size")
     original=src.read_bytes();x=Xbe(original);first=validate(x)
+    layout=preflight(x,name)
     if len(original)%PAGE or any(s.name==name for s in x.sections):raise PatchError("Requires aligned input and a new section name")
     # The external program appends at EOF but calculates the mapped raw
     # location from the last section. Refuse mismatches before invoking it.
@@ -107,6 +173,8 @@ def allocate(path,helper,kind="code",size=4096,*,runner=None):
         if r.returncode!=0 or p.stat().st_size!=len(original)+length:raise PatchError("External allocator did not produce the expected append")
         y=Xbe(p.read_bytes())
     s=compare(x,y,name,length)
+    if u32(x.data,0x110)>=0x184:
+        struct.pack_into("<I",y.data,0x180,u32(x.data,0x180))
     # External tool supplies RWX. Restrict final permissions to requested
     # role; refresh only the new section's digest and image extent.
     struct.pack_into("<I",y.data,s.header_off,6 if kind=="code" else 3)
@@ -114,7 +182,7 @@ def allocate(path,helper,kind="code",size=4096,*,runner=None):
     struct.pack_into("<I",y.data,0x10c,max(x.size_of_image,align(s.vaddr+s.vsize-x.base)))
     z=Xbe(y.data);validate(z)
     if z.size_of_image+x.base<s.vaddr+s.vsize:raise PatchError("New section outside image")
-    evidence={"backend":"XboxImageXploder","author":"Grimdoomer","kind":kind,"requested_bytes":size,"mapped_bytes":length,"va":s.vaddr,"raw_offset":s.raw_addr,"quality":"UNVERIFIED"}
+    evidence={"backend":"XboxImageXploder","author":"Grimdoomer","kind":kind,"requested_bytes":size,"mapped_bytes":length,"va":s.vaddr,"raw_offset":s.raw_addr,"quality":"UNVERIFIED",**layout}
     journal={"xbetune_journal":4,"kind":KIND,"source_sha256":sha(original),"patched_sha256":sha(z.data),"original_size":len(original),"original_header":original[:first].hex(),"header_extent":first}
     if first>MAX_HEADER:raise PatchError("Header journal exceeds limit")
     return bytes(z.data),evidence,journal

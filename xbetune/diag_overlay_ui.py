@@ -13,6 +13,7 @@ class Worker(Q.QThread):
         try:
             if self.action=="restore":self.done.emit(D.restore(self.path,self.out));return
             if self.action=="storage":self.done.emit(D.storage_control(self.path,self.out,self.mode,helper=self.helper,stopped=self.isInterruptionRequested));return
+            if self.action=="batch":self.done.emit(D.batch_storage(self.path,self.out,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             x,s,info=D.prepare(self.path,self.mode,self.progress.emit,self.isInterruptionRequested)
             if self.isInterruptionRequested():return
             if self.out and info["status"]!="blocked":info=D.export(self.path,self.out,x,s,info,reviewed=True)
@@ -45,11 +46,12 @@ class OverlayWindow(W.QWidget):
         self.helper_browse=W.QPushButton(tr("Browse allocator…"));self.helper_browse.clicked.connect(self.browse_helper);helper_row.addWidget(self.helper_browse);layout.addLayout(helper_row)
         self.helper.editingFinished.connect(lambda:self.settings.setValue("xploder_path",self.helper.text().strip()))
         self.storage=W.QPushButton(tr("Prepare 64 KiB storage-only test…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
+        self.batch=W.QPushButton(tr("Batch test XBE expansion…"));self.batch.clicked.connect(self.save_batch);layout.addWidget(self.batch)
         from .credits import credits_panel, about_button
         layout.addWidget(credits_panel(self))
         layout.addWidget(about_button(self,"XBETune Diagnostic Overlay Patcher"))
         self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
-        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse)
+        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse,self.batch)
     def mode(self):return OPTIONS[self.modes.checkedId()][0]
     def browse(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Open Xbox executable"),"","Xbox executable (*.xbe)")
@@ -78,9 +80,18 @@ class OverlayWindow(W.QWidget):
         if W.QMessageBox.question(self,tr("Storage-only test"),tr("Create a 64 KiB workspace (32 KiB code, 32 KiB data) using XboxImageXploder without injecting an overlay? Game behaviour should remain unchanged. This is a loader test, not a performance patch."))!=W.QMessageBox.Yes:return
         out,_=W.QFileDialog.getSaveFileName(self,tr("Save storage-only XBE"),str(p.with_name(p.stem+"-storage.xbe")),"Xbox executable (*.xbe)")
         if out:self.start("storage",out)
-    def start(self,action,out=""):
+    def save_batch(self):
         if self.worker:return
-        p=self.path.text().strip()
+        from .xploder_adapter import configured_helper
+        try:configured_helper(self.helper.text().strip())
+        except Exception as e:self.status.setText(str(e));return
+        paths,_=W.QFileDialog.getOpenFileNames(self,tr("Select XBEs for storage testing"),"","Xbox executables (*.xbe)")
+        if not paths:return
+        folder=W.QFileDialog.getExistingDirectory(self,tr("Choose batch output directory"))
+        if folder:self.start("batch",folder,paths)
+    def start(self,action,out="",paths=None):
+        if self.worker:return
+        p=paths if action=="batch" else self.path.text().strip()
         if not p:self.status.setText(tr("Choose an XBE first."));return
         for w in self.controls:w.setEnabled(False)
         self.stop.show();self.result.clear();self.status.setText(tr("Checking executable…"))
@@ -91,6 +102,8 @@ class OverlayWindow(W.QWidget):
     def error(self,msg):self.status.setText(msg);self.result.setPlainText(msg)
     def finished_result(self,info):
         if isinstance(info,str):self.result.setPlainText("Restored exact input revision: "+info);self.status.setText(tr("Restored"));return
+        if info.get("status")=="storage_batch":
+            self.result.setPlainText(json.dumps(info,indent=2));self.status.setText(tr("Batch complete. See report.json in the output folder; hardware testing remains required."));return
         lines=[info["title"],"Mode: "+info["mode"],"Status: "+info["status"]]
         if "code_bytes" in info:lines.append(f"Code: {info['code_bytes']} bytes; state: {info['state_bytes']} bytes")
         lines.extend("Blocker: "+s for s in info["blockers"]);lines.extend("Note: "+s for s in info["notes"])

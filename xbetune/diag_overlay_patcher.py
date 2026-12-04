@@ -157,6 +157,41 @@ def storage_control(path,out,mode="basic",*,helper=None,stopped=lambda:False):
     info=expand(path,out,helper,stopped=stopped)
     return {**info,"status":"storage_control","title":x.cert.title_name if x.cert else "Unknown title","mode":mode,"state_bytes":info["data_bytes"],"blockers":[],"notes":["64 KiB shared workspace, no overlay injected. Cold boot and compare menus, FMV, gameplay and transitions. Keep the journal."],"source_sha256":x.sha256(),"patched_sha256":read_xbe(out).sha256()}
 
+def batch_storage(paths,out_root,*,helper=None,progress=lambda text:None,stopped=lambda:False):
+    """Local sequential expansion, one isolated folder per input, no upload."""
+    import tempfile
+    from .xploder_adapter import configured_helper,preflight
+    helper=configured_helper(helper)
+    paths=list(dict.fromkeys(str(Path(p).resolve()) for p in paths))
+    if not 1<=len(paths)<=256:raise PatchError("Select 1 to 256 XBE files")
+    root=Path(out_root)
+    if not root.is_dir():raise PatchError("Choose an existing output directory")
+    folder=Path(tempfile.mkdtemp(prefix="xbetune-storage-batch-",dir=root))
+    rows=[]
+    for i,p in enumerate(paths,1):
+        if stopped():break
+        p=Path(p);progress(f"Checking executable {i} of {len(paths)}: {p.name}")
+        row={"file":p.name,"status":"blocked"}
+        try:
+            x=read_xbe(p)
+            row.update(title=x.cert.title_name if x.cert else "Unknown title",source_sha256=x.sha256(),section_count=x.num_sections)
+            row.update(preflight(x))
+            dest=folder/f"{i:03d}";dest.mkdir()
+            out=dest/"default.xbe"
+            try:
+                info=storage_control(p,out,helper=helper,stopped=stopped)
+                row.update(status="structurally_verified",patched_sha256=info["patched_sha256"],mapped_bytes=info["mapped_bytes"],output=f"{i:03d}/default.xbe",hardware_validation="not_tested")
+            except Exception:
+                if not any(dest.iterdir()):dest.rmdir()
+                raise
+        except Exception as e:
+            row["reason"]=str(e).replace(str(p),p.name).replace(str(root),"<output>")
+        rows.append(row)
+        # Report after each input, so completed work survives cancellation.
+        report={"schema":"xbetune-storage-batch-v1","backend":"XboxImageXploder","workspace_bytes":65536,"requested":len(paths),"completed":len(rows),"results":rows}
+        tmp=folder/"report.tmp";tmp.write_text(json.dumps(report,indent=2),encoding="utf-8");tmp.replace(folder/"report.json")
+    return {"status":"storage_batch","folder":str(folder),"completed":len(rows),"requested":len(paths),"results":rows}
+
 def cli(argv=None):
     p=argparse.ArgumentParser(description="Standalone XBE diagnostic overlay")
     p.add_argument("xbe");p.add_argument("--mode",choices=C.MODES,default="none");p.add_argument("--out");p.add_argument("--reviewed",action="store_true");p.add_argument("--restore",action="store_true");p.add_argument("--storage-control",action="store_true")
