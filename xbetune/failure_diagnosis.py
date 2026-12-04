@@ -55,6 +55,15 @@ def classify(report):
     if report.get("outcome") in ("works","no_patch","unknown"):
         return result("no_failure_evidence","No failed patched test established.","Continue normal verification.")
     probe=report.get("stage_probe")
+    from .surface_runtime_probe import clean as clean_surface
+    surface=clean_surface(probe)
+    if surface and not surface["coverage_incomplete"] and surface["observed_requests"]:
+        if surface["surface_kind"]=="creation" and surface["last_requested_dimensions"] is not None:
+            return result("surface_creation_observed","A selected surface creation API received measured dimensions; creation success and the active target are unknown.",
+                          "Compare exact requested dimensions and linked viewport/pitch/format; isolate recognized surface and display edits before further changes.")
+        if surface["surface_kind"]=="binding":
+            return result("surface_binding_observed","A selected render-target API received measured binding arguments; successful binding is unverified.",
+                          "Investigate the selected target provenance and viewport, then retest a smaller isolated graphics change.")
     c=clean_counts(probe)
     if c and c["mode"] in ("allocation","memory_pair") and c["null_returns"]:
         ordinal=c.get("allocator_ordinal")
@@ -160,7 +169,8 @@ def matched_retest(report,history,parent_report,session):
 # These observations favor checking the changed presentation/size arguments
 # before more memory reductions. They do not establish that RAM is sufficient.
 ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphics_call_returned",
-                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint","ordered_allocation_failure"))
+                          "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint","ordered_allocation_failure",
+                          "surface_creation_observed","surface_binding_observed"))
 
 def session_diagnosis(session,evidence):
     """Revalidate the newest local test and any linked diagnostic observation.
