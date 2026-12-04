@@ -37,7 +37,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
     if mode=="direct_scene_allocation":
         from .direct_scene_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing direct scene allocation identity")
-        d.update({k:pair_info[k] for k in ("scene_configuration","scene_apis","scene_target")})
+        d.update({k:pair_info[k] for k in ("scene_configuration","scene_apis","scene_target","scene_presentation_argc")})
         validate(patched,d)
     if mode=="surface_observation":
         from .surface_runtime_probe import validate
