@@ -35,3 +35,12 @@ jobs:
           cat version.txt
           grep -Eiq 'xemu|QEMU' version.txt
           printf '%s\n' 'Executable invocation only; no Xbox boot or graphics verification.'
+
+      - name: Retain verified official emulator for isolated host transfer
+        uses: actions/upload-artifact@v5
+        with:
+          name: xemu-linux-0.8.139-verified
+          path: ${{ runner.temp }}/xemu.AppImage
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

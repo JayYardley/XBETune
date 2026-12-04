@@ -22,7 +22,10 @@ def inspect(xbe,relative_path,ini_name,patch_id="diagnostic-config"):
             if off is None or xbe.va_to_off(va+3)!=off+3:
                 problems.append(key+": kernel slot is not fully file backed")
             else:slots[key]=va
-    return {"schema":"xbetune-runtime-io-preflight-v1","descriptor":d,
+    from .xbe import Xbe
+    from .runtime_structure import inspect as inspect_structure
+    structure=inspect_structure(xbe) if isinstance(xbe,Xbe) else None
+    return {"schema":"xbetune-runtime-io-preflight-v1","descriptor":d,"structure":structure,
             "descriptor_sha256":blob_sha256(d),"descriptor_bytes":len(blob),
             "kernel_slots":slots,"missing_or_ambiguous":problems,
             "existing_imports_eligible":not problems,"hook_verified":False,

@@ -497,7 +497,7 @@ def cmd_runtime_probe(a):
     from .analysis import Analyzer
     x=Xbe.load(a.xbe)
     analysis=Analyzer(x,None,False).run()
-    result,manifest=build(x,analysis,path=a.path,ini_name=a.ini,call_va=a.call,cave_va=a.cave,reviewed=a.reviewed)
+    result,manifest=build(x,analysis,path=a.path,ini_name=a.ini,call_va=a.call,cave_va=a.cave,reviewed=a.reviewed,extend_kernel=a.extend_kernel,data_header=a.data_header)
     export(a.out,result,manifest,a.enabled)
     print(json.dumps(manifest,indent=2))
 
@@ -587,6 +587,8 @@ def build_parser():
     s.add_argument("--path",required=True);s.add_argument("--ini",default="xbetune.ini")
     s.add_argument("--call",type=lambda v:int(v,0),required=True);s.add_argument("--cave",type=lambda v:int(v,0),required=True)
     s.add_argument("--reviewed",action="store_true");s.add_argument("--enabled",type=int,choices=(0,1),default=1)
+    s.add_argument("--extend-kernel",action="store_true",help="reviewed in-place kernel thunk extension")
+    s.add_argument("--data-header",type=lambda v:int(v,0),help="reviewed unused header metadata address for a new data section")
     s.add_argument("--out",required=True)
     s = sub.add_parser('xemu-preflight', help='inspect host headless test readiness without launching or installing anything')
     for name in ('xemu','xdvdfs','mcpx','bios','hdd'):s.add_argument('--'+name)

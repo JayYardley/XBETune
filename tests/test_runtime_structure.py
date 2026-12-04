@@ -1,0 +1,45 @@
+import struct
+from types import SimpleNamespace
+import pytest
+from tests.synth import build
+from xbetune.xbe import Xbe
+from xbetune.patch import PatchError
+from xbetune import runtime_structure as S
+
+def analysis():return SimpleNamespace(xrefs={},funcs={},branch_destinations=())
+
+def test_append_kernel_imports_without_relocating_existing_slots():
+    x=Xbe(build());old=x.sha256()
+    y=S.extend_imports(x,analysis(),[103,326],reviewed=True)
+    assert x.sha256()==old
+    assert y.thunk_addr==x.thunk_addr
+    assert all(y.kernel_imports[va]==v for va,v in x.kernel_imports.items())
+    assert y.kernel_imports[x.thunk_addr+12]==103
+    assert y.kernel_imports[x.thunk_addr+16]==326
+    assert y.read_va(x.thunk_addr+20,4)==bytes(4)
+    with pytest.raises(PatchError,match="Review"):S.extend_imports(x,analysis(),[103])
+    raw=bytearray(x.data);raw[0x2010:0x2014]=b"DATA"
+    z=Xbe(raw)
+    assert S.inspect(z)["possible_extra_thunks"]==0
+    with pytest.raises(PatchError,match="No contiguous"):S.extend_imports(z,analysis(),[103],reviewed=True)
+    a=analysis();a.xrefs[x.thunk_addr+16]=[]
+    with pytest.raises(PatchError,match="references"):S.extend_imports(x,a,[103],reviewed=True)
+
+def test_append_independent_section_preserves_original_addresses():
+    raw=bytearray(build())
+    # Synthetic fixture deliberately provides reviewed table and metadata
+    # slack. The existing section headers' name pointers remain unchanged.
+    raw[0x600:0x600+3*56]=raw[0x280:0x280+3*56]
+    struct.pack_into("<I",raw,0x120,0x10600)
+    x=Xbe(raw)
+    y,va=S.append_section(x,".xbtdata",0x4100,0x10800,writable=True,reviewed=True)
+    assert y.sections[:-1]==x.sections
+    assert y.sections[-1].name==".xbtdata"
+    assert y.sections[-1].vsize==0x5000
+    assert va%4096==0 and y.sections[-1].raw_addr%4096==0
+    assert y.read_va(va,0x5000)==bytes(0x5000)
+    assert y.kernel_imports==x.kernel_imports and y.entry_point==x.entry_point
+    assert x.data==raw
+    with pytest.raises(PatchError,match="Review"):S.append_section(x,".xbtdata",4096,0x10800,writable=True)
+    with pytest.raises(PatchError,match="No contiguous"):S.append_section(Xbe(build()),".xbtdata",4096,0x10800,writable=True,reviewed=True)
+    with pytest.raises(PatchError,match="overlaps certificate"):S.append_section(x,".xbtdata",4096,0x10200,writable=True,reviewed=True)

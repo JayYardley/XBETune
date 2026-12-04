@@ -46,7 +46,7 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     # struct xbt_kernel on stack: image/open/read/close/irql, each
     # pointer read from its resolved kernel thunk, not a fixed VA.
     for k in ("irql","close","read","open","image"):c.emit(b"\xff\x35"+u32(slots[k]))
-    c.emit(b"\x89\xe3")
+    c.emit(b"\x89\xe3\xfc")
     for v in (storage+4,SCRATCH,scratch_va,PATH_CAPACITY,path_va,blob_len,blob_va):
         c.emit(b"\x68"+u32(v))
     c.emit(b"\x53")
@@ -59,10 +59,16 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     info=I.inspect(xbe,path,ini_name,PATCH_ID)
+    original=xbe
+    if not info["existing_imports_eligible"] and extend_kernel:
+        from .runtime_structure import extend_imports
+        xbe=extend_imports(xbe,analysis,I.REQUIRED.values(),reviewed=reviewed)
+        current=I.inspect(xbe,path,ini_name,PATCH_ID)
+        info={**current,"descriptor":info["descriptor"]}
     if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
     old=_space(xbe,call_va,5,executable=True)
     if old[0]!=0xe8 or not any(a==call_va and n==5 and mn=="call" for a,n,mn,_ in analysis.disasm_function(call_va)):
@@ -71,9 +77,13 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     _space(xbe,target,1,executable=True)
     blob=R.encode(info["descriptor"])
     last=max(xbe.sections,key=lambda s:s.vaddr)
-    if not last.writable or last.executable:raise PatchError("Final section must be writable non-executable storage")
     size=(12+len(blob)+15)&~15
-    expanded,storage=expand_tail(xbe,last.index,size+PATH_CAPACITY+SCRATCH)
+    if data_header is not None:
+        from .runtime_structure import append_section
+        expanded,storage=append_section(xbe,".xbtdata",size+PATH_CAPACITY+SCRATCH,data_header,writable=True,reviewed=reviewed)
+    else:
+        if not last.writable or last.executable:raise PatchError("Final section must be writable non-executable storage")
+        expanded,storage=expand_tail(xbe,last.index,size+PATH_CAPACITY+SCRATCH)
     blob_va=storage+12;path_va=storage+size;scratch_va=path_va+PATH_CAPACITY
     # Reserve a fixed prefix for the trampoline; link body at actual VA.
     body,entry=compile_payload(cave_va+256,source)
@@ -100,10 +110,11 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     result=bytes(session.xbe.data)
     check=Xbe(result)
     if check.kernel_imports!=xbe.kernel_imports or check.entry_point!=xbe.entry_point:raise PatchError("Original executable identity changed structurally")
-    manifest={"schema":"xbetune-runtime-probe-v1","source_sha256":xbe.sha256(),"patched_sha256":hashlib.sha256(result).hexdigest(),
+    manifest={"schema":"xbetune-runtime-probe-v1","source_sha256":original.sha256(),"patched_sha256":hashlib.sha256(result).hexdigest(),
               "configuration":info["descriptor"],"code_va":cave_va,"call_va":call_va,"original_call_target":target,
               "state_va":storage,"enabled_va":storage+4,"load_success_va":storage+8,
               "scratch_bytes":SCRATCH,"runtime_verified":False,"reviewed_hook":True,
+              "extended_kernel_imports":xbe.kernel_imports!=original.kernel_imports,"new_data_section":data_header is not None,
               "diagnostic_only":True,"requires_unsigned_xbe_support":True}
     return result,manifest
 
