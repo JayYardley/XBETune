@@ -17,7 +17,7 @@ class FirmwareTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profile.validated()
             paths[0].write_bytes(b"x"*512)
-            self.assertEqual(profile.validated().mcpx, str(paths[0]))
+            self.assertEqual(profile.validated().mcpx, str(paths[0].resolve()))
 
     def test_private_config_and_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:
