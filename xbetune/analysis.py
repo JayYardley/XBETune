@@ -815,7 +815,8 @@ class Analyzer:
         from .screen_space import inspect as screen_space_inspect
         report["screen_space"]=screen_space_inspect(self.res,report["viewport_layouts"]["layouts"])
         from .float_layout_records import inspect as float_layout_inspect
-        report["float_layout_records"]=float_layout_inspect(self.res)
+        report["float_layout_records"]=float_layout_inspect(self.res,cancel=self.cancel)
+        self._check_cancel()
         for table in report["float_layout_records"]["tables"]:
             self.add("float_layout_table",f"Possible screen-space float record table ({len(table['records'])} records)",table["start_va"],None,
                      "speculative",["Repeated four-float shapes with shared decoded scalar consumers; coordinate role, stride and active canvas are unresolved",
