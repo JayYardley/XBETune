@@ -84,8 +84,8 @@ def blob(cave,target,state,apis,cfg,argc):
     if depth is not None:
         c.label("depth_failed");load(DEPTH_PTR);c.emit(b"\x85\xc0");jne("ambiguous");jump("stop")
     c.label("ambiguous");fault(4);jump("quarantine")
-    c.label("complete");put(PHASE,2);jump("cleanup")
-    c.label("stop");put(PHASE,3)
+    c.label("complete");c.emit(b"\xbe"+u32(2));jump("cleanup")
+    c.label("stop");c.emit(b"\xbe"+u32(3))
     c.label("cleanup")
     cmp(FAULT,0);jne("quarantine")
     for bit,k in ((4,DEPTH_PTR),(2,VIEW),(1,TEX)):
@@ -94,7 +94,8 @@ def blob(cave,target,state,apis,cfg,argc):
         cmp(FAULT,0);jne("quarantine")
         pushmem(k);call("release");c.emit(b"\x83\x0d"+a(RELEASED)+bytes([bit]))
         c.label("skip"+str(bit))
-    jump("erase")
+    cmp(FAULT,0);jne("quarantine")
+    c.emit(b"\x89\x35"+a(PHASE));jump("erase")
     c.label("quarantine");put(PHASE,4)
     c.label("erase")
     for k in (TEX,VIEW,DEPTH_PTR):put(k,0)
@@ -163,7 +164,10 @@ def summarize(raw,cfg):
         or (phase==2 and successes!=LIMIT) or (phase==3 and successes==LIMIT)
         or (phase==4 and any((tex,view,depth)))):
         raise PatchError("Busy or inconsistent resource reuse observation")
-    return {"mode":"persistent_scene_reuse","status":("not_reached","retained","completed","stopped","quarantined")[phase],
+    if phase==1 and len({v for v in (tex,view,depth) if v})!=(3 if expected==7 else 2):raise PatchError("Retained scene identities overlap")
+    if successes and phase in (1,2):
+        if B.summarize(raw[:B.SIZE],{},cfg)["binding_status"]!=B.RESULTS[3]:raise PatchError("Last round-trip evidence differs")
+    return {"mode":"persistent_scene_reuse","status":"invalidated_pending" if phase==1 and fault else ("not_reached","retained","completed","stopped","quarantined")[phase],
             "eligible_presentation_attempts":attempts,"matched_binding_restore_roundtrips":successes,
             "allocation_batches":batches,"release_calls_returned":released.bit_count(),"fault_flags":fault,
             "known_boundary_invalidated":bool(boundaries),"resources_retained":phase in (1,4),
@@ -171,3 +175,103 @@ def summarize(raw,cfg):
             "reuse_verified_by_selected_readback":phase==2 and not fault,
             "completed_frames_verified":False,"device_identity_verified":False,
             "all_graphics_state_restored_verified":False,"hd_output_verified":False}
+
+
+def check_spans(x,cave,state,code,hooks,targets):
+    spans=[(cave,len(code),True),(state,SIZE,False)]+[(a,5,True) for a,_ in hooks]
+    if state%4:raise PatchError("Reuse storage must be aligned")
+    for i,(va,n,executable) in enumerate(spans):
+        sec=x.section_of_va(va)
+        if (not sec or not sec.flags&2 or sec.executable!=executable or (not executable and not sec.writable)
+            or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
+            or any(va<b+m and b<va+n for b,m,_ in spans[:i])):
+            raise PatchError("Invalid resource reuse spans")
+    for va in targets:
+        sec=x.section_of_va(va)
+        if not sec or not sec.executable or not sec.flags&2 or va+16>sec.vaddr+min(sec.vsize,sec.raw_size) or any(va<b+n and b<va+16 for b,n,_ in spans):
+            raise PatchError("Reuse API entry overlaps probe or is not preloaded")
+
+def recipes(x,res,cave,state,identity,*,reviewed=False):
+    if reviewed is not True or identities(x,res)!=identity:raise PatchError("Require reviewed exact reuse identities")
+    cfg,call,target,apis,argc,rows=identity
+    code,hooks=payloads(cave,state,cfg,call,target,apis,argc,rows)
+    check_spans(x,cave,state,code,hooks,[target,*apis.values(),*[r[1] for r in rows]])
+    pad=storage_check(x,res,cave,len(code),exec=True)
+    old=storage_check(x,res,state,SIZE,write=True)
+    if old!=bytes(SIZE):raise PatchError("Reuse storage not zero")
+    parts=[("code",cave,pad,code)]+[(str(i),va,x.read_va(va,5),hook) for i,(va,hook) in enumerate(hooks)]
+    key="persistent-scene-reuse"
+    return [Recipe(key+"-"+name,"Reviewed bounded scene reuse "+name,va,old,new,category=key,group=key,
+                   depends_on=[key+"-"+other for other,*_ in parts if other!=name]) for name,va,old,new in parts]
+
+def validate(x,d):
+    from .direct_scene_probe import SD,COLOR_MAP,DEPTH_MAP,COLOR,DEPTH
+    cfg=d["scene_configuration"];call=d["call"];target=d["scene_target"];apis=d["scene_apis"]
+    argc=d["scene_presentation_argc"];rows=d["reuse_boundaries"];cave=d["cave"];state=d["storage"]
+    dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
+    if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
+        or cfg["nominal_pixel_bytes"]!=dims[0]*dims[1]*(COLOR[color]+(DEPTH[depth] if depth else 0))
+        or any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,target,cave,state,*apis.values()))
+        or len({target,*apis.values()})!=1+len(apis)):
+        raise PatchError("Invalid reuse configuration identity")
+    code,hooks=payloads(cave,state,cfg,call,target,apis,argc,rows)
+    check_spans(x,cave,state,code,hooks,[target,*apis.values(),*[r[1] for r in rows]])
+    if x.read_va(cave,len(code))!=code or x.read_va(state,SIZE)!=bytes(SIZE) or any(x.read_va(va,5)!=h for va,h in hooks):
+        raise PatchError("Reuse hook or state differs")
+    return hooks[0][1],code,hooks
+
+def capture(read,state,cfg):
+    raw=read(state,SIZE)
+    if raw!=read(state,SIZE):raise PatchError("Reuse observation changed during capture")
+    return summarize(raw,cfg)
+
+def prepare(path,out,*,reviewed=False,helper=None,stopped=lambda:False):
+    if reviewed is not True:raise PatchError("Explicit isolated reuse review required")
+    import json,shutil
+    from pathlib import Path
+    from .xbe import Xbe
+    from .analysis import Analyzer
+    from . import patch_config as C,xploder_adapter as X
+    from .stage_probe import descriptor
+    src=Path(path);out=Path(out)
+    if src.is_symlink() or not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or src.parent.resolve() in out.resolve().parents:
+        raise PatchError("Choose a new output folder outside the original game")
+    original=Xbe.load(str(src));x=original;r=Analyzer(x,learn=False,cancel=stopped).run()
+    identity=identities(x,r);cfg,call,target,apis,argc,rows=identity
+    n=len(payloads(call,call&~3,*identity)[0]);idx=PlacementIndex(r)
+    recs=None;workspace=None;journal=None
+    for cave in idx.find(n,executable=True,limit=12):
+        for state in idx.find(SIZE,writable=True,exclude=[(cave,cave+n)],limit=12):
+            try:recs=recipes(x,r,cave,state,identity,reviewed=True)
+            except (PatchError,ValueError):continue
+            break
+        if recs:break
+    if not recs:
+        if not helper:raise PatchError("No safe reuse storage; configure shared allocator")
+        raw,workspace,journal=X.shared_workspace(src,[("reuse-code","code",n),("reuse-state","data",SIZE)],helper,stopped=stopped)
+        if X.restore(raw,journal)!=bytes(original.data):raise PatchError("Workspace rollback differs")
+        x=Xbe(raw);r=Analyzer(x,learn=False,cancel=stopped).run()
+        if identities(x,r)!=identity:raise PatchError("Expanded reuse identities differ")
+        loc={v["name"]:v["va"] for v in workspace["layout"]["components"]}
+        cave,state=loc["reuse-code"],loc["reuse-state"]
+        recs=recipes(x,r,cave,state,identity,reviewed=True)
+    trial=checked_session(x,recs)
+    if stopped() or Xbe.load(str(src)).sha256()!=original.sha256():raise PatchError("Cancelled or original changed")
+    out.mkdir()
+    try:
+        exe=out/src.name;exe.write_bytes(trial.xbe.data)
+        d=descriptor(original,trial.xbe,exe.name,call,cave,state,"persistent_scene_reuse",pair_info={
+            "scene_configuration":cfg,"scene_target":target,"scene_apis":apis,"scene_presentation_argc":argc,"reuse_boundaries":rows})
+        meta={"source_sha256":original.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"persistent-scene-reuse",
+              "patch_ids":[r.id for r in recs],"target_resolution":[]}
+        row={"path":exe.name,"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],"status":"patched","configuration":C.binding(exe.name,meta)}
+        config=C.write(out,[row],src.parent);C.verify(out,config,[row]);d["static_configuration"]=config
+        (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
+        if journal is not None:
+            (out/(exe.name+".xbetune-workspace.json")).write_text(json.dumps(journal,indent=2),encoding="utf-8")
+            d["shared_workspace"]=workspace;d["rollback_order"]=[".xbetune-patch.json",".xbetune-workspace.json"]
+        (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
+        if Xbe.load(str(exe)).sha256()!=d["patched_sha256"]:raise PatchError("Candidate readback differs")
+    except Exception:
+        shutil.rmtree(out);raise
+    return d
