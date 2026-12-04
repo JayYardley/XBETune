@@ -46,27 +46,48 @@ def inventory(x):
                     kind="indirect_call" if raw[i-1]==0x15 else "indirect_jump";instruction=va-2
                 elif i>=2 and raw[i-2]==0x8b and raw[i-1]&0xc7==0x05:
                     kind="absolute_load";instruction=va-2
+                elif i>=2 and raw[i-2:i]==b"\xff\x35":
+                    kind="absolute_push";instruction=va-2
                 elif i>=1 and raw[i-1]==0xa1:
                     kind="absolute_load";instruction=va-1
+            relative_target=None
+            if kind=="ambiguous" and sec is not None and sec.executable and i+5<=len(raw) and raw[i]==0xe8:
+                target=va+5+struct.unpack_from("<i",raw,i+1)[0]
+                callee=x.section_of_va(target)
+                if callee is not None and callee.executable:
+                    kind="relative_call_collision";instruction=va;relative_target=target
             refs.append({"operand_va":va,"instruction_va":instruction,"slot_va":slot,
                          "ordinal":x.kernel_imports.get(slot),"kind":kind,
-                         "section":sec.name if sec is not None else "<headers>"})
+                         "section":sec.name if sec is not None else "<headers>","relative_target":relative_target})
             if len(refs)>MAX_REFS:raise PatchError("Too many import reference leads")
     refs.sort(key=lambda r:r["operand_va"])
     if any(a["operand_va"]+4>b["operand_va"] for a,b in zip(refs,refs[1:])):
         raise PatchError("Overlapping import reference leads")
     return {"schema":"xbetune-import-review-v1","source_sha256":x.sha256(),"thunk_va":x.thunk_addr,
-            "slots":n,"references":refs,"ambiguous_count":sum(r["kind"]=="ambiguous" for r in refs),
+            "slots":n,"references":refs,"ambiguous_count":sum(r["kind"] in ("ambiguous","relative_call_collision") for r in refs),
             "structural_header_matches":structural,"computed_references_verified":False,"review_required":True}
 
-def review(original,approval):
+def review(original,approval,analysis=None):
     report=inventory(original)
     if not isinstance(approval,dict) or approval.get("source_sha256")!=report["source_sha256"] or approval.get("all_consumers_reviewed") is not True:
         raise PatchError("Exact original SHA-256 and explicit all-consumer import review required")
     values=approval.get("operand_vas")
     if not isinstance(values,list) or any(type(v)!=int for v in values) or len(values)!=len(set(values)):
         raise PatchError("Invalid approved import operands")
-    if report["ambiguous_count"]:raise PatchError("Ambiguous thunk references require a different relocation strategy")
+    if any(r["kind"]=="ambiguous" for r in report["references"]):raise PatchError("Ambiguous thunk references require a different relocation strategy")
+    ignored=approval.get("relative_call_collisions",[])
+    collisions=[r for r in report["references"] if r["kind"]=="relative_call_collision"]
+    if not isinstance(ignored,list) or any(type(v)!=int for v in ignored) or len(set(ignored))!=len(ignored) or set(ignored)!={r["operand_va"] for r in collisions}:
+        raise PatchError("Relative CALL collisions require separate explicit review")
+    if collisions:
+        if analysis is None:raise PatchError("Decoded relative CALL boundaries required")
+        from .disasm import branch_target
+        for r in collisions:
+            va=r["instruction_va"]
+            if not any(a==va and n==5 and mn=="call" and branch_target(mn,ops)==r["relative_target"] for a,n,mn,ops in analysis.disasm_function(va)):
+                raise PatchError("Relative CALL collision lacks verified decoded instruction boundary")
+    report["ignored_relative_calls"]=collisions
+    report["references"]=[r for r in report["references"] if r["kind"]!="relative_call_collision"]
     if set(values)!={r["operand_va"] for r in report["references"]}:
         raise PatchError("Approved operands do not match complete literal reference inventory")
     if not values:raise PatchError("No direct import reference evidence")
@@ -74,7 +95,7 @@ def review(original,approval):
 
 def relocate(original,prepared,ordinals,metadata_va,approval,analysis,*,reviewed=False):
     if not reviewed:raise PatchError("Explicit import relocation review required")
-    report=review(original,approval)
+    report=review(original,approval,analysis)
     # The only permitted preparation is section-table relocation; original
     # raw content, addresses, import table and entrypoint must match.
     if prepared.kernel_imports!=original.kernel_imports or prepared.thunk_addr!=original.thunk_addr or prepared.entry_point!=original.entry_point or len(prepared.sections)!=len(original.sections):
@@ -116,6 +137,8 @@ def relocate(original,prepared,ordinals,metadata_va,approval,analysis,*,reviewed
         raise PatchError("Original thunk table content changed")
     if any(out.read_va(r["operand_va"],4)!=u32(base+r["slot_va"]-original.thunk_addr) for r in report["references"]):
         raise PatchError("Relocated import operand failed validation")
+    if any(out.read_va(r["instruction_va"],5)!=original.read_va(r["instruction_va"],5) for r in report["ignored_relative_calls"]):raise PatchError("Relative CALL collision was modified")
     return out,{"old_thunk_va":original.thunk_addr,"new_thunk_va":base,"original_ordinals":existing,
                 "added_ordinals":missing,"rewritten_operands":len(report["references"]),
+                "ignored_relative_calls":len(report["ignored_relative_calls"]),
                 "reviewed":True,"runtime_verified":False}

@@ -107,7 +107,7 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
     if disc.suffix.lower() not in (".iso",".xiso"):raise RunnerError("Expected ISO/XISO")
     xvfb=shutil.which("xvfb-run") if display=="xvfb" else None
     if display=="xvfb" and not xvfb:raise RunnerError("xvfb-run unavailable")
-    from .xemu_telemetry import interpret_trace
+    from .xemu_telemetry import interpret_trace,_EVENTS
     with tempfile.TemporaryDirectory(prefix="xbt-isolated-") as temp:
         work=Path(temp)
         ee=work/"eeprom.bin"
@@ -117,7 +117,7 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
         boot=work/"mcpx.bin";bios_copy=work/"bios.bin"
         shutil.copyfile(rom,boot);shutil.copyfile(flash,bios_copy)
         cfg=work/"xemu.toml";cfg.write_text(config_text(boot,bios_copy,disk,ee,disc,ram_mb),encoding="utf-8")
-        event=work/"events";event.write_text("nv2a_pgraph_surface_target\nnv2a_pgraph_surface_render_to_texture\n",encoding="ascii")
+        event=work/"events";event.write_text("\n".join(_EVENTS)+"\n",encoding="ascii")
         env=dict(os.environ,HOME=str(work),XDG_CONFIG_HOME=str(work),XDG_DATA_HOME=str(work),XDG_CACHE_HOME=str(work),LIBGL_ALWAYS_SOFTWARE="1",SDL_AUDIODRIVER="dummy",APPIMAGE_EXTRACT_AND_RUN="1",TMPDIR=str(work))
         qmp=work/"qmp.sock"
         args=[str(exe),"-config_path",str(cfg),"-snapshot","-qmp","unix:"+str(qmp)+",server=on,wait=off","-trace","events="+str(event),"-nic","none"]
@@ -172,6 +172,7 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
         with log.open("rb") as f:
             f.seek(max(0,log.stat().st_size-16*1024*1024));raw=f.read(16*1024*1024)
         result=interpret_trace(raw.decode("utf-8","replace"))
+        result["log_truncated"]=log.stat().st_size>16*1024*1024
         if image_bytes is not None:
             with shot.open("xb") as handle:handle.write(image_bytes)
         result.update({"runner":"isolated_linux_xemu","disc_sha256":_sha(disc),"emulator_sha256":_sha(exe),

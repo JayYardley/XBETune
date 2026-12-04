@@ -19,7 +19,8 @@ _TARGET = re.compile(r'\bTarget:\s*\[\s*(?P<kind>[^\]@]+)\s*@[^\]]+\].*?'
                      r'clip:x=(?P<x>\d+),w=(?P<w>\d+),y=(?P<y>\d+),h=(?P<h>\d+)', re.I)
 _TEXTURE = re.compile(r'\bRendering surface\b.*?to texture\s*\((?P<w>\d+)x(?P<h>\d+)\)', re.I)
 _MAX_TRACE_READ = 16 * 1024 * 1024
-_EVENTS = ('nv2a_pgraph_surface_target', 'nv2a_pgraph_surface_render_to_texture')
+from .surface_ownership import EVENTS as OWNERSHIP_EVENTS,summarize as summarize_ownership
+_EVENTS = ('nv2a_pgraph_surface_target', 'nv2a_pgraph_surface_render_to_texture') + OWNERSHIP_EVENTS
 
 
 class XemuTraceError(ValueError):
@@ -58,6 +59,7 @@ def interpret_trace(log: str, target: tuple[int,int] = (1280,720)) -> dict:
     return {'schema':'xbetune-nv2a-observation-v1', 'state':state, 'clip_targets':sized[:32],
             'render_to_texture':rendered[:32], 'target':list(target),
             'measure_kind':'emulated_nv2a_surface_events', 'native_720p_verified':False,
+            'surface_address_observations':summarize_ownership(log),
             'warning':('Target-surface and clip sizes are not proof of higher-detail scene rendering; '
                        'GPU trace data may omit the gameplay pass, or headless mode may not produce it. '
                        'Compare a playable in-game scene and independently corroborate render-target allocation.')}
@@ -111,7 +113,8 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
                     proc.kill()
                     proc.wait(timeout=5)
         elapsed=round(time.monotonic()-started,2)
-        raw=log_file.read_bytes()[-_MAX_TRACE_READ:]
+        with log_file.open("rb") as f:
+            f.seek(max(0,log_file.stat().st_size-_MAX_TRACE_READ));raw=f.read(_MAX_TRACE_READ)
         result=interpret_trace(raw.decode('utf-8','replace'),target)
         result.update({'dependency_preflight':dependency_report,'created_utc':datetime.now(timezone.utc).isoformat(),
                        'image':str(disc), 'run_seconds':elapsed, 'headless':headless,

@@ -38,3 +38,22 @@ def test_ambiguous_literal_blocks_relocation():
     z=Xbe(raw);report=R.inventory(z)
     assert report["ambiguous_count"]==1
     with pytest.raises(PatchError,match="Ambiguous"):R.review(z,{"source_sha256":z.sha256(),"all_consumers_reviewed":True,"operand_vas":[r["operand_va"] for r in report["references"]]})
+
+
+def test_absolute_push_and_relative_call_collision_are_distinct():
+    x=fixture();raw=bytearray(x.data)
+    # Construct a relative CALL opcode collision. A small synthetic image
+    # cannot contain a callee at the required displacement (0x120),
+    # so move the original thunk to 0x120e8: bytes e8 20 01 00
+    # correspond to CALL +0x120. Existing table is copied there.
+    struct.pack_into("<I",raw,0x158,0x120e8^0x5b6d40b6)
+    raw[0x20e8:0x20f8]=raw[0x2000:0x2010]
+    raw[0x1000:0x1012]=b"\xff\x35"+struct.pack("<I",0x120e8)+b"\xff\x15"+struct.pack("<I",0x120ec)+b"\xe8\x20\x01\x00\x00\xc3"
+    x=Xbe(raw);a=analysis();report=R.inventory(x)
+    assert [r["kind"] for r in report["references"]]==["absolute_push","indirect_call","relative_call_collision"]
+    approval={"source_sha256":x.sha256(),"all_consumers_reviewed":True,"operand_vas":[0x11002,0x11008],"relative_call_collisions":[0x1100c]}
+    with pytest.raises(PatchError,match="boundaries"):R.review(x,approval)
+    a.disasm_function=lambda va:[(0x1100c,5,"call","0x11131")]
+    y,plan=S.relocate_section_table(x,a,3,reviewed=True)
+    z,m=R.relocate(x,y,[103],plan["metadata_vas"][0],approval,a,reviewed=True)
+    assert m["ignored_relative_calls"]==1 and z.read_va(0x1100c,5)==x.read_va(0x1100c,5)
