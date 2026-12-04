@@ -112,7 +112,7 @@ class Session:
             raise DebugError("Runtime manifest differs from selected member")
         candidate=M.safe(base/"combined",rel);parent=M.safe(base/"runtime-only",rel)
         hb=None
-        if self.heartbeat and Path(str(candidate)+".xbetune-overlay-tool.json").is_file():
+        if Path(str(candidate)+".xbetune-overlay-tool.json").is_file():
             if A.digest(parent)!=row["controls"]["runtime-only"]:raise DebugError("Heartbeat parent differs")
             hb=ReviewedHeartbeat.from_files(parent,candidate,path,reviewed=True)
         probe=Path(str(candidate)+".xbetune-probe.json")
@@ -143,7 +143,7 @@ class Session:
             if monitor.running_image().casefold()!=key:raise DebugError("Executable switched during observation")
         verify_remote()
         if hb:
-            live=hb.refresh(monitor)
+            live=hb.refresh(monitor) if self.heartbeat else hb.observe(monitor)
         else:
             live={"guest_connected_verified":False}
             runtime=capture(mp,monitor)
