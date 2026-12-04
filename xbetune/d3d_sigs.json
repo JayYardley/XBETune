@@ -1881,7 +1881,8 @@
 }
 ]
 },
-"D3DDevice_SetTextureState_BorderColor": {
+"D3DDevice_SetTextureState_Deferred": {"conv":"fastcall","params":[{"name":"Stage","type":"DWORD"},{"name":"Type","type":"DWORD"},{"name":"Value","type":"DWORD"}]},
+  "D3DDevice_SetTextureState_BorderColor": {
 "conv": "stdcall",
 "params": [
 {
