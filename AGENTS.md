@@ -11,7 +11,7 @@ Both names, tool names and contributions must be visible on the main application
 
 If a UI is replaced or moved, migrate the credits to the replacement front page and About section and update the tests to verify the actual new surfaces.
 
-For emulator testing, permanently acknowledge **xemu project / Matt Borgerson (mborgerson) and contributors** for the Copyright-Free Xbox HDD Image (https://github.com/xemu-project/xemu-hdd-image). Retain the official release link (https://github.com/xemu-project/xemu-hdd-image/releases) in the firmware setup UI, shared credits and README. Do not conflate this public disk image with the user-supplied MCPX ROM or BIOS; never bundle or upload private firmware. Preserve the upstream notices and do not assume a separate software license when none is stated.
+For emulator testing, permanently acknowledge **xemu project / Matt Borgerson (mborgerson) and contributors** for the Copyright-Free Xbox HDD Image (https://github.com/xemu-project/xemu-hdd-image). Retain the official release link (https://github.com/xemu-project/xemu-hdd-image/releases) in the firmware setup UI, shared credits and README. XBETune supplies this public HDD automatically from pinned release 1.0, verifies official asset size and any published digest, validates standalone QCOW2 format, and checks cached bytes against recorded local SHA-256. No manual HDD download is required; custom HDD selection is optional. Do not conflate this public disk image with the user-supplied MCPX ROM or BIOS; never bundle or upload private firmware. Preserve the upstream notices and do not assume a separate software license when none is stated.
 
 ## Mandatory whole-game executable scope
 

@@ -29,7 +29,7 @@ class ToolDialog(W.QDialog):
         super().__init__(parent);self.setWindowTitle(tr("Testing tools"));self.resize(570,300)
         self.worker=None;self.labels={};self.buttons=[];self.initial_key=key
         root=W.QVBoxLayout(self)
-        info=W.QLabel(tr("Install tools needed for testing. xemu still requires your own compatible BIOS, MCPX boot ROM and hard disk image configured separately."))
+        info=W.QLabel(tr("Install tools needed for testing. xemu requires your own compatible BIOS and MCPX boot ROM. XBETune automatically prepares the public test HDD."))
         info.setWordWrap(True);root.addWidget(info)
         for k,t in tm.TOOLS.items():
             group=W.QGroupBox(f"{t.name} · {t.version}");v=W.QVBoxLayout(group)
