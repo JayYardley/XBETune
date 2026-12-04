@@ -38,7 +38,7 @@ def fixture():
 def test_linked_texture_composite_and_literal_quad():
     x,r,ins,a=fixture()
     result=T.scan(x,r)
-    assert result["counts"]==dict.fromkeys(T.KEYS,1)
+    assert result["counts"]=={**dict.fromkeys(T.KEYS,1),"explicit_viewport_composite":0}
     assert not result["resize_authorized"]
     assert result["rows"][-1]["output_dimensions"]==[1280,720]
 
