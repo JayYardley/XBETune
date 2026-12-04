@@ -12,10 +12,10 @@ class Worker(QtCore.QThread):
         except Exception as e:self.failed.emit(str(e))
 
 class RetestDialog(W.QDialog):
-    def __init__(self,folder,s,report_dir,packer,converter,parent=None):
+    def __init__(self,folder,s,report_dir,packer,converter,parent=None,*,reservation=False):
         super().__init__(parent);self.worker=None;self.retest=None;self.sample=None;self.output=None;self.result_data=None
         self.report_dir=report_dir
-        self.setWindowTitle("Investigate failed patch");self.resize(650,350)
+        self.setWindowTitle("Measure allocation-order result" if reservation else "Investigate failed patch");self.resize(650,350)
         v=W.QVBoxLayout(self)
         self.note=W.QLabel("Selecting a supported diagnostic automatically…");self.note.setWordWrap(True);v.addWidget(self.note)
         self.status=W.QLabel("");self.status.setWordWrap(True);v.addWidget(self.status)
@@ -28,7 +28,10 @@ class RetestDialog(W.QDialog):
         self.outcome=W.QComboBox();self.outcome.addItems(["black_screen","freeze","crash","distorted","slow","fmv","hud","no_improvement","works"]);v.addWidget(self.outcome)
         self.save=W.QPushButton("Save diagnostic result");self.save.clicked.connect(self.save_result);v.addWidget(self.save)
         self.close_btn=W.QPushButton("Close");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn)
-        self.start(lambda:D.Retest(folder,s,packer,converter),self.loaded)
+        if reservation:
+            from .reservation_retest import OrderingRetest
+            self.start(lambda:OrderingRetest(folder,s,packer,converter,report_dir),self.loaded)
+        else:self.start(lambda:D.Retest(folder,s,packer,converter),self.loaded)
     def refresh(self):
         busy=self.worker is not None
         self.prepare.setEnabled(not busy and self.retest is not None)
@@ -65,8 +68,12 @@ class RetestDialog(W.QDialog):
     def prepared(self,path):
         self.output=path;self.sample=None
         from .test_guidance import diagnostic_test
-        self.note.setText(self.note.text()+"\n\n"+diagnostic_test(self.retest.parent_history.get("when","unknown")))
-        self.status.setText("Run this separate diagnostic build on the same Xbox, reproduce the failure, then read the diagnostic. "+str(path)+self.retest.media_note)
+        if self.retest.mode=="reservation_outcome":
+            from .test_guidance import automatic_test
+            instructions="Repeat the same startup, save and scene as the previous uninstrumented ordering test. If the game freezes or loses picture, attempt the diagnostic read before restarting; if unreachable, report the visible outcome without a capture.\n\n"+automatic_test()
+        else:instructions=diagnostic_test(self.retest.parent_history.get("when","unknown"))
+        self.note.setText(self.note.text()+"\n\n"+instructions)
+        self.status.setText(("Run this separate measured build on the same Xbox and repeat the previous test checkpoint, then read the diagnostic before restarting. " if self.retest.mode=="reservation_outcome" else "Run this separate diagnostic build on the same Xbox, reproduce the failure, then read the diagnostic. ")+str(path)+self.retest.media_note)
     def open_output(self):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self.output if self.output.is_dir() else self.output.parent)))
     def transfer_game(self):
@@ -110,6 +117,9 @@ class RetestDialog(W.QDialog):
             if pressure:
                 stats=pressure["statistics"]
                 message+=" Linked failure-time available bytes: "+str(stats["available_pages"]*4096)+"." if stats["statistics_status"]==0 else " Linked statistics query failed."
+        if sample.get("mode")=="reservation_outcome":
+            from .reservation_probe import description
+            message+=" "+description(sample)
         self.status.setText(message+" Select the observed result and save.")
     def save_result(self):
         if self.sample is None and W.QMessageBox.question(self,"No capture","Save only the observed diagnostic outcome, without memory evidence?")!=W.QMessageBox.Yes:return

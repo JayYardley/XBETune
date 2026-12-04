@@ -22,7 +22,7 @@ def eligible(s):
     return (s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") is True
             and s.get("hardware",{}).get("environment")=="original_xbox"
             and A.confirmed_baseline(s)
-            and str(last.get("key","")).startswith("plan:") and last.get("outcome") in FAILURES
+            and str(last.get("key","")).startswith("plan:") and last.get("stage")!="allocation-order-720p" and last.get("outcome") in FAILURES
             and len(s.get("reports",[]))<20)
 
 def bounded_json(path):
@@ -194,7 +194,8 @@ class Retest:
         r["diagnostic_parent_report_id"]=self.parent_history["report_id"]
         # One separately identified retest per parent. Never replace the
         # parent report or include this as a normal candidate result.
-        r["report_id"]=R.sha256((self.s["id"]+":diagnostic:"+self.parent.sha256()).encode()).hexdigest()[:32]
+        namespace=":reservation:" if self.mode=="reservation_outcome" else ":diagnostic:"
+        r["report_id"]=R.sha256((self.s["id"]+namespace+self.parent.sha256()).encode()).hexdigest()[:32]
         path=Path(report_dir)/(r["report_id"]+".json")
         if path.exists():
             old=bounded_json(path)

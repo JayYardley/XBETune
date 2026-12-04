@@ -28,7 +28,7 @@ def identity(r):
     return {"report_id":r["report_id"],"source_sha256":r["source_sha256"],"patched_sha256":r["patched_sha256"],
             "plan_sha256":R.hashval(r.get("plan_sha256")),"outcome":r["outcome"],"baseline":R.enum(r.get("baseline"),R.TRI),
             "stage":R.token(r.get("stage"),120),"hardware":h,"issues":issues,
-            "diagnostic":r.get("stage")=="diagnostic-retest",
+            "diagnostic":r.get("stage") in ("diagnostic-retest","allocation-order-diagnostic"),
             "parent_sha256":R.hashval(r.get("diagnostic_parent_sha256")),
             "parent_plan_sha256":R.hashval(r.get("diagnostic_parent_plan_sha256")),
             "parent_report_id":r.get("diagnostic_parent_report_id") if isinstance(r.get("diagnostic_parent_report_id"),str) and len(r["diagnostic_parent_report_id"])==32 and all(c in "0123456789abcdef" for c in r["diagnostic_parent_report_id"]) else ""}
@@ -90,6 +90,8 @@ def build(records):
             # A public counter sample is only an observation; validated
             # numeric summaries allow disagreement to be detected.
             row["counts"]=clean_counts(r.get("stage_probe"))
+            from .reservation_probe import clean as clean_reservation
+            row["reservation_outcome"]=clean_reservation(r.get("stage_probe"))
             from .memory_checkpoints import clean_profile
             profile=clean_profile(r.get("memory_checkpoints"),r["patched_sha256"])
             row["memory_checkpoints"]=profile["summary"] if profile else None
@@ -109,14 +111,14 @@ def build(records):
     for r in rows:
         if r["diagnostic"]:
             parent=by_id.get(r["parent_report_id"])
-            linked=bool(parent and not parent["diagnostic"] and parent["outcome"] in FAILURES and parent["baseline"]=="yes" and r["baseline"]=="yes"
+            linked=bool(parent and not parent["diagnostic"] and (parent["outcome"] in FAILURES or parent["stage"]=="allocation-order-720p" and parent["outcome"]=="works") and parent["baseline"]=="yes" and r["baseline"]=="yes"
                    and r["source_sha256"]==parent["source_sha256"] and r["parent_sha256"]==parent["patched_sha256"]
                    and r["parent_plan_sha256"] and r["parent_plan_sha256"]==parent["plan_sha256"]
                    and r["patched_sha256"] not in (parent["patched_sha256"],parent["source_sha256"])
                    and r["hardware"]==parent["hardware"] and complete(r["hardware"]))
             diagnostics.append({"report_id":r["report_id"],"parent_report_id":r["parent_report_id"],"parent_sha256":r["parent_sha256"],
                                 "status":"matching_report_identity" if linked else "unlinked_or_incomplete",
-                                "reproduced_outcome":bool(linked and r["outcome"]==parent["outcome"]),"lead":r["lead"],"issues":r["issues"]})
+                                "reproduced_outcome":bool(linked and r["outcome"]==parent["outcome"]),"lead":r["lead"],"issues":r["issues"],"reservation_outcome":r["reservation_outcome"]})
             continue
         h=r["hardware"]
         # Incomplete hardware never forms a compatibility cohort.

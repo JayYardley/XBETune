@@ -224,6 +224,8 @@ class AutomaticWindow(W.QMainWindow):
             if can_diagnose(s):self.button("Investigate failed patch…",self.diagnostic_retest,True)
             from .allocation_reorder import eligible as can_order
             if can_order(s):self.button("Investigate earlier graphics allocation…",self.allocation_order,True)
+            from .reservation_retest import eligible as can_measure_order
+            if can_measure_order(s):self.button("Measure allocation-order result…",self.measure_order,True)
             from .combined_pacing import eligible as can_pace
             if can_pace(s):self.button("Investigate higher frame rate on working HD test…",self.combined_pacing)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
@@ -271,6 +273,18 @@ class AutomaticWindow(W.QMainWindow):
         if result["patched_sha256"]!=c["sha256"]:raise P.PipelineError("Deployment does not match current test")
         c["deployment"]=result;P.save(self.folder,self.session);self.render()
         self.status.setText("All "+str(result["files_verified"])+" files verified. Launch default.xbe using the Xbox dashboard file manager.")
+
+    def measure_order(self):
+        if self.busy() or not self.session:return
+        from .diagnostic_retest_ui import RetestDialog
+        from .failure_diagnosis import classify
+        d=RetestDialog(self.folder,copy.deepcopy(self.session),self.report_dir,configured("xdvdfs"),configured("xverter"),self,reservation=True)
+        if d.exec() and d.result_data:
+            r=d.result_data
+            if r["report_id"] not in self.session["reports"]:self.session["reports"].append(r["report_id"])
+            P.save(self.folder,self.session);self.render()
+            summary=classify(r);self.status.setText(summary["observation"]+" "+summary["next_action"])
+            self.open_report_draft(r["report_id"])
 
     def allocation_order(self):
         if self.busy() or not self.session:return

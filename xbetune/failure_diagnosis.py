@@ -39,6 +39,16 @@ def classify(report):
         return {"code":code,"observation":observation,"next_action":next_action,"memory_priority":memory}
     if report.get("baseline")!="yes":
         return result("baseline_unknown","Original compatibility not established.","Confirm the unmodified game first.")
+    from .reservation_probe import clean as clean_reservation
+    reservation=clean_reservation(report.get("stage_probe"))
+    if reservation:
+        c=reservation["classification"]
+        if c=="not_reached":return result("reservation_not_reached","The selected guarded ordering block was not observed.","Check the correct test executable and earlier initialization failure.")
+        if c=="incomplete":return result("reservation_incomplete","A selected reservation invocation had not completed at capture.","Repeat at a stable checkpoint; do not infer which request failed without a return observation.")
+        if reservation["reserved_a_null"]:return result("reservation_shifted_failure","Early reservation succeeded but the earlier engine allocation returned null.","Do not promote this ordering as a memory fix. Investigate actual available pages and graphics memory reductions.",True)
+        if reservation["fallback_a_null"] or reservation["fallback_b_null"]:return result("reservation_fallback_failure","An allocation returned null on the original-order fallback path.","Retain original and alternative tested builds; investigate allocation constraints.",True)
+        if reservation["early_success"] and not reservation["early_null"]:return result("reservation_both_returned","Both selected requests returned non-null in the measured ordering path.","Compare the visible outcome with the uninstrumented test. Other initialization or rendering failures remain possible.")
+        return result("reservation_fallback_returned","Fallback occurred and the measured requests returned non-null.","Do not attribute improvement to early reservation alone; compare the uninstrumented result.")
     if report.get("outcome") in ("works","no_patch","unknown"):
         return result("no_failure_evidence","No failed patched test established.","Continue normal verification.")
     probe=report.get("stage_probe")

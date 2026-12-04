@@ -88,11 +88,20 @@ def manifest_report(m,obs,hardware,identity=None):
     from .strategy_knowledge import clean as clean_strategy
     strategy=clean_strategy(m.get("strategy_signature"))
     if strategy is not None and report["stage"]=="research-"+strategy["kind"]+"-"+report["plan_sha256"][:16] and report["plan_sha256"]:report["strategy_signature"]=strategy
+    ordering=clean_allocation_order_evidence(m.get("allocation_order_evidence"))
+    if report["stage"] in ("allocation-order-720p","allocation-order-diagnostic") and ordering is not None:report["allocation_order_evidence"]=ordering
     pacing=clean_combined_pacing(m.get("combined_pacing_evidence"))
     if report["stage"]=="combined-pacing-720p" and pacing is not None:report["combined_pacing_evidence"]=pacing
     recovery=clean_heap_recovery(m.get("heap_recovery_evidence"))
     if (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")) and recovery is not None:report["heap_recovery_evidence"]=recovery
     return report
+
+def clean_allocation_order_evidence(v):
+    if not isinstance(v,dict) or any(not hashval(v.get(k)) for k in ("parent_sha256","diagnostic_sha256")):return None
+    rid=v.get("diagnostic_report_id");sizes=v.get("request_bytes")
+    if not isinstance(rid,str) or not re.fullmatch("[a-f0-9]{32}",rid) or not isinstance(sizes,list) or len(sizes)!=2 or any(type(n)!=int or not 0<n<=256*1048576 for n in sizes) or sizes[0]>=sizes[1]:return None
+    if v.get("allocator_ordinal") not in (165,166) or type(v.get("crosses_initialization_gap"))!=bool or v.get("null_reservation_fallback") is not True:return None
+    return {k:v[k] for k in ("parent_sha256","diagnostic_sha256","diagnostic_report_id","request_bytes","allocator_ordinal","crosses_initialization_gap","null_reservation_fallback")}
 
 def clean_combined_pacing(value):
     if not isinstance(value,dict):return None
@@ -513,7 +522,13 @@ def add_memory_checkpoints(report,profile):
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
-    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","allocation_order_trace","arena_usage","arena_highwater","arena_multi"):return False
+    if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","allocation_order_trace","reservation_outcome","arena_usage","arena_highwater","arena_multi"):return False
+    if mode=="reservation_outcome":
+        from .reservation_probe import clean
+        result=clean(sample)
+        if result is None:return False
+        report["stage_probe"]=result
+        return True
     if mode=="allocation_order_trace":
         from .allocation_order_probe import clean
         result=clean(sample)

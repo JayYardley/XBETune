@@ -33,6 +33,11 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         old=source.read_va(call,6)
         if not old or old[:2]!=b"\xff\x15":raise PatchError("Invalid original allocator hook")
         d["slot"]=struct.unpack_from("<I",old,2)[0];d["ordinal"]=source.kernel_imports.get(d["slot"])
+    if mode=="reservation_outcome":
+        from .reservation_probe import validate
+        if not isinstance(pair_info,dict):raise PatchError("Missing reservation identity")
+        d.update({k:pair_info[k] for k in ("ordinal","first_block","later_block","gap")})
+        validate(patched,d)
     if mode=="allocation_order_trace":
         from .allocation_order_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing paired allocator identity")
@@ -87,6 +92,9 @@ def validate_descriptor(path):
     if mode=="arena_highwater":
         from .arena_highwater import validate
         hook,stub,_=validate(x,d);return d,hook,stub
+    if mode=="reservation_outcome":
+        from .reservation_probe import validate
+        hook,stub=validate(x,d);return d,hook,stub
     if mode=="allocation_order_trace":
         from .allocation_order_probe import validate
         hook,stub,_=validate(x,d);return d,hook,stub
@@ -154,6 +162,9 @@ def capture(path,monitor):
         _,_,sig=validate(x,d)
         if any(read(va,len(raw))!=raw for va,raw in sig):raise DebugError("Running arena code does not match")
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"arena_highwater",**capture_highwater(read,d["storage"],d["capacity"])}
+    if d["mode"]=="reservation_outcome":
+        from .reservation_probe import capture as capture_reservation
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**capture_reservation(read,d["storage"])}
     if d["mode"]=="allocation_order_trace":
         from .allocation_order_probe import capture as capture_order,validate
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))

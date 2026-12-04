@@ -80,7 +80,7 @@ def check_constraints(args,ram,statistics):
         second=(first+leading+align-1)//align*align
         if second+trailing>upper:raise PatchError("Combined rounded requests cannot fit the clipped aligned physical window")
 
-def guarded_blob(cave,end,a,b,gap=b""):
+def guarded_blob(cave,end,a,b,gap=b"",*,storage=None):
     """Attempt B first. Null B restores entry state and executes original A,B.
     A successful B is retained on the stack, with no duplicate B request.
     The original entry GPRs/flags are restored before A on both paths.
@@ -88,24 +88,30 @@ def guarded_blob(cave,end,a,b,gap=b""):
     publication order is A, initialization gap, B. Extra stack use and
     effects of the failed early kernel call still require real testing.
     """
+    from .reservation_probe import inc,result_count
     c=Code(cave)
+    inc(c,storage,"entered")
     # Entry frame: PUSHFD + PUSHAD (36 bytes).
     c.emit(b"\x9c\x60"+b[:-5])
     # Preserve B flags across the null test.
     c.emit(b"\x9c\x85\xc0");c.jump(b"\x0f\x84","fallback")
-    c.emit(b"\x9d\x9c\x60")
+    c.emit(b"\x9d");inc(c,storage,"early_success");c.emit(b"\x9c\x60")
     # Two 36-byte frames: B at ESP, entry at ESP+36.
     # Copy entry frame in reverse DWORD order. Each push moves ESP down
     # four bytes, so the source remains ESP+68 for all nine pushes.
     c.emit(b"\xff\x74\x24\x44"*9+b"\x61\x9d")
-    c.emit(a+gap)
+    c.emit(a[:-5]);result_count(c,storage,"reserved_a");c.emit(a[-5:]+gap)
     # Restore B's post-call state and discard entry frame without touching
     # EFLAGS. Publish B only after the original A store and gap.
     c.emit(b"\x61\x9d\x8d\x64\x24\x24"+b[-5:])
+    inc(c,storage,"completed_reserved")
     c.emit(b"\xe9"+_rel32(cave+len(c.data),end))
     c.label("fallback")
     # Drop B flags, restore entry GPRs/flags, then replay exact original.
-    c.emit(b"\x8d\x64\x24\x04\x61\x9d"+a+gap+b)
+    c.emit(b"\x8d\x64\x24\x04\x61\x9d")
+    inc(c,storage,"early_null")
+    c.emit(a[:-5]);result_count(c,storage,"fallback_a");c.emit(a[-5:]+gap+b[:-5])
+    result_count(c,storage,"fallback_b");c.emit(b[-5:]);inc(c,storage,"completed_fallback")
     c.emit(b"\xe9"+_rel32(cave+len(c.data),end))
     return c.finish()
 
@@ -124,10 +130,10 @@ def journal_parts(cave,pad,payload):
     if cursor!=cave+len(payload):raise PatchError("Generated ordering code was not fully decoded")
     a=start-cave
     if a<len(payload):out.append((start,pad[a:],payload[a:]))
-    if not out or len(out)>4:raise PatchError("Ordering journal exceeds supported replay limit")
+    if not out or len(out)>8:raise PatchError("Ordering journal exceeds supported replay limit")
     return out
 
-def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None):
+def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None,observe=False,storage=None,details=None):
     rows,limited=D.audit(x,res)
     matches=[r for r in rows if (r.earlier,r.later)==(first,later) and r.status in D.SUPPORTED and r.larger_later]
     if limited or len(matches)!=1:raise PatchError("No unique complete local ordering lead")
@@ -164,17 +170,30 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     # original sequence on a null early return. No persistent pointer cache.
     # Original code remains one replayable journal span.
     if len(old)>64:raise PatchError("Original ordering span exceeds replayable journal size")
-    n=len(guarded_blob(start,end,*blocks,gap))
+    from .reservation_probe import SAMPLE_BYTES
+    if not observe and storage is not None:raise PatchError("Unexpected observation storage")
+    n=len(guarded_blob(start,end,*blocks,gap,storage=0x10000 if observe else None))
     avoid=[(start,end)]+[(v,v+4) for v in (*row.slots,*slots,*gap_slots)]
+    if storage is not None:avoid.append((storage,storage+SAMPLE_BYTES))
     if cave is None:
         found=PlacementIndex(res).find(n,executable=True,exclude=avoid,limit=1)
         if not found:raise PatchError("No verified executable padding for ordering experiment")
         cave=found[0]
     if any(cave<b and a<cave+n for a,b in avoid):raise PatchError("Reorder code overlaps allocation or pointer storage")
     pad=storage_check(x,res,cave,n,exec=True)
+    if observe:
+        if storage is None:
+            found=PlacementIndex(res).find(SAMPLE_BYTES,writable=True,exclude=avoid+[(cave,cave+n)],limit=1)
+            if not found:raise PatchError("No verified observation storage")
+            storage=found[0]
+        if storage%4 or any(storage<b and a<storage+SAMPLE_BYTES for a,b in [(start,end),(cave,cave+n)]+[(v,v+4) for v in (*row.slots,*slots,*gap_slots)]):raise PatchError("Observation storage overlaps ordering code or data")
+        storage_check(x,res,storage,SAMPLE_BYTES,write=True)
+        sec=x.section_of_va(storage)
+        if not sec or not sec.flags&2 or sec.executable:raise PatchError("Observation storage must be preloaded writable data")
     sec=x.section_of_va(cave)
     if not sec or not sec.flags&2:raise PatchError("Reorder code must be preloaded")
-    body=guarded_blob(cave,end,*blocks,gap)
+    body=guarded_blob(cave,end,*blocks,gap,storage=storage)
+    if details is not None:details.update(call=start,cave=cave,storage=storage,ordinal=ordinal,first_block=blocks[0].hex(),later_block=blocks[1].hex(),gap=gap.hex())
     if len(body)!=n:raise PatchError("Ordering placement size changed")
     redirect=b"\xe9"+_rel32(start,cave)+b"\x90"*(len(old)-5)
     key="allocation-reorder-"+str(first)
@@ -182,9 +201,8 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     parts.append(("redirect",start,old,redirect))
     return [Recipe(key+"-"+name,"Guarded earlier allocation; fallback to original sequence on null",va,expected,new,category="allocation ordering",group=key,depends_on=[key+"-"+other for other,*_ in parts if other!=name]) for name,va,expected,new in parts]
 
-def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
-    if reviewed is not True or not eligible(s):raise PatchError("Requires reviewed eligible failed HD session")
-    folder=Path(folder).resolve()
+def verified_input(folder,s,packer,converter,report_dir,progress=lambda t:None,stopped=lambda:False):
+    if not eligible(s):raise PatchError("Requires eligible failed HD session")
     h=s["history"][-1];link=s["diagnostic_links"][h["sha256"]]
     records=A.session_reports(s,report_dir)
     reports={r["report_id"]:r for r in records}
@@ -196,12 +214,20 @@ def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,pro
     retest.verify_local()
     d=retest.d
     if d.get("patched_sha256")!=report["patched_sha256"] or d.get("ordinal") not in (165,166) or d.get("later_ordinal")!=d.get("ordinal") or "release" not in d or "stats_slot" not in d or retest.parent_manifest.get("target_resolution")!=[1280,720]:raise PatchError("Diagnostic descriptor or HD target differs")
+    progress("Auditing allocation consumers and preparing isolated ordering edit…")
+    res=Analyzer(retest.parent,learn=False,cancel=stopped).run()
+    statistics=clean(report["stage_probe"])["failure_pressure"]["statistics"]
+    if statistics["allocator_ordinal"]!=d["later_ordinal"]:raise PatchError("Diagnostic allocator family differs")
+    if stopped():raise PatchError("Cancelled")
+    return retest,res,sizes,statistics,report
+
+def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
+    if reviewed is not True:raise PatchError("Requires reviewed eligible failed HD session")
+    folder=Path(folder).resolve();h=s["history"][-1]
+    retest,res,sizes,statistics,report=verified_input(folder,s,packer,converter,report_dir,progress,stopped)
+    d=retest.d
     with A.source_game(s["source"],packer,converter) as (x,media):
         A.checked_source(s,x)
-        progress("Auditing allocation consumers and preparing isolated ordering edit…")
-        res=Analyzer(retest.parent,learn=False,cancel=stopped).run()
-        statistics=clean(report["stage_probe"])["failure_pressure"]["statistics"]
-        if statistics["allocator_ordinal"]!=d["later_ordinal"]:raise PatchError("Diagnostic allocator family differs")
         edits=build(retest.parent,res,d["call"],d["later"],sizes,ordinal=d["ordinal"],ram=s["hardware"]["ram_mb"],statistics=statistics)
         originals=[Recipe("parent-"+str(i),"Reproduce failed graphics edit",va,x.read_va(va,len(raw)),raw,category="tested graphics parent") for i,(va,raw) in enumerate(retest.spans)]
         if any(r.va<p.va+len(p.new) and p.va<r.va+len(r.new) for r in edits for p in originals):raise PatchError("Ordering overlaps parent edits")
