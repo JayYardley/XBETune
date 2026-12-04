@@ -27,7 +27,7 @@ RESULTS={0:"not_attempted",1:"destination_hresult_failure",2:"destination_null",
          12:"ambiguous_destination_output"}
 
 def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False):
-    if pixels and normalized:raise PatchError("Separate diagnostic stages required")
+    norm_state=state+(P.SIZE-SIZE if pixels else 0)
     def a(k):return u32(state+k)
     def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
     def load(k):c.emit(b"\xa1"+a(k))
@@ -103,7 +103,7 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
                 idle("draw_submit_end",9)
                 put(STATUS,8)
                 c.label("draw_submit_end")
-            if normalized:N.emit(c,state,apis,cfg,submit)
+            if normalized:N.emit(c,norm_state,apis,cfg,submit)
             else:submit()
             c.label("draw_callback_end")
         S.emit(c,state+SB_BASE,apis,{**cfg,"dimensions":[1280,720]},
@@ -130,10 +130,11 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
     put(STATUS,11);put(QUARANTINE,1)
     c.label("draw_after_restore")
     if normalized:
-        N.final(c,state,cfg)
+        N.final(c,norm_state,cfg)
+        shift=norm_state-state
         for off in (N.RENDER+N.R.STATUS,N.SAMPLER+N.T.STATUS):
-            cmp(off,4);je("norm_failed")
-        cmp(N.FINAL,0);je("norm_checked")
+            cmp(shift+off,4);je("norm_failed")
+        cmp(shift+N.FINAL,0);je("norm_checked")
         c.label("norm_failed");put(QUARANTINE,1)
         cmp(STATUS,11);je("norm_checked")
         put(STATUS,10)
@@ -149,11 +150,10 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
     c.label("draw_finish");put(DEST,0);put(PIXEL,0)
 
 def summarize(raw,allocation,cfg,*,pixels=False,normalized=False):
-    if pixels and normalized:raise PatchError("Separate diagnostic stages required")
-    if len(raw)!=(N.SIZE if normalized else P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
+    if len(raw)!=(N.SIZE+(P.SIZE-SIZE if pixels else 0) if normalized else P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
     status,q,dest,hr,owned,released,clears,draw,idles,pixel,refs,rr=struct.unpack_from("<12I",raw,STATUS)
     retained=pixels and struct.unpack_from("<I",raw,P.STATUS)[0]==2
-    if pixels:P.layout(raw,cfg)
+    if pixels:P.layout(raw[:P.SIZE],cfg)
     b=B.summarize(raw[:B.SIZE],allocation,cfg)
     sb_raw=bytes(48)+raw[SB_BASE+48:SB_BASE+S.SIZE]
     sb=S.summarize(sb_raw,{}, {**cfg,"dimensions":[1280,720]})
@@ -188,4 +188,4 @@ def summarize(raw,allocation,cfg,*,pixels=False,normalized=False):
             "nominal_destination_pixel_bytes":1280*720*G.COLOR[cfg["color_format"]],
             "pixels_verified":False,"gpu_completion_verified":False,
             "all_graphics_state_restored_verified":False,"hd_output_verified":False}
-    return N.summarize(raw,result) if normalized else result
+    return N.summarize(raw[:SIZE]+raw[P.SIZE:] if pixels else raw,result) if normalized else result
