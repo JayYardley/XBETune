@@ -29,6 +29,11 @@ def return_recipes(xbe,analysis,call,cave,storage):
 def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
     d={"schema":"xbetune-stage-probe-v1","source_sha256":source.sha256(),"patched_sha256":patched.sha256(),
             "output_filename":Path(filename).name,"call":call,"cave":cave,"storage":storage,"mode":mode}
+    if mode=="persistent_scene_reuse":
+        from .persistent_scene_probe import validate
+        if not isinstance(pair_info,dict):raise PatchError("Missing reuse identities")
+        d.update({k:pair_info[k] for k in ("scene_configuration","scene_target","scene_apis","scene_presentation_argc","reuse_boundaries")})
+        validate(patched,d)
     if mode=="frame_lifecycle":
         from .frame_lifecycle_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing lifecycle identities")
@@ -101,6 +106,10 @@ def validate_descriptor(path):
     call,cave,storage=(d.get(k) for k in ("call","cave","storage"))
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in (call,cave,storage)) or storage%4:raise DebugError("Invalid probe addresses")
     mode=d.get("mode")
+    if mode=="persistent_scene_reuse":
+        from .persistent_scene_probe import validate
+        hook,stub,_=validate(x,d)
+        return d,hook,stub
     if mode=="frame_lifecycle":
         from .frame_lifecycle_probe import validate
         hook,stub,_=validate(x,d)
@@ -162,6 +171,22 @@ def capture(path,monitor):
     def read(va,n):return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
     if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub:
         raise DebugError("Running title does not contain the exact probe hook")
+    if d["mode"]=="persistent_scene_reuse":
+        from .persistent_scene_probe import validate,capture as capture_reuse
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,hooks=validate(x,d)
+        signatures=[(va,x.read_va(va,16)) for va in sorted({d["scene_target"],*d["scene_apis"].values(),*[r[1] for r in d["reuse_boundaries"]]})]
+        def verify():
+            if any(read(va,len(h))!=h for va,h in hooks) or read(d["cave"],len(stub))!=stub:
+                raise DebugError("Reuse hook differs")
+            if any(raw is None or len(raw)!=16 or read(va,16)!=raw for va,raw in signatures):
+                raise DebugError("Reuse target identity differs")
+        verify()
+        result=capture_reuse(read,d["storage"],d["scene_configuration"])
+        verify()
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
+                "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
     if d["mode"]=="frame_lifecycle":
         from .frame_lifecycle_probe import validate,capture as capture_lifecycle
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
