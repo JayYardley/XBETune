@@ -6,6 +6,10 @@ on:
     paths:
       - 'xbetune/**'
       - 'tests/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'docs/README-DEBUG.txt'
+      - 'docs/README-DIAG-OVERLAY.txt'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - 'tools/launch_diag_overlay.py'
@@ -16,6 +20,10 @@ on:
     paths:
       - 'xbetune/**'
       - 'tests/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'docs/README-DEBUG.txt'
+      - 'docs/README-DIAG-OVERLAY.txt'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
       - 'tools/launch_diag_overlay.py'
