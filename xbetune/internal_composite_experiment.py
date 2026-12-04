@@ -12,6 +12,7 @@ from .display_compatibility import COLOR,DEPTH
 
 TARGET=(1280,720)
 SCALES=((1152,648),(1024,576),(960,540))
+LINEAR_DEPTH=(0x2e,0x2f,0x30,0x31)
 
 def _variants(x,res,*,target=TARGET,cable="component"):
     from .test_lab import Experiment
@@ -28,7 +29,7 @@ def _variants(x,res,*,target=TARGET,cable="component"):
     # Both viewports must have explicit checked sites. The output viewport
     # and all output geometry are intentionally excluded from edits.
     depth=r.get("depth")
-    if depth is not None and (depth["dimensions"]!=list(TARGET) or depth["format"] not in DEPTH):return []
+    if depth is not None and (depth["dimensions"]!=list(TARGET) or depth["format"] not in LINEAR_DEPTH):return []
     groups=[r["creation_sites"],iv["sites"]]+([depth["creation_sites"]] if depth else [])+[ov["sites"]]
     sites=[s for g in groups for s in g]
     if any(s is None for s in sites):return []
@@ -110,7 +111,7 @@ def variants(x,res,*,target=TARGET,cable="component"):
 def preflight(x,res,experiment):
     """Reconstruct the complete exact reviewed composite group, not just a label."""
     def is_composite(r):
-        return r.category=="internal resolution" or (r.group or "").startswith("internal-composite-") or r.id.startswith("internal-composite-")
+        return (r.group or "").startswith("internal-composite-") or r.id.startswith("internal-composite-")
     if not experiment.key.startswith("internal-composite-") and not any(is_composite(r) for r in experiment.recipes):return []
     def identity(r):
         return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
