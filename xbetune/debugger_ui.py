@@ -6,8 +6,8 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live
     def run(self):
         try:
             if self.surface_prepare:
@@ -18,6 +18,8 @@ class QueryWorker(QtCore.QThread):
                     result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested,continuous=kind=="ledger")
                 else:result=prepare(path,out,kind,reviewed=True,stopped=self.isInterruptionRequested)
                 self.success.emit({"schema":"xbetune-surface-probe-prepared-v1","output_directory":str(out),"descriptor":result});return
+            if self.multi_live:
+                self.run_multi_live();return
             if self.heartbeat:
                 self.run_heartbeat();return
             from . import debug_configuration as DC
@@ -49,6 +51,31 @@ class QueryWorker(QtCore.QThread):
             self.success.emit(DC.attach(result,scope))
         except Exception as exc:self.failure.emit(str(exc))
 
+    def run_multi_live(self):
+        import time
+        from .multi_live import Session
+        from .xbdm_reader import DebugError
+        bundle,root,heartbeat=self.multi_live
+        session=Session(bundle,root,heartbeat=heartbeat,reviewed=True)
+        deadline=time.monotonic()+1800
+        try:
+            while not self.isInterruptionRequested() and time.monotonic()<deadline:
+                start=time.monotonic()
+                try:
+                    with Monitor(self.host) as m:result=session.tick(m)
+                except (OSError,DebugError) as exc:
+                    # A title switch may interrupt an in-flight read. Only
+                    # resume automatically when a fresh monitor confirms
+                    # a different running path; never retry a refused write.
+                    with Monitor(self.host) as m:current=m.running_image().casefold()
+                    if current==session.last_path or session.last_path is None:raise exc
+                    result={"schema":"xbetune-multi-live-v1","status":"switch_detected",
+                            "guest_connected_verified":False}
+                self.success.emit(result)
+                while not self.isInterruptionRequested() and time.monotonic()-start<2:self.msleep(50)
+        finally:
+            self.success.emit({"schema":"xbetune-multi-live-v1","status":"stopped",
+                               "run_id":session.run,"guest_connected_verified":False})
     def run_heartbeat(self):
         import time
         from .reviewed_heartbeat import ReviewedHeartbeat
@@ -85,6 +112,7 @@ class DebuggerTab(W.QWidget):
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         self.runtime_btn=W.QPushButton("Read active INI runtime state…");self.runtime_btn.clicked.connect(self.read_runtime);v.addWidget(self.runtime_btn)
         self.heartbeat_btn=W.QPushButton("Connect reviewed overlay…");self.heartbeat_btn.clicked.connect(self.start_heartbeat);v.addWidget(self.heartbeat_btn)
+        self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
         row=W.QHBoxLayout()
         self.arena_btn=W.QPushButton("Sample arena usage from running XBE…");self.arena_btn.clicked.connect(self.read_arena);row.addWidget(self.arena_btn)
@@ -129,7 +157,7 @@ class DebuggerTab(W.QWidget):
         self.worker.finished.connect(self.ready);self.worker.start()
     def ready(self):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
-        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.pending_checkpoint=None
+        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -149,7 +177,7 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts),configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def stop_arena(self):
-        if self.busy() and (self.worker.arena or self.worker.heartbeat or self.worker.surface_prepare):self.worker.requestInterruption()
+        if self.busy() and (self.worker.arena or self.worker.heartbeat or self.worker.surface_prepare or self.worker.multi_live):self.worker.requestInterruption()
     def prepare_surface(self):
         if self.busy():return
         from pathlib import Path
@@ -168,6 +196,24 @@ class DebuggerTab(W.QWidget):
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
         self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger")[choices.index(selected)]))
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
+    def start_multi_live(self):
+        if self.busy():return
+        from pathlib import Path
+        manifest,_=W.QFileDialog.getOpenFileName(self,"Select multi-executable diagnostic export","","Diagnostic bundle (multi-diagnostics.json)")
+        if not manifest:return
+        root,ok=W.QInputDialog.getText(self,"Deployed combined game","Enter exact console game root (for example D:\\\\ or E:\\\\Games\\\\Game):")
+        if not ok:return
+        choice=W.QMessageBox.question(self,"Follow game diagnostics",
+            "Connect to your own debug-enabled Xbox running the selected combined game. Verify the reported running path, local probe code and remote INI for each observed executable. Save local per-executable snapshots for up to 30 minutes. Enable reviewed red/green heartbeat writes as well? Yes enables only verified dedicated mailbox writes; No keeps this session read-only.",
+            W.QMessageBox.Yes|W.QMessageBox.No|W.QMessageBox.Cancel,W.QMessageBox.No)
+        if choice==W.QMessageBox.Cancel:return
+        self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
+        for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
+                  self.multi_live_btn,self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
+        self.stop_btn.setEnabled(True);self.out.setPlainText("Checking combined game and connecting to its running executable…")
+        self.worker=QueryWorker(self.host.text(),self,multi_live=(Path(manifest).parent,root,choice==W.QMessageBox.Yes))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_heartbeat(self):
@@ -254,6 +300,8 @@ class DebuggerTab(W.QWidget):
             except (OSError,ValueError) as e:W.QMessageBox.warning(self,"Memory checkpoint not saved",str(e))
             return
         self.snapshot=result
+        if result.get("schema")=="xbetune-multi-live-v1":
+            self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-surface-probe-prepared-v1":
             self.out.setPlainText("Separate copy prepared. Run the matching executable on your test Xbox and use Read stage probe from running Xbox to select its local .xbetune-probe.json.\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-heartbeat-session-v1":
