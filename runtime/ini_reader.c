@@ -278,3 +278,46 @@ int xbt_load_hardware(const xbt_kernel *k,const unsigned char *blob,u32 blob_len
     *out=v;
     return 1;
 }
+
+
+/* Only for an independently reviewed CPU-cycle-to-time divisor in Hz.
+ * Preserve original game behavior for mode 0, mode 2, or any invalid
+ * or missing profile. Not a physical frequency measurement or command.
+ */
+int xbt_load_timing_hz(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
+                       char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    xbt_hardware v;
+    if(!out || !xbt_load_hardware(k,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v) ||
+       v.timing_mode!=1)return 0;
+    *out=v.cpu_hz;
+    return 1;
+}
+
+/* Read-only physical memory observation, based on nxdk xboxkrnl.h
+ * MM_STATISTICS (36 bytes, ordinal 181). Counts are kernel-reported,
+ * not inferred from the user profile. No allocations or GPU address
+ * window guarantees are implied.
+ */
+typedef struct {u32 length,total,available,committed,reserved,cache,pool,stack,image;} xbt_mm_stats;
+typedef u32 (XBT_STDCALL *xbt_query_memory)(xbt_mm_stats *);
+typedef struct {u32 total_pages,available_pages,budget_pages;} xbt_memory;
+int xbt_memory_budget(xbt_query_memory query,xbt_irql irql,u32 declared_mb,u32 reserve_pages,xbt_memory *out) {
+    xbt_mm_stats s={0,0,0,0,0,0,0,0,0};
+    xbt_memory v={0,0,0};
+    u32 cap;
+    if(!out)return 0;
+    *out=v;
+    if(!query || !irql || irql()!=0 || (declared_mb!=0 && declared_mb!=64 && declared_mb!=128 && declared_mb!=256))return 0;
+    s.length=sizeof(s);
+    if(query(&s)!=0 || s.length!=sizeof(s) || !s.total || s.total>65536u || s.available>s.total)return 0;
+    /* Conservative cap: never grant more than the declared RAM profile,
+     * actual reported free pages, or total reported pages. Stock on zero.
+     * Caller chooses an independently justified reserve. */
+    cap=(declared_mb?declared_mb:64u)*256u;
+    v.total_pages=s.total;v.available_pages=s.available;
+    if(cap>s.total)cap=s.total;
+    if(cap>s.available)cap=s.available;
+    v.budget_pages=cap>reserve_pages?cap-reserve_pages:0;
+    *out=v;
+    return 1;
+}

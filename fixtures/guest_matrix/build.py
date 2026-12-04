@@ -73,6 +73,35 @@ def main(nxdk,out):
         put(folder,"default.xbe",binary)
         if config is not None:put(folder,"xbetune.ini",("["+section+"]\nenabled="+str(config)+"\n").encode("ascii"))
         pack(nxdk,folder,out/("inject-"+label+".iso"))
+    # Real reviewed timing consumer: original code divides cycle counts
+    # by a writable Hz value. Identical patched XBE for all four INIs.
+    from xbetune.hardware_config import stock
+    from xbetune.ini_editor import Document
+    raw=compile_xbe(nxdk,buildroot/"timing","inject.c","#define TIMING_FIXTURE 1\n")
+    x=Xbe(raw)
+    hook=unique_va(x,b"\xb8\x48\x54\x42\x58")+5
+    cave=unique_va(x,b"XBTCAVE!")+8
+    data=unique_va(x,struct.pack("<4I",0x13579bdf,0x2468ace0,0x58425444,0x9fe18765))+16
+    hz=unique_va(x,struct.pack("<5I",0x10293847,0x56473829,0x58425454,0x8ace1357,733333333))+16
+    # Compiler may inline the fixture calculation multiple times. All
+    # such references are known by source review, select first exact DIV.
+    marker=b"\xf7\x35"+struct.pack("<I",hz)
+    reads=[x.off_to_va(i) for i in range(len(raw)) if raw.startswith(marker,i)]
+    reads=[va for va in reads if va is not None and x.section_of_va(va).executable]
+    assert reads
+    analysis=SimpleNamespace(disasm_function=lambda va:[(hook,5,"call","fixture_target")]+[(r,6,"div","dword ptr [hz]") for r in reads],funcs={},xrefs={hz:reads},branch_destinations=())
+    patched,manifest=build(x,analysis,path="default.xbe",ini_name="xbetune.ini",call_va=hook,cave_va=cave,data_va=data,reviewed=True,timing_va=hz,timing_read_va=reads[0],timing_reviewed=True)
+    (out/"timing-manifest.json").write_text(json.dumps(manifest,indent=2))
+    sec=manifest["configuration"]["section"]
+    initial=("["+sec+"]\n"+"".join(k+"="+str(v)+"\n" for k,v in stock().items())+"runtime_consumer=reviewed_timing_hz\n").encode("ascii")
+    for label,mode in (("baseline",None),("stock",0),("corrected",1),("firmware",2),("missing",None)):
+        folder=buildroot/("timing-"+label);folder.mkdir()
+        put(folder,"default.xbe",raw if label=="baseline" else patched)
+        if mode is not None:
+            doc=Document(initial)
+            doc.set_hardware(sec,{**stock(),"cpu_hz":1400000000 if mode else 733333333,"timing_mode":mode})
+            put(folder,"xbetune.ini",doc.render())
+        pack(nxdk,folder,out/("timing-"+label+".iso"))
     shutil.rmtree(buildroot)
     (out/"SHA256SUMS").write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in sorted(out.iterdir())))
 

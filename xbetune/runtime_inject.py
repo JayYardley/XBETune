@@ -16,27 +16,28 @@ SCRATCH=R.CURRENT_READER_BYTES+1
 PATH_CAPACITY=2049
 PATCH_ID="diagnostic-config"
 
-def compile_payload(base,source=None):
+def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
     """Link trusted repository C source at its actual candidate address."""
     if not 0x10000<=base<0x7fff0000:raise PatchError("Invalid runtime link address")
+    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz"):raise PatchError("Unknown runtime entry")
     source=Path(source) if source else Path(__file__).resolve().parents[1]/"runtime"/"ini_reader.c"
     tools={k:shutil.which(k) for k in ("gcc","ld","objcopy","nm")}
     if not all(tools.values()) or not source.is_file():raise PatchError("Linux i386 compiler and trusted runtime source required")
     with tempfile.TemporaryDirectory(prefix="xbt-link-") as t:
         root=Path(t);obj=root/"reader.o";elf=root/"reader.elf";raw=root/"reader.bin";script=root/"reader.ld"
-        script.write_text(f"ENTRY(xbt_load_enabled)\nSECTIONS {{ . = 0x{base:x}; .text : {{ *(.text*) }} .rodata : {{ *(.rodata*) }} /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }} }}\n",encoding="ascii")
+        script.write_text(f"ENTRY({entry_name})\nSECTIONS {{ . = 0x{base:x}; .text : {{ *(.text*) }} .rodata : {{ *(.rodata*) }} /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }} }}\n",encoding="ascii")
         def run(args):
             try:return subprocess.check_output(args,stderr=subprocess.STDOUT,timeout=30,text=True)
             except (OSError,subprocess.SubprocessError) as exc:raise PatchError("Runtime payload compilation/linking failed: "+str(exc)) from exc
-        run([tools["gcc"],"-m32","-ffreestanding","-fno-stack-protector","-fno-pic","-fno-pie","-fno-asynchronous-unwind-tables","-fno-unwind-tables","-Os","-Wall","-Wextra","-Werror","-c",str(source),"-o",str(obj)])
-        run([tools["ld"],"-m","elf_i386","-T",str(script),"-o",str(elf),str(obj)])
+        run([tools["gcc"],"-m32","-ffreestanding","-fno-stack-protector","-fno-pic","-fno-pie","-fno-asynchronous-unwind-tables","-fno-unwind-tables","-Os","-ffunction-sections","-fdata-sections","-Wall","-Wextra","-Werror","-c",str(source),"-o",str(obj)])
+        run([tools["ld"],"-m","elf_i386","--gc-sections","-T",str(script),"-o",str(elf),str(obj)])
         run([tools["objcopy"],"-O","binary",str(elf),str(raw)])
-        symbols=[int(x.split()[0],16) for x in run([tools["nm"],"-n",str(elf)]).splitlines() if len(x.split())==3 and x.split()[2]=="xbt_load_enabled"]
+        symbols=[int(x.split()[0],16) for x in run([tools["nm"],"-n",str(elf)]).splitlines() if len(x.split())==3 and x.split()[2]==entry_name]
         code=raw.read_bytes()
         if len(symbols)!=1 or not 0<len(code)<=16384 or not base<=symbols[0]<base+len(code):raise PatchError("Invalid linked runtime payload")
         return code,symbols[0]
 
-def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va):
+def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va,timing_va=None,timing_original=None):
     c=Code(va)
     # preserve flags, all GPRs and x87/MMX/SSE state; align FXSAVE area.
     c.emit(b"\x9c\x60\x31\xc0\xb9\x01\x00\x00\x00")
@@ -52,6 +53,19 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\x53")
     c.emit(b"\xe8"+_rel32(va+len(c.data),entry))
     c.emit(b"\x83\xc4\x34\xa3"+u32(storage+8))
+    if timing_va is not None:
+        # Only publish at an exact reviewed original data slot, and only
+        # if the valid explicit mode requested a correction. If another
+        # initializer already changed the slot, leave that value alone.
+        c.emit(b"\x85\xc0")
+        c.jump(b"\x0f\x84","timing_done")
+        c.emit(b"\x81\x3d"+u32(timing_va)+u32(timing_original))
+        c.jump(b"\x0f\x85","timing_conflict")
+        c.emit(b"\xa1"+u32(storage+4)+b"\xa3"+u32(timing_va))
+        c.jump(b"\xe9","timing_done")
+        c.label("timing_conflict")
+        c.emit(b"\xc7\x05"+u32(storage+8)+u32(0))
+        c.label("timing_done")
     c.emit(b"\xc7\x05"+u32(storage)+u32(2))
     c.emit(b"\x0f\xae\x0c\x24\x89\xec") # fxrstor; restore stack
     c.label("done")
@@ -59,15 +73,35 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
-    info=I.inspect(xbe,path,ini_name,PATCH_ID)
+    timing_original=None
+    patch_id=PATCH_ID
+    if timing_va is not None:
+        if not timing_reviewed or timing_read_va is None or timing_va%4:
+            raise PatchError("Explicit CPU timing semantics and initialization-order review required")
+        sec=xbe.section_of_va(timing_va)
+        if sec is None or sec.executable or not sec.flags&2:
+            raise PatchError("Timing divisor must be preloaded writable data")
+        timing_original=struct.unpack("<I",_space(xbe,timing_va,4,writable=True))[0]
+        if timing_original not in (733333333,733000000):
+            raise PatchError("Timing divisor must contain exact nominal stock integer Hz")
+        if _space(xbe,timing_read_va,6,executable=True)!=b"\xf7\x35"+u32(timing_va):
+            raise PatchError("Requires reviewed unsigned DIV of absolute DWORD Hz divisor")
+        if timing_read_va not in analysis.xrefs.get(timing_va,[]) or not any(a==timing_read_va and n==6 and mn=="div" for a,n,mn,_ in analysis.disasm_function(timing_read_va)):
+            raise PatchError("Timing divisor requires decoded direct reference")
+        if any(timing_va<a+4 and a<timing_va+4 for a in xbe.kernel_imports):
+            raise PatchError("Timing divisor overlaps kernel imports")
+        patch_id="hardware-profile"
+    elif timing_read_va is not None or timing_reviewed:
+        raise PatchError("Incomplete timing review")
+    info=I.inspect(xbe,path,ini_name,patch_id)
     original=xbe
     if not info["existing_imports_eligible"] and extend_kernel:
         from .runtime_structure import extend_imports
         xbe=extend_imports(xbe,analysis,I.REQUIRED.values(),reviewed=reviewed)
-        current=I.inspect(xbe,path,ini_name,PATCH_ID)
+        current=I.inspect(xbe,path,ini_name,patch_id)
         info={**current,"descriptor":info["descriptor"]}
     if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
     old=_space(xbe,call_va,5,executable=True)
@@ -99,8 +133,10 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         expanded,storage=expand_tail(xbe,last.index,size+PATH_CAPACITY+SCRATCH)
     blob_va=storage+12;path_va=storage+size;scratch_va=path_va+PATH_CAPACITY
     # Reserve a fixed prefix for the trampoline; link body at actual VA.
-    body,entry=compile_payload(cave_va+256,source)
-    stub=trampoline(cave_va,target,entry,info["kernel_slots"],storage,blob_va,len(blob),path_va,scratch_va)
+    if timing_va is not None and storage<timing_va+4 and timing_va<scratch_va+SCRATCH:
+        raise PatchError("Timing divisor overlaps runtime storage")
+    body,entry=compile_payload(cave_va+256,source,"xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled")
+    stub=trampoline(cave_va,target,entry,info["kernel_slots"],storage,blob_va,len(blob),path_va,scratch_va,timing_va,timing_original)
     if len(stub)>256:raise PatchError("Runtime trampoline exceeds reserved prefix")
     code=stub+b"\xcc"*(256-len(stub))+body
     padding=_space(expanded,cave_va,len(code),executable=True)
@@ -115,6 +151,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     if any(lo<=a<hi for a in list(analysis.xrefs)+list(getattr(analysis,"branch_destinations",()))):
         raise PatchError("Runtime code overlaps discovered reference")
     if any(lo<a+4 and a<hi for a in xbe.kernel_imports):raise PatchError("Runtime code overlaps kernel import")
+    if timing_read_va is not None and lo<timing_read_va+6 and timing_read_va<hi:raise PatchError("Runtime code overlaps timing consumer")
     data=bytes(12)+blob
     recipes=[Recipe("runtime-config-data","Baked diagnostic identity",storage,bytes(len(data)),data),
              Recipe("runtime-config-code","Linked diagnostic INI reader",cave_va,padding,code,depends_on=["runtime-config-data"]),
@@ -128,10 +165,14 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
               "state_va":storage,"enabled_va":storage+4,"load_success_va":storage+8,
               "scratch_bytes":SCRATCH,"runtime_verified":False,"reviewed_hook":True,
               "extended_kernel_imports":xbe.kernel_imports!=original.kernel_imports,"new_data_section":data_header is not None,"reserved_data_storage":data_va is not None,
-              "diagnostic_only":True,"requires_unsigned_xbe_support":True}
+              "diagnostic_only":timing_va is None,"requires_unsigned_xbe_support":True}
+    if timing_va is not None:
+        manifest.update(timing_va=timing_va,timing_read_va=timing_read_va,timing_original_hz=timing_original,
+                        timing_review_required=True,timing_value_va=storage+4,hardware_clock_change=False)
+        manifest.pop("enabled_va",None)
     return result,manifest
 
-def export(directory,result,manifest,enabled=1):
+def export(directory,result,manifest,enabled=1,hardware=None):
     """Separate experimental artifact; original XBE and game are untouched."""
     if enabled not in (0,1):raise PatchError("Diagnostic enabled must be 0 or 1")
     if hashlib.sha256(result).hexdigest()!=manifest["patched_sha256"]:raise PatchError("Candidate bytes differ")
@@ -141,7 +182,13 @@ def export(directory,result,manifest,enabled=1):
     folder.mkdir(parents=True,exist_ok=False)
     try:
         exe=folder.joinpath(*d["path"].split("/"));exe.parent.mkdir(parents=True,exist_ok=True);exe.write_bytes(result)
-        ini=("["+d["section"]+"]\nenabled="+str(enabled)+"\n").encode("ascii")
+        if not manifest["diagnostic_only"]:
+            from .hardware_config import validate,stock
+            values=validate(stock() if hardware is None else hardware)
+            ini=("["+d["section"]+"]\n"+"".join(k+"="+str(v)+"\n" for k,v in values.items())+"runtime_consumer=reviewed_timing_hz\n").encode("ascii")
+        else:
+            if hardware is not None:raise PatchError("Diagnostic probe has no hardware consumer")
+            ini=("["+d["section"]+"]\nenabled="+str(enabled)+"\n").encode("ascii")
         (folder/d["ini_name"]).write_bytes(ini)
         (folder/"runtime-probe.json").write_text(json.dumps({**manifest,"ini_sha256":hashlib.sha256(ini).hexdigest()},indent=2),encoding="utf-8")
     except BaseException:

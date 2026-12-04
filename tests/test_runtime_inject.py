@@ -78,3 +78,14 @@ def test_injected_candidate_executes_mock_kernel_and_original_target(tmp_path):
     assert calls==["open","read","read","close"]
     uc.emu_start(0x11000,0x11005,count=2000000)
     assert calls==["open","read","read","close"]
+
+
+def test_timing_requires_real_writable_divisor_and_reference():
+    x,a=fixture()
+    kw=dict(path="default.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=0x11100,reviewed=True,timing_va=0x13300,timing_read_va=0x11040)
+    with pytest.raises(PatchError,match="semantics"):J.build(x,a,**kw)
+    with pytest.raises(PatchError,match="stock integer Hz"):J.build(x,a,**kw,timing_reviewed=True)
+    raw=bytearray(x.data);struct.pack_into("<I",raw,0x3300,733333333)
+    raw[0x1040:0x1046]=b"\xf7\x35"+struct.pack("<I",0x13300)
+    x=Xbe(raw)
+    with pytest.raises(PatchError,match="decoded direct reference"):J.build(x,a,**kw,timing_reviewed=True)

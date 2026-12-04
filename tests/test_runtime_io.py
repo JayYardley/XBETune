@@ -127,3 +127,31 @@ def test_atomic_hardware_profile_parser(library):
                 valid.replace(b"gpu_hz=0\n",b""),valid+b"cpu_hz=733333333\n",
                 valid.replace(b"runtime:hardware",b"runtime:wrong")):
         check(raw,0,(733333333,64,0,0))
+
+
+def test_memory_budget_never_trusts_upgrade_declaration(library):
+    U=ctypes.c_uint
+    class Stats(ctypes.Structure):
+        _fields_=[(k,U) for k in ("length","total","available","committed","reserved","cache","pool","stack","image")]
+    class Budget(ctypes.Structure):
+        _fields_=[(k,U) for k in ("total","available","budget")]
+    Query=ctypes.CFUNCTYPE(U,ctypes.POINTER(Stats))
+    Irql=ctypes.CFUNCTYPE(ctypes.c_ubyte)
+    state={"total":16384,"available":9000,"status":0,"irql":0}
+    @Query
+    def query(s):
+        assert s.contents.length==36
+        s.contents.total=state["total"];s.contents.available=state["available"];return state["status"]
+    @Irql
+    def irql():return state["irql"]
+    f=library.xbt_memory_budget;f.argtypes=[Query,Irql,U,U,ctypes.POINTER(Budget)];f.restype=ctypes.c_int
+    def run(mb,reserve):
+        out=Budget(1,2,3);ok=f(query,irql,mb,reserve,ctypes.byref(out));return ok,(out.total,out.available,out.budget)
+    assert run(128,1000)==(1,(16384,9000,8000))
+    state.update(total=32768,available=24000)
+    assert run(64,1000)==(1,(32768,24000,15384))
+    assert run(128,1000)==(1,(32768,24000,23000))
+    assert run(128,30000)==(1,(32768,24000,0))
+    assert run(96,0)==(0,(0,0,0))
+    state["irql"]=2;assert run(128,0)==(0,(0,0,0))
+    state["irql"]=0;state["available"]=40000;assert run(128,0)==(0,(0,0,0))
