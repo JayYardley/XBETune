@@ -152,3 +152,71 @@ def select(x,res,*,reviewed=False):
             try:return recipes(x,res,cave,state,reviewed=reviewed)
             except PatchError:continue
     raise PatchError("No verified unused paired surface trace storage")
+
+def validate(x,d):
+    names=("call","release","surface_target","release_target","output_slot","cave","storage")
+    if any(type(d.get(k))!=int or not 0x10000<=d[k]<0x80000000 for k in names):
+        raise PatchError("Invalid paired surface descriptor")
+    call,release,target,free,slot,cave,state=(d[k] for k in names)
+    if slot%4 or state%4:raise PatchError("Invalid surface trace alignment")
+    a=blob(cave,target,state,1,slot);b=blob(cave+len(a),free,state,2,slot)
+    hook=b"\xe8"+_rel32(call,cave);other=b"\xe8"+_rel32(release,cave+len(a))
+    spans=((call,5,True),(release,5,True),(cave,len(a+b),True),(state,SIZE,False),
+           (slot,4,False),(target,1,True),(free,1,True))
+    for i,(va,n,execute) in enumerate(spans):
+        sec=x.section_of_va(va)
+        if (not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable)
+            or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
+            or any(va<v+m and v<va+n for v,m,_ in spans[:i])):
+            raise PatchError("Invalid paired surface trace span")
+    if (x.read_va(call,5)!=hook or x.read_va(release,5)!=other or x.read_va(cave,len(a+b))!=a+b
+        or x.read_va(state,SIZE)!=bytes(SIZE) or x.read_va(slot,4)!=bytes(4)):
+        raise PatchError("Paired surface trace bytes differ")
+    if any(slot<v+4 and v<slot+4 or state<v+4 and v<state+SIZE for v in x.kernel_imports):
+        raise PatchError("Paired surface trace intersects imports")
+    return hook,a+b,other
+
+def clean(v):
+    if not isinstance(v,dict) or v.get("mode")!="surface_lifetime":return None
+    keys=("events","successful_creations","failed_creations","matched_zero_release_returns","unmatched_zero_release_returns")
+    if any(type(v.get(k))!=int or not 0<=v[k]<=CAPACITY for k in keys):return None
+    n,created,failed,matched,unmatched=(v[k] for k in keys)
+    if created+failed+matched+unmatched>n or matched>created:return None
+    bad=v.get("coverage_incomplete");unknown=v.get("unknown_format_or_dimensions")
+    if (type(bad)!=bool or type(unknown)!=bool or unmatched and not bad or
+        v.get("actual_gpu_bytes_verified") is not False or v.get("complete_lifetime_verified") is not False):return None
+    live=v.get("observed_live_resources");current=v.get("nominal_live_pixel_bytes");peak=v.get("nominal_peak_pixel_bytes")
+    if bad:
+        if any(a is not None for a in (live,current,peak)):return None
+    elif type(live)!=int or live!=created-matched:return None
+    if bad or unknown:
+        if current is not None or peak is not None:return None
+    elif (type(current)!=int or type(peak)!=int or not 0<=current<=peak<=CAPACITY*4096*4096*4
+          or not live and current or live and not current):return None
+    return {k:v.get(k) for k in ("mode",*keys,"coverage_incomplete","unknown_format_or_dimensions",
+         "observed_live_resources","nominal_live_pixel_bytes","nominal_peak_pixel_bytes",
+         "actual_gpu_bytes_verified","complete_lifetime_verified")}
+
+def prepare(path,out,*,reviewed=False,stopped=lambda:False):
+    from pathlib import Path
+    import json,shutil
+    from .analysis import Analyzer
+    from .xbe import Xbe
+    from .stage_probe import descriptor
+    if reviewed is not True:raise PatchError("Explicit paired resource review required")
+    src=Path(path);out=Path(out)
+    if not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists():
+        raise PatchError("Choose a new isolated output directory")
+    x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
+    recs,d=select(x,res,reviewed=True);trial=checked_session(x,recs)
+    if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
+    out.mkdir()
+    try:
+        exe=out/src.name;exe.write_bytes(trial.xbe.data)
+        meta=descriptor(x,trial.xbe,exe.name,d["call"],d["cave"],d["storage"],"surface_lifetime",pair_info=d)
+        (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(meta,indent=2),encoding="utf-8")
+        (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
+        if Xbe.load(str(exe)).sha256()!=meta["patched_sha256"]:raise PatchError("Candidate readback differs")
+    except Exception:
+        shutil.rmtree(out);raise
+    return meta
