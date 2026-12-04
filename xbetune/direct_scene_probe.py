@@ -210,7 +210,14 @@ def feasibility(x,res):
                           "shared_workspace_fits":budget["capacity_bytes"]==32768}
         except (PatchError,ValueError,AttributeError,TypeError,KeyError,RuntimeError) as exc:
             stages[name]={"eligible_for_review":False,"reason":str(exc)[:240]}
+    geometry=[]
+    try:
+        cfg=configuration(x,res)
+        from .direct_composite_geometry import hypotheses
+        geometry=hypotheses(cfg["dimensions"],cfg["color_format"])
+    except (PatchError,ValueError,AttributeError,TypeError,KeyError):pass
     return {"schema":"xbetune-direct-scene-feasibility-v1","stages":stages,
+            "composite_geometry_hypotheses":geometry,"aspect_resolved":False,
             "review_required":True,"guest_verified":False,"hd_output_implemented":False,
             "normal_native_conversion_blocked":False}
 
