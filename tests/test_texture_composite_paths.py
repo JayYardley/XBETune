@@ -65,7 +65,7 @@ def test_branch_join_discards_resource_identity():
     assert not T.scan(x,r)["counts"]["quad_present_leads"]
 
 
-def linear_fixture():
+def linear_fixture(paired=False,depth_height=720):
     x,r,ins,a=fixture()
     ops=[(m,o) for _,_,m,o in ins]
     ops[2]=("push","0x12");ops[5]=("push","720");ops[6]=("push","1280")
@@ -73,7 +73,11 @@ def linear_fixture():
     binding=0;draw=0
     for m,o in ops:
         if m=="call" and o==hex(a["D3DDevice_SetRenderTarget"]):
-            binding+=1;out.append((m,o))
+            binding+=1
+            if paired and binding==1:
+                rt=out.pop();out.pop()
+                out.extend([("push","0x2000c"),("push","0x2e"),("push",str(depth_height)),("push","1280"),("call",hex(a["D3DDevice_CreateImageSurface"])),("push","dword ptr [0x2000c]"),rt])
+            out.append((m,o))
             base=0x20020 if binding==1 else 0x20040
             for i,v in enumerate((0,0,1280,720,0,0x3f800000)):
                 out.append(("mov",f"dword ptr [{base+i*4:#x}], {v:#x}"))
@@ -142,3 +146,23 @@ def test_explicit_viewport_composite_requires_resolved_depth_and_viewport():
     bind=next(i for i,v in enumerate(ins) if v[2]=="call" and v[3]==hex(a["D3DDevice_SetRenderTarget"]))
     va,n,m,o=ins[bind-2];ins[bind-2]=(va,n,m,"eax")
     assert not T.scan(x,r)["counts"]["explicit_viewport_composite"]
+
+
+def test_paired_depth_composite_and_complete_group(monkeypatch):
+    from dataclasses import replace
+    from xbetune import internal_composite_experiment as E,test_lab
+    x,r,ins,a=linear_fixture(paired=True)
+    lead=T.scan(x,r)["rows"][-1]
+    assert lead["kind"]=="explicit_viewport_composite"
+    assert lead["depth"]["format"]==0x2e and lead["depth"]["dimensions"]==[1280,720]
+    monkeypatch.setattr(test_lab,"preflight",lambda *a:([],[]))
+    c=E.variants(x,r)[-1]
+    assert len(c.recipes)==10
+    assert c.estimated_depth_savings_bytes==c.estimated_color_savings_bytes==1612800
+    assert all(set(v.depends_on)=={q.id for q in c.recipes if q.id!=v.id} for v in c.recipes)
+    assert not E.preflight(x,r,c)
+    assert E.preflight(x,r,replace(c,recipes=c.recipes[:-1]))
+    altered=replace(c.recipes[0],new=struct.pack("<I",640))
+    assert E.preflight(x,r,replace(c,recipes=(altered,)+c.recipes[1:]))
+    x,r,ins,a=linear_fixture(paired=True,depth_height=480)
+    assert not E.variants(x,r)
