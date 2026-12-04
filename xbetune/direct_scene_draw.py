@@ -145,14 +145,20 @@ def summarize(raw,allocation,cfg):
         or (q and status not in (4,6,9,10,11))
         or (draw and (clears!=2 or not owned or sb["selected_mutation_matched"] is not True))
         or (b["restoration_readback_matched"] is False and status!=11)
-        or (status==8 and sb["selected_final_matched"] is not True)):
+        or (status==8 and sb["selected_final_matched"] is not True)
+        or (status in (4,5,6,7,8,9,10) and not owned)
+        or (status in (4,5) and (clears!=1 or draw))
+        or (status in (6,7) and (clears!=2 or draw))
+        or (status==9 and (not draw or clears!=2))
+        or (status not in (0,11) and b["temporary_binding_readback_matched"] is not True)
+        or (status not in (0,11) and b["restoration_readback_matched"] is not True)):
         raise PatchError("Invalid offscreen composite observation")
     return {**b,"offscreen_composite_status":RESULTS[status],
             "stateblock_status":sb["stateblock_status"],
             "selected_state_restored":sb["selected_final_matched"],
             "clear_calls_returned":clears,"draw_call_returned":bool(draw),
             "idle_wait_calls_returned":idles,"destination_release_returned":bool(released),
-            "resources_quarantined":bool(q),"restart_recommended":bool(q) or status==12,
+            "resources_quarantined":bool(q),"restart_recommended":bool(q) or status in (3,12),
             "offscreen_output_dimensions":[1280,720],"test_pattern_aspect":"4:3",
             "nominal_destination_pixel_bytes":1280*720*G.COLOR[cfg["color_format"]],
             "pixels_verified":False,"gpu_completion_verified":False,
