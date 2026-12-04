@@ -1,0 +1,165 @@
+"""Reviewed SD-first scene allocation experiment at a selected presentation CALL.
+
+One-shot, no target rebinding or drawing. Exercise creation of an additional
+linear scene texture, its level-zero view, and optional matching depth.
+Release owned references in reverse order before tail-calling presentation.
+The result is evidence about this allocation attempt, not HD compatibility.
+"""
+import struct
+from .patch import PatchError
+from .runtime_graphics import Code,u32,_rel32,checked_session
+from .engine_experiments import direct_target,stack_abi,hook_recipes
+from .engine_discovery import PlacementIndex
+from .texture_composite_paths import api
+from .display_compatibility import COLOR,DEPTH
+
+# All private words initially zero. Pointers are transient and erased before
+# committing a sample. The debugger must never export transient pointers.
+STATUS,TEX_HR,DEPTH_HR,TEX,VIEW,DEPTH_PTR,OWNED,RELEASED,REF_DEPTH,REF_VIEW,REF_TEX,FAULT=range(0,48,4)
+SIZE=48
+SD=((640,480),(720,480),(640,576),(720,576))
+COLOR_MAP={0x05:0x11,0x11:0x11,0x06:0x12,0x12:0x12,0x07:0x1e,0x1e:0x1e}
+DEPTH_MAP={0x2a:0x2e,0x2b:0x2f,0x2c:0x30,0x2d:0x31,0x2e:0x2e,0x2f:0x2f,0x30:0x30,0x31:0x31}
+APIS={"texture":("D3DDevice_CreateTexture",7),"view":("D3DTexture_GetSurfaceLevel2",2),
+      "depth":("D3DDevice_CreateImageSurface",4),"release":("D3DResource_Release",1)}
+RESULTS={2:"allocated_and_release_calls_returned",3:"texture_hresult_failure",4:"texture_null_output",
+         5:"level_zero_null",6:"depth_hresult_failure",7:"depth_null_output",8:"ambiguous_handle_identity"}
+
+def configuration(x,res):
+    if res.xbe.sha256()!=x.sha256():raise PatchError("Analysis identity differs")
+    rows=[f for f in res.findings if f.category=="resolution_setup" and f.data.get("linked")]
+    if len(rows)!=1 or rows[0].data.get("branch_group") is not None:raise PatchError("Require one identified source presentation setup")
+    d=rows[0].data;dims=(d.get("width"),d.get("height"));f=d.get("fields") or {}
+    if dims not in SD or f.get("BackBufferFormat") not in COLOR_MAP or f.get("EnableAutoDepthStencil") not in (0,1):
+        raise PatchError("Original SD dimensions or explicit formats are unresolved")
+    color=COLOR_MAP[f["BackBufferFormat"]]
+    depth=DEPTH_MAP.get(f.get("AutoDepthStencilFormat")) if f["EnableAutoDepthStencil"] else None
+    if f["EnableAutoDepthStencil"] and depth is None:raise PatchError("Original depth semantics are unresolved")
+    return {"dimensions":list(dims),"color_format":color,"depth_format":depth,
+            "nominal_pixel_bytes":dims[0]*dims[1]*(COLOR[color]+(DEPTH[depth] if depth else 0))}
+
+def targets(x,res):
+    from .symbols import SIGS
+    cfg=configuration(x,res);out={}
+    for k,(name,n) in APIS.items():
+        if k=="depth" and cfg["depth_format"] is None:continue
+        sig=SIGS[name];matches=[]
+        for va,s in res.symbols.items():
+            if s.base!=name or s.ltcg or not s.sig or s.sig.get("conv")!="stdcall":continue
+            if tuple(p["name"] for p in s.sig.get("params",()))!=tuple(p["name"] for p in sig["params"]):continue
+            sec=x.section_of_va(va)
+            if not sec or not sec.executable or not sec.flags&2:continue
+            stack_abi(res,va,4*n);matches.append(va)
+        if len(matches)!=1:raise PatchError("Missing or ambiguous conventional API: "+name)
+        out[k]=matches[0]
+    if len(set(out.values()))!=len(out):raise PatchError("API identities overlap")
+    calls=sorted({c for f in res.funcs.values() for c,t in f.calls if api(res,t) in ("D3DDevice_Present","D3DDevice_Swap")})
+    if len(calls)!=1:raise PatchError("Require one recognized presentation CALL")
+    call=calls[0];_,target=direct_target(x,res,call)
+    name=api(res,target)
+    if name not in ("D3DDevice_Present","D3DDevice_Swap"):raise PatchError("Presentation target differs")
+    stack_abi(res,target,4 if name.endswith("Swap") else 16)
+    if target in out.values():raise PatchError("Presentation target overlaps allocation API")
+    return cfg,call,target,out
+
+def blob(cave,target,state,apis,cfg):
+    dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
+    if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
+        or state%4 or set(apis)!=(set(APIS) if depth is not None else set(APIS)-{"depth"})):
+        raise PatchError("Invalid scene allocation probe configuration")
+    c=Code(cave)
+    def a(k):return u32(state+k)
+    def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
+    def load(k):c.emit(b"\xa1"+a(k))
+    def store(k):c.emit(b"\xa3"+a(k))
+    def push(v):c.emit(b"\x68"+u32(v))
+    def pushmem(k):c.emit(b"\xff\x35"+a(k))
+    def call(k):c.emit(b"\xe8"+_rel32(cave+len(c.data),apis[k]))
+    def fail(label,code):
+        c.label(label);c.emit(b"\xbe"+u32(code));c.jump(b"\xe9","cleanup")
+    def nonnull(k,label):
+        load(k);c.emit(b"\x85\xc0");c.jump(b"\x0f\x84",label)
+    # Atomic one-shot claim. Reentrant calls do not wait or modify state.
+    c.emit(b"\x9c\x60\x31\xc0\xb9\x01\x00\x00\x00\xf0\x0f\xb1\x0d"+a(STATUS))
+    c.jump(b"\x0f\x85","done")
+    # Preserve x87/MMX/SSE and caller GPRs/flags across the borrowed APIs.
+    c.emit(b"\x89\xe5\x83\xe4\xf0\x81\xec\x00\x02\x00\x00\x0f\xae\x04\x24\xfc")
+    for v in (state+TEX,0,color,1,1,dims[1],dims[0]):push(v)
+    call("texture");store(TEX_HR);c.emit(b"\x85\xc0");c.jump(b"\x0f\x88","tex_failed")
+    nonnull(TEX,"tex_null");put(OWNED,1)
+    push(0);pushmem(TEX);call("view");store(VIEW)
+    c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","view_null")
+    c.emit(b"\x3b\x05"+a(TEX));c.jump(b"\x0f\x84","alias")
+    put(OWNED,3)
+    if depth is not None:
+        for v in (state+DEPTH_PTR,depth,dims[1],dims[0]):push(v)
+        call("depth");store(DEPTH_HR);c.emit(b"\x85\xc0");c.jump(b"\x0f\x88","depth_failed")
+        nonnull(DEPTH_PTR,"depth_null")
+        for k in (TEX,VIEW):
+            c.emit(b"\x3b\x05"+a(k));c.jump(b"\x0f\x84","alias")
+        put(OWNED,7)
+    c.emit(b"\xbe"+u32(2));c.jump(b"\xe9","cleanup")
+    # A failure with nonzero output is ambiguous; do not release an
+    # untrusted handle or dereference it. Record only the anomaly.
+    c.label("tex_failed");load(TEX);c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","tex_hr")
+    put(FAULT,1)
+    fail("tex_hr",3);fail("tex_null",4);fail("view_null",5)
+    if depth is not None:
+        c.label("depth_failed");load(DEPTH_PTR);c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","depth_hr")
+        put(FAULT,1);fail("depth_hr",6);fail("depth_null",7)
+    c.label("alias");put(FAULT,1);c.emit(b"\xbe"+u32(8));c.jump(b"\xe9","cleanup")
+    c.label("cleanup")
+    for bit,k,ref in ((4,DEPTH_PTR,REF_DEPTH),(2,VIEW,REF_VIEW),(1,TEX,REF_TEX)):
+        if bit==4 and depth is None:continue
+        c.emit(b"\xf7\x05"+a(OWNED)+u32(bit));c.jump(b"\x0f\x84","skip"+str(bit))
+        pushmem(k);call("release");store(ref)
+        c.emit(b"\x83\x0d"+a(RELEASED)+bytes([bit]))
+        c.label("skip"+str(bit))
+    for k in (TEX,VIEW,DEPTH_PTR):put(k,0)
+    c.emit(b"\x89\x35"+a(STATUS)+b"\x0f\xae\x0c\x24\x89\xec")
+    c.label("done");c.emit(b"\x61\x9d\xe9"+_rel32(cave+len(c.data)+2,target))
+    return c.finish()
+
+def summarize(raw,cfg):
+    if len(raw)!=SIZE:raise PatchError("Incomplete scene allocation observation")
+    status,th,dh,t,v,d,owned,released,rd,rv,rt,fault=struct.unpack("<12I",raw)
+    if status in (0,1):return {"status":"not_reached" if status==0 else "in_progress","complete":False}
+    expected=7 if cfg["depth_format"] is not None else 3
+    if (status not in RESULTS or t or v or d or owned!=released or owned not in (0,1,3,7) or owned&~expected
+        or fault not in (0,1) or (status==2 and (owned!=expected or fault))
+        or (status==3 and (owned or not th&0x80000000)) or (status==4 and owned)
+        or (status==5 and owned!=1) or (status in (6,7) and (expected!=7 or owned!=3))
+        or (status==6 and not dh&0x80000000) or (status==8 and not fault)
+        or any(n and not owned&bit for bit,n in ((4,rd),(2,rv),(1,rt)))):
+        raise PatchError("Invalid scene allocation observation")
+    return {"status":RESULTS[status],"complete":True,"texture_hresult":th,
+            "depth_hresult":dh if expected==7 and owned>=3 and status in (2,6,7,8) else None,
+            "release_calls_returned":released.bit_count(),"ambiguous_output":bool(fault),
+            "nominal_requested_pixel_bytes":cfg["nominal_pixel_bytes"],
+            "actual_physical_bytes_verified":False,"render_target_changed":False,
+            "hd_output_verified":False,"resource_reclamation_verified":False}
+
+def recipes(x,res,cave,state,*,reviewed=False):
+    if reviewed is not True:raise PatchError("Explicit presentation context and allocation API review required")
+    cfg,call,target,apis=targets(x,res)
+    payload=blob(cave,target,state,apis,cfg)
+    for va,n,execute in ((cave,len(payload),True),(state,SIZE,False)):
+        sec=x.section_of_va(va)
+        if not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable) or va+n>sec.vaddr+min(sec.vsize,sec.raw_size):
+            raise PatchError("Require separate preloaded code and writable storage")
+    if any(cave<=a<cave+len(payload) or state<=a<state+SIZE for a in apis.values()):
+        raise PatchError("Payload overlaps borrowed API")
+    if any(call<a<call+5 for a in set(res.xrefs)|set(getattr(res,"branch_destinations",()))):
+        raise PatchError("Interior of presentation CALL is referenced")
+    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-allocation",(state,bytes(SIZE)))
+    return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
+                 "state_va":state,"apis":apis,"code_bytes":len(payload)}
+
+def select(x,res,*,reviewed=False):
+    cfg,call,target,apis=targets(x,res)
+    n=len(blob(call,target,call&~3,apis,cfg));idx=PlacementIndex(res)
+    for cave in idx.find(n,executable=True,limit=12):
+        for state in idx.find(SIZE,writable=True,exclude=[(cave,cave+n)],limit=12):
+            try:return recipes(x,res,cave,state,reviewed=reviewed)
+            except (PatchError,ValueError):continue
+    raise PatchError("No validated disjoint preloaded placement")
