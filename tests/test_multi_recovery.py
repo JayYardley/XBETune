@@ -48,3 +48,36 @@ def test_generated_parent_requires_reproduced_hash(monkeypatch):
     assert M.reconstruct(x,None,candidates,meta,"b"*64) is exp
     with pytest.raises(PatchError,match="reconstructed"):M.reconstruct(x,None,candidates,meta,"c"*64)
     with pytest.raises(PatchError,match="generated plan"):M.reconstruct(x,None,candidates,{**meta,"author":"other"},"b"*64)
+
+def test_recovery_queued_after_isolation_then_completes_once(tmp_path,monkeypatch):
+    from xbetune import multi_game as G,multi_refinement as F,executable_state as E
+    tid="a"*64;other="b"*64
+    row={"status":"patched","target_id":tid,"patched_sha256":"c"*64,"author":"XBETune"}
+    lead={"clean_sha256":row["patched_sha256"],"max_observed_failed_creations":1,
+          "diagnostic_index_sha256":"d"*64,"run_id":"e"*32}
+    def control(name,sha,target):
+        d=tmp_path/("test-multi-"+name);d.mkdir()
+        return {"sha256":sha,"directory":d.name,"key":"multi:"+sha,"isolation_target":target}
+    c=control("first","f"*64,tid)
+    s={"id":"fixture","hardware":{},"current":c,"phase":"test",
+       "multi_isolation":{"parent":{"sha256":"1"*64},"pending":[tid,other],"completed":[]}}
+    manifest={"members":[row],"isolated_target":tid}
+    monkeypatch.setattr(G,"verify",lambda *a:(None,manifest))
+    monkeypatch.setattr(E,"observe",lambda *a:None)
+    monkeypatch.setattr(F,"collect",lambda *a:({tid:lead},[]))
+    monkeypatch.setattr(F,"persist",lambda *a:None)
+    G.record(tmp_path,s,"black_screen",{})
+    assert s["multi_recovery"]["status"]=="queued"
+    assert s["multi_isolation"]["pending"]==[other] and s["phase"]=="prepare"
+    s["current"]=control("second","2"*64,other);s["phase"]="test"
+    manifest={"members":[{"status":"patched","target_id":other,"patched_sha256":"3"*64}],"isolated_target":other}
+    G.record(tmp_path,s,"works",{})
+    assert s["multi_recovery"]["status"]=="ready" and "multi_isolation" not in s
+    assert s["multi_recovery"]["parent"]==c and s["phase"]=="prepare"
+    s["current"]={**control("recovery","4"*64,tid),"diagnostic_recovery":True};s["phase"]="test"
+    manifest={"members":[{**row,"patched_sha256":"5"*64}],"isolated_target":tid,
+              "diagnostic_recovery":True,"parent_bundle_sha256":c["sha256"]}
+    G.record(tmp_path,s,"works",{})
+    assert s["phase"]=="complete" and "multi_recovery" not in s
+    assert s["multi_recovery_history"]["status"]=="tested"
+    assert s["multi_recovery_history"]["game_outcome"]=="works"
