@@ -36,3 +36,47 @@ def test_unknown_call_and_branch_destroy_provenance():
     r.branch_destinations.clear()
     r.symbols[0x30400].ltcg=True
     assert P.scan(x,r)["counts"]["copy_then_present"]==0
+
+
+def test_static_dependencies_protect_whole_copy_and_external_refs():
+    from xbetune import static_surface_dependencies as D
+    x,r,ins=fixture()
+    r.xrefs={0x20000:[ins[0][0],0x50000]}
+    result=D.scan(x,r);row=result["rows"][0]
+    assert result["counts"]["origins"]==1
+    assert row["dimensions"]==[1280,720] and row["nominal_pixel_bytes"]==3686400
+    assert row["observed_color_binding"] and row["whole_surface_copy"]
+    assert row["external_slot_reference_count"]==1
+    assert not row["resize_authorized"] and not row["arithmetic_alternatives"]
+    assert any("CopyRects" in b for b in row["blockers"])
+    assert D.clean(result)==D.summary(x,r)
+    assert D.clean({**result,"resize_authorized":True}) is None
+
+def test_static_dependencies_follow_alias_and_release_without_lifetime_claim():
+    from xbetune import static_surface_dependencies as D
+    x,r,ins=fixture()
+    release=0x30600;r.symbols[release]=S(base="D3DResource_Release",ltcg=False,sig=SIGS["D3DResource_Release"])
+    # Begin with only the creation call, then copy its handle into a second
+    # absolute slot. Bind it as depth and observe Release on the alias.
+    ops=[(m,o) for _,_,m,o in ins[:5]]
+    ops += [("mov","eax, dword ptr [0x20000]"),("mov","dword ptr [0x20008], eax"),
+            ("push","dword ptr [0x20008]"),("push","0"),("call","0x30400"),
+            ("push","dword ptr [0x20008]"),("call",hex(release))]
+    ins=[(0x10000+i*5,5,m,o) for i,(m,o) in enumerate(ops)]
+    r.funcs[0x10000]=S(size=len(ins)*5,calls=[(va,int(o,16)) for va,_,m,o in ins if m=="call"])
+    r.disasm_function=lambda va:ins;r.xrefs={0x20000:[0x10000],0x20008:[0x50000]}
+    row=D.scan(x,r)["rows"][0]
+    assert row["alias_slots"]==[0x20008]
+    assert row["observed_depth_binding"] and not row["observed_color_binding"]
+    assert row["release_return_unknown"] and row["external_slot_reference_count"]==1
+    assert not row["resize_authorized"] and not row["lifetime_verified"]
+
+def test_static_dependencies_unknown_coverage_is_not_safety():
+    from xbetune import static_surface_dependencies as D
+    x,r,ins=fixture()
+    r.xrefs={0x20000:list(range(D.MAX_REFS+1))}
+    result=D.scan(x,r)
+    assert result["truncated"] and result["rows"][0]["reference_inventory_incomplete"]
+    assert not result["rows"][0]["arithmetic_alternatives"]
+    with __import__("pytest").raises(ValueError,match="identity"):
+        D.scan(S(sha256=lambda:"b"*64),r)
