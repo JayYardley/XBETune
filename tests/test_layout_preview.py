@@ -53,3 +53,15 @@ def test_dialog_cancel_and_apply(monkeypatch):
     assert d.apply.isEnabled()
     d.commit()
     assert rows[1].proposed=="1100x650" and changes==["fill","changed"]
+
+def test_float_record_preview_remains_read_only():
+    res,rows=fixture()
+    res.findings.append(finding("float_layout_table","floats",{"canvas":[640,480],"records":[
+        {"record_va":0x13700,"geometry":{"xywh":[20.,40.,120.,60.],"ltrb":[20.,40.,100.,20.]}},
+        {"record_va":0x13720,"geometry":{"xywh":[20.5,40.,120.,60.]}},
+        {"record_va":0x13740,"geometry":{"xywh":[-10.,40.,120.,60.]}}]}))
+    items=M.collect(res,rows)
+    assert len(items)==3
+    assert all(v.row_id is None and "hypothesis" in v.label for v in items[1:])
+    assert items[1].canvas==(640,480)
+    with pytest.raises(ValueError):M.stage_size(items[1],rows,(200,100))
