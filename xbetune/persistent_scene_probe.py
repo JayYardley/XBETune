@@ -5,7 +5,7 @@ mode change. Known device lifecycle boundaries invalidate retained refs.
 No automatic reallocation, and no release after a known invalidation.
 """
 import struct
-from . import direct_scene_binding as B,direct_scene_draw as G,frame_color_copy as F
+from . import direct_scene_binding as B,direct_scene_draw as G,frame_color_copy as F,hd_region_composite as H
 from .runtime_graphics import Code,u32,_rel32,checked_session
 from .patch import Recipe,PatchError
 from .engine_experiments import direct_target,stack_abi,storage_check
@@ -24,8 +24,10 @@ CONTEXT_MISMATCH=DRAW_SIZE+4
 CAPTURE_SIZE=DRAW_SIZE+8
 COPY_BASE=DRAW_SIZE
 COPY_SIZE=COPY_BASE+F.SIZE
+HD_BASE=COPY_SIZE
+HD_SIZE=HD_BASE+H.SIZE
 
-def storage_size(cfg):return COPY_SIZE if cfg.get("copy_game_frame") is True else CAPTURE_SIZE if cfg.get("capture_game_draw") is True else DRAW_SIZE if cfg.get("reuse_draw") is True else SIZE
+def storage_size(cfg):return HD_SIZE if cfg.get("hd_region") is True else COPY_SIZE if cfg.get("copy_game_frame") is True else CAPTURE_SIZE if cfg.get("capture_game_draw") is True else DRAW_SIZE if cfg.get("reuse_draw") is True else SIZE
 # phase: 0 untouched, 1 retained, 2 completed, 3 stopped and cleaned,
 # 4 quarantined. FAULT=1 lifecycle boundary, 2 overlap, 4 uncertain output.
 def blob(cave,target,state,apis,cfg,argc):
@@ -35,6 +37,8 @@ def blob(cave,target,state,apis,cfg,argc):
     capture=cfg.get("capture_game_draw") is True
     copy=cfg.get("copy_game_frame") is True
     required=set(APIS)|set(G.APIS if draw else B.APIS)
+    hd=cfg.get("hd_region") is True
+    if hd and (not copy or tuple(cfg["dimensions"])!=H.SD or depth is not None):raise PatchError("Invalid HD region configuration")
     if copy:
         if not draw or capture:raise PatchError("Conflicting frame copy mode")
         required.update(F.APIS)
@@ -129,7 +133,7 @@ def blob(cave,target,state,apis,cfg,argc):
             put(CONTEXT_MISMATCH,1);jump("stop")
             c.label("capture_context_ok");cmp(FAULT,0);jne("quarantine")
         if copy:
-            F.emit(c,state+COPY_BASE,apis,cfg,state+VIEW,state+TEX,state+DEPTH_PTR)
+            F.emit(c,state+COPY_BASE,apis,cfg,state+VIEW,state+TEX,state+DEPTH_PTR,region=state+HD_BASE+H.RECT if hd else None,viewport=state+HD_BASE+H.INPUT_VIEWPORT if hd else None)
             cmp(COPY_BASE+F.STATUS,3);je("quarantine")
             cmp(COPY_BASE+F.STATUS,5);je("quarantine")
             cmp(FAULT,0);jne("quarantine")
@@ -144,6 +148,11 @@ def blob(cave,target,state,apis,cfg,argc):
             cmp(DRAW_BASE+G.STATUS,status);je("ambiguous")
         cmp(FAULT,0);jne("quarantine")
         cmp(DRAW_BASE+G.STATUS,8);jne("stop")
+        if hd:
+            H.emit(c,state+HD_BASE,apis,cfg,state+DEST)
+            for status in (3,4):cmp(HD_BASE+H.STATUS,status);je("quarantine")
+            cmp(FAULT,0);jne("quarantine")
+            cmp(HD_BASE+H.STATUS,5);jne("stop")
     else:
         B.emit(c,state,apis,cfg,VIEW,DEPTH_PTR,TEX)
         cmp(B.ROUND,4);je("quarantine")
@@ -200,7 +209,7 @@ def boundary_blob(cave,target,state,argc):
     c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
     return c.finish()
 
-def identities(x,res,*,draw=False,capture=False,copy=False):
+def identities(x,res,*,draw=False,capture=False,copy=False,hd=False):
     from .direct_scene_probe import targets
     cfg,call,target,apis,argc=targets(x,res,binding="draw" if draw else True)
     if copy:
@@ -217,6 +226,9 @@ def identities(x,res,*,draw=False,capture=False,copy=False):
             if len(matches)!=1 or matches[0] in (*apis.values(),target):raise PatchError("Missing or ambiguous copy API: "+name)
             apis[k]=matches[0]
         cfg["copy_game_frame"]=True
+    if hd:
+        if not copy:raise PatchError("HD region requires full copy backend")
+        cfg["hd_region"]=True;cfg["hd_mode_sites"]=H.contract(x,res,cfg)
     if capture:
         from .output_strategies import direct_backbuffer_leads
         from .texture_composite_paths import api
@@ -277,6 +289,10 @@ def summarize(raw,cfg):
     last=None
     captured,context=struct.unpack_from("<2I",raw,CAPTURE_COUNT) if capture else (0,0)
     if capture and (not draw or not successes<=captured<=attempts or context not in (0,1) or (context and phase not in (3,4))):raise PatchError("Invalid game draw capture evidence")
+    hd=cfg.get("hd_region") is True
+    output=H.summarize(raw[HD_BASE:HD_SIZE],cfg) if hd else None
+    if output and (not successes<=output["hd_backbuffer_copy_calls_returned"]<=attempts or (phase in (1,2) and output["hd_backbuffer_copy_status"]!=H.RESULTS[5]) or (output["hd_backbuffer_copy_status"] in (H.RESULTS[3],H.RESULTS[4]) and phase!=4)):
+        raise PatchError("HD output evidence differs from lifecycle")
     copied=F.summarize(raw[COPY_BASE:COPY_SIZE],cfg) if copy else None
     if copied and (not successes<=copied["full_surface_copy_calls_returned"]<=attempts or (phase in (1,2) and copied["frame_copy_status"]!=F.RESULTS[4]) or (copied["frame_copy_status"] in (F.RESULTS[3],F.RESULTS[5]) and phase!=4)):
         raise PatchError("Copy evidence differs from lifecycle")
@@ -286,14 +302,14 @@ def summarize(raw,cfg):
         if phase in (1,2) and last["offscreen_composite_status"]!=G.RESULTS[8]:raise PatchError("Last retained draw evidence differs")
     elif successes and phase in (1,2):
         if B.summarize(raw[:B.SIZE],{},cfg)["binding_status"]!=B.RESULTS[3]:raise PatchError("Last round-trip evidence differs")
-    return {"mode":"persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse","status":"invalidated_pending" if phase==1 and fault else ("not_reached","retained","completed","stopped","quarantined")[phase],
+    return {"mode":"hd_region_composite" if hd else "persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse","status":"invalidated_pending" if phase==1 and fault else ("not_reached","retained","completed","stopped","quarantined")[phase],
             "eligible_presentation_attempts":None if capture else attempts,"eligible_game_draw_attempts":attempts if capture else None,
             "matched_binding_restore_roundtrips":successes,
             "allocation_batches":batches,"release_calls_returned":released.bit_count(),"fault_flags":fault,
             "matched_offscreen_draw_entries":successes if draw else None,
             "original_game_draw_replays_returned":captured if capture else None,
             "original_backbuffer_identity_mismatch":bool(context) if capture else None,
-            "complete_game_scene_captured":False,"frame_copy":copied,
+            "complete_game_scene_captured":False,"frame_copy":copied,"hd_region_output":output,
             "last_draw_status":last["offscreen_composite_status"] if draw else None,
             "private_destination_reused":bool(draw and successes>=2),
             "source_capture_is_selected_draw_only":capture,
@@ -320,7 +336,7 @@ def check_spans(x,cave,state,code,hooks,targets,cfg):
             raise PatchError("Reuse API entry overlaps probe or is not preloaded")
 
 def recipes(x,res,cave,state,identity,*,reviewed=False):
-    if reviewed is not True or identities(x,res,draw=identity[0].get("reuse_draw") is True,capture=identity[0].get("capture_game_draw") is True,copy=identity[0].get("copy_game_frame") is True)!=identity:raise PatchError("Require reviewed exact reuse identities")
+    if reviewed is not True or identities(x,res,draw=identity[0].get("reuse_draw") is True,capture=identity[0].get("capture_game_draw") is True,copy=identity[0].get("copy_game_frame") is True,hd=identity[0].get("hd_region") is True)!=identity:raise PatchError("Require reviewed exact reuse identities")
     cfg,call,target,apis,argc,rows=identity
     code,hooks=payloads(cave,state,cfg,call,target,apis,argc,rows)
     check_spans(x,cave,state,code,hooks,[target,*apis.values(),*[r[1] for r in rows]],cfg)
@@ -328,6 +344,12 @@ def recipes(x,res,cave,state,identity,*,reviewed=False):
     old=storage_check(x,res,state,storage_size(cfg),write=True)
     if old!=bytes(storage_size(cfg)):raise PatchError("Reuse storage not zero")
     parts=[("code",cave,pad,code)]+[(str(i),va,x.read_va(va,5),hook) for i,(va,hook) in enumerate(hooks)]
+    if cfg.get("hd_region") is True:
+        H.verify(x,cfg,patched=False)
+        for row in cfg["hd_mode_sites"]:
+            a,n=row["insn_va"],row["insn_len"]
+            if any(a<b+m and b<a+n for b,m in [(cave,len(code)),(state,storage_size(cfg)),*[(va,5) for va,_ in hooks],*[(va,16) for va in (target,*apis.values(),*[r[1] for r in rows])]]):raise PatchError("Mode instruction overlaps injected or borrowed API spans")
+            if row["old"]!=row["new"]:parts.append(("mode-"+row["role"],row["imm_va"],u32(row["old"]),u32(row["new"])))
     key="persistent-scene-reuse"
     return [Recipe(key+"-"+name,"Reviewed bounded scene reuse "+name,va,old,new,category=key,group=key,
                    depends_on=[key+"-"+other for other,*_ in parts if other!=name]) for name,va,old,new in parts]
@@ -336,7 +358,7 @@ def validate(x,d):
     from .direct_scene_probe import SD,COLOR_MAP,DEPTH_MAP,COLOR,DEPTH
     cfg=d["scene_configuration"];call=d["call"];target=d["scene_target"];apis=d["scene_apis"]
     argc=d["scene_presentation_argc"];rows=d["reuse_boundaries"];cave=d["cave"];state=d["storage"]
-    if (d["mode"] in ("persistent_scene_draw","persistent_game_draw","persistent_frame_copy"))!=(cfg.get("reuse_draw") is True) or (d["mode"]=="persistent_game_draw")!=(cfg.get("capture_game_draw") is True) or (d["mode"]=="persistent_frame_copy")!=(cfg.get("copy_game_frame") is True):raise PatchError("Reuse mode differs")
+    if (d["mode"] in ("persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"))!=(cfg.get("reuse_draw") is True) or (d["mode"]=="persistent_game_draw")!=(cfg.get("capture_game_draw") is True) or (d["mode"] in ("persistent_frame_copy","hd_region_composite"))!=(cfg.get("copy_game_frame") is True) or (d["mode"]=="hd_region_composite")!=(cfg.get("hd_region") is True):raise PatchError("Reuse mode differs")
     dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
     if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
         or cfg["nominal_pixel_bytes"]!=dims[0]*dims[1]*(COLOR[color]+(DEPTH[depth] if depth else 0))
@@ -347,6 +369,7 @@ def validate(x,d):
     check_spans(x,cave,state,code,hooks,[target,*apis.values(),*[r[1] for r in rows]],cfg)
     if x.read_va(cave,len(code))!=code or x.read_va(state,storage_size(cfg))!=bytes(storage_size(cfg)) or any(x.read_va(va,5)!=h for va,h in hooks):
         raise PatchError("Reuse hook or state differs")
+    if cfg.get("hd_region") is True:H.verify(x,cfg,patched=True)
     return hooks[0][1],code,hooks
 
 def capture(read,state,cfg):
@@ -354,7 +377,7 @@ def capture(read,state,cfg):
     if raw!=read(state,storage_size(cfg)):raise PatchError("Reuse observation changed during capture")
     return summarize(raw,cfg)
 
-def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=False,stopped=lambda:False):
+def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=False,hd=False,stopped=lambda:False):
     if reviewed is not True:raise PatchError("Explicit isolated reuse review required")
     import json,shutil
     from pathlib import Path
@@ -366,7 +389,7 @@ def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=
     if src.is_symlink() or not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or src.parent.resolve() in out.resolve().parents:
         raise PatchError("Choose a new output folder outside the original game")
     original=Xbe.load(str(src));x=original;r=Analyzer(x,learn=False,cancel=stopped).run()
-    identity=identities(x,r,draw=draw,capture=capture,copy=copy);cfg,call,target,apis,argc,rows=identity
+    identity=identities(x,r,draw=draw,capture=capture,copy=copy,hd=hd);cfg,call,target,apis,argc,rows=identity
     n=len(payloads(call,call&~3,*identity)[0]);idx=PlacementIndex(r)
     recs=None;workspace=None;journal=None
     for cave in idx.find(n,executable=True,limit=12):
@@ -380,7 +403,7 @@ def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=
         raw,workspace,journal=X.shared_workspace(src,[("reuse-code","code",n),("reuse-state","data",storage_size(cfg))],helper,stopped=stopped)
         if X.restore(raw,journal)!=bytes(original.data):raise PatchError("Workspace rollback differs")
         x=Xbe(raw);r=Analyzer(x,learn=False,cancel=stopped).run()
-        if identities(x,r,draw=draw,capture=capture,copy=copy)!=identity:raise PatchError("Expanded reuse identities differ")
+        if identities(x,r,draw=draw,capture=capture,copy=copy,hd=hd)!=identity:raise PatchError("Expanded reuse identities differ")
         loc={v["name"]:v["va"] for v in workspace["layout"]["components"]}
         cave,state=loc["reuse-code"],loc["reuse-state"]
         recs=recipes(x,r,cave,state,identity,reviewed=True)
@@ -389,10 +412,10 @@ def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=
     out.mkdir()
     try:
         exe=out/src.name;exe.write_bytes(trial.xbe.data)
-        d=descriptor(original,trial.xbe,exe.name,call,cave,state,"persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse",pair_info={
+        d=descriptor(original,trial.xbe,exe.name,call,cave,state,"hd_region_composite" if hd else "persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse",pair_info={
             "scene_configuration":cfg,"scene_target":target,"scene_apis":apis,"scene_presentation_argc":argc,"reuse_boundaries":rows})
-        meta={"source_sha256":original.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"persistent-frame-copy" if copy else "persistent-game-draw" if capture else "persistent-scene-draw" if draw else "persistent-scene-reuse",
-              "patch_ids":[r.id for r in recs],"target_resolution":[]}
+        meta={"source_sha256":original.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"hd-region-composite" if hd else "persistent-frame-copy" if copy else "persistent-game-draw" if capture else "persistent-scene-draw" if draw else "persistent-scene-reuse",
+              "patch_ids":[r.id for r in recs],"target_resolution":[1280,720] if hd else []}
         row={"path":exe.name,"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],"status":"patched","configuration":C.binding(exe.name,meta)}
         config=C.write(out,[row],src.parent);C.verify(out,config,[row]);d["static_configuration"]=config
         (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
