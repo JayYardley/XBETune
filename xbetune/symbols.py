@@ -23,7 +23,11 @@ except OSError:
 # symbols whose presence/call sites matter for video work
 RELEVANT_PREFIXES = ("Direct3D_CreateDevice", "D3DDevice_Reset", "D3DDevice_SetViewport", "D3DDevice_SetRenderTarget",
                      "D3DDevice_SetTransform", "D3DDevice_SetFlickerFilter", "D3DDevice_SetSoftDisplayFilter",
-                     "D3DDevice_SetScreenSpaceOffset", "D3DDevice_SetRenderState_MultiSampleMode",
+                     "D3DDevice_SetScreenSpaceOffset", "D3DDevice_SetRenderState_MultiSample",
+                     "D3DDevice_SetRenderState_Stencil", "D3DDevice_SetRenderState_SampleAlpha",
+                     "D3DDevice_SetRenderState_LogicOp", "D3DDevice_SetRenderState_SrcBlend",
+                     "D3DDevice_SetRenderState_DestBlend", "D3DDevice_Clear", "D3DDevice_GetDepthStencilSurface",
+                     "D3DDevice_GetPersistedSurface", "D3DSurface_LockRect",
                      "D3DDevice_SetTile", "D3DDevice_SetRenderTargetScale", "D3DDevice_SetBackBufferScale", "D3DDevice_DrawVerticesUP", "D3DDevice_SetRenderState_Z",
                      "D3DDevice_CreateTexture", "D3DDevice_CreateImageSurface", "D3DDevice_CreateCubeTexture",
                      "D3DDevice_CreateRenderTarget", "D3DDevice_CreateDepthStencilSurface", "D3DDevice_GetBackBuffer", "D3DDevice_CopyRects", "D3DDevice_Present", "D3DDevice_Swap", "XGetVideoFlags", "XGetAVPack")

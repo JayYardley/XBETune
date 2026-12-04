@@ -10,3 +10,8 @@ Cross-checks:
 The automatic test preflight now evaluates changed, decoded presentation immediates together. It blocks newly contradictory scan flags and unsupported destructive alpha/stencil/depth representation changes as conservative project policy. It warns about retained interlaced/SD pixel aspect flags, lockable backbuffer + AA, swap effect dependencies, backbuffer indices, mismatched manually created surfaces and nominal stock RAM pressure. A warning is not proof of incompatibility; absent evidence is not proof of safety. No flags, formats or other settings are silently rewritten by this checker.
 
 Future research: Xbox-specific swap/resolve restrictions; explicit BufferSurfaces/DepthStencilSurface, render-state MSAA mode changes, frontbuffer/pitch/tiling constraints, field rendering, encoder and region restrictions, render-target/depth pairs, framebuffer textures, stencil and destination alpha consumers, readback, and presentation intervals. Verify rules by source and XDK version before promoting them to hard compatibility gates.
+
+
+## Rendering dependency inventory
+
+Named call-site evidence is now included in local preflight and bounded, address-free reports. Recognized stencil clears/enables, blend/alpha sampling state, explicit depth/render targets, backbuffer indices, dynamic index arguments, runtime AA state, copies/locks, tile setup and scaling calls flag affected experiments. A call-site observation is not evidence that a particular mode executes the call; missing symbol coverage is not evidence of absence. Destination-alpha factor decoding and inline NV2A state writes are not yet supported. Existing hard conversion safeguards remain intact.

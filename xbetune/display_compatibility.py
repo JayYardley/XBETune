@@ -82,7 +82,9 @@ def evaluate(before,after,target):
 def assess(xbe,res,experiment):
     """Resolve only exact decoded four-byte immediate writes on touched structures."""
     from .research_patch import _checked_immediate
+    from .render_dependencies import inventory,compatibility
     out=[]
+    dependencies=None
     for f in getattr(res,"findings",()):
         if f.category!="resolution_setup":continue
         data=f.data
@@ -103,4 +105,7 @@ def assess(xbe,res,experiment):
             before[role]=value;after[role]=new
         if touched:
             out.extend(evaluate(before,after,experiment.target))
+            if any(before[k]!=after[k] for k in before.keys()&after.keys()):
+                if dependencies is None:dependencies=inventory(res)
+                out.extend(Issue(code,"warning",message) for code,message in compatibility(before,after,dependencies))
     return list(dict.fromkeys(out))

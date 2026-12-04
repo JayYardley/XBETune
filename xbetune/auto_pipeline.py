@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=12
+DEVELOPMENT_REVISION=13
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -387,6 +387,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     r["heap_inventory"]=heap_summary(xbe,analysis)
                     from .arena_capacity import summary as arena_summary
                     r["arena_capacity"]=arena_summary(xbe,analysis)
+                    from .render_dependencies import inventory as rendering_dependencies
+                    r["render_dependencies"]=rendering_dependencies(analysis)
                     from .frame_analysis import summary as timing_summary
                     timing=timing_summary(analysis)
                     if timing is not None:r["timing_inventory"]=timing

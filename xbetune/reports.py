@@ -58,6 +58,9 @@ def manifest_report(m,obs,hardware,identity=None):
     from .scale_paths import clean as clean_scaling
     scaling=clean_scaling(m.get("scaling_paths"))
     if scaling is not None:report["scaling_paths"]=scaling
+    from .render_dependencies import clean as clean_render_dependencies
+    rendering=clean_render_dependencies(m.get("render_dependencies"))
+    if rendering is not None:report["render_dependencies"]=rendering
     from .surface_provenance import clean as clean_provenance
     provenance=clean_provenance(m.get("surface_provenance"))
     if provenance is not None:report["surface_provenance"]=provenance
