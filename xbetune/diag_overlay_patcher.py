@@ -125,6 +125,13 @@ def restore(path,out):
     p=Path(path);out=Path(out);x=read_xbe(p);meta=metadata(p,x)
     if out.suffix.lower()!=".xbe" or out.resolve()==p.resolve():raise PatchError("Choose a new restored XBE path")
     jp=Path(str(p)+".xbetune-patch.json")
+    if meta is None and jp.is_file() and jp.stat().st_size<=256*1024:
+        external=json.loads(jp.read_text(encoding="utf-8"))
+        if external.get("xbetune_journal")==4:
+            from .xploder_adapter import restore as undo
+            raw=undo(x.data,external)
+            with out.open("xb") as f:f.write(raw)
+            return str(out)
     if meta is None and jp.is_file() and jp.stat().st_size<=16384:
         structural=json.loads(jp.read_text(encoding="utf-8"))
         if structural.get("xbetune_journal")==3:
@@ -172,7 +179,12 @@ def storage_control(path,out,mode="basic"):
 def cli(argv=None):
     p=argparse.ArgumentParser(description="Standalone XBE diagnostic overlay")
     p.add_argument("xbe");p.add_argument("--mode",choices=C.MODES,default="none");p.add_argument("--out");p.add_argument("--reviewed",action="store_true");p.add_argument("--restore",action="store_true");p.add_argument("--storage-control",action="store_true")
+    p.add_argument("--xploder",help="Path to a trusted user-supplied XboxImageXploder.exe");p.add_argument("--section-kind",choices=("code","data"),default="code");p.add_argument("--section-bytes",type=int,default=4096)
     a=p.parse_args(argv)
+    if a.xploder:
+        if not a.storage_control or not a.out or a.restore:p.error("--xploder requires --storage-control and --out")
+        from .xploder_adapter import export as external
+        print(json.dumps(external(a.xbe,a.out,a.xploder,a.section_kind,a.section_bytes),indent=2));return 0
     if a.storage_control:
         if not a.out or a.mode=="none" or a.restore:p.error("--storage-control requires --out and Basic or Advanced mode")
         print(json.dumps(storage_control(a.xbe,a.out,a.mode),indent=2));return 0

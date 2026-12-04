@@ -29,3 +29,16 @@ The test costs 8 KiB (Basic) or 16 KiB (Advanced) of additional mapped pages.
 If successful, report the title and mode. This is not validation of an
 overlay hook. Keep the exact rollback journal; Remove own overlay can also
 restore this control. No private SDK documents are used.
+
+Optional external storage allocator (experimental, CLI only):
+XboxImageXploder by Grimdoomer — https://github.com/grimdoomer/XboxImageXploder
+No upstream licence was identified; no code or executable is bundled.
+Supply a trusted local copy of the utility yourself. It is invoked only
+on an isolated temporary copy, headlessly, with a timeout. The resulting
+section count, mappings, original body, metadata and output length are
+validated; new permissions and digest are finalized by XBETune. The
+original header is kept in a local exact-rollback journal. The adapter
+intentionally rejects unsupported metadata/layouts. This is a storage-only
+control, not an overlay or verified game build. For example:
+python -m xbetune.diag_overlay_patcher input.xbe --storage-control --xploder C:\tools\XboxImageXploder.exe --section-kind code --section-bytes 8192 --out control.xbe
+Use --restore --out restored.xbe with the control XBE and its sidecar.
