@@ -19,13 +19,14 @@ EXPECTED={
  "D3DDevice_GetBackBuffer2":("BackBuffer",),
  "D3DDevice_GetBackBuffer":("BackBuffer","Type","ppBackBuffer"),
  "D3DDevice_SetRenderTarget":("pRenderTarget","pNewZStencil"),
+ "D3DDevice_SetViewport":("pViewport",),
  "D3DDevice_SetTexture":("Stage","pTexture"),
  "D3DDevice_SetVertexShader":("Handle",),
  "D3DDevice_SetPixelShader":("Handle",),
  "D3DDevice_DrawVerticesUP":("PrimitiveType","VertexCount","pVertexStreamZeroData","VertexStreamZeroStride"),
  "D3DDevice_Swap":("Flags",),
  "D3DDevice_Present":("pSourceRect","pDestRect","pDummy1","pDummy2")}
-KEYS=("render_textures","level_zero_views","render_to_texture","sampled_after_backbuffer_bind","quad_present_leads","literal_fullscreen_quad_leads")
+KEYS=("render_textures","level_zero_views","render_to_texture","sampled_after_backbuffer_bind","quad_present_leads","literal_fullscreen_quad_leads","explicit_viewport_composite")
 
 def api(res,t):
     sy=getattr(res,"symbols",{}).get(t)
@@ -77,11 +78,12 @@ def scan(x,res):
         total+=len(ins)
         joins=set(getattr(res,"branch_destinations",()))
         joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
-        regs={};slots={};args=[];textures={};rendered=set();bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
+        regs={};slots={};args=[];arg_sites=[];textures={};rendered=set();stores={};bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
+        view=None;inner={};depth_null=False;region_start=None
         def reset():
-            nonlocal bound,sample,quad,fvf,pixel
-            regs.clear();slots.clear();args.clear();textures.clear();rendered.clear()
-            bound=sample=quad=fvf=pixel=None
+            nonlocal bound,sample,quad,fvf,pixel,view,depth_null,region_start
+            regs.clear();slots.clear();args.clear();arg_sites.clear();textures.clear();rendered.clear();stores.clear();inner.clear()
+            bound=sample=quad=fvf=pixel=view=region_start=None;depth_null=False
         def val(o):
             if o in ("eax","ebx","ecx","edx","esi","edi"):return regs.get(o)
             v=parse_imm(o)
@@ -103,20 +105,29 @@ def scan(x,res):
                 if a is not None:
                     # Overwriting a previously tracked handle loses identity.
                     if a in slots:reset();continue
-                    if v is not None:slots[a]=v
+                    if v is not None and v[0]=="imm":
+                        stores[a]={"insn_va":va,"insn_len":n,"imm_va":va+n-4,"imm":v[1]}
+                    elif v is not None:slots[a]=v
+                    else:stores.pop(a,None)
                     continue
                 reset();continue
-            if m=="push" and len(p)==1 and len(args)<16:args.append(val(p[0]));continue
+            if m=="push" and len(p)==1 and len(args)<16:
+                v=val(p[0]);args.append(v)
+                arg_sites.append({"insn_va":va,"insn_len":n,"imm_va":va+1,"imm":v[1]} if n==5 and v and v[0]=="imm" and parse_imm(p[0])==v[1] else None)
+                continue
             if m!="call" or n!=5:reset();continue
             name=api(res,branch_target(m,o))
             if not name or len(args)!=len(EXPECTED[name]):reset();continue
-            a=list(reversed(args));args.clear();regs.clear()
+            a=list(reversed(args));sites=list(reversed(arg_sites));args.clear();arg_sites.clear();regs.clear()
+            current_stores=stores.copy();stores.clear()
             if name=="D3DDevice_CreateTexture":
                 w,h,levels,usage,fmt,pool=map(imm,a[:6]);out=absolute_out(x,a[6])
                 if (type(w)!=int or type(h)!=int or not 1<=w<=4096 or not 1<=h<=4096
                     or levels!=1 or usage!=1 or fmt not in COLOR or out is None or out in slots):
                     reset();continue
                 textures[va]=(w,h,fmt);slots[out]=("texture",va)
+                if len(textures)==1:region_start=va
+                inner[va]={"creation_sites":sites[:2],"draws":[],"bindings":0}
                 emit("render_textures",fn,va,dimensions=[w,h],format=fmt,output_slot=out)
                 sample=quad=None
             elif name=="D3DTexture_GetSurfaceLevel2":
@@ -130,10 +141,18 @@ def scan(x,res):
                     if out is None or out in slots:reset();continue
                     slots[out]=("backbuffer",va)
             elif name=="D3DDevice_SetRenderTarget":
-                bound=a[0];sample=quad=None
+                bound=a[0];sample=quad=view=None;depth_null=imm(a[1])==0
                 if bound and bound[0]=="surface" and bound[1] in textures:
+                    inner[bound[1]]["bindings"]+=1
                     emit("render_to_texture",fn,va,origin=bound[1])
                 elif not bound or bound[0]!="backbuffer":reset()
+            elif name=="D3DDevice_SetViewport":
+                base=absolute_out(x,a[0]);view=None;quad=None
+                if base is not None and all(base+i*4 in current_stores and slot(x,f"dword ptr [{base+i*4:#x}]") is not None for i in range(6)):
+                    fields=[current_stores[base+i*4] for i in range(6)]
+                    vals=[v["imm"] for v in fields]
+                    if vals[:2]==[0,0] and vals[4:]==[0,0x3f800000] and all(1<=v<=4096 for v in vals[2:4]):
+                        view={"dimensions":vals[2:4],"sites":fields[2:4],"slot":base,"call_va":va}
             elif name=="D3DDevice_SetTexture":
                 sample=quad=None
                 if imm(a[0])==0 and bound and bound[0]=="backbuffer" and a[1] and a[1][0]=="texture" and a[1][1] in rendered:
@@ -149,6 +168,7 @@ def scan(x,res):
                 primitive,count,ptr,stride=map(imm,a)
                 if bound and bound[0]=="surface" and bound[1] in textures:
                     rendered.add(bound[1]);quad=None
+                    inner[bound[1]]["draws"].append({"viewport":view,"depth_null":depth_null})
                 elif sample and bound and bound[0]=="backbuffer" and count in (4,6) and type(stride)==int and 16<=stride<=128:
                     geo=geometry(x,ptr,count,stride,primitive,output) if type(ptr)==int and fvf==0x104 and pixel==0 else None
                     quad=(va,geo)
@@ -156,7 +176,15 @@ def scan(x,res):
             elif name in ("D3DDevice_Present","D3DDevice_Swap"):
                 if sample and quad and bound and bound[0]=="backbuffer":
                     emit("quad_present_leads",fn,va,origin=sample[0],texture_call=sample[1],draw_call=quad[0])
-                    if quad[1] is not None:emit("literal_fullscreen_quad_leads",fn,va,origin=sample[0],draw_call=quad[0],**quad[1])
+                    if quad[1] is not None:
+                        emit("literal_fullscreen_quad_leads",fn,va,origin=sample[0],draw_call=quad[0],**quad[1])
+                        origin=sample[0];info=inner[origin]
+                        if len(textures)==1 and info["bindings"]==1 and len(info["draws"])==1 and depth_null and view and view["dimensions"]==list(output):
+                            draw=info["draws"][0];iv=draw["viewport"]
+                            if draw["depth_null"] and iv and iv["dimensions"]==list(textures[origin][:2]) and all(info["creation_sites"]):
+                                emit("explicit_viewport_composite",fn,va,origin=origin,creation_sites=info["creation_sites"],
+                                    internal_viewport=iv,output_viewport=view,handle_slots=sorted(slots),
+                                    region_start=region_start,output_dimensions=list(output),dimensions=list(textures[origin][:2]),format=textures[origin][2])
                 reset()
     return {"counts":dict(counts),"rows":rows,"truncated":truncated,"resize_authorized":False,
             "interpretation":"Conditional texture/level-zero view identity and literal geometry only; successful rendering, sampler semantics, native scaling and physical savings are unverified."}
