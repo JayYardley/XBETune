@@ -26,7 +26,8 @@ RESULTS={0:"not_attempted",1:"destination_hresult_failure",2:"destination_null",
          9:"draw_returned_busy",10:"state_restoration_mismatch",11:"original_restoration_mismatch",
          12:"ambiguous_destination_output"}
 
-def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False,retained_dest=None,source_draw=None):
+def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False,retained_dest=None,source_draw=None,source_ready=False):
+    if source_ready and source_draw is not None:raise PatchError("Conflicting source operations")
     if retained_dest is not None and (pixels or normalized):raise PatchError("Separate retained draw stage required")
     norm_state=state+(P.SIZE-SIZE if pixels else 0)
     def a(k):return u32(state+k)
@@ -81,9 +82,10 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
             c.emit(b"\x3b\x05"+a(k));je("draw_dest_alias")
         put(DEST_OWNED,1)
         if retained_dest is not None:store(retained_dest)
-        clear(0xff000000 if source_draw is not None else 0xff4080c0)
-        if source_draw is not None:source_draw()
-        idle("draw_operation_end",4)
+        if not source_ready:
+            clear(0xff000000 if source_draw is not None else 0xff4080c0)
+            if source_draw is not None:source_draw()
+            idle("draw_operation_end",4)
         for i,v in enumerate((0,0,1280,720,0,0x3f800000)):put(OUTPUT_VIEWPORT+i*4,v)
         push(0);pushmem(DEST);call("set_target")
         push(state+OUTPUT_VIEWPORT);call("set_viewport")
@@ -159,31 +161,33 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
         pushmem(DEST);call("release");put(DEST_RELEASED,1)
     c.label("draw_finish");put(DEST,0);put(PIXEL,0)
 
-def summarize(raw,allocation,cfg,*,pixels=False,normalized=False,retain_destination=False):
+def summarize(raw,allocation,cfg,*,pixels=False,normalized=False,retain_destination=False,source_ready=False):
     if len(raw)!=(N.SIZE+(P.SIZE-SIZE if pixels else 0) if normalized else P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
     status,q,dest,hr,owned,released,clears,draw,idles,pixel,refs,rr=struct.unpack_from("<12I",raw,STATUS)
+    expected_clears=1 if source_ready else 2
     retained=pixels and struct.unpack_from("<I",raw,P.STATUS)[0]==2
     if pixels:P.layout(raw[:P.SIZE],cfg)
     b=B.summarize(raw[:B.SIZE],allocation,cfg)
     sb_raw=bytes(48)+raw[SB_BASE+48:SB_BASE+S.SIZE]
     sb=S.summarize(sb_raw,{}, {**cfg,"dimensions":[1280,720]})
     if (status not in RESULTS or q not in (0,1) or dest or pixel or owned not in (0,1)
-        or released!=(0 if q or retained or retain_destination else owned) or clears>2 or draw not in (0,1) or idles>3
+        or released!=(0 if q or retained or retain_destination else owned) or clears>expected_clears or draw not in (0,1) or idles>3
         or refs>4 or refs!=rr or idles!=clears+draw
         or (status==0 and any((q,owned,clears,draw,idles,refs)))
         or (status in (1,2,3,12) and (owned or clears or draw))
         or (status in (1,12) and not hr&0x80000000)
-        or (status==8 and (not draw or clears!=2 or q or b["restoration_readback_matched"] is not True))
+        or (status==8 and (not draw or clears!=expected_clears or q or b["restoration_readback_matched"] is not True))
         or (status in (4,6,9,10,11) and not q)
         or (q and status not in (4,6,9,10,11))
         or (pixels and struct.unpack_from("<I",raw,P.STATUS)[0]!=0 and status!=8)
-        or (draw and (clears!=2 or not owned or sb["selected_mutation_matched"] is not True))
+        or (draw and (clears!=expected_clears or not owned or sb["selected_mutation_matched"] is not True))
         or (b["restoration_readback_matched"] is False and status!=11)
         or (status==8 and sb["selected_final_matched"] is not True)
         or (status in (4,5,6,7,8,9,10) and not owned)
-        or (status in (4,5) and (clears!=1 or draw))
-        or (status in (6,7) and (clears!=2 or draw))
-        or (status==9 and (not draw or clears!=2))
+        or (source_ready and status==4)
+        or (status in (4,5) and (clears!=expected_clears-1 or draw))
+        or (status in (6,7) and (clears!=expected_clears or draw))
+        or (status==9 and (not draw or clears!=expected_clears))
         or (status not in (0,11) and b["temporary_binding_readback_matched"] is not True)
         or (status not in (0,11) and b["restoration_readback_matched"] is not True)):
         raise PatchError("Invalid offscreen composite observation")
