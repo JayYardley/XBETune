@@ -1,7 +1,8 @@
 """Conservative structural workbench for experimental runtime patches.
 
-Never move an existing thunk slot or section header. No original content
-is overwritten except reviewed zero padding and explicit header fields.
+Never move an existing thunk slot. A reviewed section-table copy may
+extend the mapped header into verified zero-filled header slack. No
+original section content or file offsets are moved.
 Static zero padding alone is not proof of unused storage.
 """
 import struct
@@ -44,6 +45,8 @@ def inspect(x):
             "last_section_executable":last.executable,"last_section_flags":last.flags,
             "last_section_ends_at_eof":last.raw_addr+last.raw_size==len(x.data),
             "new_section_review_required":True,"thunk_extension_review_required":True}
+    try:report["header_copy_plan"]=header_copy_plan(x,2)
+    except PatchError as exc:report["header_copy_plan"]={"eligible":False,"reason":str(exc)}
     try:
         va,count=thunk_end(x);pad=_zero_run(x,va,4096)
         report.update({"thunk_terminator_va":va,"thunk_count":count,
@@ -132,3 +135,69 @@ def append_section(x,name,size,metadata_va,*,executable=False,writable=False,rev
     if (new.name,new.vaddr,new.raw_addr,new.vsize,new.writable,new.executable)!=(name,va,raw,size,writable,executable):
         raise PatchError("New section validation failed")
     return out,va
+
+
+def header_copy_plan(x,extra_slots=2):
+    """Plan a table copy only in zero padding between declared header end
+    and first raw/virtual section. No new file shift or section relocation.
+    The plan is evidence of available bytes, not proof of absent references.
+    """
+    if type(extra_slots)!=int or not 1<=extra_slots<=4 or not x.sections or x.num_sections+extra_slots>63 or x.build_type not in ENTRY_KEYS:
+        raise PatchError("Unsupported section table layout")
+    if not x.base==0x10000 or not 0x178<=x.size_of_headers<=len(x.data):
+        raise PatchError("Unsupported header bounds")
+    old=x.sections_addr-x.base
+    oldend=old+56*x.num_sections
+    if not 0x178<=old<oldend<=x.size_of_headers:
+        raise PatchError("Original table not fully mapped in headers")
+    raw=[s.raw_addr for s in x.sections if s.raw_size]
+    if not raw:raise PatchError("No file-backed sections")
+    limit=min(min(raw),min(s.vaddr-x.base for s in x.sections),len(x.data))
+    if limit<x.size_of_headers:raise PatchError("Section overlaps declared header")
+    start=(x.size_of_headers+15)&~15
+    end_table=start+56*(x.num_sections+extra_slots)
+    meta=(end_table+15)&~15
+    end=meta+16*extra_slots
+    if end>limit or any(x.data[x.size_of_headers:end]):
+        raise PatchError("Insufficient zero-filled header slack for table copy")
+    return {"eligible":True,"table_va":x.base+start,"old_table_va":x.sections_addr,
+            "old_table_bytes":56*x.num_sections,"new_header_size":end,"extra_slots":extra_slots,
+            "metadata_vas":[x.base+meta+16*i for i in range(extra_slots)],"review_required":True}
+
+def relocate_section_table(x,analysis,extra_slots=2,*,reviewed=False):
+    """Reviewed copy into previously unmapped header slack. Old table bytes
+    stay intact. A loader follows sections_addr; programs that independently
+    cache or reference old table entries still require manual review.
+    """
+    if not reviewed:raise PatchError("Explicit section-table relocation review required")
+    plan=header_copy_plan(x,extra_slots)
+    lo=x.sections_addr;hi=lo+plan["old_table_bytes"]
+    start=plan["table_va"];end=x.base+plan["new_header_size"]
+    if any(lo<=ref<hi or x.base+x.size_of_headers<=ref<end for ref in list(analysis.xrefs)+list(getattr(analysis,"branch_destinations",()))):
+        raise PatchError("Discovered reference to old table or new header storage")
+    if any(f.va<end and x.base+x.size_of_headers<f.va+f.size for f in analysis.funcs.values()):
+        raise PatchError("New header storage overlaps discovered function")
+    # Guard known header-owned pointers, including section name and shared
+    # counters. Review is still required for opaque data and hidden uses.
+    for off in (0x118,0x12c,0x14c,0x150,0x154,0x15c,0x164,0x168,0x16c,0x170):
+        ptr=struct.unpack_from("<I",x.data,off)[0]
+        if lo<=ptr<hi or x.base+x.size_of_headers<=ptr<end:
+            raise PatchError("Header metadata points into old table or new storage")
+    for s in x.sections:
+        for off in (20,28,32):
+            ptr=struct.unpack_from("<I",x.data,s.header_off+off)[0]
+            if lo<=ptr<hi or x.base+x.size_of_headers<=ptr<end:
+                raise PatchError("Section metadata points into old table or new storage")
+    # Original raw and virtual section extents remain identical.
+    data=bytearray(x.data)
+    old=lo-x.base;new=start-x.base;n=plan["old_table_bytes"]
+    data[new:new+n]=data[old:old+n]
+    struct.pack_into("<I",data,0x108,plan["new_header_size"])
+    struct.pack_into("<I",data,0x120,start)
+    y=Xbe(data)
+    def identity(s):return (s.index,s.name,s.flags,s.vaddr,s.vsize,s.raw_addr,s.raw_size)
+    if [identity(s) for s in y.sections]!=[identity(s) for s in x.sections] or y.kernel_imports!=x.kernel_imports or y.entry_point!=x.entry_point:
+        raise PatchError("Relocated table changed original executable identity")
+    if any(y.section_bytes(s)!=x.section_bytes(t) for s,t in zip(y.sections,x.sections)) or y.cert!=x.cert or y.libs!=x.libs or y.tls_addr!=x.tls_addr:
+        raise PatchError("Relocated table changed original section or metadata content")
+    return y,plan
