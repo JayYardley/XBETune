@@ -1,0 +1,166 @@
+"""Conditional render-texture to backbuffer presentation path.
+
+Conventional Xbox stdcall APIs only. Track a single straight-line region
+with named calls, literal arguments and fixed local slots. No alias/lifetime,
+successful draw, shader semantics, or usable scaling path is proven.
+"""
+import struct,math
+from collections import Counter
+from .surface_provenance import slot,absolute_out
+from .disasm import split_ops,parse_imm,branch_target
+from .display_compatibility import COLOR
+
+LIMIT=128
+MAX_INSNS=4096
+MAX_TOTAL=32768
+EXPECTED={
+ "D3DDevice_CreateTexture":("Width","Height","Levels","Usage","Format","Pool","ppTexture"),
+ "D3DTexture_GetSurfaceLevel2":("pThis","Level"),
+ "D3DDevice_GetBackBuffer2":("BackBuffer",),
+ "D3DDevice_GetBackBuffer":("BackBuffer","Type","ppBackBuffer"),
+ "D3DDevice_SetRenderTarget":("pRenderTarget","pNewZStencil"),
+ "D3DDevice_SetTexture":("Stage","pTexture"),
+ "D3DDevice_SetVertexShader":("Handle",),
+ "D3DDevice_SetPixelShader":("Handle",),
+ "D3DDevice_DrawVerticesUP":("PrimitiveType","VertexCount","pVertexStreamZeroData","VertexStreamZeroStride"),
+ "D3DDevice_Swap":("Flags",),
+ "D3DDevice_Present":("pSourceRect","pDestRect","pDummy1","pDummy2")}
+KEYS=("render_textures","level_zero_views","render_to_texture","sampled_after_backbuffer_bind","quad_present_leads","literal_fullscreen_quad_leads")
+
+def api(res,t):
+    sy=getattr(res,"symbols",{}).get(t)
+    if not sy or sy.ltcg or sy.base not in EXPECTED:return None
+    sig=sy.sig or {}
+    return sy.base if sig.get("conv")=="stdcall" and tuple(v["name"] for v in sig.get("params",()))==EXPECTED[sy.base] else None
+
+def geometry(x,va,count,stride,primitive,output):
+    # Fixed-function XYZRHW|TEX1: four vertices, strip, six floats.
+    # Only file-backed non-writable data, not a guessed vertex declaration.
+    if count!=4 or stride!=24 or primitive!=6 or not output:return None
+    sec=x.section_of_va(va)
+    if not sec or sec.executable or sec.writable or not sec.flags&2 or va+96>sec.vaddr+min(sec.vsize,sec.raw_size):return None
+    raw=x.read_va(va,96)
+    if raw is None or len(raw)!=96:return None
+    verts=list(struct.iter_unpack("<6f",raw))
+    if not all(math.isfinite(n) for v in verts for n in v):return None
+    w,h=output
+    for offset in (0.,-.5):
+        expected={(offset,offset):(0.,0.),(w+offset,offset):(1.,0.),
+                  (offset,h+offset):(0.,1.),(w+offset,h+offset):(1.,1.)}
+        if {v[:2] for v in verts}!=set(expected):continue
+        if not all(v[4:]==expected[v[:2]] and 0<=v[2]<=1 and v[3]==1 for v in verts):continue
+        # Diagonal shared by strip triangles; exclude self-crossing order.
+        a,b=verts[1][:2],verts[2][:2]
+        if a[0]==b[0] or a[1]==b[1]:continue
+        return {"output_dimensions":list(output),"half_pixel_offset":offset,"normalized_uv_literals":True}
+    return None
+
+def scan(x,res):
+    if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():raise ValueError("Analysis identity mismatch")
+    funcs=getattr(res,"funcs",{});counts=Counter(dict.fromkeys(KEYS,0));rows=[];truncated=False;total=0
+    if not isinstance(funcs,dict) or not callable(getattr(res,"disasm_function",None)):
+        return {"counts":dict(counts),"rows":[],"truncated":True,"resize_authorized":False}
+    output={ (f.data.get("width"),f.data.get("height")) for f in getattr(res,"findings",())
+             if f.category=="resolution_setup" and f.data.get("linked") and
+             all(type(f.data.get(k))==int and 1<=f.data[k]<=4096 for k in ("width","height"))}
+    output=next(iter(output)) if len(output)==1 else None
+    selected=[(va,f) for va,f in sorted(funcs.items()) if any(api(res,t)=="D3DDevice_CreateTexture" for _,t in f.calls)]
+    if len(selected)>LIMIT:truncated=True
+    def emit(kind,fn,va,**kw):
+        nonlocal truncated
+        if len(rows)>=LIMIT:truncated=True;return
+        counts[kind]+=1;rows.append({"kind":kind,"function_va":fn,"call_va":va,**kw})
+    for fn,f in selected[:LIMIT]:
+        if f.size>MAX_INSNS*15:truncated=True;continue
+        ins=res.disasm_function(fn)
+        if len(ins)>MAX_INSNS or total+len(ins)>MAX_TOTAL:truncated=True;continue
+        total+=len(ins)
+        joins=set(getattr(res,"branch_destinations",()))
+        joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
+        regs={};slots={};args=[];textures={};rendered=set();bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
+        def reset():
+            nonlocal bound,sample,quad,fvf,pixel
+            regs.clear();slots.clear();args.clear();textures.clear();rendered.clear()
+            bound=sample=quad=fvf=pixel=None
+        def val(o):
+            if o in ("eax","ebx","ecx","edx","esi","edi"):return regs.get(o)
+            v=parse_imm(o)
+            if v is not None:return ("imm",v)
+            a=slot(x,o)
+            return slots.get(a) if a is not None else None
+        def imm(v):return v[1] if v and v[0]=="imm" else None
+        for va,n,m,o in ins:
+            if (prev is not None and prev!=va) or va in joins:reset()
+            prev=va+n;p=split_ops(o)
+            if m=="nop":continue
+            if m=="mov" and len(p)==2 and not args:
+                dst,src=p;v=val(src)
+                if dst in ("eax","ebx","ecx","edx","esi","edi"):
+                    regs.pop(dst,None)
+                    if v is not None:regs[dst]=v
+                    continue
+                a=slot(x,dst,write=True)
+                if a is not None:
+                    # Overwriting a previously tracked handle loses identity.
+                    if a in slots:reset();continue
+                    if v is not None:slots[a]=v
+                    continue
+                reset();continue
+            if m=="push" and len(p)==1 and len(args)<16:args.append(val(p[0]));continue
+            if m!="call" or n!=5:reset();continue
+            name=api(res,branch_target(m,o))
+            if not name or len(args)!=len(EXPECTED[name]):reset();continue
+            a=list(reversed(args));args.clear();regs.clear()
+            if name=="D3DDevice_CreateTexture":
+                w,h,levels,usage,fmt,pool=map(imm,a[:6]);out=absolute_out(x,a[6])
+                if (type(w)!=int or type(h)!=int or not 1<=w<=4096 or not 1<=h<=4096
+                    or levels!=1 or usage!=1 or fmt not in COLOR or out is None or out in slots):
+                    reset();continue
+                textures[va]=(w,h,fmt);slots[out]=("texture",va)
+                emit("render_textures",fn,va,dimensions=[w,h],format=fmt,output_slot=out)
+                sample=quad=None
+            elif name=="D3DTexture_GetSurfaceLevel2":
+                if not a[0] or a[0][0]!="texture" or a[0][1] not in textures or imm(a[1])!=0:reset();continue
+                regs["eax"]=("surface",a[0][1]);emit("level_zero_views",fn,va,origin=a[0][1])
+            elif name in ("D3DDevice_GetBackBuffer","D3DDevice_GetBackBuffer2"):
+                if imm(a[0])!=0:reset();continue
+                if name.endswith("2"):regs["eax"]=("backbuffer",va)
+                else:
+                    out=absolute_out(x,a[2])
+                    if out is None or out in slots:reset();continue
+                    slots[out]=("backbuffer",va)
+            elif name=="D3DDevice_SetRenderTarget":
+                bound=a[0];sample=quad=None
+                if bound and bound[0]=="surface" and bound[1] in textures:
+                    emit("render_to_texture",fn,va,origin=bound[1])
+                elif not bound or bound[0]!="backbuffer":reset()
+            elif name=="D3DDevice_SetTexture":
+                sample=quad=None
+                if imm(a[0])==0 and bound and bound[0]=="backbuffer" and a[1] and a[1][0]=="texture" and a[1][1] in rendered:
+                    sample=(a[1][1],va)
+                    emit("sampled_after_backbuffer_bind",fn,va,origin=sample[0])
+                # Other stages or opaque bindings may change sampling.
+                elif imm(a[0])!=0:reset()
+            elif name=="D3DDevice_SetVertexShader":
+                fvf=imm(a[0]);quad=None
+            elif name=="D3DDevice_SetPixelShader":
+                pixel=imm(a[0]);quad=None
+            elif name=="D3DDevice_DrawVerticesUP":
+                primitive,count,ptr,stride=map(imm,a)
+                if bound and bound[0]=="surface" and bound[1] in textures:
+                    rendered.add(bound[1]);quad=None
+                elif sample and bound and bound[0]=="backbuffer" and count in (4,6) and type(stride)==int and 16<=stride<=128:
+                    geo=geometry(x,ptr,count,stride,primitive,output) if type(ptr)==int and fvf==0x104 and pixel==0 else None
+                    quad=(va,geo)
+                else:quad=None
+            elif name in ("D3DDevice_Present","D3DDevice_Swap"):
+                if sample and quad and bound and bound[0]=="backbuffer":
+                    emit("quad_present_leads",fn,va,origin=sample[0],texture_call=sample[1],draw_call=quad[0])
+                    if quad[1] is not None:emit("literal_fullscreen_quad_leads",fn,va,origin=sample[0],draw_call=quad[0],**quad[1])
+                reset()
+    return {"counts":dict(counts),"rows":rows,"truncated":truncated,"resize_authorized":False,
+            "interpretation":"Conditional texture/level-zero view identity and literal geometry only; successful rendering, sampler semantics, native scaling and physical savings are unverified."}
+
+def summary(x,res):
+    r=scan(x,res)
+    return {k:r[k] for k in ("counts","truncated","resize_authorized")}
