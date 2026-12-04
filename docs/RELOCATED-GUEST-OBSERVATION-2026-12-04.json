@@ -1,0 +1,114 @@
+{
+  "schema": "xbetune-relocated-guest-observation-v1",
+  "fixture_commit": "e83301e2a51fcfc3001b66be4b1f2fe6c1f4a6b6",
+  "workflow": 47324736384,
+  "xemu_version": "0.8.139",
+  "guest_ram_mb": 64,
+  "source_xbe_sha256": "64806e3015112ac81ca58b8efdacea9ea37baf267b9dab24ae8ba1b7cfcad04b",
+  "patched_xbe_sha256": "94dcdb4f74b7d6bc84cb7bdc4ab621bb56d8a88c855be1116e7a7faccec291d3",
+  "patched_xbe_bytes_identical": true,
+  "xdvdfs_readback_verified": true,
+  "rewritten_import_operands": 303,
+  "original_ordinals": 73,
+  "added_ordinal": 181,
+  "new_sections": [
+    ".xbtimp",
+    ".xbtcode",
+    ".xbtdata"
+  ],
+  "section_table_relocated": true,
+  "reserved_data_storage": false,
+  "state_va": "0x0003b000",
+  "new_import_slot_va": "0x00038124",
+  "original_function_returns": [
+    "0x1234abcd",
+    "0x1234abcd"
+  ],
+  "cases": [
+    {
+      "name": "baseline",
+      "iso_sha256": "880e56f4370754ae5db99fa08bb85875225e1f8296ab22f1ef07fda780c4c9f2",
+      "guest_dwords": null,
+      "added_import_resolved_va": null,
+      "clip_events": 1221,
+      "loaded_path": "default.xbe",
+      "qmp_running": true,
+      "screen_sha256": "7842bd982df2d31e373d9cf2c3cb972b3df8ebe63908a86118f2e4dec3995f85",
+      "original_behavior_pass": true,
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "enabled",
+      "iso_sha256": "06761df3dd74ce141224a1afc77b391ece430453a70fb54579509c52956b0790",
+      "guest_dwords": [
+        2,
+        1,
+        1,
+        1,
+        16384,
+        15899
+      ],
+      "added_import_resolved_va": "0x8001e547",
+      "clip_events": 1205,
+      "loaded_path": "default.xbe",
+      "qmp_running": true,
+      "screen_sha256": "7842bd982df2d31e373d9cf2c3cb972b3df8ebe63908a86118f2e4dec3995f85",
+      "original_behavior_pass": true,
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "disabled",
+      "iso_sha256": "0abcfd4390db715b9bcae73b1fde92e56c90ec4e201a56aba869859d3bcf9c3a",
+      "guest_dwords": [
+        2,
+        0,
+        1,
+        1,
+        16384,
+        15899
+      ],
+      "added_import_resolved_va": "0x8001e547",
+      "clip_events": 1293,
+      "loaded_path": "default.xbe",
+      "qmp_running": true,
+      "screen_sha256": "7842bd982df2d31e373d9cf2c3cb972b3df8ebe63908a86118f2e4dec3995f85",
+      "original_behavior_pass": true,
+      "expected_outcome_observed": true
+    },
+    {
+      "name": "missing",
+      "iso_sha256": "d792dc54ea2f0eda60665e92983b488e5088c54be05f98028e8e16bc678f009c",
+      "guest_dwords": [
+        2,
+        0,
+        0,
+        1,
+        16384,
+        15899
+      ],
+      "added_import_resolved_va": "0x8001e547",
+      "clip_events": 1235,
+      "loaded_path": "default.xbe",
+      "qmp_running": true,
+      "screen_sha256": "7842bd982df2d31e373d9cf2c3cb972b3df8ebe63908a86118f2e4dec3995f85",
+      "original_behavior_pass": true,
+      "expected_outcome_observed": true
+    }
+  ],
+  "guest_dword_fields": [
+    "state",
+    "enabled",
+    "ini_success",
+    "memory_success",
+    "total_pages",
+    "available_pages"
+  ],
+  "hdd_sha256": "00d7df7a2bc235f8801764f00b7f40e194d1e392f7a9619d6b2396c89770f6dd",
+  "hdd_unchanged": true,
+  "limitations": [
+    "Controlled homebrew only; source-reviewed import operand list, not automatic retail analysis",
+    "Screens intentionally show original reserved state, which remains zero; independent QMP reads newly allocated state, not the legacy screen label",
+    "No retail executable patched or tested; Agent Under Fire literal inventory only",
+    "GPU trace includes boot and test screen; no gameplay, live allocation or performance claim"
+  ]
+}

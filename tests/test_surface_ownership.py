@@ -27,3 +27,18 @@ Target: [COLOR @ 0xffffffff] (ln) aa:0 clip:x=0,w=640,y=0,h=480
 
 def test_union_avoids_double_counting():
     assert O.union_size([(0,10),(5,15),(5,15),(20,30)])==25
+
+
+def test_actual_xemu_trace_variants():
+    trace="""nv2a_pgraph_surface_target       Target: [ZETA  @ 0x033d0000] (ln) aa:0 clip:x=0,w=1280,y=0,h=480
+nv2a_pgraph_surface_create_zeta  Create: [ZETA  @ 0x033d0000 (1280x480)] (ln) aa:0, clip:x=0,w=1280,y=0,h=480,p=5120
+nv2a_pgraph_surface_match_zeta   Match: [ZETA  @ 0x033d0000 (1280x480)] (ln) aa:0 clip:x=0,w=1280,y=0,h=480,p=5120
+nv2a_pgraph_surface_upload [RAM->GPU] ZETA (lin) surface @ 0x033d0000 (w=1280,h=480,p=5120,bpp=4)
+nv2a_pgraph_surface_invalidated 0x033d0000
+"""
+    got=O.summarize(trace)
+    assert got["unique_addresses"]==1 and got["events"]=={"targets":1,"creates":1,"matches":1,"transfers":1}
+    assert got["observed_linear_transfer_range_union_bytes"]==2457600
+    assert got["address_groups"][0]["layouts"]==["ln"]
+    assert got["address_groups"][0]["host_binding_invalidations"]==1
+    assert got["live_peak_bytes"] is None
