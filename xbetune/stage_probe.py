@@ -38,6 +38,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         if not isinstance(pair_info,dict):raise PatchError("Missing paired allocator identity")
         d.update({k:pair_info[k] for k in ("later","slot","ordinal","later_slot","later_ordinal")})
         if "release" in pair_info:d.update({k:pair_info[k] for k in ("release","release_slot")})
+        if "stats_slot" in pair_info:d["stats_slot"]=pair_info["stats_slot"]
         validate(patched,d)
     if mode=="allocation_pressure":
         from .allocation_pressure import stats_slot,validate
@@ -163,7 +164,7 @@ def capture(path,monitor):
         if track:
             expected=x.read_va(d["release"],6)
             if read(d["release"],6)!=expected:raise DebugError("Running title lacks matching release hook")
-        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**capture_order(read,d["storage"],track_release=track)}
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**capture_order(read,d["storage"],track_release=track,pressure_ordinal=d["later_ordinal"] if "stats_slot" in d else None)}
     if d["mode"]=="allocation_pressure":
         from .allocation_pressure import capture as capture_pressure
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"allocation_pressure","allocator_ordinal":d["ordinal"],**capture_pressure(read,d["storage"],d["ordinal"])}

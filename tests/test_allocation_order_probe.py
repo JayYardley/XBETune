@@ -76,3 +76,28 @@ def test_release_wrapper_is_one_original_kernel_call():
     ins=instructions(O.release_blob(TEXT+0xd00,RDATA+12,DATA+0xc00),TEXT+0xd00)
     assert sum(i.mnemonic=="call" for i in ins)==1
     assert ins[-1].mnemonic=="ret" and ins[-1].op_str=="4"
+
+
+def test_pressure_sample_matches_specific_failure_and_strips_addresses():
+    M=1048576
+    rows=[(1,4*M,0,0),(2,4*M,0,0x12345678),(3,6*M,0,0),(4,6*M,1,0)]
+    trace=struct.pack("<II",len(rows),0)+b"".join(struct.pack("<IIII",*r) for r in rows)
+    trace=trace.ljust(O.SAMPLE_BYTES,b"\0")
+    pressure=struct.pack("<14I",2,6*M,0,0x03ffffff,4096,4,0,16384,1024,0,0,0,0,3)
+    raw=trace+pressure
+    sample=O.capture(lambda va,n:raw[va:va+n],0,track_release=True,pressure_ordinal=166)
+    assert sample["first_site_live_at_later_failures"]==[4*M]
+    assert sample["failure_pressure"]["event_index"]==3
+    stats=sample["failure_pressure"]["statistics"]
+    assert stats["classification"]=="post_failure_aggregate_shortfall"
+    assert "highest_physical" not in stats and "protect" not in stats
+    assert O.clean(sample)==sample
+    assert O.clean({**sample,"failure_pressure":{**sample["failure_pressure"],"event_index":2}}) is None
+    assert O.clean({**sample,"failure_pressure":None}) is None
+    with pytest.raises(DebugError):O.capture(lambda va,n:(trace+pressure[:-4]+struct.pack("<I",1))[va:va+n],0,track_release=True,pressure_ordinal=166)
+
+def test_pressure_wrapper_has_only_existing_allocator_and_stats_calls():
+    ins=instructions(O.blob(TEXT+0xd00,RDATA+8,DATA+0xc00,166,2,stats=RDATA+16),TEXT+0xd00)
+    assert sum(i.mnemonic=="call" for i in ins)==2
+    assert ins[-1].mnemonic=="ret"
+    assert all(int(i.op_str,16) in {j.address for j in ins} for i in ins if i.mnemonic.startswith("j"))

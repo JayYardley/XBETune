@@ -63,6 +63,11 @@ def classify(report):
     from .allocation_order_probe import clean as clean_order
     order=clean_order(probe)
     if order and any(order["null_counts"]):
+        pressure=(order.get("failure_pressure") or {}).get("statistics")
+        if pressure and pressure.get("constraint_class") in ("empty_or_reversed_window","non_power_of_two_alignment","request_exceeds_window"):
+            return result("contiguous_request_constraint","A traced later allocation failed with invalid or insufficient declared allocation constraints.","Inspect request arguments before reducing heaps.")
+        if pressure and pressure["classification"]=="post_failure_aggregate_shortfall":
+            return result("post_failure_shortfall","The linked later null return was followed by an aggregate physical-page shortfall.","Prioritize recognized graphics memory reductions and inspect the earlier allocation's consumers; this is not proof of fragmentation.",True)
         if order.get("release_tracking") and order.get("lifetime_valid") and any(order["first_site_live_at_later_failures"]):
             return result("ordered_allocation_failure","A later contiguous allocation returned null while earlier-site requested bytes remained live in the selected trace.","Check the earlier allocation's consumers and actual physical-page availability. A live request is not proof that its memory can be released or reserved earlier.")
         return result("ordered_allocation_failure","A selected contiguous allocation returned null in a two-site observation trace.","Inspect the recorded entry/return sequence and request sizes; collect failure-time physical-page statistics. No allocation reordering is justified by this alone.")

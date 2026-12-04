@@ -54,11 +54,11 @@ class RetestDialog(W.QDialog):
     def loaded(self,r):
         self.retest=r
         detail=("Uses an existing memory-statistics import after the first failed contiguous allocation; expert review of kernel-call context is required."
-                if r.mode=="allocation_pressure" else "No new kernel calls are introduced.")
+                if r.mode=="allocation_pressure" or "stats_slot" in getattr(r,"d",{}) else "No new kernel calls are introduced.")
         self.note.setText("Selected "+r.mode+" observation: "+r.stage+" — "+r.name+". The failed patch is preserved. "+detail)
     def prepare_test(self):
         review="Verify selected code/data padding is unused at runtime and the selected call ABI is appropriate. Use isolated game copies and backed-up saves."
-        if self.retest.mode=="allocation_pressure":
+        if self.retest.mode=="allocation_pressure" or "stats_slot" in self.retest.d:
             review+=" Verify that the selected allocator's call context permits MmQueryStatistics after a null return (including IRQL and stack constraints). If uncertain, do not proceed."
         if W.QMessageBox.question(self,"Expert diagnostic review",review+" Prepare a separate diagnostic build?")!=W.QMessageBox.Yes:return
         self.start(lambda:self.retest.prepare(reviewed=True),self.prepared)
@@ -106,6 +106,10 @@ class RetestDialog(W.QDialog):
             message+=" Recorded "+str(len(sample["events"]))+" entry/return observations; null returns at the two sites: "+str(sample["null_counts"])+(". Trace capacity reached; later events may be missing." if sample["overflow"] else ".")
             if sample.get("release_tracking"):
                 message+=" Matched earlier-site releases: "+str(sample["matched_releases"])+(". Lifetime evidence invalid or incomplete." if not sample["lifetime_valid"] else ". Earlier-site live requested bytes at later failures: "+str(sample["first_site_live_at_later_failures"])+".")
+            pressure=sample.get("failure_pressure")
+            if pressure:
+                stats=pressure["statistics"]
+                message+=" Linked failure-time available bytes: "+str(stats["available_pages"]*4096)+"." if stats["statistics_status"]==0 else " Linked statistics query failed."
         self.status.setText(message+" Select the observed result and save.")
     def save_result(self):
         if self.sample is None and W.QMessageBox.question(self,"No capture","Save only the observed diagnostic outcome, without memory evidence?")!=W.QMessageBox.Yes:return
