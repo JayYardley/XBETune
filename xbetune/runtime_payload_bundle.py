@@ -19,6 +19,10 @@ BUNDLE=Path(__file__).resolve().with_name("runtime_payloads.json")
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 
+def source_digest(raw):
+    """Hash canonical LF source; Windows Git checkouts may use CRLF."""
+    return digest(raw.replace(b"\r\n",b"\n"))
+
 def _run(args):
     try:return subprocess.check_output(args,stderr=subprocess.STDOUT,timeout=30)
     except (OSError,subprocess.SubprocessError) as exc:raise ValueError("Runtime payload build failed: "+str(exc)) from exc
@@ -114,7 +118,7 @@ def relocate(record,base):
     return bytes(code),base+entry
 
 def build(source=SOURCE):
-    source=Path(source);source_hash=digest(source.read_bytes())
+    source=Path(source);source_hash=source_digest(source.read_bytes())
     entries={}
     for entry in ENTRIES:
         code,address,offsets=link(source,entry,BASE,relocations=True)
@@ -125,7 +129,7 @@ def build(source=SOURCE):
             actual,actual_entry,_=link(source,entry,base)
             if relocate(record,base)!=(actual,actual_entry):raise ValueError("Rebased payload differs from independent linker output")
         entries[entry]=record
-    if digest(source.read_bytes())!=source_hash:raise ValueError("Runtime source changed during bundle build")
+    if source_digest(source.read_bytes())!=source_hash:raise ValueError("Runtime source changed during bundle build")
     return {"schema":SCHEMA,"source_sha256":source_hash,"base":BASE,"alignment":ALIGNMENT,"entries":entries}
 
 def load(path,entry,base,*,source=None):
@@ -139,7 +143,7 @@ def load(path,entry,base,*,source=None):
     sha=data.get("source_sha256")
     if not isinstance(sha,str) or len(sha)!=64 or any(c not in "0123456789abcdef" for c in sha):
         raise ValueError("Invalid bundled source identity")
-    if source is not None and Path(source).is_file() and digest(Path(source).read_bytes())!=sha:
+    if source is not None and Path(source).is_file() and source_digest(Path(source).read_bytes())!=sha:
         raise ValueError("Packaged runtime source identity differs")
     return relocate(data["entries"][entry],base)
 
