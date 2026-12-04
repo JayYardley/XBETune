@@ -2,21 +2,42 @@ import struct
 import pytest
 from xbetune import direct_scene_probe as D,direct_scene_draw as G,direct_composite_geometry as V
 from xbetune.patch import PatchError
-from xbetune import direct_scene_pixels as P
+from xbetune import direct_scene_pixels as P,normalized_scene_state as N
+from xbetune import deferred_render_state as R,deferred_sampler_state as T
 
-@pytest.mark.parametrize("scenario",["ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail"])
-@pytest.mark.parametrize("pixel_mode",[False,True])
-def test_offscreen_textured_draw_never_draws_on_original(scenario,pixel_mode):
+@pytest.mark.parametrize("mode,scenario",[(m,s) for m in ("draw","pixels","normalized") for s in ("ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail")]+[("normalized",s) for s in ("sampler_skip","sampler_restore","late_cache_change")])
+def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
+    pixel_mode=mode=="pixels";normalized=mode=="normalized"
     u=pytest.importorskip("unicorn")
     from unicorn import x86_const as U
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x50000)
     cave,target,state,sp,stop=0x11000,0x21000,0x24000,0x58000,0x59000
     cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":None,"nominal_pixel_bytes":640*480*4}
-    names={**D.APIS,**G.APIS,**(P.APIS if pixel_mode else {})};mode="pixels" if pixel_mode else "draw";apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
+    names={**D.APIS,**G.APIS,**(P.APIS if pixel_mode else {})};apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
+    originals={};setter_calls=0
+    if normalized:
+        for key,M,base,fields in (("render",R,0x30000,R.FIELDS),("sampler",T,0x34000,T.FIELDS)):
+            setter=base;mask=base+0x1000;dirty=base+0x2000;cache=base+0x3000
+            if key=="render":
+                body=b"\x8b\x04\x8d"+struct.pack("<I",mask)+b"\x09\x05"+struct.pack("<I",dirty)+b"\x89\x14\x8d"+struct.pack("<I",cache)+b"\xc3"
+            else:
+                body=b"\x8b\x04\x95"+struct.pack("<I",mask)+b"\x09\x05"+struct.pack("<I",dirty)+b"\xc1\xe1\x05\x03\xca\x8b\x54\x24\x04\x89\x14\x8d"+struct.pack("<I",cache)+b"\xc2\x04\x00"
+            rows=[]
+            for i,f in enumerate(fields):
+                idx=82+f[1] if key=="render" else T.C.index(3911,f[0]);slot=cache+4*idx
+                original=1 if key=="render" and i!=2 else 0x1010 if key=="render" else f[3][0]
+                if key=="sampler" and i==0 and scenario=="sampler_skip":original=0xffffffff
+                row={"index":idx,"slot":slot,"mask":1<<i,"name":f[0] if key=="render" else f[1]}
+                if key=="sampler":row["desired"]=f[2]
+                rows.append(row);originals[slot]=original
+                em.mem_write(mask+4*idx,struct.pack("<I",1<<i));em.mem_write(slot,struct.pack("<I",original))
+            cfg[key+"_contract"]={"build":3911,"setter":setter,"mask_base":mask,"dirty":dirty,"cache_base":cache,"fields":rows,"body":body.hex()}
+            apis[key+"_deferred"]=setter;em.mem_write(setter,body)
     payload=D.blob(cave,target,state,apis,cfg,binding=mode)
     assert len(payload)<0x10000
     em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
     for k,va in apis.items():
+        if k not in names:continue
         n=names[k][1];em.mem_write(va,b"\xc2"+struct.pack("<H",4*n) if n else b"\xc3")
     tex,view,dest,original,t0,stream=0x61000,0x62000,0x63000,0x64000,0x65000,0x66000
     current=original;depth=0;vp=(0,0,640,480,0,0x3f800000)
@@ -26,12 +47,17 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,pixel_mode):
         if v:refs[v]+=1
         return v
     def hook(m,va,size,user):
-        nonlocal current,depth,vp,textures,fvf,captured,sets
+        nonlocal current,depth,vp,textures,fvf,captured,sets,setter_calls
         top=m.reg_read(U.UC_X86_REG_ESP)
         if va==target:
             original_calls.append(m.reg_read(U.UC_X86_REG_EAX));return
         k=next((k for k,v in apis.items() if va==v),None)
         if k is None:return
+        if k=="render_deferred":return
+        if k=="sampler_deferred":
+            setter_calls+=1
+            if scenario=="sampler_restore" and setter_calls>T.N:m.mem_write(top+4,bytes(4))
+            return
         n=names[k][1];args=struct.unpack("<"+"I"*n,bytes(m.mem_read(top+4,n*4))) if n else ()
         result=0
         if k=="texture":
@@ -50,6 +76,8 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,pixel_mode):
         elif k=="set_target":
             binds.append(args)
             if not (scenario=="bind_ignored" and args[0]==dest or scenario=="restore_fail" and args[0]==original):current,depth=args
+            if normalized and scenario=="late_cache_change" and args[0]==original:
+                m.mem_write(cfg["render_contract"]["fields"][0]["slot"],bytes(4))
         elif k=="set_viewport":vp=struct.unpack("<6I",bytes(m.mem_read(args[0],24)))
         elif k=="clear":
             assert current in (view,dest) and current!=original
@@ -79,6 +107,10 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,pixel_mode):
             assert textures==[tex,0,0,0] and fvf==0x104
             assert args==(6,4,state+G.VERTICES,24)
             assert bytes(m.mem_read(args[2],96))==V.geometry((640,480),0x12,"4:3")[0]
+            if normalized:
+                for key in ("render","sampler"):
+                    for row in cfg[key+"_contract"]["fields"]:
+                        assert struct.unpack("<I",bytes(m.mem_read(row["slot"],4)))[0]==row.get("desired",0)
             draws.append(current)
         elif k=="describe":
             assert current==original and args==(dest,state+P.DESC)
@@ -97,11 +129,18 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,pixel_mode):
         em.emu_start(cave,stop,count=25000)
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
     raw=bytes(em.mem_read(state,D.storage_size(mode)));summary=D.summarize(raw,cfg,binding=mode)
-    expected={"ok":8,"dest_failure":1,"dest_alias":3,"bind_ignored":5,"pixel_shader":7,"draw_busy":9,"state_fail":10,"restore_fail":11}[scenario]
+    expected={"ok":8,"dest_failure":1,"dest_alias":3,"bind_ignored":5,"pixel_shader":7,"draw_busy":9,"state_fail":10,"restore_fail":11,"sampler_skip":7,"sampler_restore":10,"late_cache_change":10}[scenario]
     assert summary["offscreen_composite_status"]==G.RESULTS[expected]
     assert not summary["pixels_verified"] and not summary["hd_output_verified"]
     assert original_calls==[0x12345678]*2
     assert draws==([dest] if expected in (8,9,10,11) else [])
+    if normalized:
+        assert not summary["blend_depth_programmed"]
+        if scenario=="ok":assert summary["selected_cache_restored"]
+        if scenario=="sampler_skip":assert summary["sampler_normalization"]=="original_values_unsupported"
+        if scenario=="late_cache_change":assert summary["selected_cache_restore_mismatch_mask"]==1
+        if expected not in (9,10,11):
+            assert all(struct.unpack("<I",bytes(em.mem_read(slot,4)))[0]==old for slot,old in originals.items())
     assert summary["resources_quarantined"]==(expected in (9,10,11))
     if expected not in (9,10,11):
         assert current==original and vp==(0,0,640,480,0,0x3f800000)
