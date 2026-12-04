@@ -74,6 +74,11 @@ def describe(x,res):
         if getattr(res,"xbe",None) is not None and res.xbe.sha256()==x.sha256():
             dep=surface_dependencies(x,res)
             summary["static_surface_dependencies"]={k:dep[k] for k in ("schema","counts","truncated","resize_authorized")}
+            groups=dep.get("dependency_groups",{})
+            summary["static_surface_dependencies"]["group_summary"]={k:groups[k] for k in ("group_count","linked_group_count","truncated","resize_authorized") if k in groups}
+            summary["static_surface_dependencies"]["groups"]=[
+                {k:g[k] for k in ("origins","paired_bindings","nominal_creation_site_sum_bytes",
+                    "arithmetic_alternatives","blockers","resize_authorized")} for g in groups.get("groups",[])[:16]]
             summary["static_surface_dependencies"]["leads"]=[
                 {k:r[k] for k in ("creation_call_va","dimensions","format","nominal_pixel_bytes",
                     "observed_color_binding","observed_depth_binding","whole_surface_copy","viewport_dependency",
