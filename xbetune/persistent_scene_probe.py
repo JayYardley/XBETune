@@ -131,6 +131,7 @@ def blob(cave,target,state,apis,cfg,argc):
         if copy:
             F.emit(c,state+COPY_BASE,apis,cfg,state+VIEW,state+TEX,state+DEPTH_PTR)
             cmp(COPY_BASE+F.STATUS,3);je("quarantine")
+            cmp(COPY_BASE+F.STATUS,5);je("quarantine")
             cmp(FAULT,0);jne("quarantine")
             cmp(COPY_BASE+F.STATUS,4);jne("stop")
         G.emit(c,state+DRAW_BASE,apis,cfg,TEX-DRAW_BASE,VIEW-DRAW_BASE,DEPTH_PTR-DRAW_BASE,retained_dest=DEST-DRAW_BASE,source_draw=replay if capture else None,source_ready=copy)
@@ -277,7 +278,7 @@ def summarize(raw,cfg):
     captured,context=struct.unpack_from("<2I",raw,CAPTURE_COUNT) if capture else (0,0)
     if capture and (not draw or not successes<=captured<=attempts or context not in (0,1) or (context and phase not in (3,4))):raise PatchError("Invalid game draw capture evidence")
     copied=F.summarize(raw[COPY_BASE:COPY_SIZE],cfg) if copy else None
-    if copied and (not successes<=copied["full_surface_copy_calls_returned"]<=attempts or (phase in (1,2) and copied["frame_copy_status"]!=F.RESULTS[4]) or (copied["frame_copy_status"]==F.RESULTS[3] and phase!=4)):
+    if copied and (not successes<=copied["full_surface_copy_calls_returned"]<=attempts or (phase in (1,2) and copied["frame_copy_status"]!=F.RESULTS[4]) or (copied["frame_copy_status"] in (F.RESULTS[3],F.RESULTS[5]) and phase!=4)):
         raise PatchError("Copy evidence differs from lifecycle")
     if draw:
         last=G.summarize(raw[DRAW_BASE:DRAW_SIZE],{},cfg,retain_destination=True,source_ready=copy)
