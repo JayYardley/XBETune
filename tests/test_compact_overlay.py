@@ -21,11 +21,13 @@ def test_compact_size_and_clear_budget():
 def test_execute_cached_overlay(stats_ok,mode):
     u=pytest.importorskip("unicorn")
     from unicorn.x86_const import (UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_ESP,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI,UC_X86_REG_EFLAGS)
-    cave,target,clear,thunk,state=0x11000,0x12000,0x13000,0x14000,0x15000
-    qpc,qpf,stats=0x16000,0x16100,0x16200
+    cave,target,clear,thunk,state=0x11000,0x14000,0x15000,0x16000,0x17000
+    qpc,qpf,stats=0x1a000,0x1a100,0x1a200
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
     code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,mode=mode)
-    initial=C.initial_state(16,16,2,mode);em.mem_write(state,initial);em.mem_write(cave,code)
+    initial=C.initial_state(16,16,2,mode)
+    assert cave+len(code)<=target and state+len(initial)<=qpc
+    em.mem_write(state,initial);em.mem_write(cave,code)
     em.mem_write(thunk,struct.pack("<III",qpc,qpf,stats))
     em.mem_write(qpc,b"\xc3");em.mem_write(qpf,b"\xc3");em.mem_write(stats,b"\xc2\x04\x00");em.mem_write(clear,b"\xc2\x18\x00")
     regs=(UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI)

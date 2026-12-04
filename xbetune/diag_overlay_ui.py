@@ -1,0 +1,85 @@
+from pathlib import Path
+import json
+from PySide6 import QtCore as Q,QtWidgets as W
+from . import diag_overlay_patcher as D
+from .overlay_choices import OPTIONS
+from .localization import tr
+
+class Worker(Q.QThread):
+    progress=Q.Signal(str);done=Q.Signal(object);failed=Q.Signal(str)
+    def __init__(self,action,path,mode,out,parent):
+        super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out
+    def run(self):
+        try:
+            if self.action=="restore":self.done.emit(D.restore(self.path,self.out));return
+            x,s,info=D.prepare(self.path,self.mode,self.progress.emit,self.isInterruptionRequested)
+            if self.isInterruptionRequested():return
+            if self.out and info["status"]!="blocked":info=D.export(self.path,self.out,x,s,info,reviewed=True)
+            self.done.emit(info)
+        except Exception as e:self.failed.emit(str(e))
+
+class OverlayWindow(W.QWidget):
+    def __init__(self):
+        super().__init__();self.worker=None;self.setWindowTitle("XBETune — Diagnostic Overlay Patcher");self.resize(640,520);self.setAcceptDrops(True)
+        layout=W.QVBoxLayout(self)
+        title=W.QLabel(tr("Diagnostic overlay patcher"));font=title.font();font.setPointSize(18);font.setBold(True);title.setFont(font);layout.addWidget(title)
+        desc=W.QLabel(tr("Open any stock or previously patched XBE. Check compatibility or create an isolated overlay copy. No HD testing session required."));desc.setWordWrap(True);layout.addWidget(desc)
+        row=W.QHBoxLayout();self.path=W.QLineEdit();self.path.setPlaceholderText(tr("Drop an XBE here or browse…"));row.addWidget(self.path)
+        browse=W.QPushButton(tr("Browse…"));browse.clicked.connect(self.browse);row.addWidget(browse);layout.addLayout(row)
+        group=W.QGroupBox(tr("Testing overlay"));g=W.QVBoxLayout(group);self.modes=W.QButtonGroup(group)
+        for i,(mode,label,detail) in enumerate(OPTIONS):
+            radio=W.QRadioButton(tr(label));radio.setToolTip(tr(detail));g.addWidget(radio);self.modes.addButton(radio,i)
+            if mode=="none":radio.setChecked(True)
+        layout.addWidget(group)
+        self.result=W.QPlainTextEdit();self.result.setReadOnly(True);layout.addWidget(self.result,1)
+        self.status=W.QLabel(tr("Ready — original never overwritten."));self.status.setWordWrap(True);layout.addWidget(self.status)
+        actions=W.QHBoxLayout();self.inspect=W.QPushButton(tr("Check compatibility"));self.patch=W.QPushButton(tr("Save separate XBE…"));self.remove=W.QPushButton(tr("Remove own overlay…"))
+        self.inspect.clicked.connect(lambda:self.start("prepare"))
+        self.patch.clicked.connect(lambda:self.save_copy(False));self.remove.clicked.connect(lambda:self.save_copy(True))
+        for v in (self.inspect,self.patch,self.remove):actions.addWidget(v)
+        layout.addLayout(actions)
+        self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
+        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove)
+    def mode(self):return OPTIONS[self.modes.checkedId()][0]
+    def browse(self):
+        p,_=W.QFileDialog.getOpenFileName(self,tr("Open Xbox executable"),"","Xbox executable (*.xbe)")
+        if p:self.path.setText(p)
+    def dragEnterEvent(self,e):
+        if not self.worker and e.mimeData().hasUrls() and len(e.mimeData().urls())==1 and e.mimeData().urls()[0].isLocalFile() and Path(e.mimeData().urls()[0].toLocalFile()).suffix.lower()==".xbe":e.acceptProposedAction()
+    def dropEvent(self,e):
+        if not self.worker and e.mimeData().hasUrls():self.path.setText(e.mimeData().urls()[0].toLocalFile());e.acceptProposedAction()
+    def save_copy(self,restore):
+        p=Path(self.path.text().strip())
+        if not p.is_file():self.status.setText(tr("Choose an XBE first."));return
+        mode=self.mode()
+        out,_=W.QFileDialog.getSaveFileName(self,tr("Save separate XBE"),str(p.with_name(p.stem+"-"+("restored" if restore else mode)+".xbe")),"Xbox executable (*.xbe)")
+        if not out:return
+        if not restore and mode!="none" and W.QMessageBox.question(self,tr("Experimental overlay"),tr("Create a separate experimental overlay? Rendering safety and overhead require hardware testing. Unsupported files will not be patched."))!=W.QMessageBox.Yes:return
+        self.start("restore" if restore else "prepare",out)
+    def start(self,action,out=""):
+        if self.worker:return
+        p=self.path.text().strip()
+        if not p:self.status.setText(tr("Choose an XBE first."));return
+        for w in self.controls:w.setEnabled(False)
+        self.stop.show();self.result.clear();self.status.setText(tr("Checking executable…"))
+        self.worker=Worker(action,p,self.mode(),out,self)
+        self.worker.progress.connect(self.status.setText);self.worker.done.connect(self.finished_result);self.worker.failed.connect(self.error);self.worker.finished.connect(self.finished);self.worker.start()
+    def cancel(self):
+        if self.worker:self.worker.requestInterruption()
+    def error(self,msg):self.status.setText(msg);self.result.setPlainText(msg)
+    def finished_result(self,info):
+        if isinstance(info,str):self.result.setPlainText("Restored exact input revision: "+info);self.status.setText(tr("Restored"));return
+        lines=[info["title"],"Mode: "+info["mode"],"Status: "+info["status"]]
+        if "code_bytes" in info:lines.append(f"Code: {info['code_bytes']} bytes; state: {info['state_bytes']} bytes")
+        lines.extend("Blocker: "+s for s in info["blockers"]);lines.extend("Note: "+s for s in info["notes"])
+        if info.get("patched_sha256") and info["mode"]!="none":lines.append("Separate copy saved. Cold boot, check overlay, menus, HUD, FMV, gameplay and transitions. Compare against the same uninstrumented revision. Stop on regression. CPU unavailable; FBEST is estimated framebuffer MiB; FAIL covers selected allocator only.")
+        self.result.setPlainText("\n".join(lines)+"\n\n"+json.dumps(info,indent=2))
+        self.status.setText(tr("Unsupported — no overlay installed") if info["status"]=="blocked" else tr("Complete; game behaviour is not verified by this tool."))
+    def finished(self):
+        w=self.worker;self.worker=None
+        if w:w.deleteLater()
+        self.stop.hide()
+        for v in self.controls:v.setEnabled(True)
+    def closeEvent(self,e):
+        if self.worker:self.cancel();e.ignore()
+        else:super().closeEvent(e)

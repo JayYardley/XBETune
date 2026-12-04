@@ -6,6 +6,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed; refusing to package debug build' }
     py -3.11 -m PyInstaller --noconfirm --clean --onedir --windowed --name XBETune-Debug --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_gui.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+    py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name diag-overlay-patcher --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_diag_overlay.py
+    if ($LASTEXITCODE -ne 0) { throw 'Standalone PyInstaller failed' }
+    Copy-Item docs/README-DIAG-OVERLAY.txt dist/diag-overlay-patcher/README.txt
+    Compress-Archive -Path dist/diag-overlay-patcher -DestinationPath dist/diag-overlay-patcher-windows-x64.zip -Force
     Compress-Archive -Path dist/XBETune-Debug -DestinationPath dist/XBETune-Debug-windows-x64.zip -Force
     Write-Host 'Debug package: dist/XBETune-Debug-windows-x64.zip'
 } finally { Pop-Location }

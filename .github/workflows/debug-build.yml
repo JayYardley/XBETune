@@ -8,6 +8,7 @@ on:
       - 'tests/**'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
+      - 'tools/launch_diag_overlay.py'
       - '.github/workflows/debug-build.yml'
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - 'tests/**'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
+      - 'tools/launch_diag_overlay.py'
       - '.github/workflows/debug-build.yml'
   workflow_dispatch:
     inputs:
@@ -114,6 +116,20 @@ jobs:
             throw 'Packaged GUI did not exit its 90-second smoke-test deadline'
           }
           if ($p.ExitCode -ne 0) { throw "Packaged GUI failed startup: exit code $($p.ExitCode)" }
+      - name: Build and smoke-test standalone diagnostic overlay patcher
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m PyInstaller --noconfirm --onedir --windowed `
+            --name diag-overlay-patcher --collect-data xbetune --collect-binaries xbetune `
+            --hidden-import capstone tools/launch_diag_overlay.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path 'dist/diag-overlay-patcher/diag-overlay-patcher.exe')) { throw 'Standalone build failed' }
+          $p = Start-Process -FilePath 'dist/diag-overlay-patcher/diag-overlay-patcher.exe' -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'Standalone startup timeout' }
+          if ($p.ExitCode -ne 0) { throw 'Standalone startup failed' }
+          Copy-Item 'docs/README-DIAG-OVERLAY.txt' 'dist/diag-overlay-patcher/README.txt'
+          Compress-Archive -Path 'dist/diag-overlay-patcher' -DestinationPath 'dist/diag-overlay-patcher-windows-x64.zip' -Force
       - name: Package portable debug build
         shell: pwsh
         run: |
@@ -123,6 +139,12 @@ jobs:
         with:
           name: XBETune-Debug-windows-x64
           path: dist/XBETune-Debug-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v5
+        with:
+          name: diag-overlay-patcher-windows-x64
+          path: dist/diag-overlay-patcher-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -155,6 +177,10 @@ jobs:
         with:
           name: XBETune-Debug-windows-x64
           path: ${{ runner.temp }}/xbetune-release
+      - uses: actions/download-artifact@v5
+        with:
+          name: diag-overlay-patcher-windows-x64
+          path: ${{ runner.temp }}/xbetune-release
       - name: Publish prerelease
         shell: bash
         env:
@@ -162,22 +188,24 @@ jobs:
         run: |
           ASSET="$RUNNER_TEMP/xbetune-release/XBETune-Debug-windows-x64.zip"
           set -euo pipefail
-          test -s "$ASSET"
+          DIAG="$RUNNER_TEMP/xbetune-release/diag-overlay-patcher-windows-x64.zip"
+          test -s "$ASSET" && test -s "$DIAG"
           unzip -tq "$ASSET"
-          (cd "$(dirname "$ASSET")" && sha256sum "$(basename "$ASSET")" > SHA256SUMS.txt)
+          unzip -tq "$DIAG"
+          (cd "$(dirname "$ASSET")" && sha256sum "$(basename "$ASSET")" "$(basename "$DIAG")" > SHA256SUMS.txt)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite."; exit 1
           fi
           if [[ "$RELEASE_TAG" == 'v0.6.2-beta.11.2' ]]; then
             grep -Fx '__version__ = "0.6.2-beta.11.2"' xbetune/__init__.py
             test -s docs/BETA-11.2.md
-            gh release create "$RELEASE_TAG" "$ASSET" "$(dirname "$ASSET")/SHA256SUMS.txt" \
+            gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$(dirname "$ASSET")/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "XBETune Beta 11.2 — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi
-          gh release create "$RELEASE_TAG" "$ASSET" "$(dirname "$ASSET")/SHA256SUMS.txt" \
+          gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$(dirname "$ASSET")/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "XBETune $RELEASE_TAG" \
             --notes "Windows x64 portable debug build. Includes the guided GUI and analysis engine. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
