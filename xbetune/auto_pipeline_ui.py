@@ -25,6 +25,23 @@ class PipelineWorker(C.QThread):
     def run(self):
         try:
             args=list(self.args)
+            if self.action=="shared_diagnostics":
+                from .shared_diagnostics import export_reviewed
+                from .overlay_checkout import eligible
+                from .hardware_config import defaults
+                folder,session,out,mode,heartbeat=args
+                if not eligible(session):raise ValueError("A clean prepared test is required")
+                parent,meta=P.current_manifest(folder,session);P.validate_test_media(folder,session)
+                current=session["current"]
+                # Independent diagnostic bundle: do not alter the active
+                # clean patch or reuse its configuration identity.
+                result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,
+                    helper=str(settings().value("xploder_path","")),
+                    relative_xbe=current.get("configuration_path") or "default.xbe",
+                    ini_name=(current.get("configuration") or {}).get("name","xbetune.ini"),
+                    hardware=defaults(session["hardware"]),reviewed=True,
+                    progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                self.done.emit(result);return
             if self.action=="deploy":
                 from .xbox_deploy import deploy_current
                 self.done.emit(deploy_current(*args,approved=True,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
@@ -440,7 +457,27 @@ class AutomaticWindow(W.QMainWindow):
             if on:button.setEnabled(i!=0);heartbeat.setEnabled(i!=0)
         self.overlay_group.idToggled.connect(change_overlay)
         button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
-        layout.addWidget(button);self.actions.addWidget(panel)
+        layout.addWidget(button)
+        shared=W.QPushButton(tr("Prepare shared INI + overlay diagnostic controls…"));shared.setEnabled(False)
+        self.overlay_group.idToggled.connect(lambda i,on:shared.setEnabled(i!=0) if on else None)
+        shared.clicked.connect(lambda:self.prepare_shared_diagnostics(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
+        layout.addWidget(shared);self.actions.addWidget(panel)
+
+    def prepare_shared_diagnostics(self,mode,heartbeat=False):
+        if self.busy() or not self.session or mode=="none":return
+        from uuid import uuid4
+        if W.QMessageBox.question(self,tr("Separate diagnostic controls"),
+            tr("Create four separate executable controls (clean, storage only, INI diagnostics, combined overlay) using a shared 32 KiB reservation? XBETune requires a unique conventional initialization and presentation path. Boot each separately with the matching original game files and INI. This is a reviewed experiment, not a verified HD patch. Your active clean test remains unchanged."))!=W.QMessageBox.Yes:return
+        out=Path(self.folder)/("diagnostic-controls-"+uuid4().hex[:12])
+        self.start_worker("shared_diagnostics",(self.folder,copy.deepcopy(self.session),out,mode,heartbeat),self.shared_diagnostics_result)
+
+    def shared_diagnostics_result(self,result):
+        self.render()
+        out=Path(result["output_directory"])
+        self.status.setText(tr("Separate diagnostic controls prepared; active clean test unchanged."))
+        W.QMessageBox.information(self,tr("Diagnostic controls prepared"),
+            tr("Four executable control folders were created. Test in order: clean, storage-only, runtime-only, combined. Copy each executable into a separate original game copy, with its matching INI at the game root when present. The runtime-only executable is the immediate parent for the combined heartbeat. These folders are not complete game installations or discs."))
+        G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(out)))
 
     def prepare_overlay(self,mode,heartbeat=False):
         if self.busy() or not self.session or mode=="none":return
