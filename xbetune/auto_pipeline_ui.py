@@ -29,7 +29,8 @@ class PipelineWorker(C.QThread):
                 from .shared_diagnostics import export_reviewed
                 from .overlay_checkout import eligible
                 from .hardware_config import defaults
-                folder,session,out,mode,heartbeat=args
+                folder,session,out,mode,heartbeat,*options=args
+                ledger=bool(options and options[0])
                 if not eligible(session):raise ValueError("A clean prepared test is required")
                 parent,meta=P.current_manifest(folder,session);P.validate_test_media(folder,session)
                 current=session["current"]
@@ -45,7 +46,7 @@ class PipelineWorker(C.QThread):
                     from .patch_config import choose_name
                     with P.source_game(session["source"],packer,converter) as (original,media):
                         P.checked_source(session,original);ini_name=choose_name(media)
-                result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,
+                result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,ledger=ledger,
                     helper=str(settings().value("xploder_path","")),
                     relative_xbe=current.get("configuration_path") or "default.xbe",
                     ini_name=ini_name,hardware=defaults(session["hardware"]),reviewed=True,
@@ -473,18 +474,21 @@ class AutomaticWindow(W.QMainWindow):
         self.overlay_group.idToggled.connect(change_overlay)
         button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
         layout.addWidget(button)
+        ledger=W.QCheckBox(tr("Include continuous graphics-resource memory tracking"));ledger.setEnabled(False);layout.addWidget(ledger)
         shared=W.QPushButton(tr("Prepare shared INI + overlay diagnostic controls…"));shared.setEnabled(False)
-        self.overlay_group.idToggled.connect(lambda i,on:shared.setEnabled(i!=0) if on else None)
-        shared.clicked.connect(lambda:self.prepare_shared_diagnostics(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
+        def change_shared(i,on):
+            if on:shared.setEnabled(i!=0);ledger.setEnabled(i!=0)
+        self.overlay_group.idToggled.connect(change_shared)
+        shared.clicked.connect(lambda:self.prepare_shared_diagnostics(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked(),ledger.isChecked()))
         layout.addWidget(shared);self.actions.addWidget(panel)
 
-    def prepare_shared_diagnostics(self,mode,heartbeat=False):
+    def prepare_shared_diagnostics(self,mode,heartbeat=False,ledger=False):
         if self.busy() or not self.session or mode=="none":return
         from uuid import uuid4
         if W.QMessageBox.question(self,tr("Separate diagnostic controls"),
             tr("Create four separate executable controls (clean, storage only, INI diagnostics, combined overlay) using a shared 32 KiB reservation? XBETune requires a unique conventional initialization and presentation path. Complete game folders or verified discs will be prepared when the original game is available. This can require space for four copies. This is a reviewed experiment, not a verified HD patch. Your active clean test remains unchanged."))!=W.QMessageBox.Yes:return
         out=Path(self.folder)/("diagnostic-controls-"+uuid4().hex[:12])
-        self.start_worker("shared_diagnostics",(self.folder,copy.deepcopy(self.session),out,mode,heartbeat),self.shared_diagnostics_result)
+        self.start_worker("shared_diagnostics",(self.folder,copy.deepcopy(self.session),out,mode,heartbeat,ledger),self.shared_diagnostics_result)
 
     def shared_diagnostics_result(self,result):
         self.render()
