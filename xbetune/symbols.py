@@ -34,7 +34,7 @@ RELEVANT_PREFIXES = ("D3D_KickOffAndWaitForIdle", "D3DDevice_IsBusy", "D3DDevice
                      "D3DDevice_SetRenderState_Stencil", "D3DDevice_SetRenderState_SampleAlpha",
                      "D3DDevice_SetRenderState_LogicOp", "D3DDevice_SetRenderState_SrcBlend",
                      "D3DDevice_SetRenderState_DestBlend", "D3DDevice_Clear", "D3DDevice_GetDepthStencilSurface",
-                     "D3DDevice_GetPersistedSurface", "D3DSurface_LockRect",
+                     "D3DDevice_GetPersistedSurface", "D3DSurface_GetDesc", "D3DSurface_LockRect",
                      "D3DDevice_SetTile", "D3DDevice_SetRenderTargetScale", "D3DDevice_SetBackBufferScale", "D3DDevice_DrawVerticesUP", "D3DDevice_SetRenderState_Z",
                      "D3DDevice_CreateTexture", "D3DDevice_CreateImageSurface", "D3DDevice_CreateCubeTexture",
                      "D3DDevice_CreateRenderTarget", "D3DDevice_CreateDepthStencilSurface", "D3DDevice_GetBackBuffer", "D3DDevice_CopyRects", "D3DDevice_Present", "D3DDevice_Swap", "XGetVideoFlags", "XGetAVPack")
