@@ -16,10 +16,11 @@ MAX_HELPERS=128
 MAX_HELPER_INSNS=96
 MAX_HELPER_CALLS=16
 CROSS_KEYS=("render_target_bindings","copy_to_backbuffer","copy_then_present")
+DEPENDENCY_KEYS=("paired_surface_arguments","paired_dimensions_match","paired_dimensions_differ","viewport_dimensions_match","viewport_exceeds_surface","viewport_other_dimensions","whole_surface_copy")
 NAMES={"D3DDevice_CreateImageSurface","D3DDevice_GetBackBuffer",
        "D3DDevice_GetBackBuffer2","D3DDevice_SetRenderTarget",
        "D3DDevice_SetRenderTargetFast","D3DDevice_CopyRects",
-       "D3DDevice_Present","D3DDevice_Swap"}
+       "D3DDevice_Present","D3DDevice_Swap","D3DDevice_SetViewport"}
 KEYS=("surface_origins","backbuffer_origins","render_target_bindings","copy_to_backbuffer","copy_then_present")
 
 def symbol(res,target):
@@ -30,7 +31,7 @@ def symbol(res,target):
     return sy.base,tuple(p["name"] for p in sig["params"])
 
 def slot(x,op,*,write=False):
-    if not op.startswith("dword ptr ["):return None
+    if not op.startswith("dword ptr [") or ":" in op:return None
     m=parse_mem(op)
     if not m or m[0] is not None or m[1] is not None:return None
     va=m[3]
@@ -47,11 +48,11 @@ def flow(x,res,fn,ins,emit,helpers=None):
     # arbitrary writes. No claim across functions, loops or aliasing.
     joins=set(getattr(res,"branch_destinations",()))
     joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
-    regs={};slots={};args=[];last_copy=None
+    regs={};slots={};scalars={};sizes={};args=[];last_copy=None;bound=None
     gprs={"eax","ebx","ecx","edx","esi","edi"}
     def reset():
-        nonlocal last_copy
-        regs.clear();slots.clear();args.clear();last_copy=None
+        nonlocal last_copy,bound
+        regs.clear();slots.clear();scalars.clear();sizes.clear();args.clear();last_copy=None;bound=None
     def value(op):
         if op in gprs:return regs.get(op)
         v=parse_imm(op)
@@ -60,10 +61,10 @@ def flow(x,res,fn,ins,emit,helpers=None):
         return slots.get(a) if a is not None else None
     # Inline only prevalidated leaf helpers at a call with no pending
     # arguments. No register provenance crosses a helper boundary.
-    def walk():
-        for va,n,m,ops in ins:
-            yield fn,va,n,m,ops
-    stack=[iter(walk())];prev=None;active=fn;return_va=None
+    def walk(owner,code):
+        for va,n,m,ops in code:
+            yield owner,va,n,m,ops
+    stack=[iter(walk(fn,ins))];prev=None;active=fn;return_va=None
     while stack:
         event=next(stack[-1],None)
         if event is None:
@@ -90,8 +91,9 @@ def flow(x,res,fn,ins,emit,helpers=None):
                 continue
             a=slot(x,dst,write=True)
             if a is not None:
-                v=value(src);slots.pop(a,None)
+                v=value(src);slots.pop(a,None);scalars.pop(a,None)
                 if v and v[0] in ("surface","backbuffer"):slots[a]=v
+                elif v and v[0]=="imm":scalars[a]=v[1]
                 continue
             reset();continue
         if m=="push" and len(p)==1 and len(args)<16:
@@ -101,7 +103,7 @@ def flow(x,res,fn,ins,emit,helpers=None):
         if not sy:
             if helpers and target in helpers and len(stack)==1 and not args:
                 regs.clear();return_va=va+n
-                stack.append(iter((target,*i) for i in helpers[target]))
+                stack.append(iter(walk(target,helpers[target])))
                 continue
             reset();continue
         name,params=sy
@@ -110,31 +112,49 @@ def flow(x,res,fn,ins,emit,helpers=None):
         a=dict(zip(params,reversed(args)));args.clear()
         # Registers are not propagated across any call, even callee-saved.
         regs.clear()
+        local_scalars=scalars.copy();scalars.clear()
         if name in ("D3DDevice_CreateImageSurface","D3DDevice_GetBackBuffer"):
             out=absolute_out(x,a.get("ppBackBuffer"))
             if out is None:reset();continue
             if name=="D3DDevice_CreateImageSurface":
                 w,h=a.get("Width"),a.get("Height")
                 if not w or not h or w[0]!="imm" or h[0]!="imm" or not all(1<=v[1]<=4096 for v in (w,h)):reset();continue
-                origin=("surface",va)
+                origin=("surface",va);sizes[va]=(w[1],h[1])
                 emit("surface_origins",active,va,dimensions=[w[1],h[1]])
             else:
                 if a.get("BackBuffer")!=("imm",0):reset();continue
                 origin=("backbuffer",va);emit("backbuffer_origins",active,va)
-            slots[out]=origin;last_copy=None
+            slots[out]=origin;last_copy=None;bound=None
         elif name=="D3DDevice_GetBackBuffer2":
             if a.get("BackBuffer")!=("imm",0):reset();continue
-            regs["eax"]=("backbuffer",va);emit("backbuffer_origins",active,va);last_copy=None
+            regs["eax"]=("backbuffer",va);emit("backbuffer_origins",active,va);last_copy=None;bound=None
         elif name in ("D3DDevice_SetRenderTarget","D3DDevice_SetRenderTargetFast"):
             rt=a.get("pRenderTarget");depth=a.get("pNewZStencil")
+            bound=None
             if rt and rt[0]=="surface":
                 emit("render_target_bindings",active,va,origin=rt[1],depth_origin=depth[1] if depth and depth[0]=="surface" else None)
+                bound=(rt[1],va)
+                if depth and depth[0]=="surface" and depth[1]!=rt[1] and rt[1] in sizes and depth[1] in sizes:
+                    dims=sizes[rt[1]];z=sizes[depth[1]]
+                    emit("paired_surface_arguments",active,va,origin=rt[1],depth_origin=depth[1],dimensions=dims,depth_dimensions=z)
+                    emit("paired_dimensions_match" if dims==z else "paired_dimensions_differ",active,va,origin=rt[1],depth_origin=depth[1])
+            last_copy=None
+        elif name=="D3DDevice_SetViewport":
+            v=absolute_out(x,a.get("pViewport"))
+            if bound and v is not None and all(slot(x,f"dword ptr [{v+i*4:#x}]") is not None and v+i*4 in local_scalars for i in range(6)):
+                left,top,w,h,zmin,zmax=(local_scalars[v+i*4] for i in range(6))
+                if all(type(n)==int and 0<=n<=4096 for n in (left,top)) and all(type(n)==int and 1<=n<=4096 for n in (w,h)) and zmin==0 and zmax==0x3f800000 and bound[0] in sizes:
+                    dims=sizes[bound[0]]
+                    kind="viewport_exceeds_surface" if left+w>dims[0] or top+h>dims[1] else "viewport_dimensions_match" if (left,top,w,h)==(0,0,*dims) else "viewport_other_dimensions"
+                    emit(kind,active,va,origin=bound[0],binding_call=bound[1],viewport=(left,top,w,h),surface_dimensions=dims)
             last_copy=None
         elif name=="D3DDevice_CopyRects":
             src,dst=a.get("pSourceSurface"),a.get("pDestinationSurface")
             if src and dst and src[0]=="surface" and dst[0]=="backbuffer":
                 emit("copy_to_backbuffer",active,va,origin=src[1],backbuffer_origin=dst[1])
                 last_copy=(src[1],va,dst[1])
+                if a.get("pSourceRectsArray")==("imm",0) and a.get("cRects")==("imm",0) and a.get("pDestPointsArray")==("imm",0):
+                    emit("whole_surface_copy",active,va,origin=src[1],backbuffer_origin=dst[1])
             else:last_copy=None
         elif name in ("D3DDevice_Present","D3DDevice_Swap"):
             if last_copy:
@@ -182,7 +202,7 @@ def cross_scan(x,res):
         if leaf(x,res,va,ins):helpers[va]=ins
     roots=[(va,f) for va,f in sorted(res.funcs.items()) if va not in helpers and any(t in helpers for _,t in f.calls)]
     if len(roots)>MAX_FUNCTIONS:truncated=True
-    edges=[];counts=Counter({k:0 for k in CROSS_KEYS});seen=set()
+    edges=[];counts=Counter({k:0 for k in CROSS_KEYS});deps=Counter({k:0 for k in DEPENDENCY_KEYS});dep_edges=[];seen=set()
     for root,f in roots[:MAX_FUNCTIONS]:
         if f.size>MAX_INSNS*15:truncated=True;continue
         ins=res.disasm_function(root)
@@ -192,16 +212,17 @@ def cross_scan(x,res):
         origins={}
         def emit(kind,owner,va,**kw):
             nonlocal truncated
-            if kind in ("surface_origins","backbuffer_origins","copy_to_backbuffer"):origins[va]=owner
-            if kind not in CROSS_KEYS:return
-            linked=[origins.get(kw.get(k)) for k in ("origin","depth_origin","backbuffer_origin","copy_call") if kw.get(k) is not None]
+            if kind in ("surface_origins","backbuffer_origins","copy_to_backbuffer","render_target_bindings"):origins[va]=owner
+            if kind not in CROSS_KEYS+DEPENDENCY_KEYS:return
+            linked=[origins.get(kw.get(k)) for k in ("origin","depth_origin","backbuffer_origin","copy_call","binding_call") if kw.get(k) is not None]
             if not any(v is not None and v!=owner for v in linked):return
             key=(kind,root,owner,va,tuple(sorted(kw.items())))
             if key in seen:return
-            if len(edges)>=MAX_EDGES:truncated=True;return
-            seen.add(key);edges.append({"kind":kind,"root_function_va":root,"function_va":owner,"call_va":va,**kw});counts[kind]+=1
+            bucket,counter=(dep_edges,deps) if kind in DEPENDENCY_KEYS else (edges,counts)
+            if len(bucket)>=MAX_EDGES:truncated=True;return
+            seen.add(key);bucket.append({"kind":kind,"root_function_va":root,"function_va":owner,"call_va":va,**kw});counter[kind]+=1
         flow(x,res,root,ins,emit,helpers=helpers)
-    return {"counts":dict(counts),"truncated":truncated,"edges":edges,
+    return {"counts":dict(counts),"truncated":truncated,"edges":edges,"dependency_counts":dict(deps),"dependency_edges":dep_edges,
             "interpretation":"Conditional paths through bounded direct leaf helpers only; no argument/return ABI, alias, lifetime, scaling or control-flow proof."}
 
 def scan(x,res):
@@ -210,11 +231,12 @@ def scan(x,res):
     for va,f in sorted(res.funcs.items()):
         if any(symbol(res,t) for _,t in f.calls):funcs.append(va)
     truncated=len(funcs)>MAX_FUNCTIONS
-    edges=[];counts=Counter({k:0 for k in KEYS});total=0
+    edges=[];counts=Counter({k:0 for k in KEYS});deps=Counter({k:0 for k in DEPENDENCY_KEYS});dep_edges=[];total=0
     def emit(kind,fn,va,**kw):
         nonlocal truncated
-        if len(edges)>=MAX_EDGES:truncated=True;return
-        edges.append({"kind":kind,"function_va":fn,"call_va":va,**kw});counts[kind]+=1
+        bucket,counter=(dep_edges,deps) if kind in DEPENDENCY_KEYS else (edges,counts)
+        if len(bucket)>=MAX_EDGES:truncated=True;return
+        bucket.append({"kind":kind,"function_va":fn,"call_va":va,**kw});counter[kind]+=1
     for fn in funcs[:MAX_FUNCTIONS]:
         f=res.funcs[fn]
         if f.size>MAX_INSNS*15:truncated=True;continue
@@ -223,13 +245,13 @@ def scan(x,res):
         total+=len(ins)
         flow(x,res,fn,ins,emit)
     cross=cross_scan(x,res)
-    return {"counts":dict(counts),"truncated":truncated,"edges":edges,"cross_function":cross,
+    return {"counts":dict(counts),"truncated":truncated,"edges":edges,"dependency_counts":dict(deps),"dependency_edges":dep_edges,"cross_function":cross,
             "interpretation":"Conditional same-function surface provenance only. Calls may fail, aliases/lifetimes are unknown. CopyRects does not establish scaling; no automatic resize is authorized."}
 
 def summary(x,res):
     v=scan(x,res)
     c=v["cross_function"]
-    return {"counts":v["counts"],"truncated":v["truncated"],"cross_function":{"counts":c["counts"],"truncated":c["truncated"]}}
+    return {"counts":v["counts"],"truncated":v["truncated"],"dependency_counts":v["dependency_counts"],"cross_function":{"counts":c["counts"],"truncated":c["truncated"],"dependency_counts":c["dependency_counts"]}}
 
 def clean(v):
     if not isinstance(v,dict) or type(v.get("truncated"))!=bool:return None
@@ -237,10 +259,22 @@ def clean(v):
     if not isinstance(c,dict) or any(type(c.get(k))!=int or not 0<=c[k]<=MAX_EDGES for k in KEYS) or sum(c[k] for k in KEYS)>MAX_EDGES:return None
     if c["copy_then_present"]>c["copy_to_backbuffer"]:return None
     out={"counts":{k:c[k] for k in KEYS},"truncated":v["truncated"]}
+    if "dependency_counts" in v:
+        deps=clean_dependencies(v["dependency_counts"])
+        if deps is None:return None
+        out["dependency_counts"]=deps
     if "cross_function" in v:
         cross=v["cross_function"]
         if not isinstance(cross,dict) or type(cross.get("truncated"))!=bool:return None
         cc=cross.get("counts")
         if not isinstance(cc,dict) or any(type(cc.get(k))!=int or not 0<=cc[k]<=MAX_EDGES for k in CROSS_KEYS) or sum(cc[k] for k in CROSS_KEYS)>MAX_EDGES:return None
         out["cross_function"]={"counts":{k:cc[k] for k in CROSS_KEYS},"truncated":cross["truncated"]}
+        if "dependency_counts" in cross:
+            deps=clean_dependencies(cross["dependency_counts"])
+            if deps is None:return None
+            out["cross_function"]["dependency_counts"]=deps
     return out
+
+def clean_dependencies(v):
+    if not isinstance(v,dict) or any(type(v.get(k))!=int or not 0<=v[k]<=MAX_EDGES for k in DEPENDENCY_KEYS) or sum(v[k] for k in DEPENDENCY_KEYS)>MAX_EDGES:return None
+    return {k:v[k] for k in DEPENDENCY_KEYS}

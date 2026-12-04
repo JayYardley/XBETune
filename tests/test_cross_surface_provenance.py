@@ -27,6 +27,7 @@ def test_cross_function_chain():
     assert v["cross_function"]["counts"]==dict.fromkeys(P.CROSS_KEYS,1)
     assert P.clean(v)==P.summary(x,r)
     assert v["cross_function"]["edges"][-1]["root_function_va"]==0x10000
+    assert [row["function_va"] for row in v["cross_function"]["edges"]]==[0x41000,0x41000,0x42000]
 
 def test_unknown_helper_refuses_chain():
     x,r,code=separated()
