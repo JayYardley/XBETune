@@ -91,3 +91,17 @@ def test_physical_memory_context_is_bounded_not_gpu_attribution():
     assert not v["physical_gpu_attribution_verified"] and not v["simultaneous_samples"]
     assert memory_context(initial,{**overlay,"kernel_total_ram_mib":128},ledger) is None
     assert memory_context(initial,overlay,{**ledger,"coverage_incomplete":True})["nominal_tracked_surface_bytes"] is None
+
+def test_read_only_overlay_observation_never_writes_mailbox():
+    h=reviewed_fixture();m=FakeMonitor()
+    h.mode="basic";h.state=h.mailbox;h.ledger_state=None
+    m.memory[h.state]=struct.pack("<8I",0,1000,0,0,60,30,8,0)
+    m.protect=2
+    result=h.observe(m)
+    assert result["overlay_telemetry"]["presentation_calls_per_second"]==30
+    assert result["overlay_telemetry"]["kernel_free_ram_mib"]==8
+    assert not result["write_readback_verified"] and not result["guest_connected_verified"]
+    assert m.sent==[]
+    m.memory[0x11000]=b"fail"
+    with pytest.raises(DebugError):h.observe(m)
+    assert m.sent==[]
