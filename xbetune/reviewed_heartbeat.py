@@ -140,6 +140,49 @@ class ReviewedHeartbeat:
             obj.signatures+=tuple(sigs)
         return obj
 
+    def observe(self,monitor):
+        """Read-only use of the reconstructed heartbeat-enabled candidate.
+
+        Never update the mailbox or infer connection from XBDM availability.
+        """
+        def check_path():
+            if monitor.running_image().casefold()!=self.console_path.casefold():
+                raise DebugError("Running title differs from selected candidate")
+        check_path()
+        regions=monitor.readable_regions()
+        def read(va,n):
+            return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions)
+                            for i in range(0,n,64))
+        def verify():
+            for va,expected in self.signatures:
+                if read(va,len(expected))!=expected:
+                    raise DebugError("Live diagnostic hook or generated code differs")
+        verify()
+        def stable(va,n):
+            raw=read(va,n)
+            return raw if raw==read(va,n) else None
+        telemetry=ledger=runtime=context=None
+        raw=stable(self.state,64 if self.mode=="advanced" else 32)
+        if raw is not None:telemetry=decode_telemetry(raw,self.mode)
+        if self.ledger_state is not None:
+            from .surface_ledger import SIZE,summarize
+            from .patch import PatchError
+            raw=stable(self.ledger_state,SIZE)
+            if raw is not None:
+                try:ledger=summarize(raw)
+                except PatchError:pass
+        if getattr(self,"runtime_state",None) is not None:
+            from .runtime_readback import decode_state
+            raw=stable(self.runtime_state,48)
+            if raw is not None:
+                runtime=decode_state(raw,standard=True,memory=True,standard_version=self.runtime_version)
+                context=memory_context(runtime.get("kernel_memory_at_initialization"),telemetry,ledger)
+        verify();check_path()
+        return {"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
+                "guest_connected_verified":False,"full_running_image_hash_verified":False,
+                "overlay_telemetry":telemetry,"surface_ledger":ledger,"runtime":runtime,
+                "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}
+
     def refresh(self,monitor):
         """One opt-in refresh; caller owns the connection and scheduling.
         Revalidate exact path, generated hook/code bytes, and writable region
