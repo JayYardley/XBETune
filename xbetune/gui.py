@@ -876,6 +876,10 @@ class MainWindow(W.QMainWindow):
         self.patch_changes.addItem("Choose a target and scan an XBE to see candidate changes.")
         pv.addWidget(W.QLabel("What the proposed patch would change"))
         pv.addWidget(self.patch_changes, 1)
+        self.layout_preview_btn = W.QPushButton(tr("Preview screen layout…"))
+        self.layout_preview_btn.setEnabled(False)
+        self.layout_preview_btn.clicked.connect(self.open_layout_preview)
+        pv.addWidget(self.layout_preview_btn)
         self.details_toggle = W.QPushButton("Show technical patch settings, raw sites and RAM calculations ▾")
         self.details_toggle.setCheckable(True)
         self.details_toggle.toggled.connect(self.toggle_patch_details)
@@ -1071,6 +1075,12 @@ class MainWindow(W.QMainWindow):
         self.advanced.setCurrentIndex(index)
         self._refresh_advanced_panel()
 
+    def open_layout_preview(self):
+        if not self.res or self.planner.res is not self.res:
+            return
+        from .layout_preview_ui import LayoutDialog
+        LayoutDialog(self.planner, self).exec()
+
     def toggle_patch_details(self, visible):
         self.patch_details.setVisible(bool(visible))
         self.details_toggle.setText("Hide technical patch settings ▴" if visible else
@@ -1263,6 +1273,7 @@ class MainWindow(W.QMainWindow):
             W.QMessageBox.warning(self, "Cannot open XBE", f"XBETune could not read this file as an Original Xbox XBE.\n\n{exc}")
             return
         self.xbe = new_xbe; self.res = None
+        self.layout_preview_btn.setEnabled(False)
         self.adaptive_graphics.reset_context()
         self.workbench.reset()
         self.hd_patcher.reset()
@@ -1355,6 +1366,7 @@ class MainWindow(W.QMainWindow):
             self._refresh_graph()
         self.planner.extra_rows = []
         self.planner.set_analysis(self.xbe, res)
+        self.layout_preview_btn.setEnabled(True)
         self.test_lab.set_analysis(self.xbe, res)
         self.q_btn.setEnabled(True)
         self.check_beginner_patch()
