@@ -23,7 +23,7 @@ These acknowledgements are permanent and must remain visible in the application 
 
 ## Mandatory executable-scope check
 
-Automatic preparation now inventories every XBE in complete media and records a local `executable-scope.json` with relative paths, hashes and potential launch relationships. Loose launchers referencing other XBEs request complete media. Multi-XBE titles are routed to whole-game coverage review rather than silently patched as if `default.xbe` were the entire game. Full coordinated multi-XBE patch planning and normal launch-flow validation remain outstanding. Static references may be unused, debug-only or dynamically constructed; they do not prove a runtime launch.
+Automatic preparation now inventories every XBE in complete media and records a local `executable-scope.json` with relative paths, hashes and potential launch relationships. Loose launchers recommend complete media without blocking. Missing XBE references are advisory. Multi-XBE titles consider every available executable and create a combined test copy with eligible patches at original paths. Individual refinement and normal launch-flow validation remain outstanding. Static references may be unused, debug-only or dynamically constructed; they do not prove a runtime launch.
 
 ## Whole-game xemu coverage (new experimental capability)
 

@@ -180,14 +180,26 @@ class AutomaticWindow(W.QMainWindow):
             self.step.setText(tr("Target Xbox"));self.title.setText(tr("Confirm your testing hardware"));self.description.setText(tr("Older sessions must be confirmed before continuing. Start a new session if your testing hardware has changed."));self.button("Confirm target Xbox…",self.confirm_session,True);self.button("Start another game",self.new_game);return
         phase=s["phase"];attempt=1+sum(h["key"]!="baseline" for h in s["history"])
         scope=s.get("executable_scope") or {}
-        if phase=="blocked" and scope.get("block_reason"):
-            self.step.setText(tr("Game executable coverage"));self.title.setText(tr("This game needs a multi-executable review"))
-            self.description.setText(tr(scope["block_reason"])+"\n\n"+tr("The original game and previous test results are preserved."))
-            self.button("View executable inventory…",self.show_executable_scope)
-            self.button("Open complete game folder…",self.pick_folder,True)
-            self.button("Open game disc image…",self.pick_file)
-            if scope.get("source_kind")=="complete_media":self.button("Whole-game coverage tools…",self.open_scope_coverage)
-            self.status.setText(tr("No new patch was produced; whole-game compatibility is not established."));return
+        coverage=s.get("multi_summary")
+        if coverage:
+            self.button(str(coverage["found"])+" XBEs found · "+str(coverage["patched"])+" patched · "+str(coverage["missing"])+" references not found — details",self.show_executable_scope)
+        elif scope.get("warning"):
+            self.button(tr("Some executable references not found — details"),self.show_executable_scope)
+        if phase=="test" and str(s["current"].get("key","")).startswith("multi:"):
+            c=s["current"];p=Path(self.folder)/c["directory"];output=p/(c.get("disc") or "game")
+            self.title.setText(tr("Your game test is ready"));self.description.setText(tr(c["media_note"])+"\n"+tr("Missing references were skipped. Only eligible patches were applied."))
+            self.output.setText(str(output));self.output.show()
+            self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p))),True)
+            if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu)
+            self.button("Works — picture and gameplay look right",lambda:self.record("works"))
+            self.button("Something went wrong",lambda:self.record_failure("crash"))
+            self.button("No visible improvement",lambda:self.record("no_improvement"))
+            return
+        if phase in ("complete","exhausted","blocked") and coverage:
+            self.title.setText(tr("Game test results"));self.description.setText(s.get("message",""))
+            result=s.get("multi_result")
+            if result:self.button("Open test and report",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/result["directory"]))),True)
+            self.button("Open another game",self.new_game);return
         if phase=="baseline":
             self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))
             self.description.setText(tr("Test the unmodified game on the Xbox or emulator you intend to use. If you already know it works on that setup, confirm below."))
@@ -411,7 +423,7 @@ class AutomaticWindow(W.QMainWindow):
         try:
             info=json.loads((self.folder/"executable-scope.json").read_text(encoding="utf-8"))
             from .game_scope import summary
-            dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Executable inventory"));dialog.setText(tr("Potential launch relationships — static evidence only"));dialog.setDetailedText("\n".join(summary(info)));dialog.exec()
+            dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Executable inventory"));dialog.setText(tr(info.get("warning") or "All available executable files considered."));dialog.setDetailedText("\n".join(summary(info)+["Not found: "+v for v in info["missing_targets"]]));dialog.exec()
         except Exception as e:self.error(str(e))
 
     def open_scope_coverage(self):

@@ -169,7 +169,7 @@ def check(root,entry="default.xbe"):
                 # If a literal directory prefix exists, enforce it even when
                 # a filename is formatted dynamically.
                 prefix=r["path"].rsplit("/",1)[0] if "/" in r["path"] else ""
-                if explicit_disc_path(r["text"]) and prefix and not any(c in prefix for c in "%*?"):
+                if explicit_disc_path(r["text"]) and prefix and not any(c in prefix for c in "%*?") and not r["path"].casefold().endswith(".xbe"):
                     if prefix.casefold() not in dirs:
                         message=rel+" -> "+prefix+"/ (dynamic path directory)";missing.append(message);missing_paths.append(message)
                 continue
@@ -185,7 +185,9 @@ def check(root,entry="default.xbe"):
             extensionless="." not in name.rsplit("/",1)[-1]
             matches=[p for p in candidates if p in (dirs if r["directory"] else paths) or (extensionless and p in dirs)]
             if not matches:
-                message=rel+" -> "+r["text"];missing.append(message);missing_paths.append(message)
+                message=rel+" -> "+r["text"]
+                if name.endswith(".xbe"):warnings.append("Referenced executable not found: "+message)
+                else:missing.append(message);missing_paths.append(message)
             elif not r["directory"] and matches[0].endswith(".xbe"):todo.append(matches[0])
         # Standalone executables with no file-opening imports can legitimately
         # contain no supplementary data. An unresolved open/enumeration path
@@ -205,7 +207,7 @@ def require(root,entry="default.xbe"):
 
 SIDECARS=(".xbetune-lab.json",".xbetune-patch.json",".xbetune-xiso.json")
 
-def require_copy(root,original_root):
+def require_copy(root,original_root,*,changed_executables=()):
     """For an explicitly confirmed working original, compare copied media
     and tolerate only identical pre-existing unresolved static path leads.
 
@@ -220,7 +222,7 @@ def require_copy(root,original_root):
     if set(original)!=set(copied) or original_dirs!=copied_dirs:
         raise DependencyError("Test copy does not preserve the original game file and directory inventory")
     for name,path in original.items():
-        if name!="default.xbe" and path.stat().st_size!=copied[name].stat().st_size:
+        if name!="default.xbe" and name not in changed_executables and path.stat().st_size!=copied[name].stat().st_size:
             raise DependencyError("Copied game asset size differs: "+name)
     # A lone XBE is not evidence of a complete original game.
     if len(original)<=1:return require(root)

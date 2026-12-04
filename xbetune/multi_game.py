@@ -1,0 +1,141 @@
+"""Initial coordinated game copy: consider all present executables.
+Combined results never train individual executable compatibility.
+"""
+import json,os,shutil,tempfile
+from pathlib import Path
+from . import auto_pipeline as A,hd_catalog as hd,test_lab as lab,reports as R
+from .xbe import Xbe
+from .patch import PatchError
+STAGE="multi-executable-test"
+
+def choose(x,s,out,kb_path,evidence,progress,stopped):
+    from .analysis import Analyzer
+    from .kb import KnowledgeBase
+    local={**s,"source_sha256":x.sha256(),"history":[],"reports":[]}
+    catalog=hd.load_catalog();match=hd.identify(bytes(x.data),catalog)
+    if (match and "1" in match.key) or (not match and hd.legacy(bytes(x.data),catalog)):return None
+    candidates=A.known_candidates(match,local,evidence) if match else []
+    res=None;config=None
+    if not candidates:
+        kb=KnowledgeBase(kb_path)
+        try:res=Analyzer(x,kb,False,lambda stage,fraction:progress("Analysing executable… "+str(int(fraction*100))+"%"),cancel=stopped).run()
+        finally:kb.close()
+        if stopped():raise A.PipelineError("Cancelled")
+        candidates,_,config=A.generated_candidates(x,res,local,evidence)
+    while candidates and not stopped():
+        c,_,_=A.select_next(candidates,local)
+        if c is None:break
+        try:
+            if c.kind=="known":meta=hd.export(match,c.value,out)
+            else:
+                lab.save_experiment(x,res,c.value,out,ram_mb=config["ram"],active_mode="auto",cable=config["cable"])
+                meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
+            if meta["source_sha256"]!=x.sha256() or A.digest(out)!=meta["patched_sha256"] or meta["patched_sha256"]==x.sha256():raise PatchError("Candidate identity differs")
+            return meta
+        except (PatchError,hd.CatalogError):
+            for p in out.parent.glob(out.name+"*"):p.unlink()
+            candidates=[v for v in candidates if v.key!=c.key]
+    return None
+
+def safe(root,rel):
+    p=Path(rel)
+    if p.is_absolute() or not p.parts or any(v in ("..",".") or ":" in v or "\\" in v for v in p.parts):raise A.PipelineError("Invalid executable path")
+    root=Path(root).resolve();q=root/p
+    if not q.resolve().is_relative_to(root) or q.is_symlink() or any(v.is_symlink() for v in q.parents if v!=root):raise A.PipelineError("Linked executable path")
+    return q
+
+def pack(directory,rows,packer,progress):
+    from .game_coverage import _run
+    from .bridge_xemu import _packer
+    tool,kind=_packer(packer,None)
+    if kind!="xdvdfs":raise A.PipelineError("xdvdfs is needed to verify all packed executables")
+    out=directory/"test.iso"
+    try:
+        progress("Building complete test disc…")
+        _run([str(tool),"pack",str(directory/"game"),str(out)])
+        if not out.is_file() or out.stat().st_size<2048:raise A.PipelineError("Disc output missing")
+        with tempfile.TemporaryDirectory(prefix="verify-",dir=directory) as td:
+            for i,r in enumerate(rows):
+                check=Path(td)/str(i)
+                _run([str(tool),"copy-out",str(out),r["path"],str(check)])
+                if A.digest(check)!=r["patched_sha256"]:raise A.PipelineError("Disc executable differs")
+        return [out.stat().st_size,out.stat().st_mtime_ns]
+    except Exception:
+        out.unlink(missing_ok=True);raise
+
+def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped):
+    from .game_coverage import _safe_tree
+    from .media_dependencies import require_copy
+    folder=Path(folder);media=Path(media);paths=_safe_tree(media)
+    evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
+    directory=Path(tempfile.mkdtemp(prefix="test-multi-",dir=folder));rows=[]
+    try:
+        patches=directory/"patches";patches.mkdir()
+        for i,e in enumerate(inventory["members"]):
+            if stopped():raise A.PipelineError("Cancelled")
+            rel=e["path"];src=safe(media,rel);digest=A.digest(src)
+            if e["sha256"] and digest!=e["sha256"]:raise A.PipelineError("Original executable changed")
+            row={"path":rel,"source_sha256":digest,"patched_sha256":digest,"status":"unchanged","reason":"No eligible patch found"}
+            progress(f"Checking executable {i+1} of {len(inventory['members'])}: {src.name}")
+            if e["valid"]:
+                out=patches/str(i)/"default.xbe";out.parent.mkdir()
+                try:
+                    meta=choose(Xbe.load(str(src)),s,out,kb_path,evidence,progress,stopped)
+                    if meta:row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="")
+                except (ValueError,RuntimeError,KeyError,AttributeError) as exc:row["reason"]="Could not develop patch: "+type(exc).__name__
+            else:row["reason"]="Could not inspect executable"
+            rows.append(row)
+        if stopped():raise A.PipelineError("Cancelled")
+        changed=[r for r in rows if r["status"]=="patched"]
+        s["multi_summary"]={"found":len(rows),"patched":len(changed),"missing":len(inventory["missing_targets"])}
+        if not changed:
+            A.atomic(folder/"multi-results.json",{"members":rows,"missing_targets":inventory["missing_targets"]})
+            shutil.rmtree(directory);s["phase"]="blocked";s["message"]="All available executables checked. No eligible patch found.";s["development_revision"]=A.DEVELOPMENT_REVISION;A.save(folder,s);return s,None
+        if shutil.disk_usage(directory).free<sum(p.stat().st_size for p in paths)+64*1024*1024:raise A.PipelineError("Not enough space for test game")
+        game=directory/"game";game.mkdir()
+        for base,dirs,_ in os.walk(media,followlinks=False):
+            for n in dirs:(game/(Path(base)/n).relative_to(media)).mkdir(parents=True,exist_ok=True)
+        by_path={r["path"]:r for r in rows}
+        for p in paths:
+            if stopped():raise A.PipelineError("Cancelled")
+            rel=p.relative_to(media).as_posix()
+            if p.name.lower().endswith((".xbetune-lab.json",".xbetune-patch.json",".xbetune-xiso.json")):continue
+            if p.is_symlink() or not p.is_file():raise A.PipelineError("Original file changed")
+            dest=game/rel;dest.parent.mkdir(parents=True,exist_ok=True);r=by_path.get(rel)
+            shutil.copy2(safe(patches,r["patch"]) if r and r["status"]=="patched" else p,dest)
+            if r and (A.digest(p)!=r["source_sha256"] or A.digest(dest)!=r["patched_sha256"]):raise A.PipelineError("Executable copy differs")
+        require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
+        manifest={"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
+        A.atomic(directory/"bundle.json",manifest);key=A.digest(directory/"bundle.json")
+        c={"directory":directory.name,"key":"multi:"+key,"sha256":key,"title":"Whole-game patch test","author":"Multiple executable candidates","disc":"","game_folder":"game","media_pending":False,"media_note":"Start the game normally. Check menus and the gameplay you normally launch."}
+        if s["hardware"].get("environment")!="original_xbox":
+            if packer:
+                try:c["disc_stamp"]=pack(directory,rows,packer,progress);c["disc"]="test.iso"
+                except Exception:c["media_note"]+=" Disc creation failed; complete game folder available."
+            else:c["media_note"]+=" Configure xdvdfs to build a test disc."
+        s["current"]=c;s["phase"]="test";s["development_revision"]=A.DEVELOPMENT_REVISION;A.save(folder,s);return s,None
+    except Exception:
+        shutil.rmtree(directory,ignore_errors=True);raise
+
+def verify(folder,s):
+    c=s["current"];d=c["directory"]
+    if Path(d).name!=d or not d.startswith("test-multi-"):raise A.PipelineError("Invalid test folder")
+    directory=Path(folder)/d;mp=directory/"bundle.json"
+    if mp.is_symlink() or mp.stat().st_size>4*1024*1024 or A.digest(mp)!=c["sha256"] or c["key"]!="multi:"+c["sha256"]:raise A.PipelineError("Bundle changed")
+    m=json.loads(mp.read_text(encoding="utf-8"))
+    if m.get("schema")!="xbetune-multi-test-v1" or m.get("stage")!=STAGE or m.get("source_sha256")!=s["source_sha256"]:raise A.PipelineError("Bundle identity differs")
+    for r in m["members"]:
+        if A.digest(safe(directory/"game",r["path"]))!=r["patched_sha256"]:raise A.PipelineError("Test executable changed: "+r["path"])
+    if c.get("disc"):
+        st=(directory/"test.iso").stat()
+        if c.get("disc_stamp")!=[st.st_size,st.st_mtime_ns]:raise A.PipelineError("Test disc changed")
+    return directory/"game"/next(r["path"] for r in m["members"] if r["path"].casefold()=="default.xbe"),m
+
+def record(folder,s,outcome,obs):
+    _,m=verify(folder,s);c=s["current"]
+    r={"schema":"xbetune-multi-observation-v1","report_id":R.sha256((s["id"]+":"+c["key"]).encode()).hexdigest()[:32],"outcome":outcome,"hardware":s["hardware"],"observation":obs,"bundle":m,"scope":"combined_game_test_not_individual_executable_evidence"}
+    A.atomic(Path(folder)/c["directory"]/"observation.json",r)
+    s["multi_result"]={"directory":c["directory"],"outcome":outcome,"report_id":r["report_id"]}
+    s["current"]=None;s["phase"]="complete" if outcome=="works" else "exhausted"
+    s["message"]="Combined test result saved. Individual executable compatibility remains unverified." if outcome=="works" else "Combined test did not pass. Original game unchanged; individual patch manifest and observation saved for investigation."
+    A.save(folder,s);return r

@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=51
+DEVELOPMENT_REVISION=52
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -70,6 +70,9 @@ def checked_source(s,xbe):
 def current_manifest(folder,s):
     c=s.get("current")
     if not c:raise PipelineError("No test is awaiting a result.")
+    if str(c.get("key","")).startswith("multi:"):
+        from .multi_game import verify
+        return verify(folder,s)
     directory=c["directory"]
     if Path(directory).name!=directory or not directory.startswith("test-"):raise PipelineError("Invalid test directory")
     p=Path(folder)/directory/"default.xbe";mp=Path(str(p)+".xbetune-lab.json")
@@ -97,6 +100,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    if phase=="test" and m.get("stage")=="multi-executable-test":
+        from .multi_game import record
+        return record(folder,s,outcome,obs)
     if phase=="test" and m.get("stage")=="testing-overlay-control":
         from .overlay_checkout import record
         return record(folder,s,report_dir,m,outcome,obs)
@@ -349,10 +355,10 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         # Keep the full inventory separate from session/public reports.
         # The bounded session stores only a summary and gate state.
         atomic(folder/"executable-scope.json",inventory)
-        s["executable_scope"]={"source_kind":inventory["source_kind"],"member_count":len(inventory["members"]),"multi_executable":inventory["multi_executable"],"block_reason":inventory["block_reason"]}
-        if inventory["block_reason"]:
-            s["phase"]="blocked";s["message"]=inventory["block_reason"];s["details"]=summary(inventory)[:30]
-            s["development_revision"]=DEVELOPMENT_REVISION;save(folder,s);return s,analysis
+        s["executable_scope"]={"source_kind":inventory["source_kind"],"member_count":len(inventory["members"]),"missing_count":len(inventory["missing_targets"]),"multi_executable":inventory["multi_executable"],"warning":inventory["warning"]}
+        if media is not None and inventory["multi_executable"]:
+            from .multi_game import prepare
+            return prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
         progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
@@ -485,6 +491,9 @@ def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lam
 
 def validate_test_media(folder,s):
     c=s["current"];directory=Path(folder)/c["directory"]
+    if str(c.get("key","")).startswith("multi:"):
+        from .multi_game import verify
+        verify(folder,s);return
     if c.get("game_folder")=="game":
         if digest(directory/"game"/"default.xbe")!=c["sha256"]:raise PipelineError("The prepared game executable changed. Restore the test output.")
     if c.get("disc")=="test.iso":
