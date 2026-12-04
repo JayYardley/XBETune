@@ -5,10 +5,11 @@ from dataclasses import dataclass
 import json,os,tempfile,uuid
 from . import hd_catalog as hd,reports as R,test_lab as lab
 from .xbe import Xbe
+from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=53
+DEVELOPMENT_REVISION=54
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -78,6 +79,8 @@ def current_manifest(folder,s):
     p=Path(folder)/directory/"default.xbe";mp=Path(str(p)+".xbetune-lab.json")
     m=json.loads(mp.read_text(encoding="utf-8"))
     if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=s["source_sha256"] or m.get("patched_sha256")!=c["sha256"] or digest(p)!=c["sha256"]:raise PipelineError("Test executable changed or does not belong to this session.")
+    if c.get("configuration"):
+        C.verify(p.parent,c["configuration"],[C.single_row(c["configuration_path"],m)])
     if m.get("stage")=="storage-expansion-control" or str(c.get("key","")).startswith("storage:"):
         from .storage_expansion import verify_output
         if m.get("stage")!="storage-expansion-control" or c.get("key")!="storage:"+m["patched_sha256"]:raise PipelineError("Invalid storage control identity")
@@ -414,6 +417,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
                 if meta["patched_sha256"] in ({s["source_sha256"]}|{h["sha256"] for h in s["history"]}):raise PatchError("Output duplicates an earlier test or the original")
                 E.note_candidate(folder,target_record,meta,candidate.key)
+                config_path=inventory["members"][0]["path"]
+                configuration=C.write(directory,[C.single_row(config_path,meta)],media)
                 break
             except (hd.CatalogError,PatchError) as exc:
                 # Source identity failures must stop, not silently skip candidates.
@@ -459,13 +464,14 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s);return s,analysis
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
+        s["current"].update(configuration=configuration,configuration_path=config_path)
         s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)
         if media:
             prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return s,analysis
 
 
-def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lambda:False,*,baseline_confirmed=False):
+def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lambda:False,*,baseline_confirmed=False,configuration=None):
     """Prepare an isolated full folder, not a disc containing only an XBE."""
     import shutil
     from .game_coverage import _safe_tree
@@ -496,6 +502,7 @@ def prepare_game_copy(media,patched,dest,meta,progress=lambda s:None,stopped=lam
         if digest(entry[0])!=meta["source_sha256"]:raise PipelineError("Original executable changed during copying.")
         progress("Checking complete game dependencies…")
         report=require_copy(temp,media) if baseline_confirmed else require(temp)
+        if configuration:C.copy(Path(patched).parent,temp,configuration)
         temp.rename(dest)
         return report
     finally:
@@ -508,6 +515,7 @@ def validate_test_media(folder,s):
         from .multi_game import verify
         verify(folder,s);return
     if c.get("game_folder")=="game":
+        if c.get("configuration"):C.verify(directory/"game",c["configuration"])
         if digest(directory/"game"/"default.xbe")!=c["sha256"]:raise PipelineError("The prepared game executable changed. Restore the test output.")
     if c.get("disc")=="test.iso":
         st=(directory/"test.iso").stat()
@@ -535,7 +543,7 @@ def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
             progress("Preparing test disc…")
             from .bridge_xemu import build_test_xiso
             disc=directory/"test.iso"
-            info=build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress(stage),baseline_confirmed=baseline_confirmed)
+            info=build_test_xiso(media,out,disc,packer,manifest_path=str(out)+".xbetune-lab.json",progress=lambda stage,n,total:progress(stage),baseline_confirmed=baseline_confirmed,configuration=c.get("configuration"))
             if not info.get("xbe_readback_verified"):raise PipelineError("Disc contents were not independently verified.")
             st=disc.stat();c["disc"]="test.iso";c["disc_stamp"]=[st.st_size,st.st_mtime_ns]
             c["media_note"]="Complete test disc. Open it in xemu."+dependency_note(info.get("preexisting_unresolved_count",0));c["media_pending"]=False;save(folder,s);return
@@ -543,7 +551,7 @@ def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
     if not stopped() and s["hardware"].get("environment")!="xemu":
         try:
             progress("Preparing complete game folder…")
-            dependency=prepare_game_copy(media,out,directory/"game",meta,progress,stopped,baseline_confirmed=baseline_confirmed)
+            dependency=prepare_game_copy(media,out,directory/"game",meta,progress,stopped,baseline_confirmed=baseline_confirmed,configuration=c.get("configuration"))
             c["game_folder"]="game";c["media_note"]="Complete test game folder. Transfer it to your Xbox without replacing your original game."+dependency_note(len((dependency or {}).get("preexisting_unresolved_paths",[])));c["media_pending"]=False;save(folder,s);return
         except Exception as e:errors.append(str(e))
     c["media_note"]="Complete test preparation is unfinished. "+(" ".join(errors) if errors else "Required disc tools or complete game files are unavailable.")

@@ -47,6 +47,8 @@ def test_complete_media_includes_nested_and_unlinked_xbes(tmp_path,monkeypatch):
     assert s["phase"]=="test" and s["multi_summary"]=={"found":3,"patched":1,"missing":0}
     output,manifest=P.current_manifest(folder,s)
     assert output.read_bytes()!=p.read_bytes() and len(manifest["members"])==3
+    from xbetune import patch_config as C
+    assert C.verify(output.parent,manifest["configuration"],manifest["members"])
     assert (output.parent/"demos"/"extra.xbe").read_bytes()==build()
     P.report(folder,s,reports,"works")
     assert s["phase"]=="complete" and s["multi_result"]["outcome"]=="works"
@@ -84,6 +86,7 @@ def test_failed_combination_isolates_each_patch_and_persists(tmp_path,monkeypatc
         _,m=P.current_manifest(folder,s)
         changes=[v for v in m["members"] if v["status"]=="patched"]
         assert len(changes)==1 and changes[0]["target_id"]==m["isolated_target"]
+        assert len([v for v in m["members"] if v.get("configuration")])==1
         observed.append(m["isolated_target"])
         P.report(folder,s,reports,outcome)
     assert len(set(observed))==2 and s["phase"]=="exhausted"

@@ -90,7 +90,7 @@ def _read_manifest(path: Path, patched: Path, root_exe: Path) -> dict:
 
 def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str | Path, tool: str,
                     *, manifest_path: str | Path | None = None, backend: Optional[str] = None,
-                    progress: Optional[Callable[[str, int, int], None]] = None, baseline_confirmed: bool = False) -> dict:
+                    progress: Optional[Callable[[str, int, int], None]] = None, baseline_confirmed: bool = False, configuration: dict | None = None) -> dict:
     """Repack an extracted folder with the Test Lab's patched default.xbe.
 
     Every file is staged by copying (rather than hardlinking) to preserve the
@@ -192,6 +192,10 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                 raise DiscBuildError("Confirmed baseline requires an exact original manifest")
             try: dependency_report=require_copy(staging,root) if baseline_confirmed else require(staging)
             except DependencyError as exc:raise DiscBuildError(str(exc)) from exc
+            if configuration:
+                from . import patch_config as C
+                C.copy(patched.parent,staging,configuration)
+                if kind != "xdvdfs":raise DiscBuildError("xdvdfs is required to verify patch configuration")
             tmp_iso = tmp / "test.iso"
             if kind == "xdvdfs":
                 argv = [str(packer), "pack", str(staging), str(tmp_iso)]
@@ -225,6 +229,11 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                     raise DiscBuildError("Could not independently verify the XBE inside the new disc: " + str(exc)) from exc
                 if checked.returncode or not roundtrip.is_file() or _file_hash(roundtrip) != _file_hash(patched):
                     raise DiscBuildError("Packed image does not contain the expected test XBE; refusing to publish")
+                if configuration:
+                    roundtrip_config = tmp / "roundtrip-config.ini"
+                    checked = subprocess.run([str(packer), "copy-out", str(expected_output), configuration["name"], str(roundtrip_config)], cwd=str(tmp), shell=False, check=False, capture_output=True, text=True, timeout=3600)
+                    if checked.returncode or not roundtrip_config.is_file() or roundtrip_config.read_bytes() != C.verify(patched.parent,configuration):
+                        raise DiscBuildError("Packed image does not contain expected patch configuration")
                 readback_verified = True
             # Atomic exclusive publish: never replace another user's file.
             try:

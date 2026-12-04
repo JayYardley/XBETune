@@ -6,6 +6,7 @@ from pathlib import Path
 from . import auto_pipeline as A,hd_catalog as hd,test_lab as lab,reports as R
 from .xbe import Xbe
 from .patch import PatchError
+from . import patch_config as C
 STAGE="multi-executable-test"
 
 def choose(x,s,out,kb_path,evidence,progress,stopped):
@@ -55,7 +56,7 @@ def safe(root,rel):
     if not q.resolve().is_relative_to(root) or q.is_symlink() or any(v.is_symlink() for v in q.parents if v!=root):raise A.PipelineError("Linked executable path")
     return q
 
-def pack(directory,rows,packer,progress):
+def pack(directory,rows,packer,progress,configuration=None):
     from .game_coverage import _run
     from .bridge_xemu import _packer
     tool,kind=_packer(packer,None)
@@ -70,6 +71,10 @@ def pack(directory,rows,packer,progress):
                 check=Path(td)/str(i)
                 _run([str(tool),"copy-out",str(out),r["path"],str(check)])
                 if A.digest(check)!=r["patched_sha256"]:raise A.PipelineError("Disc executable differs")
+            if configuration:
+                check=Path(td)/"config.ini"
+                _run([str(tool),"copy-out",str(out),configuration["name"],str(check)])
+                if check.read_bytes()!=C.verify(directory,configuration,rows):raise A.PipelineError("Disc configuration differs")
         return [out.stat().st_size,out.stat().st_mtime_ns]
     except Exception:
         out.unlink(missing_ok=True);raise
@@ -113,6 +118,10 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                         side=Path(str(src_patch)+suffix)
                         if side.is_file() and not side.is_symlink():shutil.copy2(side,Path(str(out)+suffix))
                     row.update(status="patched",patched_sha256=prior["patched_sha256"],patch=str(i)+"/default.xbe",author=prior.get("author","XBETune"),reason="")
+                    prior_meta=prior.get("configuration")
+                    if prior_meta is None:
+                        prior_meta=json.loads(Path(str(src_patch)+".xbetune-lab.json").read_text(encoding="utf-8"))
+                    row["configuration"]=C.binding(rel,{**prior_meta,"source_sha256":digest,"patched_sha256":prior["patched_sha256"]})
             elif e["valid"]:
                 out=patches/str(i)/"default.xbe";out.parent.mkdir()
                 try:
@@ -123,6 +132,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                     if meta:
                         if not any(c["patched_sha256"]==meta["patched_sha256"] for c in target["candidates"]):E.note_candidate(folder,target,meta,"exported:"+meta["patched_sha256"])
                         row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="")
+                        row["configuration"]=C.binding(rel,meta)
                 except (ValueError,RuntimeError,KeyError,AttributeError) as exc:row["reason"]="Could not develop patch: "+type(exc).__name__
             else:row["reason"]="Could not inspect executable"
             target["last_preparation"]={"status":row["status"],"reason":row["reason"],"development_revision":A.DEVELOPMENT_REVISION}
@@ -148,7 +158,9 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             shutil.copy2(safe(patches,r["patch"]) if r and r["status"]=="patched" else p,dest)
             if r and (A.digest(p)!=r["source_sha256"] or A.digest(dest)!=r["patched_sha256"]):raise A.PipelineError("Executable copy differs")
         require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
-        manifest={"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
+        configuration=C.write(directory,rows,media)
+        C.copy(directory,game,configuration)
+        manifest={"configuration":configuration,"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
         if selected is not None:manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=isolation["parent"]["sha256"]
         elif len(changed)==1:manifest["isolated_target"]=changed[0]["target_id"]
         A.atomic(directory/"bundle.json",manifest);key=A.digest(directory/"bundle.json")
@@ -158,7 +170,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             c["isolation_target"]=selected
         if s["hardware"].get("environment")!="original_xbox":
             if packer:
-                try:c["disc_stamp"]=pack(directory,rows,packer,progress);c["disc"]="test.iso"
+                try:c["disc_stamp"]=pack(directory,rows,packer,progress,configuration);c["disc"]="test.iso"
                 except Exception:c["media_note"]+=" Disc creation failed; complete game folder available."
             else:c["media_note"]+=" Configure xdvdfs to build a test disc."
         s["current"]=c;s["phase"]="test";s["development_revision"]=A.DEVELOPMENT_REVISION;A.save(folder,s);return s,None
@@ -174,6 +186,9 @@ def verify(folder,s):
     if m.get("schema")!="xbetune-multi-test-v1" or m.get("stage")!=STAGE or m.get("source_sha256")!=s["source_sha256"]:raise A.PipelineError("Bundle identity differs")
     for r in m["members"]:
         if A.digest(safe(directory/"game",r["path"]))!=r["patched_sha256"]:raise A.PipelineError("Test executable changed: "+r["path"])
+    if m.get("configuration"):
+        C.verify(directory,m["configuration"],m["members"])
+        C.verify(directory/"game",m["configuration"],m["members"])
     if c.get("disc"):
         st=(directory/"test.iso").stat()
         if c.get("disc_stamp")!=[st.st_size,st.st_mtime_ns]:raise A.PipelineError("Test disc changed")
