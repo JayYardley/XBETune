@@ -1447,7 +1447,8 @@
 }
 ]
 },
-"D3DDevice_SetRenderState_Deferred": {
+"D3DDevice_SetRenderStateNotInline": {"conv":"stdcall","params":[{"name":"State","type":"DWORD"},{"name":"Value","type":"DWORD"}]},
+  "D3DDevice_SetRenderState_Deferred": {
 "conv": "fastcall",
 "params": [
 {
@@ -1881,7 +1882,8 @@
 }
 ]
 },
-"D3DDevice_SetTextureState_Deferred": {"conv":"fastcall","params":[{"name":"Stage","type":"DWORD"},{"name":"Type","type":"DWORD"},{"name":"Value","type":"DWORD"}]},
+"D3DDevice_SetTextureStageStateNotInline": {"conv":"stdcall","params":[{"name":"Stage","type":"DWORD"},{"name":"Type","type":"DWORD"},{"name":"Value","type":"DWORD"}]},
+  "D3DDevice_SetTextureState_Deferred": {"conv":"fastcall","params":[{"name":"Stage","type":"DWORD"},{"name":"Type","type":"DWORD"},{"name":"Value","type":"DWORD"}]},
   "D3DDevice_SetTextureState_BorderColor": {
 "conv": "stdcall",
 "params": [
