@@ -12,6 +12,7 @@ from .engine_experiments import direct_target,stack_abi,hook_recipes
 from .engine_discovery import PlacementIndex
 from .texture_composite_paths import api
 from .display_compatibility import COLOR,DEPTH
+from . import direct_scene_binding as B
 
 # All private words initially zero. Pointers are transient and erased before
 # committing a sample. The debugger must never export transient pointers.
@@ -38,10 +39,11 @@ def configuration(x,res):
     return {"dimensions":list(dims),"color_format":color,"depth_format":depth,
             "nominal_pixel_bytes":dims[0]*dims[1]*(COLOR[color]+(DEPTH[depth] if depth else 0))}
 
-def targets(x,res):
+def targets(x,res,*,binding=False):
     from .symbols import SIGS
     cfg=configuration(x,res);out={}
-    for k,(name,n) in APIS.items():
+    required={**APIS,**(B.APIS if binding else {})}
+    for k,(name,n) in required.items():
         if k=="depth" and cfg["depth_format"] is None:continue
         sig=SIGS[name];matches=[]
         for va,s in res.symbols.items():
@@ -62,10 +64,14 @@ def targets(x,res):
     if target in out.values():raise PatchError("Presentation target overlaps allocation API")
     return cfg,call,target,out,1 if name.endswith("Swap") else 4
 
-def blob(cave,target,state,apis,cfg,presentation_argc=1):
+def storage_size(binding=False):return B.SIZE if binding else SIZE
+
+def blob(cave,target,state,apis,cfg,presentation_argc=1,*,binding=False):
     dims=tuple(cfg["dimensions"]);color=cfg["color_format"];depth=cfg["depth_format"]
+    required=set(APIS)|set(B.APIS if binding else {})
+    if depth is None:required.remove("depth")
     if (dims not in SD or color not in COLOR_MAP.values() or depth not in (None,*DEPTH_MAP.values())
-        or presentation_argc not in (1,4) or state%4 or set(apis)!=(set(APIS) if depth is not None else set(APIS)-{"depth"})):
+        or presentation_argc not in (1,4) or state%4 or set(apis)!=required):
         raise PatchError("Invalid scene allocation probe configuration")
     c=Code(cave)
     def a(k):return u32(state+k)
@@ -103,7 +109,11 @@ def blob(cave,target,state,apis,cfg,presentation_argc=1):
         for k in (TEX,VIEW):
             c.emit(b"\x3b\x05"+a(k));c.jump(b"\x0f\x84","alias")
         put(OWNED,7)
-    c.emit(b"\xbe"+u32(2));c.jump(b"\xe9","cleanup")
+    if binding:B.emit(c,state,apis,cfg,VIEW,DEPTH_PTR,TEX)
+    c.emit(b"\xbe"+u32(2))
+    if binding:
+        c.emit(b"\x83\x3d"+a(B.ROUND)+b"\x04");c.jump(b"\x0f\x84","commit")
+    c.jump(b"\xe9","cleanup")
     # A failure with nonzero output is ambiguous; do not release an
     # untrusted handle or dereference it. Record only the anomaly.
     c.label("tex_failed");load(TEX);c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","tex_hr")
@@ -120,55 +130,64 @@ def blob(cave,target,state,apis,cfg,presentation_argc=1):
         pushmem(k);call("release");store(ref)
         c.emit(b"\x83\x0d"+a(RELEASED)+bytes([bit]))
         c.label("skip"+str(bit))
+    c.label("commit")
     for k in (TEX,VIEW,DEPTH_PTR):put(k,0)
     c.emit(b"\x89\x35"+a(STATUS)+b"\x0f\xae\x0c\x24\x89\xec")
     c.label("done");c.emit(b"\x61\x9d\xe9"+_rel32(cave+len(c.data)+2,target))
     return c.finish()
 
-def summarize(raw,cfg):
-    if len(raw)!=SIZE:raise PatchError("Incomplete scene allocation observation")
-    status,th,dh,t,v,d,owned,released,rd,rv,rt,fault=struct.unpack("<12I",raw)
+def summarize(raw,cfg,*,binding=False):
+    if len(raw)!=storage_size(binding):raise PatchError("Incomplete scene allocation observation")
+    status,th,dh,t,v,d,owned,released,rd,rv,rt,fault=struct.unpack_from("<12I",raw)
+    stage=struct.unpack_from("<I",raw,B.ROUND)[0] if binding else 0
+    quarantined=binding and stage==4
     if status in (0,1):return {"status":"not_reached" if status==0 else "in_progress","complete":False}
     expected=7 if cfg["depth_format"] is not None else 3
-    if (status not in RESULTS or t or v or d or owned!=released or owned not in (0,1,3,7) or owned&~expected
+    if (status not in RESULTS or t or v or d or (released!=0 if quarantined else owned!=released) or owned not in (0,1,3,7) or owned&~expected
+        or (binding and ((status==2)!=(stage in (1,2,3,4))))
         or fault not in (0,1) or (status==2 and (owned!=expected or fault))
         or (status==3 and (owned or not th&0x80000000)) or (status==4 and owned)
         or (status==5 and owned!=1) or (status in (6,7) and (expected!=7 or owned!=3))
         or (status==6 and not dh&0x80000000) or (status==8 and not fault)
         or any(n and not owned&bit for bit,n in ((4,rd),(2,rv),(1,rt)))):
         raise PatchError("Invalid scene allocation observation")
-    return {"status":RESULTS[status],"complete":True,"texture_hresult":th,
+    result={"status":RESULTS[status],"complete":True,"texture_hresult":th,
             "depth_hresult":dh if expected==7 and owned>=3 and status in (2,6,7,8) else None,
             "release_calls_returned":released.bit_count(),"ambiguous_output":bool(fault),
             "nominal_requested_pixel_bytes":cfg["nominal_pixel_bytes"],
             "actual_physical_bytes_verified":False,"render_target_changed":False,
             "hd_output_verified":False,"resource_reclamation_verified":False}
+    if binding:
+        result=B.summarize(raw,result,cfg)
+        if quarantined:result["status"]="restore_readback_mismatch"
+    return result
 
-def recipes(x,res,cave,state,*,reviewed=False):
+def recipes(x,res,cave,state,*,reviewed=False,binding=False):
     if reviewed is not True:raise PatchError("Explicit presentation context and allocation API review required")
-    cfg,call,target,apis,argc=targets(x,res)
-    payload=blob(cave,target,state,apis,cfg,argc)
-    for va,n,execute in ((cave,len(payload),True),(state,SIZE,False)):
+    cfg,call,target,apis,argc=targets(x,res,binding=binding)
+    payload=blob(cave,target,state,apis,cfg,argc,binding=binding)
+    size=storage_size(binding)
+    for va,n,execute in ((cave,len(payload),True),(state,size,False)):
         sec=x.section_of_va(va)
         if not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable) or va+n>sec.vaddr+min(sec.vsize,sec.raw_size):
             raise PatchError("Require separate preloaded code and writable storage")
-    if any(cave<=a<cave+len(payload) or state<=a<state+SIZE for a in apis.values()):
+    if any(cave<=a<cave+len(payload) or state<=a<state+size for a in apis.values()):
         raise PatchError("Payload overlaps borrowed API")
     if any(call<a<call+5 for a in set(res.xrefs)|set(getattr(res,"branch_destinations",()))):
         raise PatchError("Interior of presentation CALL is referenced")
-    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-allocation",(state,bytes(SIZE)))
+    recs=hook_recipes(x,res,call,cave,payload,"sd-scene-binding" if binding else "sd-scene-allocation",(state,bytes(size)))
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
                  "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
 
 class PlacementUnavailable(PatchError):pass
 
-def select(x,res,*,reviewed=False):
+def select(x,res,*,reviewed=False,binding=False):
     if reviewed is not True:raise PatchError("Explicit presentation context review required")
-    cfg,call,target,apis,argc=targets(x,res)
-    n=len(blob(call,target,call&~3,apis,cfg,argc));idx=PlacementIndex(res)
+    cfg,call,target,apis,argc=targets(x,res,binding=binding)
+    n=len(blob(call,target,call&~3,apis,cfg,argc,binding=binding));idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,limit=12):
-        for state in idx.find(SIZE,writable=True,exclude=[(cave,cave+n)],limit=12):
-            try:return recipes(x,res,cave,state,reviewed=reviewed)
+        for state in idx.find(storage_size(binding),writable=True,exclude=[(cave,cave+n)],limit=12):
+            try:return recipes(x,res,cave,state,reviewed=reviewed,binding=binding)
             except (PatchError,ValueError):continue
     raise PlacementUnavailable("No validated disjoint preloaded placement")
 
@@ -183,24 +202,25 @@ def validate(x,d):
     addresses=[call,cave,state,target,*apis.values()]
     if any(type(v)!=int or not 0x10000<=v<0x80000000 for v in addresses) or len(set(addresses))!=len(addresses):
         raise PatchError("Invalid scene allocation addresses")
-    stub=blob(cave,target,state,apis,cfg,d["scene_presentation_argc"]);hook=b"\xe8"+_rel32(call,cave)
-    spans=[(call,5,True),(cave,len(stub),True),(state,SIZE,False),(target,1,True)]+[(v,1,True) for v in apis.values()]
+    binding=d["mode"]=="direct_scene_binding";size=storage_size(binding)
+    stub=blob(cave,target,state,apis,cfg,d["scene_presentation_argc"],binding=binding);hook=b"\xe8"+_rel32(call,cave)
+    spans=[(call,5,True),(cave,len(stub),True),(state,size,False),(target,1,True)]+[(v,1,True) for v in apis.values()]
     for i,(va,n,execute) in enumerate(spans):
         sec=x.section_of_va(va)
         if (not sec or not sec.flags&2 or sec.executable!=execute or (not execute and not sec.writable)
             or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
             or any(va<b+m and b<va+n for b,m,_ in spans[:i])):
             raise PatchError("Invalid scene allocation spans")
-    if x.read_va(call,5)!=hook or x.read_va(cave,len(stub))!=stub or x.read_va(state,SIZE)!=bytes(SIZE):
+    if x.read_va(call,5)!=hook or x.read_va(cave,len(stub))!=stub or x.read_va(state,size)!=bytes(size):
         raise PatchError("Scene allocation probe code or storage differs")
     return hook,stub
 
-def capture(read,state,cfg):
-    raw=read(state,SIZE)
-    if raw!=read(state,SIZE):raise PatchError("Scene allocation state changed during capture")
-    return summarize(raw,cfg)
+def capture(read,state,cfg,*,binding=False):
+    size=storage_size(binding);raw=read(state,size)
+    if raw!=read(state,size):raise PatchError("Scene allocation state changed during capture")
+    return summarize(raw,cfg,binding=binding)
 
-def prepare(path,out,*,reviewed=False,helper=None,stopped=lambda:False):
+def prepare(path,out,*,reviewed=False,helper=None,binding=False,stopped=lambda:False):
     if reviewed is not True:raise PatchError("Explicit review of a separate allocation-only test required")
     import json,shutil
     from pathlib import Path
@@ -213,28 +233,28 @@ def prepare(path,out,*,reviewed=False,helper=None,stopped=lambda:False):
         raise PatchError("Choose a new output folder outside the original game directory")
     x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
     workspace_journal=None;workspace_layout=None;parent=x
-    try:recs,info=select(x,res,reviewed=True)
+    try:recs,info=select(x,res,reviewed=True,binding=binding)
     except PlacementUnavailable:
         if not helper:raise
         # Only a placement failure permits the structural fallback. Missing
         # or ambiguous graphics APIs never trigger executable expansion.
         from . import xploder_adapter as X
-        cfg,call,target,apis,argc=targets(x,res)
-        n=len(blob(call,target,call&~3,apis,cfg,argc))
-        raw,workspace_layout,workspace_journal=X.shared_workspace(src,[("scene-code","code",n),("scene-state","data",SIZE)],helper,stopped=stopped)
+        cfg,call,target,apis,argc=targets(x,res,binding=binding)
+        n=len(blob(call,target,call&~3,apis,cfg,argc,binding=binding))
+        raw,workspace_layout,workspace_journal=X.shared_workspace(src,[("scene-code","code",n),("scene-state","data",storage_size(binding))],helper,stopped=stopped)
         if X.restore(raw,workspace_journal)!=bytes(x.data):raise PatchError("Workspace rollback differs")
         parent=Xbe(raw);expanded=Analyzer(parent,learn=False,cancel=stopped).run()
-        if targets(parent,expanded)!=(cfg,call,target,apis,argc):raise PatchError("Expanded graphics API identities differ")
+        if targets(parent,expanded,binding=binding)!=(cfg,call,target,apis,argc):raise PatchError("Expanded graphics API identities differ")
         placements={v["name"]:v["va"] for v in workspace_layout["layout"]["components"]}
-        recs,info=recipes(parent,expanded,placements["scene-code"],placements["scene-state"],reviewed=True)
+        recs,info=recipes(parent,expanded,placements["scene-code"],placements["scene-state"],reviewed=True,binding=binding)
     trial=checked_session(parent,recs)
     if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
     out.mkdir()
     try:
         exe=out/src.name;exe.write_bytes(trial.xbe.data)
-        d=descriptor(x,trial.xbe,exe.name,info["call_va"],info["code_va"],info["state_va"],"direct_scene_allocation",
+        d=descriptor(x,trial.xbe,exe.name,info["call_va"],info["code_va"],info["state_va"],"direct_scene_binding" if binding else "direct_scene_allocation",
                      pair_info={"scene_configuration":info["configuration"],"scene_apis":info["apis"],"scene_target":info["original_target"],"scene_presentation_argc":info["presentation_argc"]})
-        meta={"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"direct-scene-allocation",
+        meta={"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"direct-scene-binding" if binding else "direct-scene-allocation",
               "patch_ids":[r.id for r in recs],"target_resolution":[]}
         row={"path":exe.name,"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],
              "status":"patched","configuration":C.binding(exe.name,meta)}
@@ -255,6 +275,6 @@ def prepare(path,out,*,reviewed=False,helper=None,stopped=lambda:False):
 def main():
     import argparse,json
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("xbe");p.add_argument("out")
-    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");a=p.parse_args()
-    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder),indent=2))
+    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");p.add_argument("--binding",action="store_true");a=p.parse_args()
+    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder,binding=a.binding),indent=2))
 if __name__=="__main__":main()
