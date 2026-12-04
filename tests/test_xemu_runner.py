@@ -45,5 +45,5 @@ def test_qmp_read_only_status(tmp_path):
         assert not worker.is_alive()
 
 def test_screenshot_rejects_no_display(tmp_path):
-    with pytest.raises(R.RunnerError,match="Screenshot"):
+    with pytest.raises(R.RunnerError,match="Screenshot" if os.name=="posix" else "Linux/POSIX"):
         R.run(xemu="x",mcpx="m",bios="b",hdd="h",iso="i",display="none",screenshot=tmp_path/"shot.png")
