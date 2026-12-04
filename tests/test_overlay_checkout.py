@@ -30,3 +30,12 @@ def test_overlay_checkout_is_separate(tmp_path,source,monkeypatch):
     s,_=O.prepare(folder,s,mode="basic",reviewed=True)
     O.restore_clean(folder,s)
     assert s["current"]==parent and s["history"]==history
+
+def test_heartbeat_checkout_reporting_contract():
+    base={"mode":"basic","parent_sha256":"a"*64,"code_bytes":2000,
+          "state_bytes":2000,"clear_calls_per_present":2,"heartbeat":True}
+    assert O.clean(base)==base
+    assert O.clean({**base,"heartbeat_mailbox_va":0x12345678})==base
+    assert O.clean({**base,"clear_calls_per_present":1}) is None
+    assert O.clean({k:v for k,v in base.items() if k!="heartbeat"}) is None
+    assert O.clean({**base,"heartbeat":False}) is None
