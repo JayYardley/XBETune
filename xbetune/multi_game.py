@@ -56,7 +56,7 @@ def safe(root,rel):
     if not q.resolve().is_relative_to(root) or q.is_symlink() or any(v.is_symlink() for v in q.parents if v!=root):raise A.PipelineError("Linked executable path")
     return q
 
-def pack(directory,rows,packer,progress,configuration=None):
+def pack(directory,rows,packer,progress,configuration=None,*,canonical_config=True):
     from .game_coverage import _run
     from .bridge_xemu import _packer
     tool,kind=_packer(packer,None)
@@ -74,7 +74,7 @@ def pack(directory,rows,packer,progress,configuration=None):
             if configuration:
                 check=Path(td)/"config.ini"
                 _run([str(tool),"copy-out",str(out),configuration["name"],str(check)])
-                if check.read_bytes()!=C.verify(directory,configuration,rows):raise A.PipelineError("Disc configuration differs")
+                if check.read_bytes()!=C.verify(directory,configuration,rows if canonical_config else None):raise A.PipelineError("Disc configuration differs")
         return [out.stat().st_size,out.stat().st_mtime_ns]
     except Exception:
         out.unlink(missing_ok=True);raise
