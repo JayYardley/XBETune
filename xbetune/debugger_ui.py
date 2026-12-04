@@ -13,9 +13,9 @@ class QueryWorker(QtCore.QThread):
             if self.surface_prepare:
                 from .surface_runtime_probe import prepare
                 path,out,kind=self.surface_prepare
-                if kind in ("direct_scene","direct_scene_binding"):
+                if kind in ("direct_scene","direct_scene_binding","direct_scene_state"):
                     from .direct_scene_probe import prepare as prepare_scene
-                    result=prepare_scene(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),binding=kind=="direct_scene_binding",stopped=self.isInterruptionRequested)
+                    result=prepare_scene(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),binding="state" if kind=="direct_scene_state" else kind=="direct_scene_binding",stopped=self.isInterruptionRequested)
                 elif kind in ("lifetime","ledger"):
                     from .surface_lifetime import prepare as prepare_pair
                     result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested,continuous=kind=="ledger")
@@ -187,24 +187,27 @@ class DebuggerTab(W.QWidget):
         from uuid import uuid4
         source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
         if not source:return
-        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)"]
+        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)"]
         selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
         if not ok:return
         root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
         if not root:return
         message=("Create a separate test that attempts one temporary scene texture and matching depth allocation, then releases owned references before the original presentation call? This adds temporary memory pressure. No HD output or target redirection is performed. Use only as an offline diagnostic on a separate copy."
-                 if selected==choices[-2] else "Create a separate diagnostic copy only when the exact named SDK call and unused storage can be identified? No render-target allocation or argument modification is performed. Test this copy separately; results are requested API arguments, not confirmed active GPU targets.")
-        if selected==choices[-1]:
+                 if selected==choices[-3] else "Create a separate diagnostic copy only when the exact named SDK call and unused storage can be identified? No render-target allocation or argument modification is performed. Test this copy separately; results are requested API arguments, not confirmed active GPU targets.")
+        if selected==choices[-2]:
             message=("Create a separate offline test that temporarily binds newly allocated scene color/depth resources, then restores and reads back the original target, depth and viewport? "
                      "Getter reference ownership and GPU state restoration require real hardware testing. If restoration is not observed, the diagnostic holds potentially bound references and recommends restarting the title. "
                      "No draw or HD mode change is performed. Do not use this test copy for normal gameplay.")
+        if selected==choices[-1]:
+            message=("Create a separate offline state-block test that temporarily changes stage-zero texture and a recognized fixed vertex format, then checks restoration? "
+                     "The state-block type and getter ownership are reviewed assumptions, not verified retail behavior. A failed restoration can require restarting. No draw or HD mode change is performed.")
         if W.QMessageBox.question(self,"Reviewed experiment",message)!=W.QMessageBox.Yes:return
         out=Path(root)/("xbetune-surface-"+uuid4().hex[:12])
         self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_multi_live(self):
