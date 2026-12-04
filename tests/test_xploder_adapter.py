@@ -175,3 +175,15 @@ def test_shared_workspace_second_failure_preserves_source(tmp_path):
     with pytest.raises(PatchError):
         X.shared_workspace(p,[("code","code",4096),("data","data",4096)],helper,runner=fail_second)
     assert len(calls)==2 and p.read_bytes()==bytes(raw)
+
+def test_real_strict_shared_workspace_when_built(tmp_path):
+    import os
+    helper=os.environ.get("XBETUNE_TEST_XPLODER")
+    if not helper:pytest.skip("Real allocator is built and exercised in Windows CI")
+    raw=real_fixture();p=tmp_path/"source.xbe";p.write_bytes(raw)
+    parts=[("runtime-code","code",4097),("overlay-code","code",2048),
+           ("runtime-state","data",7000),("overlay-state","data",4096)]
+    out,e,j=X.shared_workspace(p,parts,helper)
+    assert e["mapped_bytes"]==32768 and e["section_placement_verified"]
+    assert [(s.flags,s.raw_size) for s in Xbe(out).sections[-2:]]==[(6,8192),(3,24576)]
+    assert X.restore(out,j)==p.read_bytes()==raw
