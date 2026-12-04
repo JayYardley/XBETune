@@ -82,6 +82,10 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
         data,_=G.geometry(cfg["dimensions"],cfg["color_format"],"4:3")
         for i,v in enumerate(struct.unpack("<24I",data)):put(VERTICES+i*4,v)
         put(STATUS,7)
+        # The pixel shader getter contract is reviewed separately; refuse
+        # the entire mutation if the initial value is not explicitly null.
+        put(PIXEL,0xffffffff);push(state+PIXEL);push(0);call("get_pixel")
+        cmp(PIXEL,0);jne("draw_operation_end")
         def draw():
             # S proved the new stage-zero binding and XYZRHW|TEX1 FVF.
             # Require other texture stages unbound and a null pixel shader
@@ -98,7 +102,10 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
             c.label("draw_callback_end")
         S.emit(c,state+SB_BASE,apis,{**cfg,"dimensions":[1280,720]},
                scene_texture-SB_BASE,DEST-SB_BASE,scene_depth-SB_BASE,on_mutated=draw)
+        put(PIXEL,0xffffffff);push(state+PIXEL);push(0);call("get_pixel")
+        cmp(PIXEL,0);jne("draw_state_mismatch")
         cmp(SB_BASE+S.STATUS,S.QUARANTINE);jne("draw_check_state")
+        c.label("draw_state_mismatch")
         put(STATUS,10);put(QUARANTINE,1);jump("draw_operation_end")
         c.label("draw_check_state")
         # Even a failed/missing token can leave uncertain state; distinguish
