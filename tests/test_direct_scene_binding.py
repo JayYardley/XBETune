@@ -134,6 +134,18 @@ def test_structural_export_reconstruction_and_read_only_capture(tmp_path):
         findings=[S(category="resolution_setup",data={"linked":True,"width":640,"height":480,
                     "fields":{"BackBufferFormat":6,"EnableAutoDepthStencil":1,"AutoDepthStencilFormat":0x2a}})])
     with pytest.raises(PatchError):D.recipes(x,r,cave,state,binding=True)
+    feasibility=D.feasibility(x,r)
+    assert feasibility["stages"]["allocation"]["eligible_for_review"]
+    assert feasibility["stages"]["binding_restore"]["eligible_for_review"]
+    assert feasibility["stages"]["binding_restore"]["data_bytes"]==B.SIZE
+    assert feasibility["stages"]["binding_restore"]["shared_workspace_fits"]
+    assert not feasibility["normal_native_conversion_blocked"]
+    del r.symbols[apis["get_target"]]
+    limited=D.feasibility(x,r)
+    assert limited["stages"]["allocation"]["eligible_for_review"]
+    assert not limited["stages"]["binding_restore"]["eligible_for_review"]
+    assert not limited["normal_native_conversion_blocked"]
+    r.symbols[apis["get_target"]]=S(base=specs["get_target"][0],ltcg=False,sig=SIGS[specs["get_target"][0]])
     recipes,info=D.recipes(x,r,cave,state,reviewed=True,binding=True)
     trial=checked_session(x,recipes);out=tmp_path/"default.xbe";out.write_bytes(trial.xbe.data)
     d=stage_probe.descriptor(x,trial.xbe,out,call,cave,state,"direct_scene_binding",
