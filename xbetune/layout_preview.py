@@ -57,6 +57,22 @@ def collect(res,rows):
                 except (KeyError,ValueError):continue
                 out.append(LayoutItem(f"Multi-view · {len(g['viewports'])} views · #{i+1} (read-only)",canvas,rect))
                 if len(out)>=128:return out
+    # Candidate float records are schematic read-only leads, never
+    # automatically editable viewport rows. Keep exact integer geometry
+    # only in this existing integer-coordinate editor.
+    for f in res.findings:
+        if f.category!="float_layout_table":continue
+        try:canvas=_size(f.data["canvas"])
+        except (KeyError,ValueError):continue
+        for i,record in enumerate(f.data.get("records",[])):
+            for kind,values in sorted(record.get("geometry",{}).items()):
+                if kind not in ("xywh","ltrb") or len(values)!=4 or not all(type(v) in (int,float) and float(v).is_integer() for v in values):continue
+                try:
+                    rect=_rect(tuple(int(v) for v in values))
+                    viewport_aspect(canvas,rect,4/3)
+                except ValueError:continue
+                out.append(LayoutItem(f"Float record #{i+1} · {kind.upper()} hypothesis · {record['record_va']:#x} (read-only)",canvas,rect))
+                if len(out)>=128:return out
     return out
 
 def target(item,rows):
