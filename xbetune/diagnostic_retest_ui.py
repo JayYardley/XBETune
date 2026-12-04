@@ -104,6 +104,8 @@ class RetestDialog(W.QDialog):
             else:message+=" No null return recorded at the selected call site; this does not rule out memory problems."
         if sample.get("mode")=="allocation_order_trace":
             message+=" Recorded "+str(len(sample["events"]))+" entry/return observations; null returns at the two sites: "+str(sample["null_counts"])+(". Trace capacity reached; later events may be missing." if sample["overflow"] else ".")
+            if sample.get("release_tracking"):
+                message+=" Matched earlier-site releases: "+str(sample["matched_releases"])+(". Lifetime evidence invalid or incomplete." if not sample["lifetime_valid"] else ". Earlier-site live requested bytes at later failures: "+str(sample["first_site_live_at_later_failures"])+".")
         self.status.setText(message+" Select the observed result and save.")
     def save_result(self):
         if self.sample is None and W.QMessageBox.question(self,"No capture","Save only the observed diagnostic outcome, without memory evidence?")!=W.QMessageBox.Yes:return

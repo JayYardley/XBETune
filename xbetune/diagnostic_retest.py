@@ -65,7 +65,8 @@ def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None
     for mode in modes:
         if mode=="allocation_order_trace":
             from . import allocation_order_probe as O
-            for call,cave,storage,recipes,info,occupied in O.suggestions(res):
+            options=O.suggestions(res,track_release=True)+O.suggestions(res,track_release=False) if existing is None else O.suggestions(res,track_release="release" in existing)
+            for call,cave,storage,recipes,info,occupied in options:
                 if existing is not None and any(existing.get(k)!=v for k,v in {"call":call,"cave":cave,"storage":storage,**info}.items()):continue
                 try:
                     if any(not parent.section_of_va(va) or not parent.section_of_va(va).flags&2 or original.read_va(va,n)!=parent.read_va(va,n) or any(va<b+len(raw) and b<va+n for b,raw in spans) for va,n in occupied):continue

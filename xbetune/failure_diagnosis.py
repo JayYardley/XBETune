@@ -63,6 +63,8 @@ def classify(report):
     from .allocation_order_probe import clean as clean_order
     order=clean_order(probe)
     if order and any(order["null_counts"]):
+        if order.get("release_tracking") and order.get("lifetime_valid") and any(order["first_site_live_at_later_failures"]):
+            return result("ordered_allocation_failure","A later contiguous allocation returned null while earlier-site requested bytes remained live in the selected trace.","Check the earlier allocation's consumers and actual physical-page availability. A live request is not proof that its memory can be released or reserved earlier.")
         return result("ordered_allocation_failure","A selected contiguous allocation returned null in a two-site observation trace.","Inspect the recorded entry/return sequence and request sizes; collect failure-time physical-page statistics. No allocation reordering is justified by this alone.")
     ledger=R.clean_memory_ledger(probe)
     trace=R.clean_memory_trace(probe)

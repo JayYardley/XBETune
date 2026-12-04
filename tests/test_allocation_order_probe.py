@@ -49,3 +49,30 @@ def test_reject_unmatched_and_uncommitted():
     for marker in (0,2):
         raw=struct.pack("<6I",1,0,marker,4096,0,0)
         with pytest.raises(DebugError):O.capture(lambda va,n:raw[va:va+n],0)
+
+
+def test_release_matching_and_privacy():
+    def trace(records,overflow=0):
+        raw=struct.pack("<II",len(records),overflow)+b"".join(struct.pack("<IIII",*r) for r in records)
+        return O.capture(lambda va,n:raw[va:va+n],0,track_release=True)
+    a=0x12345678;M=1048576
+    records=[(1,4*M,0,0),(2,4*M,0,a),(3,6*M,0,0),(4,6*M,1,0),(5,0,0,a)]
+    s=trace(records)
+    assert s["matched_releases"]==1 and s["lifetime_valid"]
+    assert s["first_site_live_at_later_failures"]==[4*M]
+    assert s["first_site_live_requested_bytes"]==0
+    assert s["events"][-1]["allocation_event"]==1
+    assert str(a) not in json.dumps(s)
+    assert O.clean(s)==s
+    assert O.clean({**s,"first_site_live_requested_bytes":M}) is None
+    released=trace(records[:2]+records[4:]+records[2:4])
+    assert released["first_site_live_at_later_failures"]==[0]
+    bad=trace(records[:-1]+[(5,0,0,a+4)])
+    assert not bad["lifetime_valid"] and bad["first_site_live_at_later_failures"] is None
+    duplicate=trace(records[:2]+records[:2]+records[2:])
+    assert not duplicate["lifetime_valid"]
+
+def test_release_wrapper_is_one_original_kernel_call():
+    ins=instructions(O.release_blob(TEXT+0xd00,RDATA+12,DATA+0xc00),TEXT+0xd00)
+    assert sum(i.mnemonic=="call" for i in ins)==1
+    assert ins[-1].mnemonic=="ret" and ins[-1].op_str=="4"
