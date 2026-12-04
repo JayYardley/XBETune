@@ -97,6 +97,8 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode):
     c.jump(b"\x0f\x84","hb_first")
     c.emit(b"\x2b\x05"+a(HB_LAST_LO)+b"\x1b\x15"+a(HB_LAST_HI))
     c.jump(b"\x0f\x82","hb_invalid")
+    c.emit(b"\x09\xd0") # equal/stalled tick is not an active clock
+    c.jump(b"\x0f\x84","hb_invalid")
     c.jump(b"\xe9","hb_clock_ready")
     c.label("hb_first");setword(HB_CLOCK,1)
     c.label("hb_clock_ready")
