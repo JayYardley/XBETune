@@ -101,7 +101,12 @@ def test_shared_ledger_composition_and_heartbeat_reconstruction(tmp_path,monkeyp
         raw[off:off+5]=b"\xe8"+struct.pack("<i",target-site-5)
     p=tmp_path/"source.xbe";p.write_bytes(raw)
     helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
-    def fake_analyzer(x,**kw):return SimpleNamespace(run=lambda:analysis(x))
+    def fake_analyzer(x,**kw):
+        def run():
+            res=analysis(x);original=res.disasm_function
+            res.disasm_function=lambda va: ([(create,5,"call",hex(ct))] if va==create else original(va))
+            return res
+        return SimpleNamespace(run=run)
     monkeypatch.setattr(S,"Analyzer",fake_analyzer)
     monkeypatch.setattr(A,"Analyzer",fake_analyzer)
     monkeypatch.setattr(S,"initialization_candidate",lambda *a:0x11000)
