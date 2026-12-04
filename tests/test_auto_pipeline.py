@@ -102,6 +102,7 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     w=UI.AutomaticWindow(str(tmp_path/"kb.json"),resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
     w.resume_session(folder)
     assert "original" in w.title.text().lower()
+    assert w.online_warning.isHidden()
     # The UI's result action schedules automatic generation, not a recipe dialog.
     monkeypatch.setattr(w,"advance",lambda:None)
     w.record("works")
@@ -110,6 +111,8 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     s,_=P.advance(folder,w.session,w.report_dir,w.kb_path)
     w.advanced_result((s,None))
     assert w.session["phase"]=="test" and "ready" in w.title.text().lower()
+    assert not w.online_warning.isHidden()
+    assert "Insignia" in w.online_warning.text() and "everyone" in w.online_warning.text()
     assert not w.findChildren(W.QTabWidget)
     w.close()
 

@@ -12,6 +12,8 @@ class HDPatcherTab(W.QWidget):
         self.status=W.QLabel(tr("Open an XBE to check supported revisions."));self.status.setWordWrap(True);v.addWidget(self.status)
         self.options=W.QGroupBox(tr("Choose original author’s patch options"));self.form=W.QVBoxLayout(self.options);v.addWidget(self.options)
         self.details=W.QPlainTextEdit();self.details.setReadOnly(True);v.addWidget(self.details,1)
+        from .online_safety import WARNING
+        warning=W.QLabel(tr(WARNING));warning.setWordWrap(True);warning.setStyleSheet("font-weight:600;");v.addWidget(warning)
         self.save=W.QPushButton(tr("Export verified patch combination…"));self.save.clicked.connect(self.export);self.save.setEnabled(False);v.addWidget(self.save)
         note=W.QLabel(tr("Exact upstream MD5 validation. No original overwritten. Hardware support follows the author’s notes; XBETune CI does not verify gameplay."));note.setWordWrap(True);v.addWidget(note)
     def reset(self):

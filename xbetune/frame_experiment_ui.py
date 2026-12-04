@@ -18,6 +18,9 @@ class PacingDialog(W.QDialog):
         self.setWindowTitle("Experimental frame pacing comparison");self.resize(690,450)
         v=W.QVBoxLayout(self)
         self.info=W.QLabel("A single recognized two-refresh interval may be changed to one. No resolution or game timing constants change. Expert review is required. Use isolated game copies and backed-up saves. Call rate is not displayed FPS.");self.info.setWordWrap(True);v.addWidget(self.info)
+        from .online_safety import WARNING
+        from .localization import tr
+        warning=W.QLabel(tr(WARNING));warning.setWordWrap(True);warning.setStyleSheet("font-weight:600;");v.addWidget(warning)
         self.dual=W.QCheckBox("Also measure a uniquely recognized simulation-update call (requires supported symbols)")
         v.addWidget(self.dual)
         if combined:self.dual.setChecked(True);self.dual.setEnabled(False)
@@ -54,7 +57,9 @@ class PacingDialog(W.QDialog):
     def prepare_pair(self,x,res):
         folder=W.QFileDialog.getExistingDirectory(self,"Select parent of new isolated test folder")
         if not folder:return
-        if W.QMessageBox.question(self,"Expert review","Confirm verified unused storage, the selected presentation call, and compatible hardware. Prepare three separate XBEs?")!=W.QMessageBox.Yes:return
+        from .online_safety import WARNING
+        from .localization import tr
+        if W.QMessageBox.question(self,"Expert review","Confirm verified unused storage, the selected presentation call, and compatible hardware. Prepare three separate XBEs?\n\n"+tr(WARNING),W.QMessageBox.Yes|W.QMessageBox.No,W.QMessageBox.No)!=W.QMessageBox.Yes:return
         dual=self.dual.isChecked()
         def run(stopped):
             p=F.Pair(x,res,dual=dual)

@@ -113,6 +113,8 @@ class AutomaticWindow(W.QMainWindow):
         body=W.QWidget();scroll.setWidget(body);self.body=W.QVBoxLayout(body);self.body.setContentsMargins(0,0,0,0);self.body.setSpacing(14)
         self.title=W.QLabel();self.title.setWordWrap(True);self.title.setStyleSheet("font-size:26px;font-weight:650");self.body.addWidget(self.title)
         self.description=W.QLabel();self.description.setWordWrap(True);self.description.setTextFormat(C.Qt.PlainText);self.description.setStyleSheet("font-size:15px");self.body.addWidget(self.description)
+        from .online_safety import WARNING
+        self.online_warning=W.QLabel(tr(WARNING));self.online_warning.setObjectName("onlineSafetyWarning");self.online_warning.setTextFormat(C.Qt.PlainText);self.online_warning.setWordWrap(True);self.online_warning.setStyleSheet("font-weight:600;");self.body.addWidget(self.online_warning)
         self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
         self.actions=W.QVBoxLayout();self.actions.setSpacing(9);self.body.addLayout(self.actions)
@@ -167,6 +169,7 @@ class AutomaticWindow(W.QMainWindow):
             except Exception as e:self.error(str(e))
     def render(self):
         self.clear_actions();self.busy_bar.hide();self.output.hide();self.retry_btn.hide()
+        self.online_warning.setVisible(bool(self.session and self.session.get("phase") in ("prepare","test","complete","blocked","exhausted")))
         self.settings_btn.setEnabled(not self.busy());self.new_btn.setVisible(self.session is not None);self.new_btn.setEnabled(not self.busy())
         self.share_btn.setVisible(bool(self.session and self.session["reports"]));self.share_btn.setEnabled(not self.busy())
         self.game.setText(self.session["title"] if self.session else "")

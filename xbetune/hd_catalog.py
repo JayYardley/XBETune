@@ -80,6 +80,8 @@ def export(match,key,path):
           "option_key":key,"options":[o["id"] for o,k in zip(match.game["options"],key) if k=="1"],
           "title_id":str(Xbe(match.original).identity().get("title_id","")),
           "target_resolution":[],"tests":[],"evidence_status":"upstream_hash_verified_not_runtime_verified"}
+    from .online_safety import notice
+    meta["online_safety"]=notice()
     made=[]
     try:
         with p.open("xb") as f:made.append(p);f.write(data)

@@ -1,5 +1,6 @@
 """Shared original hardware-test instructions, not compatibility guarantees."""
 from .localization import tr
+from .online_safety import WARNING
 GUIDANCE={
 "startup":"Launch the indicated build from the dashboard. Watch for the first logo or game screen and listen for audio. Check for loss of TV signal, black screen with sound, corrupted picture, freezes or return to the dashboard. Capture once the title draws reliably.",
 "intro":"Watch the opening logos and intro without skipping. Check picture size, colours, aspect ratio, playback speed and audio synchronization. Watch for black screens, frozen video, missing audio or crashes. Capture during playback or at its end if too short.",
@@ -21,4 +22,4 @@ def automatic_test():
 def diagnostic_test(stage):
     return tr("Use the same save, route, video mode and console as the failed test. Reproduce the symptom; do not restart before attempting the diagnostic read. If the monitor cannot respond, report the visible failure without telemetry.")+"\n\n"+guidance(stage)
 def pacing_test():
-    return tr("Use the same repeatable gameplay scene in both builds, not a paused or menu screen. Move and turn, compare travel distance over the same time, jump or interact with physics objects, and listen for audio or animation speeding up. Watch for stutter and inconsistent motion. Keep the same scene during measurement. A higher call rate alone does not prove higher displayed FPS.")
+    return tr("Use the same repeatable gameplay scene in both builds, not a paused or menu screen. Move and turn, compare travel distance over the same time, jump or interact with physics objects, and listen for audio or animation speeding up. Watch for stutter and inconsistent motion. Keep the same scene during measurement. A higher call rate alone does not prove higher displayed FPS.")+"\n\n"+tr(WARNING)

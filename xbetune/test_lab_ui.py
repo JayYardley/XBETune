@@ -287,6 +287,8 @@ class TestLabTab(W.QWidget):
         b=W.QPushButton(tr("Continue to results"));b.clicked.connect(lambda:self.stack.setCurrentIndex(3));play.addWidget(b)
         b=W.QPushButton(tr("View experiment history"));b.clicked.connect(lambda:self.open_workbench(3));results.addWidget(b)
         note=W.QLabel("Record boot, picture, HUD and internal resolution separately. A saved patch is not a verified result.");note.setWordWrap(True);results.addWidget(note)
+        from .online_safety import WARNING
+        warning=W.QLabel(tr(WARNING));warning.setWordWrap(True);warning.setStyleSheet("font-weight:600;");results.addWidget(warning)
         results.addStretch()
         b=W.QPushButton(tr("Try another patch"));b.clicked.connect(lambda:self.stack.setCurrentIndex(1));results.addWidget(b)
         self.status = W.QLabel("Ready when you are. All analysis is read-only until you approve a new test XBE.")
