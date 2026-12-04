@@ -153,3 +153,73 @@ int xbt_resolve_ini(const unsigned char *blob,u32 blob_len,const char *loaded,u3
     out[start+nn]=0;
     return 1;
 }
+
+
+/* Xbox ABI adapter. The caller supplies the *resolved values* of existing
+ * kernel thunk slots, not the addresses of the slots. No fixed kernel VAs.
+ * The scratch buffer is caller-owned; no allocation or writes to the disc.
+ * Only call at a proven passive-level initialization site, once per XBE.
+ */
+#if defined(__i386__)
+#define XBT_STDCALL __attribute__((stdcall))
+#else
+#define XBT_STDCALL
+#endif
+typedef struct { unsigned short len,capacity; const char *buffer; } xbt_string;
+typedef struct { void *root; xbt_string *name; u32 attributes; } xbt_object;
+typedef struct { u32 status; unsigned long information; } xbt_io;
+typedef struct { u32 lo,hi; } xbt_large;
+typedef u32 (XBT_STDCALL *xbt_open)(void **,u32,xbt_object *,xbt_io *,u32,u32);
+typedef u32 (XBT_STDCALL *xbt_read)(void *,void *,void *,void *,xbt_io *,void *,u32,xbt_large *);
+typedef u32 (XBT_STDCALL *xbt_close)(void *);
+typedef unsigned char (XBT_STDCALL *xbt_irql)(void);
+typedef struct { const xbt_string *image; xbt_open open; xbt_read read; xbt_close close; xbt_irql irql; } xbt_kernel;
+
+/* Diagnostic setting only. Keep *out at its baked default on all failures.
+ * Read a bounded complete file, require an explicit EOF after the data,
+ * reject partial reads that cannot establish EOF, and always close handles.
+ * Scratch must be MAX_INI+1 bytes or less; no large stack allocation.
+ */
+int xbt_load_enabled(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
+                     char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    xbt_string name;
+    xbt_object obj;
+    xbt_io io;
+    xbt_large pos;
+    void *handle=0;
+    u32 count=0,n,status,close_status,value=0,ok=0,pn,rn;
+    const char *section;
+    if(!k || !k->image || !k->open || !k->read || !k->close || !k->irql ||
+       !out || !path || !scratch || scratch_capacity<2 || scratch_capacity>MAX_INI+1 ||
+       path_capacity<2 || path_capacity>2049 || k->irql()!=0)return 0;
+    if(!k->image->buffer || !k->image->len || k->image->len>k->image->capacity ||
+       k->image->len>2048)return 0;
+    if(!xbt_resolve_ini(blob,blob_len,k->image->buffer,k->image->len,path,path_capacity))return 0;
+    /* NtOpenFile requires native object paths. Drive-letter paths are
+       accepted by the general resolver but not by this native adapter. */
+    if(path[0]!='\\')return 0;
+    n=length(path,path_capacity);
+    if(n>=path_capacity)return 0;
+    name.len=(unsigned short)n;name.capacity=(unsigned short)(n+1);name.buffer=path;
+    obj.root=0;obj.name=&name;obj.attributes=0x40u;
+    io.status=0;io.information=0;
+    status=k->open(&handle,0x00100001u,&obj,&io,1u,0x60u);
+    if(status!=0 || !handle)return 0;
+    while(count<scratch_capacity) {
+        pos.lo=count;pos.hi=0;io.status=0;io.information=0;
+        status=k->read(handle,0,0,0,&io,scratch+count,scratch_capacity-count,&pos);
+        if(status==0xc0000011u || (status==0 && io.status==0 && io.information==0)) {
+            if(count && count<=MAX_INI) {
+                pn=le16(blob+6);rn=le16(blob+8);
+                section=(const char*)blob+12+pn+1+rn+1;
+                ok=(u32)xbt_ini_u32(scratch,count,section,"enabled",0,1,&value);
+            }
+            break;
+        }
+        if(status!=0 || io.status!=0 || io.information>scratch_capacity-count)break;
+        count+=(u32)io.information;
+    }
+    close_status=k->close(handle);
+    if(ok && close_status==0){*out=value;return 1;}
+    return 0;
+}

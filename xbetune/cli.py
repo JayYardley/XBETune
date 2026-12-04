@@ -492,6 +492,14 @@ def cmd_xemu_preflight(a):
     print(json.dumps(inspect(xemu=a.xemu,xdvdfs=a.xdvdfs,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd),indent=2))
 
 
+def cmd_xemu_isolated(a):
+    from .xemu_runner import run
+    result=run(xemu=a.xemu,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd,iso=a.iso,seconds=a.seconds,display=a.display,eeprom=a.eeprom)
+    if a.out:
+        with open(a.out,"x",encoding="utf-8") as stream:json.dump(result,stream,indent=2)
+    print(json.dumps(result,indent=2))
+
+
 def cmd_game_coverage(a):
     """Read-only game-wide XBE inventory or an opt-in complete test sweep."""
     from .game_coverage import GameSourceError, inventory_game, save_coverage
@@ -561,6 +569,11 @@ def build_parser():
     s = sub.add_parser('xemu-preflight', help='inspect host headless test readiness without launching or installing anything')
     for name in ('xemu','xdvdfs','mcpx','bios','hdd'):s.add_argument('--'+name)
     s.set_defaults(fn=cmd_xemu_preflight)
+    s = sub.add_parser('xemu-isolated', help='run private game media in an isolated Linux emulator configuration')
+    for name in ('xemu','mcpx','bios','hdd','iso'):s.add_argument('--'+name,required=True)
+    s.add_argument('--eeprom');s.add_argument('--seconds',type=int,default=30)
+    s.add_argument('--display',choices=('xvfb','none'),default='xvfb');s.add_argument('--out')
+    s.set_defaults(fn=cmd_xemu_isolated)
     s = sub.add_parser('game-coverage', help='inventory every XBE in a folder/ISO/CCI; optionally smoke-test all through xemu')
     s.add_argument('source', help='game folder, ISO/XISO or CCI image')
     s.add_argument('--xdvdfs', help='path to xdvdfs packer/extractor (required for disc images/tests)')

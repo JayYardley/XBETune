@@ -4,6 +4,7 @@ KERNEL_NAMES = {
     1: "AvGetSavedDataAddress", 2: "AvSendTVEncoderOption", 3: "AvSetDisplayMode", 4: "AvSetSavedDataAddress",
     14: "ExAllocatePool", 15: "ExAllocatePoolWithTag", 17: "ExFreePool",
     24: "ExQueryNonVolatileSetting", 29: "ExSaveNonVolatileSetting",
+    103: "KeGetCurrentIrql", 187: "NtClose", 326: "XeImageFileName",
     99: "KeDelayExecutionThread", 126: "KeQueryPerformanceCounter", 127: "KeQueryPerformanceFrequency",
     165: "MmAllocateContiguousMemory", 166: "MmAllocateContiguousMemoryEx", 171: "MmFreeContiguousMemory", 181: "MmQueryStatistics",
     184: "NtAllocateVirtualMemory",
