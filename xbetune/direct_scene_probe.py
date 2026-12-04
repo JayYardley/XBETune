@@ -160,14 +160,17 @@ def recipes(x,res,cave,state,*,reviewed=False):
     return recs,{"configuration":cfg,"call_va":call,"original_target":target,"code_va":cave,
                  "state_va":state,"apis":apis,"presentation_argc":argc,"code_bytes":len(payload)}
 
+class PlacementUnavailable(PatchError):pass
+
 def select(x,res,*,reviewed=False):
+    if reviewed is not True:raise PatchError("Explicit presentation context review required")
     cfg,call,target,apis,argc=targets(x,res)
     n=len(blob(call,target,call&~3,apis,cfg,argc));idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,limit=12):
         for state in idx.find(SIZE,writable=True,exclude=[(cave,cave+n)],limit=12):
             try:return recipes(x,res,cave,state,reviewed=reviewed)
             except (PatchError,ValueError):continue
-    raise PatchError("No validated disjoint preloaded placement")
+    raise PlacementUnavailable("No validated disjoint preloaded placement")
 
 
 def validate(x,d):
@@ -197,7 +200,7 @@ def capture(read,state,cfg):
     if raw!=read(state,SIZE):raise PatchError("Scene allocation state changed during capture")
     return summarize(raw,cfg)
 
-def prepare(path,out,*,reviewed=False,stopped=lambda:False):
+def prepare(path,out,*,reviewed=False,helper=None,stopped=lambda:False):
     if reviewed is not True:raise PatchError("Explicit review of a separate allocation-only test required")
     import json,shutil
     from pathlib import Path
@@ -209,7 +212,22 @@ def prepare(path,out,*,reviewed=False,stopped=lambda:False):
     if src.is_symlink() or not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or src.parent.resolve() in out.resolve().parents:
         raise PatchError("Choose a new output folder outside the original game directory")
     x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
-    recs,info=select(x,res,reviewed=True);trial=checked_session(x,recs)
+    workspace_journal=None;workspace_layout=None;parent=x
+    try:recs,info=select(x,res,reviewed=True)
+    except PlacementUnavailable:
+        if not helper:raise
+        # Only a placement failure permits the structural fallback. Missing
+        # or ambiguous graphics APIs never trigger executable expansion.
+        from . import xploder_adapter as X
+        cfg,call,target,apis,argc=targets(x,res)
+        n=len(blob(call,target,call&~3,apis,cfg,argc))
+        raw,workspace_layout,workspace_journal=X.shared_workspace(src,[("scene-code","code",n),("scene-state","data",SIZE)],helper,stopped=stopped)
+        if X.restore(raw,workspace_journal)!=bytes(x.data):raise PatchError("Workspace rollback differs")
+        parent=Xbe(raw);expanded=Analyzer(parent,learn=False,cancel=stopped).run()
+        if targets(parent,expanded)!=(cfg,call,target,apis,argc):raise PatchError("Expanded graphics API identities differ")
+        placements={v["name"]:v["va"] for v in workspace_layout["layout"]["components"]}
+        recs,info=recipes(parent,expanded,placements["scene-code"],placements["scene-state"],reviewed=True)
+    trial=checked_session(parent,recs)
     if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
     out.mkdir()
     try:
@@ -224,6 +242,11 @@ def prepare(path,out,*,reviewed=False,stopped=lambda:False):
         C.verify(out,cfg,[row]);d["static_configuration"]=cfg
         (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
         (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
+        if workspace_journal is not None:
+            (out/(exe.name+".xbetune-workspace.json")).write_text(json.dumps(workspace_journal,indent=2),encoding="utf-8")
+            d["shared_workspace"]=workspace_layout
+            d["rollback_order"]=[".xbetune-patch.json",".xbetune-workspace.json"]
+            (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
         if Xbe.load(str(exe)).sha256()!=d["patched_sha256"]:raise PatchError("Candidate readback differs")
     except Exception:
         shutil.rmtree(out);raise
@@ -232,6 +255,6 @@ def prepare(path,out,*,reviewed=False,stopped=lambda:False):
 def main():
     import argparse,json
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("xbe");p.add_argument("out")
-    p.add_argument("--reviewed",action="store_true");a=p.parse_args()
-    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed),indent=2))
+    p.add_argument("--reviewed",action="store_true");p.add_argument("--xploder");a=p.parse_args()
+    print(json.dumps(prepare(a.xbe,a.out,reviewed=a.reviewed,helper=a.xploder),indent=2))
 if __name__=="__main__":main()
