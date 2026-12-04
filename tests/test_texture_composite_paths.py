@@ -65,10 +65,11 @@ def test_branch_join_discards_resource_identity():
     assert not T.scan(x,r)["counts"]["quad_present_leads"]
 
 
-def linear_fixture(paired=False,depth_height=720):
+def linear_fixture(paired=False,depth_height=720,source=(1280,720)):
+    w,h=source
     x,r,ins,a=fixture()
     ops=[(m,o) for _,_,m,o in ins]
-    ops[2]=("push","0x12");ops[5]=("push","720");ops[6]=("push","1280")
+    ops[2]=("push","0x12");ops[5]=("push",str(h));ops[6]=("push",str(w))
     out=[]
     binding=0;draw=0
     for m,o in ops:
@@ -76,10 +77,10 @@ def linear_fixture(paired=False,depth_height=720):
             binding+=1
             if paired and binding==1:
                 rt=out.pop();out.pop()
-                out.extend([("push","0x2000c"),("push","0x2e"),("push",str(depth_height)),("push","1280"),("call",hex(a["D3DDevice_CreateImageSurface"])),("push","dword ptr [0x2000c]"),rt])
+                out.extend([("push","0x2000c"),("push","0x2e"),("push",str(depth_height)),("push",str(w)),("call",hex(a["D3DDevice_CreateImageSurface"])),("push","dword ptr [0x2000c]"),rt])
             out.append((m,o))
             base=0x20020 if binding==1 else 0x20040
-            for i,v in enumerate((0,0,1280,720,0,0x3f800000)):
+            for i,v in enumerate((0,0,w,h,0,0x3f800000)):
                 out.append(("mov",f"dword ptr [{base+i*4:#x}], {v:#x}"))
             out.extend([("push",hex(base)),("call",hex(a["D3DDevice_SetViewport"]))])
             continue
@@ -110,16 +111,17 @@ def linear_fixture(paired=False,depth_height=720):
         refs[addr]=[next(v[0] for v in ins if v[2]=="mov" and hex(addr) in v[3])]
     r.xrefs=refs
     vertices=b"".join(struct.pack("<6f",x,y,0.,1.,u,v) for x,y,u,v in
-                      [(0,0,0,0),(1280,0,1280,0),(0,720,0,720),(1280,720,1280,720)])
+                      [(0,0,0,0),(w,0,w,0),(0,h,0,h),(w,h,w,h)])
     for i,v in enumerate(vertices):memory[0x22000+i]=v
     oldsec=x.section_of_va
     x.section_of_va=lambda va:S(executable=True,writable=False,flags=2,vaddr=0x10000,vsize=4096,raw_size=4096) if 0x10000<=va<0x11000 else oldsec(va)
-    for i,n in enumerate((1280,720)):
+    for i,n in enumerate(source):
         va=0x10800+i*8
         raw=b"\x68"+struct.pack("<I",n)
         for j,v in enumerate(raw):memory[va+j]=v
+    r.findings[0].data.update(width=w,height=h)
     r.findings[0].data["sites"]=[{"role":role,"insn_va":0x10800+i*8,"insn_len":5,"imm_va":0x10801+i*8,"imm":n}
-        for i,(role,n) in enumerate((("width",1280),("height",720)))]
+        for i,(role,n) in enumerate((("width",w),("height",h)))]
     x.read_va=lambda va,n:bytes(memory[va+i] for i in range(n)) if all(va+i in memory for i in range(n)) else None
     return x,r,ins,a
 
@@ -215,3 +217,32 @@ def test_single_xbe_recovery_requires_local_positive_diagnostic_and_parent_hash(
     assert not E.scoped_recovery(x,None,parent,history,session,{})
     monkeypatch.setattr(F,"matched",lambda *a:None)
     assert not E.scoped_recovery(x,None,parent,history,session,{})
+
+
+def test_sd_compositor_does_not_require_existing_hd(monkeypatch):
+    from dataclasses import replace
+    from xbetune import sd_composite_experiment as E,test_lab
+    x,r,_,_=linear_fixture(source=(640,480))
+    lead=T.scan(x,r)["rows"][-1]
+    assert lead["kind"]=="explicit_viewport_composite" and lead["dimensions"]==[640,480]
+    monkeypatch.setattr(test_lab,"preflight",lambda *a:([],[]))
+    c=E.variants(x,r)[0]
+    assert c.target==(1280,720)
+    protected={s["imm_va"] for s in lead["creation_sites"]+lead["internal_viewport"]["sites"]}
+    assert not protected.intersection(v.va for v in c.recipes)
+    vertex=lead["geometry"]["vertex_va"]
+    assert not {vertex+i*24+j for i in range(4) for j in (16,20)}.intersection(v.va for v in c.recipes)
+    assert {struct.unpack("<f",v.new)[0] for v in c.recipes if v.va>=vertex}=={160.,1120.,720.}
+    assert not E.preflight(x,r,c)
+    assert E.preflight(x,r,replace(c,recipes=c.recipes[:-1]))
+    assert all(v.expected==x.read_va(v.va,len(v.expected)) for v in c.recipes)
+    assert not E.variants(x,r,cable="composite")
+    r.xrefs[vertex].append(0x50000)
+    assert not E.variants(x,r)
+
+def test_anamorphic_sd_and_existing_hd_not_assumed_to_be_4_3(monkeypatch):
+    from xbetune import sd_composite_experiment as E,test_lab
+    monkeypatch.setattr(test_lab,"preflight",lambda *a:([],[]))
+    for source in ((720,480),(1280,720)):
+        x,r,_,_=linear_fixture(source=source)
+        assert not E.variants(x,r)
