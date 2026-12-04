@@ -13,7 +13,7 @@ APIS={"backbuffer":("D3DDevice_GetBackBuffer2",1),
 STATUS,TOTAL,SOURCE_DESC,DEST_DESC=0,4,8,36
 SIZE=64
 RESULTS={0:"not_attempted",1:"backbuffer_identity_mismatch",2:"surface_layout_mismatch",
-         3:"copy_returned_busy",4:"copy_returned_nonbusy"}
+         3:"copy_returned_busy",4:"copy_returned_nonbusy",5:"source_busy_before_copy"}
 
 def emit(c,state,apis,cfg,view,texture,depth):
     w,h=cfg["dimensions"];fmt=cfg["color_format"];minimum=w*h*COLOR[fmt]
@@ -48,6 +48,8 @@ def emit(c,state,apis,cfg,view,texture,depth):
             cmp(desc+4*i,v);jne("fc_release")
         cmp(desc+12,minimum);c.jump(b"\x0f\x82","fc_release")
         cmp(desc+12,16*1024*1024);c.jump(b"\x0f\x87","fc_release")
+    # Do not start a copy with observed pending GPU work after an idle wait.
+    put(STATUS,5);call("idle");call("busy");c.emit(b"\x84\xc0");jne("fc_end")
     # Entire matching color surfaces, null rect/point arrays, zero count.
     push(0);pushmem(view);push(0);push(0);c.emit(b"\x56");call("copy")
     c.emit(b"\xff\x05"+a(TOTAL));put(STATUS,3)
@@ -66,9 +68,10 @@ def summarize(raw,cfg):
     if (status not in RESULTS or total>3 or (status==0 and (total or any(any(d) for d in descs)))
         or (status==1 and any(any(d) for d in descs))
         or (status==2 and all(valid(d) for d in descs))
-        or (status in (3,4) and (not total or not all(valid(d) for d in descs)))):
+        or (status in (3,4) and (not total or not all(valid(d) for d in descs)))
+        or (status==5 and not all(valid(d) for d in descs))):
         raise PatchError("Inconsistent frame copy evidence")
     return {"frame_copy_status":RESULTS[status],"full_surface_copy_calls_returned":total,
-            "matching_surface_layouts":status in (3,4),
+            "matching_surface_layouts":status in (3,4,5),
             "source_dimensions":[w,h],"game_geometry_replayed":False,
             "depth_copied":False,"full_frame_pixels_verified":False}
