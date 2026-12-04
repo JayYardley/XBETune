@@ -152,9 +152,12 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth):
     c.label("sb_finish")
     for k in (TOKEN,STREAM,VERTEX,READ_VERTEX,*[TEXTURES+i*4 for i in range(4)]):put(k,0)
 
-def summarize(raw,allocation):
+def summarize(raw,allocation,cfg):
     if len(raw)!=SIZE:raise PatchError("Incomplete state-block observation")
     status,token,hr,refs,released,q,qr,deleted,mut,applied,final=struct.unpack_from("<11I",raw,48)
+    viewport=struct.unpack_from("<6I",raw,VIEWPORT)
+    last_viewport=struct.unpack_from("<6I",raw,READ_VIEWPORT)
+    expected=(0,0,*cfg["dimensions"],0,0x3f800000)
     if (status not in RESULTS or token or any(struct.unpack_from("<4I",raw,TEXTURES))
         or any(struct.unpack_from("<2I",raw,VERTEX)) or struct.unpack_from("<I",raw,READ_VERTEX)[0]
         or refs>5 or released>refs or q>20 or q!=qr or deleted not in (0,1)
@@ -162,7 +165,9 @@ def summarize(raw,allocation):
         or (status==0 and any((hr,refs,released,q,qr,deleted,mut,applied,final)))
         or (status in (1,2,3,8) and any((q,deleted,mut,applied,final)))
         or (status in (2,8) and not hr&0x80000000)
-        or (status in (4,5,6,7) and (not deleted or hr&0x80000000))
+        or (status in (4,5,6,7) and (not deleted or hr&0x80000000 or viewport!=expected))
+        or (deleted and bool(final&0x40)!=(last_viewport==expected))
+        or (status in (4,5,6) and struct.unpack_from("<I",raw,STRIDE)[0]!=struct.unpack_from("<I",raw,READ_STRIDE)[0])
         or (status==7 and (released or final==ALL))
         or (status!=7 and released!=refs)
         or (status in (4,5) and (applied!=ALL or final!=ALL or (mut==ALL)!=(status==5)))
@@ -176,4 +181,6 @@ def summarize(raw,allocation):
             "block_delete_returned":bool(deleted),"original_getter_refs_acquired":refs,
             "original_getter_refs_released":released,"readback_refs_released":qr,
             "resources_quarantined":status==7,"restart_recommended":status in (7,8),
-            "all_graphics_state_restored_verified":False,"draw_performed":False}
+            "all_graphics_state_restored_verified":False,"draw_performed":False,
+            "pixel_shader_restored_verified":False,"sampler_state_restored_verified":False,
+            "all_vertex_streams_restored_verified":False}
