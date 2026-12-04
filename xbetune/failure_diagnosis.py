@@ -57,7 +57,13 @@ def classify(report):
     probe=report.get("stage_probe")
     from .surface_runtime_probe import clean as clean_surface
     surface=clean_surface(probe)
-    if surface and not surface["coverage_incomplete"] and surface["observed_requests"]:
+    if surface and surface["surface_kind"]=="creation_result" and not surface["coverage_incomplete"] and surface["completed_calls"]:
+        if surface["failed_hresult_returns"]:
+            return result("surface_creation_error","A selected surface creation call returned a failing HRESULT.",
+                          "Review dimensions, format, allocation constraints and error handling; isolate graphics edits without inferring a memory shortfall.")
+        return result("surface_creation_returned","A selected surface creation call returned a non-failing HRESULT.",
+                      "Check the resource output and subsequent binding or rendering. Successful return does not establish live allocation size.")
+    if surface and not surface["coverage_incomplete"] and surface.get("observed_requests"):
         if surface["surface_kind"]=="creation" and surface["last_requested_dimensions"] is not None:
             return result("surface_creation_observed","A selected surface creation API received measured dimensions; creation success and the active target are unknown.",
                           "Compare exact requested dimensions and linked viewport/pitch/format; isolate recognized surface and display edits before further changes.")
@@ -171,7 +177,7 @@ def matched_retest(report,history,parent_report,session):
 # before more memory reductions. They do not establish that RAM is sufficient.
 ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphics_call_returned",
                           "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint","ordered_allocation_failure",
-                          "surface_creation_observed","surface_binding_observed"))
+                          "surface_creation_observed","surface_binding_observed","surface_creation_error","surface_creation_returned"))
 
 def session_diagnosis(session,evidence):
     """Revalidate the newest local test and any linked diagnostic observation.
