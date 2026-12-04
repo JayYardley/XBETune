@@ -88,6 +88,9 @@ def manifest_report(m,obs,hardware,identity=None):
     from .strategy_knowledge import clean as clean_strategy
     strategy=clean_strategy(m.get("strategy_signature"))
     if strategy is not None and report["stage"]=="research-"+strategy["kind"]+"-"+report["plan_sha256"][:16] and report["plan_sha256"]:report["strategy_signature"]=strategy
+    from .storage_expansion import clean as clean_storage
+    storage=clean_storage(m.get("storage_expansion"))
+    if report["stage"]=="storage-expansion-control" and storage is not None:report["storage_expansion"]=storage
     ordering=clean_allocation_order_evidence(m.get("allocation_order_evidence"))
     if report["stage"] in ("allocation-order-720p","allocation-order-recovery-720p","allocation-order-diagnostic") and ordering is not None:report["allocation_order_evidence"]=ordering
     reservation_recovery=clean_reservation_recovery(m.get("reservation_recovery_evidence"))
@@ -377,7 +380,7 @@ def evidence_score(reports,source,hardware,*,plan=None,option=None,revision=None
     if any(v is None or v=="unknown" for v in h):return (0,0)
     passed=failed=0
     for r in combined_reports(reports,[]):
-        if r.get("stage") in ("diagnostic-retest","allocation-order-diagnostic"):continue
+        if r.get("stage") in ("diagnostic-retest","allocation-order-diagnostic","storage-expansion-control"):continue
         if r["source_sha256"]!=source or hardware_key(r)!=h or r.get("baseline")!="yes":continue
         if plan:
             if r.get("plan_sha256")!=plan or r.get("author")!="XBETune":continue

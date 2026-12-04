@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=40
+DEVELOPMENT_REVISION=41
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -75,6 +75,10 @@ def current_manifest(folder,s):
     p=Path(folder)/directory/"default.xbe";mp=Path(str(p)+".xbetune-lab.json")
     m=json.loads(mp.read_text(encoding="utf-8"))
     if m.get("schema")!="xbetune-lab-v1" or m.get("source_sha256")!=s["source_sha256"] or m.get("patched_sha256")!=c["sha256"] or digest(p)!=c["sha256"]:raise PipelineError("Test executable changed or does not belong to this session.")
+    if m.get("stage")=="storage-expansion-control" or str(c.get("key","")).startswith("storage:"):
+        from .storage_expansion import verify_output
+        if m.get("stage")!="storage-expansion-control" or c.get("key")!="storage:"+m["patched_sha256"]:raise PipelineError("Invalid storage control identity")
+        verify_output(p,m)
     return p,m
 
 def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None):
@@ -89,6 +93,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    if phase=="test" and m.get("stage")=="storage-expansion-control":
+        from .storage_control import record
+        return record(folder,s,report_dir,m,outcome,obs)
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
     if phase=="test":
         probe=Path(folder)/s["current"]["directory"]/"default.xbe.xbetune-probe-sample.json"

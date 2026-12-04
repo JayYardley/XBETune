@@ -48,6 +48,9 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action=="storage_control":
+                    from .storage_control import prepare
+                    self.done.emit(prepare(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action in ("allocation_order","reservation_recovery"):
                     from .allocation_reorder import promote
                     from .reservation_retest import promote_recovery
@@ -203,6 +206,14 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Transfer test game to Xbox…",self.deploy_xbox)
                 if c.get("deployment") and c["deployment"].get("patched_sha256")==c["sha256"]:
                     self.output.setText(str(output)+"\nXbox: "+c["deployment"]["remote_path"]+"\\default.xbe")
+            if c["key"].startswith("storage:"):
+                self.title.setText(tr("Storage-only compatibility test"))
+                self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
+                self.button("Matches the original game",lambda:self.record("works"),True)
+                self.button("Black screen",lambda:self.record_failure("black_screen"))
+                self.button("Freezes or crashes",lambda:self.record_failure("freeze"))
+                self.button("Picture, audio or gameplay changed",lambda:self.record_failure("distorted"))
+                self.status.setText(tr("Storage-only control; not an HD patch."));return
             self.button("Works — picture and gameplay look right",lambda:self.record("works"))
             self.button("Black screen",lambda:self.record_failure("black_screen"))
             self.button("Black screen, but audio plays",lambda:self.record_failure("black_screen",audio="yes"))
@@ -224,6 +235,8 @@ class AutomaticWindow(W.QMainWindow):
             elif eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
             from .diagnostic_retest import eligible as can_diagnose
             if can_diagnose(s):self.button("Investigate failed patch…",self.diagnostic_retest,True)
+            from .storage_control import eligible as can_test_storage
+            if can_test_storage(s):self.button("Test expanded executable storage…",self.storage_control)
             from .allocation_reorder import eligible as can_order
             if can_order(s):self.button("Investigate earlier graphics allocation…",self.allocation_order,True)
             from .reservation_retest import eligible as can_measure_order,can_recover
@@ -289,6 +302,11 @@ class AutomaticWindow(W.QMainWindow):
             summary=classify(r);self.status.setText(summary["observation"]+" "+summary["next_action"])
             self.open_report_draft(r["report_id"])
 
+    def storage_control(self):
+        if self.busy() or not self.session:return
+        if W.QMessageBox.question(self,tr("Storage-only test"),tr("Prepare one isolated copy with a small extension of the existing final executable or data section? No HD or performance changes are made. This checks whether the game still loads with expanded storage. Original and prior tests are preserved."))==W.QMessageBox.Yes:
+            self.start_worker("storage_control",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter")),self.advanced_result)
+
     def reservation_recovery(self):
         if self.busy() or not self.session:return
         if W.QMessageBox.question(self,tr("Experimental reservation recovery"),tr("A measured early reservation succeeded but the smaller allocation failed. Try one separate patch that releases the unpublished reservation using the existing contiguous release function, then retries the original order once? The release context and allocator side effects are unverified. Keep the original and all earlier tests."))==W.QMessageBox.Yes:
@@ -342,7 +360,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery") else "Opening original game")
+        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))

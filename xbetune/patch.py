@@ -239,6 +239,13 @@ def rollback_from_journal(patched_path: str, journal_path: Optional[str] = None,
     with open(jp) as f:
         j = json.load(f)
     data = bytearray(open(patched_path, "rb").read())
+    if j.get("xbetune_journal")==2:
+        from .storage_expansion import restore
+        restored=restore(data,j)
+        out=out_path or patched_path+".restored"
+        # Structural rollback always writes a separate, previously unused file.
+        with open(out,"xb") as f:f.write(restored)
+        return out
     for a in reversed(j["applied"]):
         new, orig, off = _dec(a["new"]), _dec(a["original"]), a["offset"]
         if bytes(data[off:off + len(new)]) != new:

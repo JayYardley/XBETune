@@ -364,6 +364,16 @@ def cmd_patch(a):
         kb.save()
 
 
+def cmd_storage_expand(a):
+    from .storage_expansion import plan,export
+    x=Xbe.load(a.xbe)
+    if a.out:
+        _,_,evidence,_=export(x,a.out,a.bytes)
+    else:
+        _,_,evidence,_=plan(x,a.bytes)
+    print(json.dumps(evidence,indent=2))
+    print("Storage-only control; no graphics changes. Test against the original before using expanded storage.")
+
 def cmd_rollback(a):
     out = P.rollback_from_journal(a.patched, a.journal, a.out)
     print("restored original ->", out)
@@ -579,6 +589,8 @@ def build_parser():
     s.add_argument("--no-kb", action="store_true"); s.add_argument("--low", action="store_true"); s.add_argument("--no-symbols", action="store_true")
     s = add("patch", cmd_patch); s.add_argument("recipes"); s.add_argument("-o", "--out", default="patched.xbe")
     s.add_argument("--only", nargs="*"); s.add_argument("--dry-run", action="store_true"); s.add_argument("--no-kb", action="store_true"); s.add_argument("--no-symbols", action="store_true")
+    s = add("storage-expand",cmd_storage_expand,help="review final-section storage expansion; optional isolated control export")
+    s.add_argument("--bytes",type=int,default=4096);s.add_argument("-o","--out",help="new XBE path (omit to inspect only)")
     s = add("rollback", cmd_rollback, xbe=False); s.add_argument("patched"); s.add_argument("--journal"); s.add_argument("--out")
     s = add("outcome", cmd_outcome, xbe=False); s.add_argument("patched"); s.add_argument("patch_id"); s.add_argument("result", choices=["works", "broken", "untested"])
     s.add_argument("--via", default="manual")
