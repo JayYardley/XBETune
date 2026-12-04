@@ -107,7 +107,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     s["reports"].append(r["report_id"]);s["current"]=None
     from .failure_diagnosis import classify
     s["last_diagnosis"]=classify(r)
-    if phase=="test" and (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")):
+    if phase=="test" and m.get("stage")=="combined-pacing-720p":
+        s["phase"]="complete" if outcome=="works" else "exhausted"
+        s["message"]="Combined pacing test passed the reported gameplay check; actual displayed FPS and native resolution remain unverified." if outcome=="works" else "Combined pacing test did not pass. Keep the earlier working graphics test; results saved."
+    elif phase=="test" and (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")):
         s["phase"]="complete" if outcome=="works" else "exhausted"
         s["message"]="Combined experiment passed the reported test; further gameplay and native-resolution checks remain." if outcome=="works" else "Combined experiment did not pass. Evidence saved for developer investigation."
     elif phase=="baseline" and outcome!="works":

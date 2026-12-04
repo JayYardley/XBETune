@@ -61,9 +61,21 @@ def manifest_report(m,obs,hardware,identity=None):
     from .strategy_knowledge import clean as clean_strategy
     strategy=clean_strategy(m.get("strategy_signature"))
     if strategy is not None and report["stage"]=="research-"+strategy["kind"]+"-"+report["plan_sha256"][:16] and report["plan_sha256"]:report["strategy_signature"]=strategy
+    pacing=clean_combined_pacing(m.get("combined_pacing_evidence"))
+    if report["stage"]=="combined-pacing-720p" and pacing is not None:report["combined_pacing_evidence"]=pacing
     recovery=clean_heap_recovery(m.get("heap_recovery_evidence"))
     if (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")) and recovery is not None:report["heap_recovery_evidence"]=recovery
     return report
+
+def clean_combined_pacing(value):
+    if not isinstance(value,dict):return None
+    keys=("parent_sha256","parent_plan_sha256","baseline_diagnostic_sha256","modified_diagnostic_sha256")
+    if any(not hashval(value.get(k)) for k in keys):return None
+    if len({value[k] for k in ("parent_sha256","baseline_diagnostic_sha256","modified_diagnostic_sha256")})!=3:return None
+    rid=value.get("parent_report_id")
+    if not isinstance(rid,str) or not re.fullmatch("[a-f0-9]{32}",rid):return None
+    if value.get("simulation_rate")!="within_tolerance" or any(value.get(k)!="same" for k in ("game_speed","audio","physics")):return None
+    return {**{k:value[k] for k in keys},"parent_report_id":rid,"simulation_rate":"within_tolerance","game_speed":"same","audio":"same","physics":"same"}
 
 def clean_heap_recovery(value):
     if not isinstance(value,dict) or not hashval(value.get("heap_sha256")):return None

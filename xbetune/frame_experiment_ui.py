@@ -13,13 +13,14 @@ class Worker(QtCore.QThread):
         except Exception as e:self.failed.emit(str(e))
 
 class PacingDialog(W.QDialog):
-    def __init__(self,x,res,parent=None):
-        super().__init__(parent);self.pair=None;self.worker=None;self.samples={};self.consistency_samples={}
+    def __init__(self,x,res,parent=None,*,combined=False):
+        super().__init__(parent);self.pair=None;self.worker=None;self.samples={};self.consistency_samples={};self.combined=combined;self.review_result=None
         self.setWindowTitle("Experimental frame pacing comparison");self.resize(690,450)
         v=W.QVBoxLayout(self)
         self.info=W.QLabel("A single recognized two-refresh interval may be changed to one. No resolution or game timing constants change. Expert review is required. Use isolated game copies and backed-up saves. Call rate is not displayed FPS.");self.info.setWordWrap(True);v.addWidget(self.info)
         self.dual=W.QCheckBox("Also measure a uniquely recognized simulation-update call (requires supported symbols)")
         v.addWidget(self.dual)
+        if combined:self.dual.setChecked(True);self.dual.setEnabled(False)
         self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4");v.addWidget(self.host)
         self.role=W.QComboBox();self.role.addItems(["baseline-counter","interval-one-counter"]);v.addWidget(self.role)
         self.log=W.QPlainTextEdit(readOnly=True);v.addWidget(self.log,1)
@@ -29,11 +30,13 @@ class PacingDialog(W.QDialog):
         self.compare_consistency_btn=W.QPushButton("Compare window consistency");self.compare_consistency_btn.clicked.connect(self.compare_consistency);v.addWidget(self.compare_consistency_btn)
         self.compare_btn=W.QPushButton("Review comparison and gameplay timing");self.compare_btn.clicked.connect(self.compare);v.addWidget(self.compare_btn)
         self.cancel=W.QPushButton("Cancel measurement");self.cancel.clicked.connect(lambda:self.worker.requestInterruption() if self.worker else None);v.addWidget(self.cancel)
+        self.promote_btn=W.QPushButton("Prepare uninstrumented combined test");self.promote_btn.clicked.connect(self.promote);self.promote_btn.setVisible(combined);v.addWidget(self.promote_btn)
         self.close_btn=W.QPushButton("Close");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn);self.refresh()
     def refresh(self):
         busy=self.worker is not None
-        self.prepare.setEnabled(not busy and self.pair is None);self.dual.setEnabled(not busy and self.pair is None);self.capture.setEnabled(not busy and self.pair is not None)
+        self.prepare.setEnabled(not busy and self.pair is None);self.dual.setEnabled(not busy and self.pair is None and not self.combined);self.capture.setEnabled(not busy and self.pair is not None)
         self.consistency.setEnabled(not busy and self.pair is not None);self.compare_consistency_btn.setEnabled(not busy and len(self.consistency_samples)==2)
+        self.promote_btn.setEnabled(not busy and self.combined and self.review_result is not None)
         self.compare_btn.setEnabled(not busy and len(self.samples)==2);self.cancel.setEnabled(busy);self.close_btn.setEnabled(not busy);self.role.setEnabled(not busy)
     def start(self,fn,handler):
         self.handler=handler;self.worker=Worker(fn,self)
@@ -66,6 +69,7 @@ class PacingDialog(W.QDialog):
         except ValueError as e:self.failed(str(e));return
         role=self.role.currentText()
         if W.QMessageBox.question(self,"Confirm running build","Is "+role+".xbe running on the same Xbox in the selected repeatable gameplay scene? Do not restart or switch scenes during measurement.")!=W.QMessageBox.Yes:return
+        self.review_result=None
         (self.consistency_samples if consistency else self.samples).pop(role,None)
         def run(stopped):
             with Monitor(host) as m:return self.pair.measure(role,m,stopped=stopped,consistency=consistency)
@@ -91,6 +95,7 @@ class PacingDialog(W.QDialog):
             self.log.appendPlainText("Consistency comparison: "+(", ".join(r["flags"]) or "No selected warning triggered")+". "+r["interpretation"])
         except Exception as e:self.failed(str(e))
     def compare(self):
+        self.review_result=None;self.refresh()
         if W.QMessageBox.question(self,"Matched conditions","Confirm same Xbox, video mode and repeatable scene for both measurements.")!=W.QMessageBox.Yes:return
         answers={}
         for label,key in (("Movement and gameplay speed","game_speed"),("Audio timing","audio"),("Physics behaviour","physics")):
@@ -101,7 +106,11 @@ class PacingDialog(W.QDialog):
             r=F.compare(self.pair,self.samples["baseline-counter"],self.samples["interval-one-counter"],same_scene=True,**answers)
             with (self.pair.root/("comparison-"+uuid.uuid4().hex[:8]+".json")).open("x",encoding="utf-8") as f:json.dump(r,f,indent=2)
             self.log.appendPlainText("Comparison: "+r["status"]+"; simulation call rate: "+r["simulation_rate"]+". "+r["interpretation"])
+            if self.combined and r["status"]=="review_uninstrumented_test" and r["simulation_rate"]=="within_tolerance":self.review_result=r
+            self.refresh()
         except Exception as e:self.failed(str(e))
+    def promote(self):
+        if self.combined and self.review_result and not self.worker and W.QMessageBox.question(self,"Prepare combined test","Prepare a separate uninstrumented graphics + pacing test? The working parent is preserved. This is not a verified 60 FPS patch.")==W.QMessageBox.Yes:self.accept()
     def reject(self):
         if not self.worker:super().reject()
     def closeEvent(self,event):

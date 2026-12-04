@@ -48,6 +48,10 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action in ("open_pacing_parent","promote_pacing"):
+                    from . import combined_pacing
+                    fn=combined_pacing.open_parent if self.action=="open_pacing_parent" else combined_pacing.promote
+                    self.done.emit(fn(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
                 else:self.done.emit(P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports))
         except Exception as e:self.failed.emit(str(e) or type(e).__name__)
@@ -211,6 +215,8 @@ class AutomaticWindow(W.QMainWindow):
             elif eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
             from .diagnostic_retest import eligible as can_diagnose
             if can_diagnose(s):self.button("Investigate failed patch…",self.diagnostic_retest,True)
+            from .combined_pacing import eligible as can_pace
+            if can_pace(s):self.button("Investigate higher frame rate on working HD test…",self.combined_pacing)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         diagnosis=s.get("last_diagnosis")
@@ -263,6 +269,18 @@ class AutomaticWindow(W.QMainWindow):
         path,_=W.QFileDialog.getOpenFileName(self,tr("Select completed guided session"),str(root),"Guided session (guided-session-*.json)")
         if path and W.QMessageBox.question(self,tr("Prepare lean combined test"),tr("Retain the same heap capacity and 720p dimensions. Try a smaller recognized graphics allocation setting as a separate unverified test?"))==W.QMessageBox.Yes:
             self.start_worker("refine_recovery",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),path),self.advanced_result)
+
+    def combined_pacing(self):
+        if self.busy() or not self.session:return
+        self.start_worker("open_pacing_parent",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir),self.pacing_parent_ready)
+
+    def pacing_parent_ready(self,result):
+        self.render()
+        from .frame_experiment_ui import PacingDialog
+        parent,res=result
+        d=PacingDialog(parent,res,self,combined=True)
+        if d.exec() and d.review_result:
+            self.start_worker("promote_pacing",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir,d.pair,d.review_result),self.advanced_result)
 
     def recover_memory(self):
         if self.busy() or not self.session:return
