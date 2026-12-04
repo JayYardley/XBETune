@@ -99,7 +99,27 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario):
         assert current==original and vp==(0,0,640,480,0,0x3f800000)
         assert textures==[t0,0,0,0] and fvf==2
         assert all(v==0 for v in refs.values())
+    assert not summary["gpu_completion_verified"]
+    assert summary["offscreen_output_dimensions"]==[1280,720]
+    assert summary["nominal_destination_pixel_bytes"]==1280*720*4
     assert struct.unpack_from("<I",raw,G.DEST)==(0,)
     assert struct.unpack_from("<3I",raw,D.TEX)==(0,0,0)
     bad=bytearray(raw);struct.pack_into("<I",bad,G.DEST,0x1234)
     with pytest.raises(PatchError):D.summarize(bad,cfg,binding="draw")
+
+
+def test_real_symbol_discovery_retains_borrowed_apis():
+    from xbetune.symbols import Symbol,SIGS
+    for name,_ in G.APIS.values():
+        assert name in SIGS
+        symbol=Symbol(name,name,"D3D8",5849,0x11000,False)
+        assert symbol.relevant,name
+
+def test_offscreen_draw_workspace_fits():
+    from xbetune.xploder_adapter import shared_plan
+    cfg={"dimensions":[720,576],"color_format":0x12,"depth_format":0x2e,"nominal_pixel_bytes":720*576*8}
+    apis={k:0x40000+i*0x100 for i,k in enumerate({**D.APIS,**G.APIS})}
+    payload=D.blob(0x11000,0x21000,0x31000,apis,cfg,presentation_argc=4,binding="draw")
+    plan=shared_plan([("scene-code","code",len(payload)),("scene-state","data",G.SIZE)])
+    assert plan["capacity_bytes"]==32768
+    assert len(payload)<24576 and D.storage_size("draw")==496
