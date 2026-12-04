@@ -807,6 +807,13 @@ class Analyzer:
     def find_widescreen_dataflow(self):
         from .widescreen import inspect,framing
         report=inspect(self.res)
+        from .camera_flow import inspect as camera_inspect,coordinate_offsets
+        report["computed_camera"]=camera_inspect(self.res)
+        report["coordinate_offsets"]=coordinate_offsets(self.res)
+        for row in report["computed_camera"]["guarded_ratios"]:
+            self.add("computed_camera_ratio","Computed perspective ratio with unsigned conversion guards",row["ratio_va"],row["function_va"],"probable",["Decoded integer ratio calculation feeds a recognized perspective matrix builder; preserve both conversion guards"],row,patchable=False)
+        for row in report["coordinate_offsets"]["shared_add_subtract_constants"]:
+            self.add("shared_coordinate_offset","Shared additive/subtractive float; coordinate role unresolved",row["constant_va"],None,"speculative",["Both addition and subtraction consume the same value; do not assume it is a cosmetic border"],row,patchable=False)
         self.res.stats["widescreen_analysis"]=report
         for row in report["ratio_flows"]:
             self.add("projection_ratio_flow","Horizontal projection ratio with preserved vertical scale",

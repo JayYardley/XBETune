@@ -283,12 +283,12 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             if v is None:
                 v = b2f(f.data["sites"][0]["imm"])
             new, inc = v, False
-            if opts.fov_horplus and not (opts.projection_evidence_only or verified_ratio or opts.aspect_to):
+            if opts.fov_horplus and not (opts.projection_evidence_only or verified_ratio):
                 new, inc = _hor_plus(v, u, *opts.fov_horplus), True
             elif opts.fov_scale and not opts.projection_evidence_only:
                 new, inc = v * opts.fov_scale, True
             rows.append(_float_row(f, base, v, u, new, inc and (f.confidence != "speculative" or opts.include_speculative or bool(f.data.get("matrix"))),
-                                   "fov", f"FOV constant @0x{f.va:X}"))
+                                   "fov", f"FOV constant @0x{f.va:X}", "Advanced experiment: confirm FOV orientation; combining aspect and FOV can double-correct" if opts.aspect_to else ""))
         elif cat == "aspect_constant" and (f.data.get("const") or f.data.get("sites")):
             v = f.data.get("value") if f.data.get("value") is not None else b2f(f.data["sites"][0]["imm"])
             is43 = abs(v - 4 / 3) < 0.02 or abs(v - 0.75) < 0.01
@@ -323,7 +323,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
                 role = s["role"]
                 v = b2f(s["imm"])
                 new, inc = v, False
-                if role == "fov" and (opts.fov_horplus or opts.fov_scale) and not (opts.projection_evidence_only or verified_ratio or opts.aspect_to):
+                if role == "fov" and (opts.fov_horplus or opts.fov_scale) and not (opts.projection_evidence_only or verified_ratio):
                     new, inc = (_hor_plus(v, "rad", *opts.fov_horplus) if opts.fov_horplus else v * opts.fov_scale), True
                 elif role == "aspect" and opts.aspect_to and abs(v - 4 / 3) < 0.02 and not (opts.projection_evidence_only or verified_ratio):
                     new, inc = opts.aspect_to, True
