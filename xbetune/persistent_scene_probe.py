@@ -189,13 +189,14 @@ def summarize(raw,cfg):
         or (phase==0 and any((attempts,successes,batches,owned,released,tex,view,depth,dest)))
         or (phase==1 and (not 1<=successes==attempts<LIMIT or batches!=1 or owned!=expected or released or not tex or not view or bool(depth)!=bool(expected&4) or bool(dest)!=draw))
         or (phase in (2,3) and (not batches or owned!=released or any((tex,view,depth,dest))))
-        or (phase==2 and successes!=LIMIT) or (phase==3 and successes==LIMIT)
+        or (phase==2 and (successes!=LIMIT or attempts!=LIMIT or owned!=expected or released!=expected)) or (phase==3 and successes==LIMIT)
         or (phase==4 and any((tex,view,depth,dest)))):
         raise PatchError("Busy or inconsistent resource reuse observation")
     if phase==1 and len({v for v in (tex,view,depth,dest) if v})!=expected.bit_count():raise PatchError("Retained scene identities overlap")
     last=None
     if draw:
         last=G.summarize(raw[DRAW_BASE:],{},cfg,retain_destination=True)
+        if last["destination_release_deferred_to_owner"] and not owned&8:raise PatchError("Missing retained destination ownership")
         if phase in (1,2) and last["offscreen_composite_status"]!=G.RESULTS[8]:raise PatchError("Last retained draw evidence differs")
     elif successes and phase in (1,2):
         if B.summarize(raw[:B.SIZE],{},cfg)["binding_status"]!=B.RESULTS[3]:raise PatchError("Last round-trip evidence differs")
