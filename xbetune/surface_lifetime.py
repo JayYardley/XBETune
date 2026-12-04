@@ -21,7 +21,10 @@ SIZE=HEADER+CAPACITY*ROW
 ACTIVE,FAULT,COUNT,RESERVED=range(0,HEADER,4)
 FORMATS={**COLOR,**DEPTH}
 
-def blob(cave,target,state,kind,output_slot):
+def blob(cave,target,state,kind,output_slot,*,continuous=False):
+    if continuous:
+        from .surface_ledger import blob as ledger_blob
+        return ledger_blob(cave,target,state,kind,output_slot)
     if kind not in (1,2) or state%4 or output_slot%4:raise PatchError("Invalid surface trace layout")
     c=Code(cave)
     def a(off):return u32(state+off)
@@ -85,11 +88,12 @@ def pair(x,res):
         raise PatchError("Ambiguous surface hook")
     return call,release,target,free,output_slot_for(x,res,call)
 
-def recipes(x,res,cave,state,*,reviewed=False):
+def recipes(x,res,cave,state,*,reviewed=False,continuous=False):
+    size=storage_size(continuous)
     if reviewed is not True:raise PatchError("Explicit output-slot lifetime and ABI review required")
     call,release,target,free,slot=pair(x,res)
-    a=blob(cave,target,state,1,slot);b=blob(cave+len(a),free,state,2,slot)
-    spans=((call,5),(release,5),(cave,len(a+b)),(state,SIZE),(slot,4),(target,1),(free,1))
+    a=blob(cave,target,state,1,slot,continuous=continuous);b=blob(cave+len(a),free,state,2,slot,continuous=continuous)
+    spans=((call,5),(release,5),(cave,len(a+b)),(state,size),(slot,4),(target,1),(free,1))
     for i,(va,n) in enumerate(spans):
         if any(va<v+m and v<va+n for v,m in spans[:i]):raise PatchError("Surface trace spans overlap")
     for va,n in ((call,5),(release,5),(cave,len(a+b)),(target,1),(free,1)):
@@ -97,8 +101,8 @@ def recipes(x,res,cave,state,*,reviewed=False):
         if not sec or not sec.flags&2 or not sec.executable or va+n>sec.vaddr+min(sec.vsize,sec.raw_size):
             raise PatchError("Surface trace requires preloaded executable code")
     sec=x.section_of_va(state)
-    if not _data_slot(x,state) or state+SIZE>sec.vaddr+min(sec.raw_size,sec.vsize):raise PatchError("Invalid surface trace data")
-    pad=storage_check(x,res,cave,len(a+b),exec=True);storage_check(x,res,state,SIZE,write=True)
+    if not _data_slot(x,state) or state+size>sec.vaddr+min(sec.raw_size,sec.vsize):raise PatchError("Invalid surface trace data")
+    pad=storage_check(x,res,cave,len(a+b),exec=True);storage_check(x,res,state,size,write=True)
     key="surface-lifetime"
     rows=[Recipe(key+"-code","Paired surface observation",cave,pad,a+b,category=key),
           Recipe(key+"-create","Observe creation result",call,x.read_va(call,5),b"\xe8"+_rel32(call,cave),category=key,depends_on=[key+"-code"]),
@@ -141,27 +145,35 @@ def capture(read,state):
     if raw!=read(state,SIZE):raise PatchError("Surface lifetime trace changed during capture")
     return summarize(raw)
 
-def select(x,res,*,reviewed=False):
+def storage_size(continuous=False):
+    if continuous:
+        from .surface_ledger import SIZE as ledger_size
+        return ledger_size
+    return SIZE
+
+def select(x,res,*,reviewed=False,continuous=False):
     from .engine_discovery import PlacementIndex
     call,release,target,free,slot=pair(x,res)
-    n=len(blob(call,target,call,1,slot))+len(blob(call,free,call,2,slot))
+    n=len(blob(call,target,call,1,slot,continuous=continuous))+len(blob(call,free,call,2,slot,continuous=continuous))
     avoid=[(call,call+5),(release,release+5),(target,target+1),(free,free+1),(slot,slot+4)]
     idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
-        for state in idx.find(SIZE,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
-            try:return recipes(x,res,cave,state,reviewed=reviewed)
+        for state in idx.find(storage_size(continuous),writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
+            try:return recipes(x,res,cave,state,reviewed=reviewed,continuous=continuous)
             except PatchError:continue
     raise PatchError("No verified unused paired surface trace storage")
 
 def validate(x,d):
+    continuous=d.get("mode")=="surface_ledger"
+    size=storage_size(continuous)
     names=("call","release","surface_target","release_target","output_slot","cave","storage")
     if any(type(d.get(k))!=int or not 0x10000<=d[k]<0x80000000 for k in names):
         raise PatchError("Invalid paired surface descriptor")
     call,release,target,free,slot,cave,state=(d[k] for k in names)
     if slot%4 or state%4:raise PatchError("Invalid surface trace alignment")
-    a=blob(cave,target,state,1,slot);b=blob(cave+len(a),free,state,2,slot)
+    a=blob(cave,target,state,1,slot,continuous=continuous);b=blob(cave+len(a),free,state,2,slot,continuous=continuous)
     hook=b"\xe8"+_rel32(call,cave);other=b"\xe8"+_rel32(release,cave+len(a))
-    spans=((call,5,True),(release,5,True),(cave,len(a+b),True),(state,SIZE,False),
+    spans=((call,5,True),(release,5,True),(cave,len(a+b),True),(state,size,False),
            (slot,4,False),(target,1,True),(free,1,True))
     for i,(va,n,execute) in enumerate(spans):
         sec=x.section_of_va(va)
@@ -170,9 +182,9 @@ def validate(x,d):
             or any(va<v+m and v<va+n for v,m,_ in spans[:i])):
             raise PatchError("Invalid paired surface trace span")
     if (x.read_va(call,5)!=hook or x.read_va(release,5)!=other or x.read_va(cave,len(a+b))!=a+b
-        or x.read_va(state,SIZE)!=bytes(SIZE) or x.read_va(slot,4)!=bytes(4)):
+        or x.read_va(state,size)!=bytes(size) or x.read_va(slot,4)!=bytes(4)):
         raise PatchError("Paired surface trace bytes differ")
-    if any(slot<v+4 and v<slot+4 or state<v+4 and v<state+SIZE for v in x.kernel_imports):
+    if any(slot<v+4 and v<slot+4 or state<v+4 and v<state+size for v in x.kernel_imports):
         raise PatchError("Paired surface trace intersects imports")
     return hook,a+b,other
 
@@ -197,7 +209,7 @@ def clean(v):
          "observed_live_resources","nominal_live_pixel_bytes","nominal_peak_pixel_bytes",
          "actual_gpu_bytes_verified","complete_lifetime_verified")}
 
-def prepare(path,out,*,reviewed=False,stopped=lambda:False):
+def prepare(path,out,*,reviewed=False,stopped=lambda:False,continuous=False):
     from pathlib import Path
     import json,shutil
     from .analysis import Analyzer
@@ -208,12 +220,12 @@ def prepare(path,out,*,reviewed=False,stopped=lambda:False):
     if not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists():
         raise PatchError("Choose a new isolated output directory")
     x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
-    recs,d=select(x,res,reviewed=True);trial=checked_session(x,recs)
+    recs,d=select(x,res,reviewed=True,continuous=continuous);trial=checked_session(x,recs)
     if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
     out.mkdir()
     try:
         exe=out/src.name;exe.write_bytes(trial.xbe.data)
-        meta=descriptor(x,trial.xbe,exe.name,d["call"],d["cave"],d["storage"],"surface_lifetime",pair_info=d)
+        meta=descriptor(x,trial.xbe,exe.name,d["call"],d["cave"],d["storage"],"surface_ledger" if continuous else "surface_lifetime",pair_info=d)
         (out/(exe.name+".xbetune-probe.json")).write_text(json.dumps(meta,indent=2),encoding="utf-8")
         (out/(exe.name+".xbetune-patch.json")).write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
         if Xbe.load(str(exe)).sha256()!=meta["patched_sha256"]:raise PatchError("Candidate readback differs")
