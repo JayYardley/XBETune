@@ -420,7 +420,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 config_path=inventory["members"][0]["path"]
                 configuration=C.write(directory,[C.single_row(config_path,meta)],media)
                 break
-            except (hd.CatalogError,PatchError) as exc:
+            except (hd.CatalogError,PatchError,C.ConfigError) as exc:
                 # Source identity failures must stop, not silently skip candidates.
                 if xbe.path and digest(xbe.path)!=s["source_sha256"]:raise PipelineError("The original executable changed.") from exc
                 shutil.rmtree(directory)

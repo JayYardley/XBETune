@@ -8,7 +8,7 @@ from pathlib import Path
 from collections import Counter
 from hashlib import sha256
 import json
-from . import auto_pipeline as A,reports as R
+from . import auto_pipeline as A,reports as R,patch_config as C
 
 SCHEMA="xbetune-executable-state-v1"
 MAX_RECORD_BYTES=2*1024*1024
@@ -34,6 +34,7 @@ def open_target(folder,s,entry,digest):
         if r.get("schema")!=SCHEMA or r.get("target_id")!=tid or r.get("source_sha256")!=digest or r.get("path")!=entry["path"] or r.get("hardware")!=s["hardware"]:raise A.PipelineError("Executable record identity changed")
     else:
         r={"schema":SCHEMA,"target_id":tid,"path":entry["path"],"source_sha256":digest,"hardware":dict(s["hardware"]),"valid":entry["valid"],"analysis":{},"planning":[],"candidates":[],"observations":[]}
+    r["ini_section"]=C.section(entry["path"],digest)
     r["references"]=entry["references"]
     save(folder,r)
     return r
@@ -78,7 +79,13 @@ def append_unique(rows,value,field):
 def note_candidate(folder,r,meta,key):
     value={"candidate_id":meta["patched_sha256"],"key":key,"stage":meta.get("stage",""),"author":meta.get("author","XBETune"),"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],"target_resolution":meta.get("target_resolution",[]),"patch_ids":meta.get("patch_ids",[])[:128],"plan_sha256":meta.get("plan_sha256"),"option_key":meta.get("option_key","")}
     if value["source_sha256"]!=r["source_sha256"] or not R.hashval(value["patched_sha256"]) or value["patched_sha256"]==value["source_sha256"]:raise A.PipelineError("Candidate source identity differs")
-    append_unique(r["candidates"],value,"candidate_id");save(folder,r)
+    config=C.binding(r["path"],meta)
+    bindings=r.setdefault("candidate_configurations",{})
+    old=bindings.get(value["candidate_id"])
+    if old is not None and old!=config:raise A.PipelineError("Conflicting candidate configuration")
+    append_unique(r["candidates"],value,"candidate_id")
+    bindings[value["candidate_id"]]=config
+    save(folder,r)
 
 def observe(folder,s,manifest,report):
     """Bind exact bundle context to every member, including unchanged files."""

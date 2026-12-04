@@ -131,8 +131,8 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                     meta=choose(x,{**s,"_target_record":target,"_target_folder":folder},out,kb_path,evidence,progress,stopped)
                     if meta:
                         if not any(c["patched_sha256"]==meta["patched_sha256"] for c in target["candidates"]):E.note_candidate(folder,target,meta,"exported:"+meta["patched_sha256"])
-                        row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="")
-                        row["configuration"]=C.binding(rel,meta)
+                        config=C.binding(rel,meta)
+                        row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="",configuration=config)
                 except (ValueError,RuntimeError,KeyError,AttributeError) as exc:row["reason"]="Could not develop patch: "+type(exc).__name__
             else:row["reason"]="Could not inspect executable"
             target["last_preparation"]={"status":row["status"],"reason":row["reason"],"development_revision":A.DEVELOPMENT_REVISION}

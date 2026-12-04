@@ -25,9 +25,12 @@ def test_collision_original_preserved_and_tampering_refused(tmp_path):
     rows=[row("engine.xbe")]
     d=C.write(output,rows,original)
     assert d["name"]=="xbetune-1.ini"
-    C.copy(output,original,d)
+    copied=tmp_path/"copied";copied.mkdir()
+    (copied/"XBETUNE.INI").write_text("original")
+    C.copy(output,copied,d)
     assert (original/"XBETUNE.INI").read_text()=="original"
-    with pytest.raises(C.ConfigError):C.copy(output,original,d)
+    assert not (original/d["name"]).exists()
+    with pytest.raises(C.ConfigError):C.copy(output,copied,d)
     (output/d["name"]).write_text("modified")
     with pytest.raises(C.ConfigError):C.verify(output,d,rows)
 
