@@ -15,7 +15,7 @@ class QueryWorker(QtCore.QThread):
                 path,out,kind=self.surface_prepare
                 if kind=="direct_scene":
                     from .direct_scene_probe import prepare as prepare_scene
-                    result=prepare_scene(path,out,reviewed=True,stopped=self.isInterruptionRequested)
+                    result=prepare_scene(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
                 elif kind in ("lifetime","ledger"):
                     from .surface_lifetime import prepare as prepare_pair
                     result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested,continuous=kind=="ledger")
