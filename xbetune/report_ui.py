@@ -14,6 +14,24 @@ def select(form,label,values):
     for key,text in values:c.addItem(text,key)
     form.addRow(label,c);return c
 
+class CpuFrequency(W.QComboBox):
+    """Preset and custom actual operating CPU speed, in integral MHz."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        for key,text in ((None,"Unknown"),(733,"733 MHz"),(1000,"1 GHz"),(1400,"1.4 GHz")):self.addItem(text,key)
+        self.setEditable(True)
+        self.setInsertPolicy(W.QComboBox.NoInsert)
+        self.lineEdit().setPlaceholderText("e.g. 925 MHz or 1.4 GHz")
+        self.setToolTip("Enter the CPU speed your Xbox is already running at, not a requested overclock.")
+    def currentData(self,role=QtCore.Qt.UserRole):
+        if role!=QtCore.Qt.UserRole:return super().currentData(role)
+        from .cpu_compat import parse_mhz
+        return parse_mhz(self.currentText())
+    def restore(self,value):
+        i=self.findData(value)
+        if i>=0:self.setCurrentIndex(i)
+        elif type(value)==int and 100<=value<=2000:self.setEditText(str(value)+" MHz")
+
 class FailureFields(W.QWidget):
     def __init__(self,parent=None):
         super().__init__(parent);f=W.QFormLayout(self)
@@ -24,7 +42,7 @@ class FailureFields(W.QWidget):
         self.audio=select(f,"Could you hear game audio?",tri)
         self.signal=select(f,"TV still receives a signal?",tri)
         self.ram=select(f,"Actual console RAM",[(None,"Unknown"),(64,"64 MiB"),(128,"128 MiB"),(256,"256 MiB")])
-        self.cpu=select(f,"CPU",[(None,"Unknown"),(733,"733 MHz"),(1000,"1 GHz"),(1400,"1.4 GHz")])
+        self.cpu=CpuFrequency(self);f.addRow("Actual CPU frequency",self.cpu)
         self.encoder=select(f,"Video encoder",[(x,x) for x in ("unknown","Conexant","Focus","Xcalibur")])
         self.cable=select(f,"Video connection",[(x,x) for x in ("unknown","component","composite","s_video","hdmi")])
         self.bios=select(f,"BIOS",[(x,x) for x in ("unknown","stock","Cerbios","Cerbios debug","other")])
@@ -144,10 +162,20 @@ def choose_hardware(parent,initial=None,required=False):
         for i in range(c.count()):
             if c.itemData(i) in (None,"unknown"):c.setItemText(i,"I don't know")
         if initial and k in initial:
-            i=c.findData(initial[k])
-            if i>=0:c.setCurrentIndex(i)
+            if k=="cpu_mhz":c.restore(initial[k])
+            else:
+                i=c.findData(initial[k])
+                if i>=0:c.setCurrentIndex(i)
     bar=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel)
     bar.button(W.QDialogButtonBox.Ok).setText("Confirm target and continue" if required else "Confirm hardware")
+    from .cpu_compat import status_text
+    cpu_note=W.QLabel();cpu_note.setWordWrap(True);v.addWidget(cpu_note)
+    def update_cpu_note():
+        try:
+            cpu_note.setText(status_text({"cpu_mhz":fields.cpu.currentData(),"environment":env.currentData()}));bar.button(W.QDialogButtonBox.Ok).setEnabled(True)
+        except ValueError as exc:
+            cpu_note.setText(str(exc));bar.button(W.QDialogButtonBox.Ok).setEnabled(False)
+    fields.cpu.editTextChanged.connect(update_cpu_note);env.currentIndexChanged.connect(update_cpu_note);update_cpu_note()
     bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);v.addWidget(bar)
     if d.exec()!=W.QDialog.Accepted:return None
     return {**fields.hardware(),"environment":env.currentData()}

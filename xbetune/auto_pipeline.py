@@ -372,6 +372,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         from .runtime_io import inspect as runtime_inspect
         try:target_record["runtime_preflight"]=runtime_inspect(xbe,inventory["members"][0]["path"],ini_name)
         except C.ConfigError as exc:target_record["runtime_preflight"]={"injected":False,"reason":str(exc)}
+        from .cpu_compat import inspect as cpu_inspect
+        target_record["cpu_compatibility"]=cpu_inspect(xbe,s["hardware"])
         E.save(folder,target_record)
         if not target_record["analysis"]:
             target_record["analysis"]=E.describe(xbe,None);E.save(folder,target_record)
