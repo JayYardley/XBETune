@@ -115,10 +115,15 @@ def summarize(raw,allocation,cfg):
     v=struct.unpack_from("<19I",raw,48)
     stage,rt,z,refs,released=v[:5]
     queries,query_released=v[-2:]
+    original_viewport=v[5:11];final_viewport=v[11:17]
+    expected_refs=2 if cfg["depth_format"] is not None else 1
+    expected_viewport=(0,0,*cfg["dimensions"],0,0x3f800000)
     if (stage not in RESULTS or rt or z or refs>2 or released>refs or queries>4
         or query_released!=queries or (stage==0 and (refs or released or queries))
         or (stage==4 and released) or (stage!=4 and refs!=released)
-        or (stage in (2,3,4) and (refs!=(2 if cfg["depth_format"] is not None else 1) or queries==0))
+        or (stage in (2,3,4) and (refs!=expected_refs or original_viewport!=expected_viewport))
+        or (stage in (2,3) and (queries<expected_refs or final_viewport!=expected_viewport))
+        or (stage==3 and queries!=2*expected_refs)
         or (stage==1 and queries)):
         raise PatchError("Invalid target round-trip observation")
     return {**allocation,"binding_status":RESULTS[stage],"binding_attempted":stage in (2,3,4),
@@ -126,6 +131,6 @@ def summarize(raw,allocation,cfg):
             "restoration_readback_matched":True if stage in (2,3) else False if stage==4 else None,
             "original_getter_refs_acquired":refs,"original_getter_refs_released":released,
             "readback_refs_released":query_released,"resources_quarantined":stage==4,
-            "render_target_changed":None if stage in (2,3,4) else False,
+            "render_target_changed":True if stage==3 else None if stage in (2,4) else False,
             "all_graphics_state_restored_verified":False,"restart_recommended":stage==4,
             "hd_output_verified":False}
