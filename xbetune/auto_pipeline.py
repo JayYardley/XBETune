@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=34
+DEVELOPMENT_REVISION=35
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -111,7 +111,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     s["reports"].append(r["report_id"]);s["current"]=None
     from .failure_diagnosis import classify
     s["last_diagnosis"]=classify(r)
-    if phase=="test" and m.get("stage")=="combined-pacing-720p":
+    if phase=="test" and m.get("stage")=="allocation-order-720p":
+        s["phase"]="complete" if outcome=="works" else "exhausted"
+        s["message"]="Ordering experiment passed the reported test; resolution and wider compatibility remain unverified." if outcome=="works" else "Ordering experiment failed. Original and earlier tests are preserved; evidence saved."
+    elif phase=="test" and m.get("stage")=="combined-pacing-720p":
         s["phase"]="complete" if outcome=="works" else "exhausted"
         s["message"]="Combined pacing test passed the reported gameplay check; actual displayed FPS and native resolution remain unverified." if outcome=="works" else "Combined pacing test did not pass. Keep the earlier working graphics test; results saved."
     elif phase=="test" and (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")):

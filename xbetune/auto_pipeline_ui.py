@@ -48,6 +48,9 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action=="allocation_order":
+                    from .allocation_reorder import promote
+                    self.done.emit(promote(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action in ("open_pacing_parent","promote_pacing"):
                     from . import combined_pacing
                     fn=combined_pacing.open_parent if self.action=="open_pacing_parent" else combined_pacing.promote
@@ -219,6 +222,8 @@ class AutomaticWindow(W.QMainWindow):
             elif eligible(s):self.button("Investigate memory recovery…",self.recover_memory,True)
             from .diagnostic_retest import eligible as can_diagnose
             if can_diagnose(s):self.button("Investigate failed patch…",self.diagnostic_retest,True)
+            from .allocation_reorder import eligible as can_order
+            if can_order(s):self.button("Investigate earlier graphics allocation…",self.allocation_order,True)
             from .combined_pacing import eligible as can_pace
             if can_pace(s):self.button("Investigate higher frame rate on working HD test…",self.combined_pacing)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
@@ -266,6 +271,11 @@ class AutomaticWindow(W.QMainWindow):
         if result["patched_sha256"]!=c["sha256"]:raise P.PipelineError("Deployment does not match current test")
         c["deployment"]=result;P.save(self.folder,self.session);self.render()
         self.status.setText("All "+str(result["files_verified"])+" files verified. Launch default.xbe using the Xbox dashboard file manager.")
+
+    def allocation_order(self):
+        if self.busy() or not self.session:return
+        if W.QMessageBox.question(self,tr("Experimental allocation ordering"),tr("Try one separate HD test with the larger allocation executed earlier, only if exact local diagnostic and dependency checks pass? This is experimental: allocator side effects, extra stack usage and asynchronous consumers remain unverified. Back up saves and keep the original game unchanged."))==W.QMessageBox.Yes:
+            self.start_worker("allocation_order",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir),self.advanced_result)
 
     def refine_recovery(self):
         if self.busy() or not self.session:return
