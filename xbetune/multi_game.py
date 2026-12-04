@@ -212,7 +212,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             c["isolation_target"]=selected
             if manifest.get("diagnostic_recovery"):
                 c["diagnostic_recovery"]=True;c["title"]="Isolated graphics-memory experiment"
-                c["media_note"]="Testing one validated presentation-cost reduction. Check the same gameplay and report the result."
+                c["media_note"]=f"Graphics-memory experiment {len(recovery.get('attempts',[]))+1}/3. Testing one independent setting reduction. Check the same gameplay and report the result."
         if s["hardware"].get("environment")!="original_xbox":
             if packer:
                 try:c["disc_stamp"]=pack(directory,rows,packer,progress,configuration);c["disc"]="test.iso"
@@ -263,9 +263,14 @@ def record(folder,s,outcome,obs):
         q=s.get("multi_recovery")
         if not q or not m.get("diagnostic_recovery") or c.get("isolation_target")!=q["target_id"] or m.get("parent_bundle_sha256")!=q["parent"]["sha256"]:
             raise A.PipelineError("Recovery test identity differs")
-        s["multi_recovery_history"]={**q,"status":"tested","directory":c["directory"],"report_id":r["report_id"],"game_outcome":outcome}
-        s.pop("multi_recovery",None)
-        s["message"]="Diagnostic-led experiment result saved. Individual compatibility remains unverified."
+        finished,retry=MR.completed_attempt(q,c,m,outcome,r["report_id"])
+        if retry:
+            s["multi_recovery"]=finished;s["phase"]="prepare"
+            s["message"]="Preparing a different isolated graphics-memory variant from the original parent. Earlier tests remain available."
+        else:
+            s["multi_recovery_history"]=finished
+            s.pop("multi_recovery",None)
+            s["message"]="Diagnostic-led experiment results saved. Individual compatibility remains unverified."
         A.save(folder,s);return r
     q=MR.request(s,m,leads,outcome,c)
     if q:s["multi_recovery"]=q
@@ -289,5 +294,5 @@ def record(folder,s,outcome,obs):
             s["phase"]="prepare";s["message"]="The combined test failed. XBETune will check changes separately."
             if any(F.rank(leads.get(tid)) for tid in changed):s["message"]+=" Local diagnostic observations prioritize the order, not the outcome."
     if s.get("multi_recovery",{}).get("status")=="queued" and not s.get("multi_isolation"):
-        s["multi_recovery"]["status"]="ready";s["phase"]="prepare";s["message"]="Preparing one isolated graphics-memory experiment from matching local diagnostic evidence."
+        s["multi_recovery"]["status"]="ready";s["phase"]="prepare";s["message"]="Preparing a bounded series of isolated graphics-memory experiments from matching local diagnostic evidence."
     A.save(folder,s);return r
