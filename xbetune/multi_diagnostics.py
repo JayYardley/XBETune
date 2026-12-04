@@ -92,6 +92,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             results.append(record);prepared[rel]=(control,e)
         if not prepared:
             result={"schema":"xbetune-multi-diagnostics-v1","parent_bundle_sha256":session["current"]["sha256"],
+                "session_id":session.get("id"),"hardware":session["hardware"],
                     "members":results,"missing_targets":manifest.get("missing_targets",[]),
                     "controls":[],"guest_verified":False,"aggregate_reserved_bytes":0}
             M.verify(folder,session)
@@ -155,6 +156,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
         M.verify(folder,session)
         if stopped() or out.exists():raise PatchError("Cancelled or output changed")
         result={"schema":"xbetune-multi-diagnostics-v1","parent_bundle_sha256":session["current"]["sha256"],
+                "session_id":session.get("id"),"hardware":session["hardware"],
                 "members":results,"missing_targets":manifest.get("missing_targets",[]),
                 "configuration":cfg,"controls":controls,"guest_verified":False,
                 "max_added_bytes_per_instrumented_xbe":32768,"aggregate_reserved_bytes":32768*len(prepared)}
