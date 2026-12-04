@@ -31,6 +31,14 @@ class PipelineWorker(C.QThread):
                 from .hardware_config import defaults
                 folder,session,out,mode,heartbeat,*options=args
                 ledger=bool(options and options[0])
+                if str(session["current"].get("key","")).startswith("multi:"):
+                    from .multi_diagnostics import prepare
+                    packer=configured("xdvdfs")
+                    if session["hardware"].get("environment")=="xemu":packer=packer or self.tool("xdvdfs")
+                    result=prepare(folder,session,out,mode=mode,heartbeat=heartbeat,ledger=ledger,
+                        helper=str(settings().value("xploder_path","")),packer=packer,reviewed=True,
+                        progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                    self.done.emit(result);return
                 if not eligible(session):raise ValueError("A clean prepared test is required")
                 parent,meta=P.current_manifest(folder,session);P.validate_test_media(folder,session)
                 current=session["current"]
@@ -257,6 +265,7 @@ class AutomaticWindow(W.QMainWindow):
             self.button("Works — picture and gameplay look right",lambda:self.record("works"))
             self.button("Something went wrong",lambda:self.record_failure("crash"))
             self.button("No visible improvement",lambda:self.record("no_improvement"))
+            if P.confirmed_baseline(s):self.overlay_choices(multi=True)
             return
         if phase in ("complete","exhausted","blocked") and coverage:
             self.title.setText(tr("Game test results"));self.description.setText(s.get("message",""))
@@ -457,7 +466,7 @@ class AutomaticWindow(W.QMainWindow):
     def retry_development(self):
         try:P.resume_development(self.folder,self.session);self.analysis=None;self.render();C.QTimer.singleShot(0,self.advance)
         except Exception as e:self.error(str(e))
-    def overlay_choices(self):
+    def overlay_choices(self,multi=False):
         panel=W.QGroupBox(tr("Testing overlay"));layout=W.QVBoxLayout(panel)
         self.overlay_group=W.QButtonGroup(panel)
         from .overlay_choices import OPTIONS
@@ -473,7 +482,7 @@ class AutomaticWindow(W.QMainWindow):
             if on:button.setEnabled(i!=0);heartbeat.setEnabled(i!=0)
         self.overlay_group.idToggled.connect(change_overlay)
         button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
-        layout.addWidget(button)
+        layout.addWidget(button);button.setVisible(not multi)
         ledger=W.QCheckBox(tr("Include continuous graphics-resource memory tracking"));ledger.setEnabled(False);layout.addWidget(ledger)
         shared=W.QPushButton(tr("Prepare shared INI + overlay diagnostic controls…"));shared.setEnabled(False)
         def change_shared(i,on):
@@ -499,6 +508,10 @@ class AutomaticWindow(W.QMainWindow):
         message=tr("Test in order: clean, storage-only, runtime-only, combined. The runtime-only executable is the immediate parent for the combined heartbeat.")
         if ready==4:message+="\n\n"+tr("All four complete game folders or verified test discs are ready.")
         else:message+="\n\n"+str(ready)+"/4 "+tr("complete test media ready. Executable-only controls remain available; do not boot a blocked or cancelled control as a complete game.")+"\n"+str(media.get("reason",""))
+        if result.get("schema")=="xbetune-multi-diagnostics-export-v1":
+            message+="\n\n"+str(result["instrumented"])+tr(" executables instrumented; ")+str(result["retained"])+tr(" retained unchanged.")
+            for member in result["members"]:
+                message+="\n"+member["path"]+": "+member["status"]+" "+member.get("reason","")
         if result.get("ledger_unavailable_reason"):
             message+="\n\n"+tr("Optional surface ledger not installed: ")+result["ledger_unavailable_reason"]
         for row in media.get("controls",[]):
