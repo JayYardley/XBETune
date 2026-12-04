@@ -106,6 +106,7 @@ def inspect(res,*,cancel=lambda:False):
             if cancel() or probes>=MAX_PROBES:out["truncated"]=True;return out
             first=read(start,canvas)
             if not first or not first[1]:continue
+            candidates=[]
             for stride in STRIDES:
                 if probes>=MAX_PROBES:out["truncated"]=True;return out
                 if (canvas,start,stride) in seen:continue
@@ -128,7 +129,13 @@ def inspect(res,*,cancel=lambda:False):
                     last=max(i for i,r in enumerate(rows) if len(r["referenced_fields"])>=2)
                     rows=rows[:last+1]
                     if len(rows)<3:continue
-                if len(out["tables"])>=MAX_TABLES or accepted+len(rows)>MAX_RECORDS:
+                evidence=sum(len(row["referenced_fields"]) for row in rows)
+                candidates.append((evidence,linked,len(rows),stride,rows,kinds,indexed))
+            # Prefer direct field coverage over an accidentally plausible
+            # shifted stride. Retain competing layouts as unresolved leads.
+            candidates.sort(key=lambda v:(-v[0],-v[1],-v[2],v[3]))
+            for evidence,linked,_,stride,rows,kinds,indexed in candidates:
+                if len(out["tables"])>=MAX_TABLES:
                     out["truncated"]=True;return out
                 # Bound the visible inventory, but keep explicit ambiguity
                 # instead of pretending a first plausible stride is proven.
@@ -141,6 +148,8 @@ def inspect(res,*,cancel=lambda:False):
                             alt={"start_va":start,"stride_bytes":stride,"record_count":len(rows)}
                             if alt not in alternatives and len(alternatives)<8:alternatives.append(alt)
                     continue
+                if accepted+len(rows)>MAX_RECORDS:
+                    out["truncated"]=True;return out
                 for row in rows:
                     row["geometry"]={k:v for k,v in row["geometry"].items() if k in kinds}
                     seen.add((canvas,row["record_va"],stride))
