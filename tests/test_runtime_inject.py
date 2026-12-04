@@ -132,8 +132,12 @@ def test_standard_debug_candidate(tmp_path):
     x,a=fixture()
     raw=bytearray(x.data)
     struct.pack_into("<II",raw,0x2000+4*len(I.REQUIRED),0x80000000|181,0)
+    # V2's linked size varies across GCC releases and can exceed the
+    # original 3840-byte cave. Give this synthetic XBE reviewed header
+    # slack and independent code/data sections, not a smaller guessed cave.
+    struct.pack_into("<I",raw,0x108,0x500)
     x=Xbe(raw)
-    result,m=J.build(x,a,path="demos/game.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=0x11100,reviewed=True,standard_debug=True)
+    result,m=J.build(x,a,path="demos/game.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=None,reviewed=True,standard_debug=True,relocate_headers=True)
     root=tmp_path/"standard";J.export(root,result,m)
     ini=(root/"xbetune.ini").read_bytes()
     manifest,sigs,size=load(root/"runtime-probe.json")
