@@ -577,6 +577,13 @@ def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     if not _scope_matches_report(report,sample):return False
     mode=sample.get("mode")
+    if mode=="surface_observation":
+        from .surface_runtime_probe import clean
+        if sample.get("source_sha256")!=report.get("source_sha256"):return False
+        result=clean(sample)
+        if result is None:return False
+        report["stage_probe"]=result
+        return True
     if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","allocation_order_trace","reservation_outcome","arena_usage","arena_highwater","arena_multi"):return False
     if mode=="reservation_outcome":
         from .reservation_probe import clean
