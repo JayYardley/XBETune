@@ -46,3 +46,36 @@ def test_sample_validation_and_unknowns():
     assert v["last_requested_dimensions"] is None
     samples=iter((bytes(S.SIZE),struct.pack("<8I",0,1,0,0,1,0,0,0)))
     with pytest.raises(PatchError,match="changed"):S.capture(lambda *_:next(samples),0x13000,"binding")
+
+def test_completed_creation_preserves_arguments_return_and_callee_flags():
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as U
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000)
+    cave,target,state,sp,stop=0x11000,0x12000,0x13000,0x18000,0x19000
+    em.mem_write(cave,S.blob(cave,target,state,"creation_result"))
+    em.mem_write(target,b"\xc2\x10\x00")
+    args=(640,480,6,0xdeadbeef);hr=0
+    def hook(m,address,size,user):
+        if address==target:
+            top=m.reg_read(U.UC_X86_REG_ESP)
+            assert struct.unpack("<4I",bytes(m.mem_read(top+4,16)))==args
+            m.reg_write(U.UC_X86_REG_EAX,hr)
+            m.reg_write(U.UC_X86_REG_ECX,0x1234)
+            m.reg_write(U.UC_X86_REG_EFLAGS,0x247)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    for args,hr in [((640,480,6,0xdeadbeef),0),((1280,720,6,0xdeadbeef),0x80004005)]:
+        em.mem_write(sp,struct.pack("<5I",stop,*args))
+        em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.emu_start(cave,stop,count=2000)
+        assert em.reg_read(U.UC_X86_REG_EAX)==hr
+        assert em.reg_read(U.UC_X86_REG_ECX)==0x1234
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+20
+        assert em.reg_read(U.UC_X86_REG_EFLAGS)&0x8d5==0x247&0x8d5
+    v=S.summarize(bytes(em.mem_read(state,S.RESULT_SIZE)),"creation_result")
+    assert v["completed_calls"]==2 and v["successful_hresult_returns"]==1
+    assert v["failed_hresult_returns"]==1 and v["last_hresult"]==0x80004005
+    assert v["last_successful_request_dimensions"]==[640,480]
+    assert not v["output_resource_verified"] and not v["actual_render_target_verified"]
+    assert S.clean({"mode":"surface_observation",**v}) is not None
+    assert S.clean({"mode":"surface_observation",**v,"output_resource_verified":True}) is None
+    assert S.clean({"mode":"surface_observation",**v,"failed_hresult_returns":0}) is None
