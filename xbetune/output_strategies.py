@@ -87,16 +87,17 @@ def inventory(x,res):
     from .xploder_adapter import shared_plan
     from .patch import PatchError
     from .display_compatibility import COLOR
-    for label,draw,capture,copy in (("bounded_reuse_experiment",False,False,False),("bounded_draw_reuse_experiment",True,False,False),("bounded_game_draw_experiment",True,True,False),("bounded_frame_copy_experiment",True,False,True)):
+    for label,draw,capture,copy,hd in (("bounded_reuse_experiment",False,False,False,False),("bounded_draw_reuse_experiment",True,False,False,False),("bounded_game_draw_experiment",True,True,False,False),("bounded_frame_copy_experiment",True,False,True,False),("bounded_hd_region_experiment",True,False,True,True)):
         try:
-            identity=identities(x,res,draw=draw,capture=capture,copy=copy)
+            identity=identities(x,res,draw=draw,capture=capture,copy=copy,hd=hd)
             cfg,call=identity[:2];n=len(payloads(call,call&~3,*identity)[0])
             shared_plan([("reuse-code","code",n),("reuse-state","data",storage_size(cfg))])
             lifecycle[label]={"eligible_for_review":True,"code_bytes":n,"data_bytes":storage_size(cfg),
                 "known_device_boundary_sites":len(identity[-1]),"presentation_limit":None if capture else 3,
                 "selected_draw_entry_limit":3 if capture else None,
                 "nominal_private_pixel_bytes":cfg["nominal_pixel_bytes"]+(1280*720*COLOR[cfg["color_format"]] if draw else 0),
-                "guest_verified":False,"display_mode_changed":False}
+                "guest_verified":False,"display_mode_changed":False,"hd_mode_requested":hd,
+                "nominal_added_hd_backbuffer_bytes":(1280*720-640*480)*COLOR[cfg["color_format"]] if hd else 0}
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
             lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
     return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
