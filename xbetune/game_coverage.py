@@ -15,6 +15,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import posixpath
 import re
 import shutil
 import struct
@@ -178,13 +179,25 @@ def _references(data: bytes) -> list[LaunchReference]:
 
 def _resolve_ref(entry: str, text: str, all_paths: dict[str, str]) -> tuple[str | None, str]:
     normalized = text.replace('\\', '/').strip().strip('"\'')
-    normalized = re.sub(r'^[a-zA-Z]:/', '', normalized)
+    # D: and the CD-ROM device refer to the game root, never the
+    # launcher's containing subdirectory. Other explicit device/drive
+    # paths are external leads, not matches by basename.
+    disc_root = re.match(r'(?i)^(?:d:/|/Device/CdRom0/)', normalized)
+    if disc_root:
+        candidate = posixpath.normpath(normalized[disc_root.end():]).casefold()
+        if candidate in all_paths and not candidate.startswith('../'):
+            return all_paths[candidate], 'present'
+        return None, 'missing_or_external'
+    if re.match(r'(?i)^(?:[a-z]:/|/Device/)', normalized):
+        return None, 'missing_or_external'
     normalized = re.sub(r'^/Device/(CdRom0|Harddisk0/Partition\d+)/', '', normalized, flags=re.I)
     normalized = normalized.lstrip('/')
     if not normalized.lower().endswith('.xbe'):
         return None, 'unrecognized'
     source_dir = Path(entry).parent
-    candidate = (source_dir / normalized).as_posix().casefold()
+    candidate = posixpath.normpath((source_dir / normalized).as_posix()).casefold()
+    if candidate == '..' or candidate.startswith('../'):
+        return None, 'missing_or_external'
     if candidate in all_paths:
         return all_paths[candidate], 'present'
     if normalized.casefold() in all_paths:
@@ -230,6 +243,68 @@ def _correlate_code_xrefs(xbe: Xbe, refs: list[LaunchReference]) -> None:
                 break
 
 
+def _correlate_indexed_paths(xbe: Xbe, refs: list[LaunchReference]) -> None:
+    """Recognize mov reg,[index*4+table] with mapped path-pointer entries.
+
+    The table can contain non-path string pointers as well. Require at
+    least two distinct XBE pointers and a nearby push of the loaded
+    register followed by a possible call. This remains static evidence;
+    it does not establish the index bounds, call target or runtime edge.
+    """
+    by_va = {}
+    for ref in refs:
+        va = xbe.off_to_va(ref.at_file_offset)
+        if va is not None:
+            by_va[va] = ref
+    if len(by_va) < 2:
+        return
+    # x86 MOV r32,r/m32 with mod=00, SIB, scale=4, no base (disp32).
+    indexed = re.compile(rb'\x8b[\x04\x0c\x14\x1c\x24\x2c\x34\x3c][\x85\x8d\x95\x9d\xad\xb5\xbd].{4}', re.S)
+    checked = 0
+    for sec in xbe.sections:
+        if not sec.executable or not sec.raw_size:
+            continue
+        buf = xbe.section_bytes(sec)
+        for hit in indexed.finditer(buf):
+            checked += 1
+            if checked > 4096:
+                return
+            reg = (hit.group()[1] >> 3) & 7
+            tail = buf[hit.end():hit.end()+64]
+            push = bytes([0x50 + reg])
+            if not any(tail[i:i+1] == push and (b'\xe8' in tail[i+1:i+17] or b'\xff\x15' in tail[i+1:i+17] or re.search(rb'\xff[\xd0-\xd7]', tail[i+1:i+17])) for i in range(len(tail))):
+                continue
+            base = struct.unpack_from('<I', hit.group(), 3)[0]
+            table = xbe.section_of_va(base)
+            if table is None:
+                continue
+            found = {}
+            for i in range(32):
+                slot = base + 4*i
+                off = xbe.va_to_off(slot)
+                if off is None or xbe.section_of_va(slot) is not table or xbe.va_to_off(slot+3) != off+3:
+                    break
+                ptr = struct.unpack_from('<I', xbe.data, off)[0]
+                if ptr in by_va:
+                    found[ptr] = by_va[ptr]
+                    continue
+                # Allow mapped non-XBE strings (e.g. a loader sentinel)
+                # but not arbitrary numbers or unterminated data.
+                start = xbe.va_to_off(ptr)
+                target = xbe.section_of_va(ptr)
+                if start is None or target is None:
+                    break
+                limit = min(start+181, target.raw_addr+target.raw_size)
+                string = bytes(xbe.data[start:limit]).split(b'\x00', 1)
+                if len(string)!=2 or not string[0] or not all(32<=c<=126 for c in string[0]):
+                    break
+            if len(found) >= 2:
+                for ref in found.values():
+                    if not ref.possible_callsite_va:
+                        ref.confidence = 'possible_indexed_path_table_near_call_not_verified'
+                        ref.possible_callsite_va = f'0x{sec.vaddr + hit.start():08X}'
+
+
 def executable_references(xbe: Xbe) -> list[LaunchReference]:
     """Mapped path leads only; retain the exact pointer into a longer string.
     A path may begin inside an adjacent printable byte (e.g. C + D:\\game.xbe).
@@ -250,6 +325,7 @@ def executable_references(xbe: Xbe) -> list[LaunchReference]:
             start=match.start()
             suffixes.append((r,LaunchReference(r.text[start:],r.encoding,r.at_file_offset+start*(2 if r.encoding=='utf16le' else 1))))
     _correlate_code_xrefs(xbe,refs+[v for _,v in suffixes])
+    _correlate_indexed_paths(xbe,refs+[v for _,v in suffixes])
     for original,suffix in suffixes:
         if suffix.possible_callsite_va and not original.possible_callsite_va:
             refs[refs.index(original)]=suffix

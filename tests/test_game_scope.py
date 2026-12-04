@@ -98,3 +98,12 @@ def test_failed_combination_isolates_each_patch_and_persists(tmp_path,monkeypatc
         assert sum(o["scope"]=="isolated_change_game_observation" for o in record["observations"])==1
         assert all(o["individual_compatibility"]=="unverified" for o in record["observations"])
     assert p.read_bytes()==other.read_bytes()==launcher()
+
+
+def test_renamed_loose_launcher_does_not_hide_default_reference(tmp_path):
+    raw=bytearray(build())
+    path=b'D:\\DEFAULT.XBE\x00'
+    raw[0x2200:0x2200+len(path)]=path
+    p=tmp_path/'renamed.xbe';p.write_bytes(raw)
+    scope=S.scope(Xbe.load(str(p)),None)
+    assert 'D:\\DEFAULT.XBE' in scope['missing_targets']

@@ -126,3 +126,28 @@ def test_push_literal_and_nearby_call_raises_only_heuristic_confidence(tmp_path)
     assert ref.possible_callsite_va=='0x00011100'
     assert ref.confidence=='possible_argument_near_call_not_verified'
     assert not getattr(ref,'verified_launch',False)
+
+
+def test_indexed_launch_table_with_interleaved_sentinel():
+    import struct
+    from xbetune.xbe import Xbe
+    raw=bytearray(build())
+    for off,text in ((0x2200,b'D:\\BOND.XBE\x00'),(0x2220,b'D:\\DRIVING.XBE\x00'),
+                     (0x2240,b'LOADER PRESENT\x00'),(0x2260,b'D:\\DEFAULT.XBE\x00')):
+        raw[off:off+len(text)]=text
+    struct.pack_into('<4I',raw,0x2280,0x12200,0x12220,0x12240,0x12260)
+    code=b'\x8b\x1c\xb5'+struct.pack('<I',0x12280)+b'\x90'*24+b'\x53\xe8\x00\x00\x00\x00'
+    raw[0x1d00:0x1d00+len(code)]=code
+    refs=g.executable_references(Xbe(bytes(raw)))
+    assert {r.text for r in refs if r.confidence=='possible_indexed_path_table_near_call_not_verified'}=={'D:\\BOND.XBE','D:\\DRIVING.XBE','D:\\DEFAULT.XBE'}
+    assert all(r.possible_callsite_va=='0x00011D00' for r in refs if r.confidence.startswith('possible_indexed'))
+    raw[0x1d00:0x1d00+len(code)]=bytes(len(code))
+    assert not any(r.confidence.startswith('possible_indexed') for r in g.executable_references(Xbe(bytes(raw))))
+
+
+def test_disc_root_paths_do_not_select_nested_same_name():
+    paths={'default.xbe':'default.xbe','demos/default.xbe':'Demos/default.xbe'}
+    assert g._resolve_ref('Demos/launcher.xbe',r'D:\default.xbe',paths)==('default.xbe','present')
+    assert g._resolve_ref('Demos/launcher.xbe','default.xbe',paths)==('Demos/default.xbe','present')
+    assert g._resolve_ref('Demos/launcher.xbe',r'D:\default.xbe',{'demos/default.xbe':'Demos/default.xbe'})==(None,'missing_or_external')
+    assert g._resolve_ref('Demos/launcher.xbe',r'E:\default.xbe',paths)==(None,'missing_or_external')
