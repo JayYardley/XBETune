@@ -467,6 +467,10 @@ class TestLabTab(W.QWidget):
             if sample.is_file() and sample.stat().st_size<16384:
                 try:R.add_probe_sample(report,json.loads(sample.read_text(encoding="utf-8")))
                 except (OSError,ValueError):pass
+            profile=Path(str(path).removesuffix(".xbetune-lab.json")+".xbetune-memory-checkpoints.json")
+            if profile.is_file() and profile.stat().st_size<32768:
+                try:R.add_memory_checkpoints(report,json.loads(profile.read_text(encoding="utf-8")))
+                except (OSError,ValueError):pass
             R.store(report_root(),report)
             host=self.window()
             if hasattr(host,"kb") and not host._scan_running():

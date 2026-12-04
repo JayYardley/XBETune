@@ -90,6 +90,9 @@ def build(records):
             # A public counter sample is only an observation; validated
             # numeric summaries allow disagreement to be detected.
             row["counts"]=clean_counts(r.get("stage_probe"))
+            from .memory_checkpoints import clean_profile
+            profile=clean_profile(r.get("memory_checkpoints"),r["patched_sha256"])
+            row["memory_checkpoints"]=profile["summary"] if profile else None
             from .strategy_knowledge import clean as clean_strategy
             row["strategy"]=clean_strategy(r.get("strategy_signature"))
             from .performance_triage import for_report
@@ -145,6 +148,7 @@ def build(records):
             "status":status,"priority":priority,"outcomes":dict(sorted(counts.items())),"report_count":len(members),
             "baseline_confirmed_count":len(confirmed),"leads":dict(sorted(Counter(r["lead"] for r in members).items())),
             "recognition":sorted({t for r in members for t in r["recognition"]}),
+            "memory_checkpoint_observations":[{"report_id":r["report_id"],**r["memory_checkpoints"]} for r in members if r["memory_checkpoints"] is not None][:MAX_MEMBERS],
             "performance_actions":sorted({a["code"] for r in members for a in r["performance_actions"]}),
             "performance_action_details":sorted({a["code"]:a for r in members for a in r["performance_actions"]}.values(),key=lambda a:(-a["priority"],a["code"])),
             "report_ids":ids[:MAX_MEMBERS],"issues":issues[:MAX_MEMBERS],"members_truncated":len(ids)>MAX_MEMBERS or len(issues)>MAX_MEMBERS})

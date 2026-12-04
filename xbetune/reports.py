@@ -491,6 +491,13 @@ def clean_arena_usage(sample):
     if any(type(sample.get(k))!=bool for k in ("scan_truncated","stopped_early")):return None
     return {"mode":"arena_usage",**c,"scan_truncated":sample["scan_truncated"],"stopped_early":sample["stopped_early"]}
 
+def add_memory_checkpoints(report,profile):
+    from .memory_checkpoints import clean_profile
+    cleaned=clean_profile(profile,report.get("patched_sha256"))
+    if cleaned is None:return False
+    report["memory_checkpoints"]=cleaned
+    return True
+
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     mode=sample.get("mode")
