@@ -58,8 +58,9 @@ def metadata(path,x):
     if v.get("schema")!=SCHEMA or v.get("patched_sha256")!=x.sha256():raise PatchError("Overlay metadata does not match executable")
     return v
 
-def prepare(path,mode,progress=lambda s:None,stopped=lambda:False):
+def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=False):
     x=read_xbe(path);info=header_review(x,mode)
+    if heartbeat and mode=="none":raise PatchError("Heartbeat requires Basic or Advanced overlay")
     if mode=="none":
         info.update(status="clean_copy",code_bytes=0,state_bytes=0,clear_calls_per_present=0)
         return x,None,info
@@ -73,7 +74,14 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False):
     if stopped():raise PatchError("Cancelled")
     try:
         w,h=dimensions(x,res)
-        _,recs,budget=C.suggest(x,res,width=w,height=h,scale=2 if h>=480 else 1,mode=mode)
+        scale=2 if h>=480 else 1
+        if heartbeat:
+            placement,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode,heartbeat=True)
+            call,cave,state,clear=placement
+            info["heartbeat_review"]={"call":call,"cave":cave,"state":state,"clear":clear,
+                "width":w,"height":h,"mode":mode,"scale":scale,"origin_x":16,"origin_y":16}
+        else:
+            _,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode)
         session=checked_session(x,recs)
         info.update(status="ready_for_review",target_resolution=[w,h],**budget)
         return x,session,info
@@ -94,6 +102,7 @@ def export(path,out,x,session,info,*,reviewed=False):
     jp=Path(str(out)+".xbetune-patch.json");mp=Path(str(out)+".xbetune-overlay-tool.json")
     if any(p.exists() or p.is_symlink() for p in (out,jp,mp)):raise PatchError("Output or sidecar exists")
     meta={**info,"patched_sha256":hashlib.sha256(raw).hexdigest(),"quality":"UNVERIFIED" if j else "UNCHANGED"}
+    if "heartbeat_review" in info:meta["heartbeat_reviewed"]=reviewed is True
     created=[]
     try:
         with out.open("xb") as f:created.append(out);f.write(raw)
@@ -196,7 +205,9 @@ def cli(argv=None):
     p=argparse.ArgumentParser(description="Standalone XBE diagnostic overlay")
     p.add_argument("xbe");p.add_argument("--mode",choices=C.MODES,default="none");p.add_argument("--out");p.add_argument("--reviewed",action="store_true");p.add_argument("--restore",action="store_true");p.add_argument("--storage-control",action="store_true")
     p.add_argument("--xploder",help="Path to a trusted user-supplied XboxImageXploder.exe");p.add_argument("--section-kind",choices=("workspace","code","data"),default="workspace");p.add_argument("--section-bytes",type=int,default=32768)
+    p.add_argument("--heartbeat",action="store_true",help="Opt-in reviewed red/green PC connection indicator")
     a=p.parse_args(argv)
+    if a.heartbeat and (a.storage_control or a.restore or a.mode=="none"):p.error("--heartbeat requires a Basic or Advanced overlay")
     if a.xploder:
         if not a.storage_control or not a.out or a.restore:p.error("--xploder requires --storage-control and --out")
         from .xploder_adapter import export as external
@@ -207,7 +218,7 @@ def cli(argv=None):
     if a.restore:
         if not a.out:p.error("--restore requires --out")
         print(restore(a.xbe,a.out));return 0
-    x,s,info=prepare(a.xbe,a.mode)
+    x,s,info=prepare(a.xbe,a.mode,heartbeat=a.heartbeat)
     if a.out and info["status"]!="blocked":info=export(a.xbe,a.out,x,s,info,reviewed=a.reviewed)
     print(json.dumps(info,indent=2));return 2 if info["status"]=="blocked" else 0
 if __name__=="__main__":raise SystemExit(cli())
