@@ -58,3 +58,16 @@ def test_reproduce_exact_instrumented_file(tmp_path):
     assert identity["capacity_bytes"]==a.capacity and identity["writer_count"]==2
     d["capacity"]+=4096;path.write_text(json.dumps(d))
     with pytest.raises(ValueError,match="source arena"):H.source_identity(x,res,path)
+
+
+def test_late_growth_increases_headroom_and_reduces_trial():
+    e=evidence()
+    for i,stage in enumerate(H.STAGES):
+        peak=(8,8,10,22)[i]*M
+        e[stage].update(peak_observed_bytes=peak,minimum_observed_remaining_bytes=32*M-peak)
+    p=H.plan(IDENT,e,attested=True)
+    assert p["largest_checkpoint_peak_increase_bytes"]==12*M
+    assert p["retained_headroom_bytes"]==12*M
+    assert p["status"]=="no_reduction_candidate"
+    assert p["nominal_capacity_reduction_bytes"]==0
+    assert p["checkpoint_peak_increases"][-1]=={"stage":H.STAGES[-1],"peak_increase_bytes":12*M}

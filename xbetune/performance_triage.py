@@ -39,6 +39,16 @@ def for_report(report):
             break
     if counts and counts["mode"]=="return" and counts["returned"] and counts["last_hresult"]&0x80000000:
         out.append(advice("call_error",95,"Selected call returned a failing HRESULT.","Investigate the selected call and its arguments before tuning performance."))
+    from .memory_checkpoints import clean_profile
+    profile=clean_profile(report.get("memory_checkpoints"),report.get("patched_sha256"))
+    if profile:
+        s=profile["summary"];intervals=s["intervals"]
+        if s["initial_null_returns"] or any(v["null_returns_delta"] for v in intervals):
+            out.append(advice("checkpoint_allocation_failure",92,"A scoped ledger recorded null allocation returns before or between identified checkpoints.","Repeat the affected interval with an exact request and failure-time physical-page diagnostic; a null return does not establish a safe heap reduction."))
+        if any(v["peak_increase_bytes"]>=2*1048576 for v in intervals):
+            out.append(advice("checkpoint_peak_growth",78,"The tracked high-water mark increased by at least 2 MiB between checkpoints.","Reproduce the largest-growth interval using the same save and route. Retain headroom; investigate temporary allocations and physical pages before reducing capacity."))
+        if any(v["requested_bytes_delta"]<=-2*1048576 and v["matched_releases_delta"] for v in intervals):
+            out.append(advice("checkpoint_release_activity",65,"Tracked requested bytes decreased alongside matched releases between checkpoints.","Investigate resource lifetime and whether the allocations recur. A decrease is not proof of unused arena capacity or reclaimed physical pages."))
     timing=clean_timing(report.get("timing_inventory"))
     inv=R.clean_allocation_inventory(report.get("allocation_inventory"))
     # Static recognition only suggests which independent measurement might

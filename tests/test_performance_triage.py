@@ -36,3 +36,20 @@ def test_trace_exact_identity_and_recomputed_observations():
     s=copy.deepcopy(t);s["intervals"][-1]["allocation_entries"]=0;s["intervals"][-1]["allocation_returns"]=0
     s["long_intervals_with_allocation_activity"]=99
     assert assess(s)[0]["code"]=="trace_unexplained_intervals"
+
+
+def test_checkpoint_triage_is_identity_bound_and_not_resize_permission():
+    from xbetune import memory_checkpoints as C
+    r=report()
+    def row(stage,alloc,free,null,current,peak):
+        return {"stage":stage,"ledger":{"mode":"memory_ledger","allocator_ordinal":165,"events":alloc+free,
+            "allocation_returns":alloc,"null_returns":null,"release_returns":free,"matched_releases":free,
+            "fault_flags":0,"live_allocations":alloc-null-free,"observed_current_requested_bytes":current,
+            "observed_peak_requested_bytes":peak,"longest_completed_tsc_ticks":10 if free else None}}
+    M=1048576
+    profile={"schema":C.SCHEMA,"patched_sha256":r["patched_sha256"],"same_run_attested":True,
+             "rows":[row("startup",1,0,0,M,M),row("fmv",3,0,1,5*M,5*M),row("after_fmv",3,1,1,M,5*M)]}
+    r["memory_checkpoints"]=profile
+    assert [a["code"] for a in T.for_report(r)][:3]==["checkpoint_allocation_failure","checkpoint_peak_growth","checkpoint_release_activity"]
+    profile["patched_sha256"]="c"*64
+    assert not any(a["code"].startswith("checkpoint_") for a in T.for_report(r))

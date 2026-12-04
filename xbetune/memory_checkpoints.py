@@ -32,10 +32,19 @@ def summary(rows):
     ledgers=[r["ledger"] for r in clean]
     values=[s["observed_current_requested_bytes"] for s in ledgers]
     drops=[max(0,a-b) for a,b in zip(values,values[1:])]
+    intervals=[]
+    for a,b in zip(clean,clean[1:]):
+        x,y=a["ledger"],b["ledger"]
+        intervals.append({"from_stage":a["stage"],"to_stage":b["stage"],
+            "requested_bytes_delta":y["observed_current_requested_bytes"]-x["observed_current_requested_bytes"],
+            "peak_increase_bytes":y["observed_peak_requested_bytes"]-x["observed_peak_requested_bytes"],
+            "null_returns_delta":y["null_returns"]-x["null_returns"],
+            "matched_releases_delta":y["matched_releases"]-x["matched_releases"]})
     return {"checkpoints":len(clean),"stages":list(dict.fromkeys(r["stage"] for r in clean)),
             "minimum_sampled_requested_bytes":min(values),"maximum_sampled_requested_bytes":max(values),
             "last_requested_bytes":values[-1],"observed_peak_requested_bytes":ledgers[-1]["observed_peak_requested_bytes"],
             "largest_sampled_decrease_bytes":max(drops,default=0),
+            "intervals":intervals,"initial_null_returns":ledgers[0]["null_returns"],
             "allocation_returns_delta":ledgers[-1]["allocation_returns"]-ledgers[0]["allocation_returns"],
             "matched_releases_delta":ledgers[-1]["matched_releases"]-ledgers[0]["matched_releases"]}
 

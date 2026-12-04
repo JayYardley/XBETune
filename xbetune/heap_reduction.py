@@ -66,7 +66,7 @@ def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,ms
         if type(value)!=int or value not in options:raise ValueError("Invalid graphics budget assumption")
     if not isinstance(samples,dict) or set(samples)!=set(STAGES):
         raise ValueError("Four distinct checkpoint captures are required")
-    previous=None;previous_time=None;peak=0
+    previous=None;previous_time=None;peak=0;growth=[]
     for stage in STAGES:
         sample=samples[stage]
         if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=identity["patched_sha256"]:
@@ -78,11 +78,16 @@ def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,ms
         if previous is not None:
             if t<=previous_time or clean["observations"]<=previous["observations"] or clean["peak_observed_bytes"]<peak or any(a<b for a,b in zip(clean["writer_observations"],previous["writer_observations"])):
                 raise ValueError(f"{stage}: expected chronological cumulative progress in one run")
+            growth.append({"stage":stage,"peak_increase_bytes":clean["peak_observed_bytes"]-peak})
         previous=clean;previous_time=t;peak=clean["peak_observed_bytes"]
     if previous["observed_writers"]!=n:raise ValueError("At least one recognized writer was not exercised")
     # Round retained capacity upward and nominal reduction downward. Only
     # page-aligned backing allocations are considered at this stage.
-    margin=max(2*MIB,(peak+3)//4)
+    # A late cumulative high-water jump may indicate a substantially
+    # different working set. Retain at least one further observed jump
+    # in addition to the measured peak, not just a fixed percentage.
+    largest_growth=max((v["peak_increase_bytes"] for v in growth),default=0)
+    margin=max(2*MIB,(peak+3)//4,largest_growth)
     floor=budget.align(peak+margin,PAGE)
     step=(cap//8)//PAGE*PAGE
     old=budget.video_bytes(640,480,color_bpp,back_buffers,depth_bpp,msaa)
@@ -94,6 +99,7 @@ def plan(identity,samples,*,attested=False,ram_mib=64,color_bpp=4,depth_bpp=4,ms
             "diagnostic_sha256":identity["patched_sha256"],"ram_mib":ram_mib,
             "capacity_bytes":cap,"peak_observed_bytes":peak,"retained_headroom_bytes":margin,
             "checkpoint_count":len(STAGES),"recognized_writers":n,"observations":previous["observations"],
+            "checkpoint_peak_increases":growth,"largest_checkpoint_peak_increase_bytes":largest_growth,
             "estimated_extra_video_bytes":delta,"proposed_test_capacity_bytes":cap-reduction,
             "nominal_capacity_reduction_bytes":reduction,
             "remaining_estimated_video_delta_bytes":max(0,delta-reduction),
@@ -108,6 +114,7 @@ def describe(p):
         f"Current capacity: {fmt(p['capacity_bytes'])}",
         f"Highest observed extent: {fmt(p['peak_observed_bytes'])}",
         f"Retained margin policy: {fmt(p['retained_headroom_bytes'])} above observed peak",
+        f"Largest increase between checkpoints: {fmt(p.get('largest_checkpoint_peak_increase_bytes',0))}",
         f"Proposed first test capacity: {fmt(p['proposed_test_capacity_bytes'])}",
         f"Nominal capacity reduction: {fmt(p['nominal_capacity_reduction_bytes'])}",
         f"Estimated additional 720p surface memory: {fmt(p['estimated_extra_video_bytes'])}",
