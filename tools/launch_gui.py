@@ -25,6 +25,9 @@ def _self_test() -> None:
     if getattr(sys,"frozen",False):
         from xbetune.symbols import verify_packaged_helper
         verify_packaged_helper()
+        from xbetune.runtime_payload_bundle import BUNDLE, ENTRIES, load
+        for entry in ENTRIES:
+            load(BUNDLE,entry,0x20100)
     if not load_hd_catalog():
         raise RuntimeError("Missing packaged Xbox HD Patcher definitions")
     with tempfile.TemporaryDirectory(prefix="xbetune-smoke-") as tmp:
