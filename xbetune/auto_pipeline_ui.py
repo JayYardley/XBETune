@@ -499,6 +499,8 @@ class AutomaticWindow(W.QMainWindow):
         message=tr("Test in order: clean, storage-only, runtime-only, combined. The runtime-only executable is the immediate parent for the combined heartbeat.")
         if ready==4:message+="\n\n"+tr("All four complete game folders or verified test discs are ready.")
         else:message+="\n\n"+str(ready)+"/4 "+tr("complete test media ready. Executable-only controls remain available; do not boot a blocked or cancelled control as a complete game.")+"\n"+str(media.get("reason",""))
+        if result.get("ledger_unavailable_reason"):
+            message+="\n\n"+tr("Optional surface ledger not installed: ")+result["ledger_unavailable_reason"]
         for row in media.get("controls",[]):
             message+="\n"+row["control"]+": "+row["status"]+" "+row.get("reason","")
         W.QMessageBox.information(self,tr("Diagnostic controls prepared"),message)
