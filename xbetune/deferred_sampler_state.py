@@ -97,7 +97,7 @@ def protected(cfg):
     v=cfg["sampler_contract"]
     return [(v["mask_base"],88),(v["dirty"],4),(v["cache_base"],512)]
 
-def emit(c,state,apis,cfg):
+def emit(c,state,apis,cfg,*,on_normalized=None):
     v=cfg["sampler_contract"];rows=v["fields"]
     def a(k):return u32(state+k)
     def put(k,n):c.emit(b"\xc7\x05"+a(k)+u32(n))
@@ -123,6 +123,11 @@ def emit(c,state,apis,cfg):
         c.label("sam_ok_"+str(i))
     for row in rows:setval(row)
     for i,row in enumerate(rows):load(row["slot"]);save(MUTATED+4*i)
+    if on_normalized is not None:
+        for i,row in enumerate(rows):
+            c.emit(b"\x81\x3d"+a(MUTATED+4*i)+u32(row["desired"]));jne("sam_callback_skip")
+        on_normalized()
+        c.label("sam_callback_skip")
     for i,row in reversed(list(enumerate(rows))):setval(row,ORIGINAL+4*i)
     for i,row in enumerate(rows):load(row["slot"]);save(RESTORED+4*i)
     for i in range(N):
