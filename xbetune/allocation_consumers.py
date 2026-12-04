@@ -25,6 +25,7 @@ MAX_LEAF_BYTES=32
 class Reference:
     address:int
     kind:str
+    paths:tuple=()
 
 def mem_absolute(op,slot):
     if ":" in op:return False
@@ -75,7 +76,7 @@ def leaf_reader(x,res,target):
     branches=getattr(res,"branch_destinations",set());refs=getattr(res,"xrefs",{})
     return not any(v in branches or v in refs for v in range(target+1,target+f.size))
 
-def loaded_use(x,ins,i,reg,branches,resolve=None):
+def loaded_use(x,ins,i,reg,branches,resolve=None,observe=None):
     live={reg};end=ins[i][0]+ins[i][1]
     for j in range(i+1,min(len(ins),i+1+WINDOW)):
         va,n,m,ops=ins[j]
@@ -90,8 +91,11 @@ def loaded_use(x,ins,i,reg,branches,resolve=None):
             if not live:break
             continue
         names={REGS[r] for r in live}
-        if m in ("test","cmp") and len(p)==2 and p[0] in names and (p[1]==p[0] and m=="test" or parse_imm(p[1])==0):
-            return "read_null_branch" if null_branch(x,ins,j,branches) else "read_null_check"
+        if len(p)==2 and p[0] in names and ((m=="test" and p[1]==p[0]) or (m=="cmp" and parse_imm(p[1])==0)):
+            if null_branch(x,ins,j,branches):
+                if observe is not None:observe(j)
+                return "read_null_branch"
+            return "read_null_check"
         # Follow only a single exact PUSH plus immediate known call. Unknown
         # callees and any other pointer store remain escapes.
         if m=="push" and len(p)==1 and p[0] in names:
@@ -105,19 +109,23 @@ def loaded_use(x,ins,i,reg,branches,resolve=None):
         break
     return "read_unresolved"
 
-def classify(x,ins,i,slot,expected,branches,resolve=None):
+def classify(x,ins,i,slot,expected,branches,resolve=None,observe=None):
     va,n,m,ops=ins[i];raw=x.read_va(va,n);p=split_ops(ops)
     if any(va+k in branches for k in range(1,n)):return "unresolved_reference"
     store=H.slot_store(raw) if m=="mov" else None
     if store and store[1]==slot:
         return "expected_store" if va in expected and store[0]==0 else "other_write"
     load=H.slot_load(raw) if m=="mov" else None
-    if load and load[1]==slot:return loaded_use(x,ins,i,load[0],branches,resolve)
+    if load and load[1]==slot:return loaded_use(x,ins,i,load[0],branches,resolve,observe)
     if raw==b"\xff\x35"+struct.pack("<I",slot):return next_call(x,ins,i,branches,resolve)
     if any(parse_imm(o)==slot for o in p) or (m=="lea" and any(mem_absolute(o,slot) for o in p)):return "address_reference"
     if p and mem_absolute(p[0],slot) and m not in ("cmp","test","push","call","jmp"):
         return "other_write"
-    if m=="cmp" and len(p)==2 and p[0].startswith("dword ptr [") and mem_absolute(p[0],slot) and parse_imm(p[1])==0:return "read_null_branch" if null_branch(x,ins,i,branches) else "read_null_check"
+    if m=="cmp" and len(p)==2 and p[0].startswith("dword ptr [") and mem_absolute(p[0],slot) and parse_imm(p[1])==0:
+        if null_branch(x,ins,i,branches):
+            if observe is not None:observe(i)
+            return "read_null_branch"
+        return "read_null_check"
     return "unresolved_reference"
 
 def scan(x,res,rows=None):
@@ -149,7 +157,7 @@ def scan(x,res,rows=None):
         observations=[]
         for va in sorted(refs):
             if refs_left<=0:limited=True;break
-            refs_left-=1;kind="unresolved_reference"
+            refs_left-=1;kind="unresolved_reference";paths=[]
             f=res.func_at(va) if hasattr(res,"func_at") else None
             if f is not None and va not in interior:
                 fn=f.va
@@ -159,17 +167,24 @@ def scan(x,res,rows=None):
                     else:
                         remaining-=f.size;ins=res.disasm_function(fn);decoded[fn]=(ins,{v[0]:i for i,v in enumerate(ins)})
                 ins,index=decoded[fn]
-                if va in index:kind=classify(x,ins,index[va],slot,expected,branches,resolve)
-            observations.append(Reference(va,kind))
+                if va in index:
+                    from .allocation_failure_paths import inspect
+                    def observe(j):
+                        paths.extend(inspect(x,ins,j,branches) or ("null_unresolved","nonnull_unresolved"))
+                    kind=classify(x,ins,index[va],slot,expected,branches,resolve,observe)
+            observations.append(Reference(va,kind,tuple(paths)))
         result[slot]=observations
     return result,limited
 
 def summary(x,res):
     result,limited=scan(x,res)
-    counts=dict.fromkeys(KINDS,0)
+    from .allocation_failure_paths import KINDS as PATH_KINDS
+    counts=dict.fromkeys(KINDS,0);paths=dict.fromkeys(PATH_KINDS,0)
     for refs in result.values():
-        for r in refs:counts[r.kind]+=1
-    return {"slots":len(result),"counts":counts,"truncated":limited}
+        for r in refs:
+            counts[r.kind]+=1
+            for k in r.paths:paths[k]+=1
+    return {"slots":len(result),"counts":counts,"truncated":limited,"failure_paths":paths}
 
 def clean(v):
     if not isinstance(v,dict) or type(v.get("truncated"))!=bool or type(v.get("slots"))!=int or not 0<=v["slots"]<=MAX_SLOTS:return None
@@ -178,4 +193,10 @@ def clean(v):
     # Legacy reports predate the additional consumer categories.
     keys=KINDS if any(k in c for k in EXTRA_KINDS) else BASE_KINDS
     if any(type(c.get(k))!=int or not 0<=c[k]<=MAX_REFS for k in keys) or sum(c[k] for k in keys)>MAX_REFS or (not v["slots"] and any(c[k] for k in keys)):return None
-    return {"slots":v["slots"],"counts":{k:c[k] for k in keys},"truncated":v["truncated"]}
+    result={"slots":v["slots"],"counts":{k:c[k] for k in keys},"truncated":v["truncated"]}
+    if "failure_paths" in v:
+        from .allocation_failure_paths import clean as clean_paths
+        paths=clean_paths(v["failure_paths"],c.get("read_null_branch",0))
+        if paths is None:return None
+        result["failure_paths"]=paths
+    return result

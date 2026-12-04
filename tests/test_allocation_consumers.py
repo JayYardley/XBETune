@@ -68,3 +68,23 @@ def test_legacy_consumer_summary():
     old={"slots":1,"counts":dict.fromkeys(C.BASE_KINDS,0),"truncated":False}
     assert C.clean(old)==old
     assert C.clean({**old,"counts":{**old["counts"],"read_null_branch":1}}) is None
+
+
+def test_failure_paths_and_false_null_test():
+    from xbetune import allocation_failure_paths as F
+    from tests.synth import RDATA
+    x,_,_=image();slot=DATA+0xc00;p=struct.pack("<I",slot)
+    def check(tail):
+        code=b"\xa1"+p+tail
+        raw=bytearray(x.data);raw[0x1000:0x1000+len(code)]=code
+        y=Xbe(bytes(raw));ins=disasm(code,TEXT);paths=[]
+        kind=C.classify(y,ins,0,slot,set(),set(),observe=lambda j:paths.extend(F.inspect(y,ins,j,set())))
+        return kind,paths
+    assert check(b"\x85\xc0\x74\x01\xc3\x31\xc0\xc3")==("read_null_branch",["null_constant_return","nonnull_return"])
+    assert check(b"\x85\xc0\x75\x03\x31\xc0\xc3\xc3")==("read_null_branch",["null_constant_return","nonnull_return"])
+    assert check(b"\x85\xc0\x74\x01\xc3\xeb\xfe")==("read_null_branch",["null_unresolved","nonnull_return"])
+    assert check(b"\x85\xc0\x74\x01\xc3\xff\x35"+struct.pack("<I",slot+4)+b"\xff\x15"+struct.pack("<I",RDATA+12)+b"\xc3")==("read_null_branch",["null_cleanup_return","nonnull_return"])
+    assert check(b"\xa9\x00\x00\x00\x00\x74\x01\xc3\xc3")==("read_unresolved",[])
+    counts=dict.fromkeys(F.KINDS,0);counts["null_constant_return"]=counts["nonnull_return"]=1
+    assert F.clean(counts,1)==counts
+    assert F.clean(counts,2) is None

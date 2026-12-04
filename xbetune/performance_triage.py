@@ -69,6 +69,13 @@ def for_report(report):
             out.append(advice("allocation_consumer_review",59,"The bounded indexed consumer audit found no explicit escape or additional writer.","Review indirect callers, data-table aliases, concurrent access and failure handling; this is not proof of safe allocation reordering."))
         if c.get("read_null_branch"):
             out.append(advice("allocation_failure_branch",77,"An indexed pointer null comparison has a decoded zero/nonzero branch.","Inspect both paths for cleanup, early return and error propagation. A branch alone is not proof of graceful failure."))
+        paths=consumers.get("failure_paths",{})
+        if paths.get("null_unresolved"):
+            out.append(advice("allocation_failure_path_unresolved",79,"A null-result branch could not be followed to a bounded return.","Investigate its unresolved calls or control flow before changing allocation order."))
+        if paths.get("null_cleanup_return"):
+            out.append(advice("allocation_cleanup_path",78,"A bounded null path includes a recognized release call and a return.","Inspect the cleanup argument lifetime and callers; do not assume cleanup or recovery succeeds."))
+        if paths.get("null_constant_return"):
+            out.append(advice("allocation_error_return",73,"A bounded null path sets an explicit return value.","Inspect caller interpretation of the return value before any ordering experiment."))
         if c.get("read_leaf_dereference") or c.get("read_release"):
             out.append(advice("allocation_cross_function_consumer",61,"Exact direct leaf read or matching-family release consumer recognized.","Review pointer ownership, release timing and caller dependencies before a separate ordering experiment."))
     timing=clean_timing(report.get("timing_inventory"))
