@@ -24,7 +24,11 @@ except OSError:
     pass
 
 # symbols whose presence/call sites matter for video work
-RELEVANT_PREFIXES = ("D3DTexture_GetSurfaceLevel2", "D3DResource_Release", "Direct3D_CreateDevice", "D3DDevice_Reset", "D3DDevice_SetViewport", "D3DDevice_SetRenderTarget",
+RELEVANT_PREFIXES = ("D3D_KickOffAndWaitForIdle", "D3DDevice_IsBusy", "D3DDevice_GetRenderTarget",
+                     "D3DDevice_GetViewport", "D3DDevice_CreateStateBlock", "D3DDevice_CaptureStateBlock",
+                     "D3DDevice_ApplyStateBlock", "D3DDevice_DeleteStateBlock", "D3DDevice_GetTexture",
+                     "D3DDevice_GetVertexShader", "D3DDevice_SetVertexShader", "D3DDevice_GetStreamSource",
+                     "D3DDevice_GetPixelShader", "D3DTexture_GetSurfaceLevel2", "D3DResource_Release", "Direct3D_CreateDevice", "D3DDevice_Reset", "D3DDevice_SetViewport", "D3DDevice_SetRenderTarget",
                      "D3DDevice_SetTransform", "D3DDevice_SetFlickerFilter", "D3DDevice_SetSoftDisplayFilter",
                      "D3DDevice_SetScreenSpaceOffset", "D3DDevice_SetRenderState_MultiSample",
                      "D3DDevice_SetRenderState_Stencil", "D3DDevice_SetRenderState_SampleAlpha",
