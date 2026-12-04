@@ -1156,6 +1156,7 @@
 }
 ]
 },
+"D3DResource_Release": {"conv": "stdcall", "params": [{"name": "pThis", "type": "D3DResource *"}]},
 "D3DDevice_Release": {
 "conv": "stdcall",
 "params": []
