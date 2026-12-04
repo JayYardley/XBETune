@@ -1,9 +1,9 @@
 """Conservative game-specific heap/arena leads, never authorization to resize.
 
 Group exact allocation returns stored in absolute writable DWORDs, and
-immediate pool tags. Direct references to the same DWORD at a matching free
-call are release leads, not proof of lifetime or ownership. Only exact
-decoded import calls are used. No runtime addresses or tags in public reports.
+immediate pool tags. Short register-copy chains can connect allocation
+returns to slots and slots to matching free calls. These are release leads,
+not proof of lifetime or ownership. No runtime addresses or tags in reports.
 """
 from dataclasses import dataclass
 from collections import defaultdict
@@ -14,6 +14,9 @@ from .disasm import parse_imm
 
 LIMIT=1024
 MAX_BYTES=250000
+MAX_FLOW=8
+# x86 register encoding, excluding stack/frame pointers.
+GPRS={0,1,2,3,6,7}
 CONTEXTS=("surface_link","graphics_context","fmv_context","mixed_context","unclassified")
 COUNT_KEYS=("anchor_slots","matched_release_slots","ambiguous_slots","tag_groups","repeated_tag_groups","surface_link","graphics_context","fmv_context","mixed_context","unclassified")
 FMV_NAMES=("bink","fmv","movie","videodecode")
@@ -26,6 +29,8 @@ class Anchor:
     context:str
     ambiguous:bool
     matched_release:bool
+    forwarded_store:bool=False
+    forwarded_release:bool=False
 
 @dataclass(frozen=True)
 class TagGroup:
@@ -45,7 +50,77 @@ def _absolute(raw,prefixes):
 def _writable(x,va):
     if va is None or va%4 or any(va<s+4 and s<va+4 for s in x.kernel_imports):return False
     sec=x.section_of_va(va)
-    return bool(sec and sec.writable and x.read_va(va,4) is not None and va+4<=sec.vaddr+min(sec.vsize,sec.raw_size))
+    return bool(sec and sec.writable and not sec.executable and x.read_va(va,4) is not None and va+4<=sec.vaddr+min(sec.vsize,sec.raw_size))
+
+def reg_copy(raw):
+    """Exact MOV r32,r32, no prefixes, subregisters or memory aliases."""
+    if not raw or len(raw)!=2 or raw[0] not in (0x89,0x8b) or raw[1]&0xc0!=0xc0:return None
+    reg=(raw[1]>>3)&7;rm=raw[1]&7
+    dst,src=(rm,reg) if raw[0]==0x89 else (reg,rm)
+    return (dst,src) if dst in GPRS and src in GPRS else None
+
+def slot_store(raw):
+    slot=_absolute(raw,(b"\xa3",))
+    if slot is not None:return 0,slot
+    if raw and len(raw)==6 and raw[0]==0x89 and raw[1]&0xc7==5:
+        reg=(raw[1]>>3)&7
+        if reg in GPRS:return reg,struct.unpack_from("<I",raw,2)[0]
+    return None
+
+def slot_load(raw):
+    slot=_absolute(raw,(b"\xa1",))
+    if slot is not None:return 0,slot
+    if raw and len(raw)==6 and raw[0]==0x8b and raw[1]&0xc7==5:
+        reg=(raw[1]>>3)&7
+        if reg in GPRS:return reg,struct.unpack_from("<I",raw,2)[0]
+    return None
+
+def anchor_after(x,ins,i,branches):
+    """Follow a returned pointer to its first absolute slot store."""
+    live={0};end=ins[i][0]+ins[i][1]
+    for j in range(i+1,min(len(ins),i+1+MAX_FLOW)):
+        row=ins[j];a,n,m,_=row
+        if a!=end or not _safe_span([row],branches):break
+        end=a+n;raw=x.read_va(a,n)
+        store=slot_store(raw) if m=="mov" else None
+        if store:
+            reg,slot=store
+            if reg in live and _writable(x,slot):return slot,j!=i+1
+            break
+        copy=reg_copy(raw) if m=="mov" else None
+        if copy:
+            dst,src=copy
+            if src in live:live.add(dst)
+            else:live.discard(dst)
+            if not live:break
+        elif raw!=b"\x90":break
+    return None
+
+def anchor_before(x,ins,i,branches):
+    """Trace the exact pushed pointer backward through register copies."""
+    if i<1:return None
+    prev=ins[i-1];cur=ins[i]
+    if prev[0]+prev[1]!=cur[0] or prev[2]!="push" or not _safe_span([prev,cur],branches):return None
+    raw=x.read_va(prev[0],prev[1])
+    slot=_absolute(raw,(b"\xff\x35",))
+    if _writable(x,slot):return slot,False
+    if not raw or len(raw)!=1 or raw[0]-0x50 not in GPRS:return None
+    reg=raw[0]-0x50;end=prev[0]
+    for j in range(i-2,max(-1,i-2-MAX_FLOW),-1):
+        row=ins[j];a,n,m,_=row
+        if a+n!=end or not _safe_span([row],branches):break
+        end=a;raw=x.read_va(a,n)
+        load=slot_load(raw) if m=="mov" else None
+        if load:
+            dst,slot=load
+            if dst==reg and _writable(x,slot):return slot,True
+            break
+        copy=reg_copy(raw) if m=="mov" else None
+        if copy:
+            dst,src=copy
+            if dst==reg:reg=src
+        elif raw!=b"\x90":break
+    return None
 
 def _context(fn,call,links,graphics,fmv):
     if call in links:return "surface_link"
@@ -73,6 +148,7 @@ def scan(x,res):
     fmv={fn for fn,f in funcs.items() if any(s in (getattr(f,"name",None) or "").lower() for s in FMV_NAMES)}
     branches=getattr(res,"branch_destinations",set())
     allocs=defaultdict(dict);releases=defaultdict(dict);tags=defaultdict(dict)
+    forwarded_stores=set();forwarded_releases=set()
     count=0;budget=MAX_BYTES
     ordered=sorted(funcs.items(),key=lambda item:(item[0] not in graphics,item[0]))
     for fn,f in ordered:
@@ -87,23 +163,22 @@ def scan(x,res):
             a,n,_,_=cur;o=calls.get(a)
             if o is None or not exact_call(x,cur,o) or any(a+j in branches for j in range(1,n)):continue
             ctx=_context(fn,a,links,graphics,fmv)
-            if o in ALLOC and i+1<len(ins):
-                nxt=ins[i+1]
-                if nxt[0]==a+n and nxt[2]=="mov" and _safe_span([nxt],branches):
-                    # A3 moffs32 / 89 05 disp32: exact MOV [absolute], EAX.
-                    slot=_absolute(x.read_va(nxt[0],nxt[1]),(b"\xa3",b"\x89\x05"))
-                    if _writable(x,slot):
-                        if count>=LIMIT:truncated=True
-                        elif a not in allocs[slot]:
-                            allocs[slot][a]=(o,ctx);count+=1
-            if o in (17,171) and i:
-                prev=ins[i-1]
-                if prev[0]+prev[1]==a and prev[2]=="push" and _safe_span([prev,cur],branches):
-                    slot=_absolute(x.read_va(prev[0],prev[1]),(b"\xff\x35",))
-                    if _writable(x,slot):
-                        if count>=LIMIT:truncated=True
-                        elif a not in releases[slot]:
-                            releases[slot][a]=o;count+=1
+            if o in ALLOC:
+                hit=anchor_after(x,ins,i,branches)
+                if hit:
+                    slot,forwarded=hit
+                    if count>=LIMIT:truncated=True
+                    elif a not in allocs[slot]:
+                        allocs[slot][a]=(o,ctx);count+=1
+                        if forwarded:forwarded_stores.add(slot)
+            if o in (17,171):
+                hit=anchor_before(x,ins,i,branches)
+                if hit:
+                    slot,forwarded=hit
+                    if count>=LIMIT:truncated=True
+                    elif a not in releases[slot]:
+                        releases[slot][a]=o;count+=1
+                        if forwarded:forwarded_releases.add(slot)
             if o==15 and i>=2:
                 p,q=ins[i-2:i]
                 if p[0]+p[1]!=q[0] or q[0]+q[1]!=a or p[2]!=q[2] or q[2]!="push" or not _safe_span([p,q,cur],branches):continue
@@ -121,7 +196,7 @@ def scan(x,res):
         families={ALLOC[o] for o,_ in sites.values()}
         compatible={a for a,o in frees.items() if o in families}
         ambiguous=len(sites)!=1 or len(families)!=1 or len(compatible)!=len(frees)
-        anchors.append(Anchor(slot,tuple(sorted(sites)),tuple(sorted(frees)),_combined(ctx for _,ctx in sites.values()),ambiguous,bool(compatible) and not ambiguous))
+        anchors.append(Anchor(slot,tuple(sorted(sites)),tuple(sorted(frees)),_combined(ctx for _,ctx in sites.values()),ambiguous,bool(compatible) and not ambiguous,slot in forwarded_stores,slot in forwarded_releases))
     groups=[TagGroup(t,tuple(sorted(sites)),_combined(sites.values())) for t,sites in sorted(tags.items())]
     return anchors,groups,truncated
 
@@ -133,7 +208,10 @@ def summarize(anchors,tags,truncated):
     counts["tag_groups"]=len(tags)
     counts["repeated_tag_groups"]=sum(len(t.sites)>1 for t in tags)
     for a in anchors:counts[a.context]+=1
-    return {"counts":counts,"truncated":truncated}
+    return {"counts":counts,"truncated":truncated,"pointer_flow":{
+        "forwarded_store_slots":sum(a.forwarded_store for a in anchors),
+        "forwarded_release_slots":sum(a.forwarded_release for a in anchors),
+        "matched_forwarded_slots":sum(a.matched_release and (a.forwarded_store or a.forwarded_release) for a in anchors)}}
 
 def summary(x,res):
     return summarize(*scan(x,res))

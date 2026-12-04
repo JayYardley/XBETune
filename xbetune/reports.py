@@ -116,7 +116,13 @@ def clean_heap_inventory(value):
     c=value.get("counts")
     if not isinstance(c,dict) or any(type(c.get(k))!=int or not 0<=c[k]<=LIMIT for k in COUNT_KEYS):return None
     if c["anchor_slots"]!=sum(c[k] for k in CONTEXTS) or c["matched_release_slots"]+c["ambiguous_slots"]>c["anchor_slots"] or c["repeated_tag_groups"]>c["tag_groups"] or c["anchor_slots"]+c["tag_groups"]>LIMIT:return None
-    return {"counts":{k:c[k] for k in COUNT_KEYS},"truncated":value["truncated"]}
+    out={"counts":{k:c[k] for k in COUNT_KEYS},"truncated":value["truncated"]}
+    if "pointer_flow" in value:
+        flow=value["pointer_flow"];keys=("forwarded_store_slots","forwarded_release_slots","matched_forwarded_slots")
+        if not isinstance(flow,dict) or any(type(flow.get(k))!=int or not 0<=flow[k]<=c["anchor_slots"] for k in keys):return None
+        if flow["matched_forwarded_slots"]>min(c["matched_release_slots"],flow["forwarded_store_slots"]+flow["forwarded_release_slots"]):return None
+        out["pointer_flow"]={k:flow[k] for k in keys}
+    return out
 
 def clean_allocation_inventory(value):
     # Public summaries contain only fixed categories and bounded counts.

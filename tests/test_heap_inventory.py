@@ -6,7 +6,7 @@ from xbetune import heap_inventory as H,reports
 from tests.synth import TEXT,RDATA,DATA
 from tests.test_allocation_lifetime import fixture as base
 
-def image(alloc=15,free=17,duplicate=False,intervene=b"",second_tag=False):
+def image(alloc=15,free=17,duplicate=False,intervene=b"",second_tag=False,forward=False,release_prefix=b""):
     x,_,_,_=base(alloc,free)
     raw=bytearray(x.data)
     slot=DATA+0xc00
@@ -14,8 +14,8 @@ def image(alloc=15,free=17,duplicate=False,intervene=b"",second_tag=False):
     pack=lambda n:struct.pack("<I",n)
     args=(b"\x68"+pack(tag) if alloc==15 else b"")+b"\x68"+pack(4096)
     call=b"\xff\x15"+pack(RDATA+8)
-    store=b"\xa3"+pack(slot)
-    release=b"\xff\x35"+pack(slot)+b"\xff\x15"+pack(RDATA+12)
+    store=(b"\x89\xc1\x89\xca\x89\x15"+pack(slot)) if forward else b"\xa3"+pack(slot)
+    release=(b"\x8b\x0d"+pack(slot)+b"\x89\xca"+release_prefix+b"\x52" if forward else b"\xff\x35"+pack(slot))+b"\xff\x15"+pack(RDATA+12)
     code=b"\x55\x8b\xec"+args+call+intervene+store
     if duplicate:code+=args+call+store
     elif second_tag:code+=args+call
@@ -63,3 +63,26 @@ def test_context_and_cleaner():
     counts=dict.fromkeys(H.COUNT_KEYS,0)
     counts["anchor_slots"]=1
     assert reports.clean_heap_inventory({"counts":counts,"truncated":False}) is None
+
+
+def test_forwarded_slot_pointer_flow_and_release():
+    x,res,slot,tag=image(forward=True)
+    anchors,tags,truncated=H.scan(x,res)
+    a=next(a for a in anchors if a.slot==slot)
+    assert a.matched_release and a.forwarded_store and a.forwarded_release
+    v=H.summarize(anchors,tags,truncated)
+    assert v["pointer_flow"]=={"forwarded_store_slots":1,"forwarded_release_slots":1,"matched_forwarded_slots":1}
+    assert reports.clean_heap_inventory(v)==v
+    assert reports.clean_heap_inventory({k:v[k] for k in ("counts","truncated")})=={k:v[k] for k in ("counts","truncated")}
+    assert reports.clean_heap_inventory({**v,"pointer_flow":{**v["pointer_flow"],"matched_forwarded_slots":2}}) is None
+
+def test_forwarded_flow_rejects_clobbers_and_branch_entries():
+    x,res,slot,tag=image(forward=True,intervene=b"\x31\xc0")
+    assert not any(a.slot==slot for a in H.scan(x,res)[0])
+    x,res,slot,tag=image(forward=True,release_prefix=b"\x31\xd2")
+    a=next(a for a in H.scan(x,res)[0] if a.slot==slot)
+    assert a.forwarded_store and not a.matched_release
+    x,res,slot,tag=image(forward=True)
+    a=next(a for a in H.scan(x,res)[0] if a.slot==slot)
+    res.branch_destinations.add(a.allocation_sites[0]+8)
+    assert not any(a.slot==slot for a in H.scan(x,res)[0])
