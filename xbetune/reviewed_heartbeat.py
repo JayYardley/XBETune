@@ -36,6 +36,25 @@ def decode_telemetry(raw,mode):
                    actual_cpu_usage_percent=None)
     return out
 
+def memory_context(initial,overlay,ledger):
+    """Compare measured initialization pages with a later coarse kernel sample.
+
+    Free MiB is floor(page count / 256). This is a range of net changes
+    across all title/system allocations, not physical GPU attribution.
+    """
+    if not isinstance(initial,dict) or not isinstance(overlay,dict):return None
+    total=initial.get("total_pages");available=initial.get("available_pages")
+    free=overlay.get("kernel_free_ram_mib");observed_total=overlay.get("kernel_total_ram_mib")
+    if (any(type(v)!=int for v in (total,available,free)) or not 0<total<=65536
+        or not 0<=available<=total or not 0<=free<=total//256
+        or observed_total is not None and (type(observed_total)!=int or observed_total!=total//256)):return None
+    low=free*256;high=min(total,low+255)
+    return {"initial_total_pages":total,"initial_available_pages":available,
+            "later_available_pages_range":[low,high],
+            "net_used_bytes_change_range":[(available-high)*4096,(available-low)*4096],
+            "nominal_tracked_surface_bytes":ledger.get("nominal_live_pixel_bytes") if isinstance(ledger,dict) and ledger.get("coverage_incomplete") is False else None,
+            "simultaneous_samples":False,"physical_gpu_attribution_verified":False}
+
 class ReviewedHeartbeat:
     def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
                  width, height, mode, console_path, reviewed=False,
@@ -99,7 +118,19 @@ class ReviewedHeartbeat:
             raise DebugError("Invalid reviewed target")
         analysis=Analyzer(parent,learn=False,cancel=cancel).run()
         if cancel():raise DebugError("Cancelled")
-        return cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),**fields)
+        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),**fields)
+        # Shared diagnostic export includes a separately validated standard
+        # runtime manifest. Bind its exact code and immutable descriptor.
+        from pathlib import Path
+        manifest=Path(candidate_path).parent/"runtime-probe.json"
+        if manifest.exists():
+            from .runtime_readback import load
+            m,sigs,n=load(manifest)
+            if m["patched_sha256"]!=obj.candidate_sha256 or n!=48:
+                raise DebugError("Shared runtime manifest differs from heartbeat candidate")
+            obj.runtime_state=m["state_va"];obj.runtime_version=m.get("standard_debug_version",1)
+            obj.signatures+=tuple(sigs)
+        return obj
 
     def refresh(self,monitor):
         """One opt-in refresh; caller owns the connection and scheduling.
@@ -150,6 +181,13 @@ class ReviewedHeartbeat:
                 if raw==read(self.ledger_state,SIZE):
                     try:ledger=summarize(raw)
                     except PatchError:pass
+            context=None
+            if getattr(self,"runtime_state",None) is not None:
+                from .runtime_readback import decode_state
+                initial_raw=read(self.runtime_state,48)
+                if initial_raw==read(self.runtime_state,48):
+                    measured=decode_state(initial_raw,standard=True,memory=True,standard_version=self.runtime_version)
+                    context=memory_context(measured.get("kernel_memory_at_initialization"),telemetry,ledger)
             check_path()
         except (OSError,DebugError):
             monitor.close()
@@ -158,4 +196,4 @@ class ReviewedHeartbeat:
         return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
                 "write_readback_verified":True,"guest_connected_verified":guest,
                 "full_running_image_hash_verified":False,"overlay_telemetry":telemetry,"surface_ledger":ledger,
-                "simultaneous_gpu_memory_verified":False}
+                "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}
