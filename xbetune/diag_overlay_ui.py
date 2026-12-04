@@ -7,12 +7,12 @@ from .localization import tr
 
 class Worker(Q.QThread):
     progress=Q.Signal(str);done=Q.Signal(object);failed=Q.Signal(str)
-    def __init__(self,action,path,mode,out,parent):
-        super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out
+    def __init__(self,action,path,mode,out,parent,helper=""):
+        super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out;self.helper=helper
     def run(self):
         try:
             if self.action=="restore":self.done.emit(D.restore(self.path,self.out));return
-            if self.action=="storage":self.done.emit(D.storage_control(self.path,self.out,self.mode));return
+            if self.action=="storage":self.done.emit(D.storage_control(self.path,self.out,self.mode,helper=self.helper,stopped=self.isInterruptionRequested));return
             x,s,info=D.prepare(self.path,self.mode,self.progress.emit,self.isInterruptionRequested)
             if self.isInterruptionRequested():return
             if self.out and info["status"]!="blocked":info=D.export(self.path,self.out,x,s,info,reviewed=True)
@@ -39,9 +39,15 @@ class OverlayWindow(W.QWidget):
         self.patch.clicked.connect(lambda:self.save_copy(False));self.remove.clicked.connect(lambda:self.save_copy(True))
         for v in (self.inspect,self.patch,self.remove):actions.addWidget(v)
         layout.addLayout(actions)
-        self.storage=W.QPushButton(tr("Test independent diagnostic storage…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
+        self.settings=Q.QSettings("xbetune","xbetune")
+        self.helper=W.QLineEdit(self.settings.value("xploder_path","",type=str));self.helper.setPlaceholderText(tr("XboxImageXploder.exe path"))
+        helper_row=W.QHBoxLayout();helper_row.addWidget(self.helper)
+        self.helper_browse=W.QPushButton(tr("Browse allocator…"));self.helper_browse.clicked.connect(self.browse_helper);helper_row.addWidget(self.helper_browse);layout.addLayout(helper_row)
+        self.helper.editingFinished.connect(lambda:self.settings.setValue("xploder_path",self.helper.text().strip()))
+        self.storage=W.QPushButton(tr("Prepare 64 KiB storage-only test…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
+        layout.addWidget(W.QLabel(tr("XboxImageXploder by Grimdoomer — user-supplied allocator")))
         self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
-        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage)
+        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse)
     def mode(self):return OPTIONS[self.modes.checkedId()][0]
     def browse(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Open Xbox executable"),"","Xbox executable (*.xbe)")
@@ -58,10 +64,16 @@ class OverlayWindow(W.QWidget):
         if not out:return
         if not restore and mode!="none" and W.QMessageBox.question(self,tr("Experimental overlay"),tr("Create a separate experimental overlay? Rendering safety and overhead require hardware testing. Unsupported files will not be patched."))!=W.QMessageBox.Yes:return
         self.start("restore" if restore else "prepare",out)
+    def browse_helper(self):
+        p,_=W.QFileDialog.getOpenFileName(self,tr("Choose trusted XboxImageXploder"),self.helper.text(),"Windows executable (*.exe)")
+        if p:self.helper.setText(p);self.settings.setValue("xploder_path",p)
     def save_storage(self):
         p=Path(self.path.text().strip())
-        if not p.is_file() or self.mode()=="none":self.status.setText(tr("Choose an XBE and Basic or Advanced mode."));return
-        if W.QMessageBox.question(self,tr("Storage-only test"),tr("Create independent diagnostic sections without injecting an overlay? Game behaviour should remain unchanged. This is a loader test, not a performance patch."))!=W.QMessageBox.Yes:return
+        if not p.is_file():self.status.setText(tr("Choose an XBE first."));return
+        from .xploder_adapter import configured_helper
+        try:configured_helper(self.helper.text().strip())
+        except Exception as e:self.status.setText(str(e));return
+        if W.QMessageBox.question(self,tr("Storage-only test"),tr("Create a 64 KiB workspace (32 KiB code, 32 KiB data) using XboxImageXploder without injecting an overlay? Game behaviour should remain unchanged. This is a loader test, not a performance patch."))!=W.QMessageBox.Yes:return
         out,_=W.QFileDialog.getSaveFileName(self,tr("Save storage-only XBE"),str(p.with_name(p.stem+"-storage.xbe")),"Xbox executable (*.xbe)")
         if out:self.start("storage",out)
     def start(self,action,out=""):
@@ -70,7 +82,7 @@ class OverlayWindow(W.QWidget):
         if not p:self.status.setText(tr("Choose an XBE first."));return
         for w in self.controls:w.setEnabled(False)
         self.stop.show();self.result.clear();self.status.setText(tr("Checking executable…"))
-        self.worker=Worker(action,p,self.mode(),out,self)
+        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip())
         self.worker.progress.connect(self.status.setText);self.worker.done.connect(self.finished_result);self.worker.failed.connect(self.error);self.worker.finished.connect(self.finished);self.worker.start()
     def cancel(self):
         if self.worker:self.worker.requestInterruption()

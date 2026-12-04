@@ -42,3 +42,12 @@ intentionally rejects unsupported metadata/layouts. This is a storage-only
 control, not an overlay or verified game build. For example:
 python -m xbetune.diag_overlay_patcher input.xbe --storage-control --xploder C:\tools\XboxImageXploder.exe --section-kind code --section-bytes 8192 --out control.xbe
 Use --restore --out restored.xbe with the control XBE and its sidecar.
+
+Revision 48 supersedes the earlier native section-control workflow. New
+standalone independent-storage controls use XboxImageXploder by Grimdoomer
+exclusively. Browse for a trusted local helper once, or configure
+XBETUNE_XPLODER. Default workspace: 64 KiB, 32 KiB RX code plus 32 KiB RW data.
+Both sections must succeed before export. No native fallback. Legacy
+rollback remains supported. No overlay and ordinary equal-length patches
+do not automatically add a workspace. General patch consumers, reusable
+suballocation and game-specific INI loading remain future integration.

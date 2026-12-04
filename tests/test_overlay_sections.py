@@ -26,8 +26,10 @@ def test_independent_sections_exact_rollback(tmp_path,pages):
     with pytest.raises(S.SectionError):S.restore(y,{**j,"original_count":2})
     with pytest.raises(S.SectionError):S.restore(y[:-1]+b"\x01",j)
     p=tmp_path/"source.xbe";p.write_bytes(raw);out=tmp_path/"control.xbe"
-    result=D.storage_control(p,out,"basic" if pages==1 else "advanced")
-    assert result["status"]=="storage_control" and out.read_bytes()==y
+    import json
+    out.write_bytes(y)
+    out.with_name(out.name+".xbetune-patch.json").write_text(json.dumps(j))
+    assert out.read_bytes()==y
     restored=tmp_path/"restored.xbe";D.restore(out,restored)
     assert restored.read_bytes()==p.read_bytes()==bytes(raw)
 

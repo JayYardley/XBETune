@@ -6,7 +6,7 @@ is distributed. User supplies a trusted executable. Never runs against input.
 This experimental storage-only backend verifies the resulting XBE, not stdout
 or process exit status alone. A loader test is still required.
 """
-import hashlib,json,struct,subprocess,tempfile
+import hashlib,json,os,struct,subprocess,tempfile
 from pathlib import Path
 from .xbe import Xbe
 from .patch import PatchError
@@ -15,6 +15,8 @@ from .runtime_graphics import section_digest
 MAX_BYTES=1024*1024
 MAX_HEADER=65536
 PAGE=4096
+WORKSPACE_SECTION_BYTES=32768
+WORKSPACE_BYTES=65536
 KIND="external-section-control"
 def sha(data):return hashlib.sha256(data).hexdigest()
 def align(n):return (n+PAGE-1)&~(PAGE-1)
@@ -129,10 +131,36 @@ def restore(raw,j):
     validate(Xbe(original))
     return original
 
-def export(path,out,helper,kind="code",size=4096):
+def configured_helper(helper=None):
+    p=helper or os.environ.get("XBETUNE_XPLODER","")
+    if not p or not Path(p).is_file() or Path(p).suffix.lower()!=".exe":raise PatchError("Configure a trusted local XboxImageXploder.exe first")
+    return Path(p).resolve()
+
+def workspace(path,helper=None,*,runner=None,stopped=lambda:False):
+    helper=configured_helper(helper);src=Path(path)
+    original=src.read_bytes();x=Xbe(original);first=validate(x)
+    if first>MAX_HEADER or any(s.name in (".xbtcod",".xbtdat") for s in x.sections):raise PatchError("Unsupported header or existing XBETune workspace")
+    if stopped():raise PatchError("Cancelled")
+    with tempfile.TemporaryDirectory(prefix="xbetune-workspace-") as td:
+        p=Path(td)/"workspace.xbe";p.write_bytes(original)
+        raw,c,_=allocate(p,helper,"code",WORKSPACE_SECTION_BYTES,runner=runner)
+        if stopped():raise PatchError("Cancelled")
+        p.write_bytes(raw)
+        raw,d,_=allocate(p,helper,"data",WORKSPACE_SECTION_BYTES,runner=runner)
+    if stopped() or src.read_bytes()!=original:raise PatchError("Cancelled or source changed")
+    y=Xbe(raw)
+    if len(raw)-len(original)!=WORKSPACE_BYTES or y.num_sections!=x.num_sections+2 or y.data[first:len(original)]!=original[first:]:raise PatchError("Workspace extent differs")
+    if [(s.name,s.flags,s.raw_size,s.vsize) for s in y.sections[-2:]]!=[(".xbtcod",6,32768,32768),(".xbtdat",3,32768,32768)]:raise PatchError("Workspace roles differ")
+    j={"xbetune_journal":4,"kind":KIND,"source_sha256":sha(original),"patched_sha256":sha(raw),"original_size":len(original),"original_header":original[:first].hex(),"header_extent":first}
+    if restore(raw,j)!=original:raise PatchError("Workspace rollback differs")
+    return raw,{"backend":"XboxImageXploder","author":"Grimdoomer","kind":"workspace","mapped_bytes":WORKSPACE_BYTES,"code_bytes":32768,"data_bytes":32768,"sections":[c,d],"quality":"UNVERIFIED"},j
+
+def export(path,out,helper=None,kind="workspace",size=32768,*,runner=None,stopped=lambda:False):
     p=Path(path);out=Path(out);jp=Path(str(out)+".xbetune-patch.json")
     if out.suffix.lower()!=".xbe" or out.resolve()==p.resolve() or out.exists() or jp.exists():raise PatchError("Choose a new output XBE")
-    raw,e,j=allocate(p,helper,kind,size)
+    helper=configured_helper(helper)
+    raw,e,j=workspace(p,helper,runner=runner,stopped=stopped) if kind=="workspace" else allocate(p,helper,kind,size,runner=runner)
+    if stopped():raise PatchError("Cancelled")
     if restore(raw,j)!=p.read_bytes():raise PatchError("Source changed or rollback verification failed")
     created=[]
     try:

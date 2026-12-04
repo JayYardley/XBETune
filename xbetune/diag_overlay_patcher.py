@@ -29,12 +29,7 @@ def header_review(x,mode):
         except PatchError as e:blockers.append(str(e))
         if not code:blockers.append("No preloaded file-backed executable section")
         if not data:
-            from .overlay_sections import plan,SectionError
-            try:
-                _,budget,_=plan(x.data,2 if mode=="advanced" else 1,2 if mode=="advanced" else 1)
-                notes.append(f"Independent storage control available ({budget['nominal_added_page_bytes']} added page bytes); loader test required before injection")
-                blockers.append("No existing writable non-executable section; use storage-only test first")
-            except SectionError as e:blockers.append("No existing writable non-executable section; "+str(e))
+            blockers.append("No existing writable non-executable section; prepare the 64 KiB XboxImageXploder storage control first")
         if ltcg:notes.append("LTCG library detected; current adapter requires conventional named presentation and Clear ABI")
         from .symbols import available
         if not available():notes.append("Optional xbsym helper not found; recognition may be limited")
@@ -155,38 +150,24 @@ def restore(path,out):
     with out.open("xb") as f:f.write(data)
     return str(out)
 
-def storage_control(path,out,mode="basic"):
-    """Create an isolated loader control; no overlay hook or game code edits."""
-    from .overlay_sections import plan,restore,SectionError
-    x=read_xbe(path);p=Path(path);out=Path(out);jp=Path(str(out)+".xbetune-patch.json")
-    if mode not in C.LIMITS or out.suffix.lower()!=".xbe" or out.resolve()==p.resolve() or out.exists() or jp.exists():raise PatchError("Choose Basic or Advanced and a new XBE output")
-    if x.build_type not in ("retail","debug"):raise PatchError("Unsupported executable identity")
-    pages=2 if mode=="advanced" else 1
-    try:raw,info,j=plan(x.data,pages,pages)
-    except SectionError as e:raise PatchError(str(e)) from e
-    y=Xbe(raw)
-    if y.entry_point!=x.entry_point or y.kernel_imports!=x.kernel_imports or y.cert!=x.cert or y.libs!=x.libs:raise PatchError("Storage control identity differs")
-    created=[]
-    try:
-        with out.open("xb") as f:created.append(out);f.write(raw)
-        with jp.open("x",encoding="utf-8") as f:created.append(jp);json.dump(j,f,indent=2)
-        if restore(out.read_bytes(),j)!=bytes(x.data):raise PatchError("Storage control readback differs")
-    except Exception:
-        for v in reversed(created):v.unlink()
-        raise
-    return {**info,"status":"storage_control","title":x.cert.title_name if x.cert else "Unknown title","mode":mode,"blockers":[],"notes":["No overlay was installed. Cold boot and compare the same gameplay, intro, menu, FMV and transitions against the original. Keep the rollback journal."],"source_sha256":j["source_sha256"],"patched_sha256":j["patched_sha256"]}
+def storage_control(path,out,mode="basic",*,helper=None,stopped=lambda:False):
+    from .xploder_adapter import export as expand
+    x=read_xbe(path)
+    if mode not in C.MODES:raise PatchError("Invalid overlay mode")
+    info=expand(path,out,helper,stopped=stopped)
+    return {**info,"status":"storage_control","title":x.cert.title_name if x.cert else "Unknown title","mode":mode,"state_bytes":info["data_bytes"],"blockers":[],"notes":["64 KiB shared workspace, no overlay injected. Cold boot and compare menus, FMV, gameplay and transitions. Keep the journal."],"source_sha256":x.sha256(),"patched_sha256":read_xbe(out).sha256()}
 
 def cli(argv=None):
     p=argparse.ArgumentParser(description="Standalone XBE diagnostic overlay")
     p.add_argument("xbe");p.add_argument("--mode",choices=C.MODES,default="none");p.add_argument("--out");p.add_argument("--reviewed",action="store_true");p.add_argument("--restore",action="store_true");p.add_argument("--storage-control",action="store_true")
-    p.add_argument("--xploder",help="Path to a trusted user-supplied XboxImageXploder.exe");p.add_argument("--section-kind",choices=("code","data"),default="code");p.add_argument("--section-bytes",type=int,default=4096)
+    p.add_argument("--xploder",help="Path to a trusted user-supplied XboxImageXploder.exe");p.add_argument("--section-kind",choices=("workspace","code","data"),default="workspace");p.add_argument("--section-bytes",type=int,default=32768)
     a=p.parse_args(argv)
     if a.xploder:
         if not a.storage_control or not a.out or a.restore:p.error("--xploder requires --storage-control and --out")
         from .xploder_adapter import export as external
         print(json.dumps(external(a.xbe,a.out,a.xploder,a.section_kind,a.section_bytes),indent=2));return 0
     if a.storage_control:
-        if not a.out or a.mode=="none" or a.restore:p.error("--storage-control requires --out and Basic or Advanced mode")
+        if not a.out or a.restore:p.error("--storage-control requires --out and configured XboxImageXploder")
         print(json.dumps(storage_control(a.xbe,a.out,a.mode),indent=2));return 0
     if a.restore:
         if not a.out:p.error("--restore requires --out")
