@@ -47,7 +47,7 @@ def test_guest_one_shot_cleanup_and_original_context(failure,expected,releases):
     def hook(m,va,size,user):
         if va==target:
             original.append((m.reg_read(U.UC_X86_REG_EAX),m.reg_read(U.UC_X86_REG_ECX),m.reg_read(U.UC_X86_REG_EFLAGS)&0x8d5))
-            assert struct.unpack("<I",bytes(m.mem_read(m.reg_read(U.UC_X86_REG_ESP)+4,4)))[0]==0
+            assert struct.unpack("<I",bytes(m.mem_read(m.reg_read(U.UC_X86_REG_ESP)+4,4)))[0]==flags
             return
         k=next((k for k,v in apis.items() if va==v),None)
         if k is None:return
@@ -69,12 +69,12 @@ def test_guest_one_shot_cleanup_and_original_context(failure,expected,releases):
         m.reg_write(U.UC_X86_REG_EAX,result);m.reg_write(U.UC_X86_REG_ECX,0xdead)
         m.reg_write(U.UC_X86_REG_EFLAGS,0x246)
     em.hook_add(u.UC_HOOK_CODE,hook)
-    for _ in range(2):
-        em.mem_write(sp,struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
+    for flags in (1,0,0):
+        em.mem_write(sp,struct.pack("<2I",stop,flags));em.reg_write(U.UC_X86_REG_ESP,sp)
         em.reg_write(U.UC_X86_REG_EAX,0x12345678);em.reg_write(U.UC_X86_REG_ECX,0x87654321)
         em.reg_write(U.UC_X86_REG_EFLAGS,0x203)
         em.emu_start(cave,stop,count=4000)
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
     assert calls==releases
-    assert original==[(0x12345678,0x87654321,0x203&0x8d5)]*2
+    assert original==[(0x12345678,0x87654321,0x203&0x8d5)]*3
     assert D.summarize(bytes(em.mem_read(state,D.SIZE)),CFG)["status"]==expected
