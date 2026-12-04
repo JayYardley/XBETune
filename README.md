@@ -370,3 +370,7 @@ Settings → xemu testing setup (also in Test Lab and prompted at first emulator
 The automatic home Settings and Test Lab also link directly to the real Xbox runtime debugger. Active session RAM, rather than the last saved profile, determines xemu launch RAM; unsupported RAM profiles are refused, not silently downgraded. The existing 256 MB physical research profile is retained. The temporary interactive launch is kept alive until xemu closes so its copied firmware is not removed while still in use.
 
 XBETune automatically provisions the [official xemu test HDD image](https://github.com/xemu-project/xemu-hdd-image/releases) on first setup and caches it for subsequent offline tests. A custom HDD is optional. The MCPX boot ROM and BIOS must still be supplied separately by the user.
+
+### INI-aware runtime debugger
+
+Select the local copy of the exact deployed INI in Graphics workbench → Runtime debugger. Captures record the matching XBE path, hashes, declared hardware and reference-reader fallback; changed INI revisions require a new memory run. Actual remote file contents and runtime effective values are not verified yet. Export scoped samples locally; public report v1 does not yet support configuration-scoped attachments. Standalone unscoped probes remain usable.

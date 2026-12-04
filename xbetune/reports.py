@@ -535,11 +535,15 @@ def add_memory_checkpoints(report,profile):
     from .memory_checkpoints import clean_profile
     cleaned=clean_profile(profile,report.get("patched_sha256"))
     if cleaned is None:return False
+    # Shared report v1 has no trusted configuration identity. Keep scoped
+    # captures local rather than dropping scope or publishing them as XBE-only.
+    if "debug_configuration" in cleaned:return False
     report["memory_checkpoints"]=cleaned
     return True
 
 def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
+    if "debug_configuration" in sample:return False
     mode=sample.get("mode")
     if mode not in ("counter","return","allocation","memory_pair","memory_trace","memory_ledger","allocation_pressure","allocation_order_trace","reservation_outcome","arena_usage","arena_highwater","arena_multi"):return False
     if mode=="reservation_outcome":

@@ -6,30 +6,39 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration
     def run(self):
         try:
+            from . import debug_configuration as DC
+            if self.configuration:DC.verify_local(*self.configuration)
             with Monitor(self.host) as m:
                 if self.arena:
                     from .arena_sampler import capture_file
                     path,rank,attempts=self.arena
-                    self.success.emit(capture_file(path,m,rank=rank,attempts=attempts,cancelled=self.isInterruptionRequested))
+                    result=capture_file(path,m,rank=rank,attempts=attempts,cancelled=self.isInterruptionRequested)
                 elif self.probe:
                     from .stage_probe import capture
-                    self.success.emit(capture(self.probe,m))
-                else:self.success.emit(m.inspect())
+                    result=capture(self.probe,m)
+                else:
+                    self.success.emit(m.inspect());return
+            if self.configuration:DC.verify_local(*self.configuration)
+            self.success.emit(DC.attach(result,self.configuration[1] if self.configuration else None))
         except Exception as exc:self.failure.emit(str(exc))
 
 class DebuggerTab(W.QWidget):
     def __init__(self,parent=None):
         super().__init__(parent);self.worker=None;self.snapshot=None;self.probe_path=None
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.pending_checkpoint=None
+        self.configuration_path=None
         v=W.QVBoxLayout(self)
         info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. No memory writes, execution control or arbitrary commands. Stage probes and arena sampling allow bounded reads of validated code and known static slots only.")
         info.setWordWrap(True);v.addWidget(info)
         row=W.QHBoxLayout();self.host=W.QLineEdit();self.host.setPlaceholderText("Local Xbox IPv4 address");row.addWidget(self.host)
         self.connect_btn=W.QPushButton("Inspect console");self.connect_btn.clicked.connect(self.inspect);row.addWidget(self.connect_btn);v.addLayout(row)
+        configrow=W.QHBoxLayout();self.config_label=W.QLabel("INI: unknown (optional local revision)");self.config_label.setWordWrap(True);configrow.addWidget(self.config_label,1)
+        self.config_btn=W.QPushButton("Select INI…");self.config_btn.clicked.connect(self.select_configuration);configrow.addWidget(self.config_btn)
+        self.clear_config_btn=W.QPushButton("Clear");self.clear_config_btn.clicked.connect(self.clear_configuration);configrow.addWidget(self.clear_config_btn);v.addLayout(configrow)
         self.out=W.QPlainTextEdit();self.out.setReadOnly(True);v.addWidget(self.out,1)
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         row=W.QHBoxLayout()
@@ -40,6 +49,33 @@ class DebuggerTab(W.QWidget):
         self.reset_checkpoint_btn=W.QPushButton("New memory run");self.reset_checkpoint_btn.clicked.connect(self.reset_checkpoints);row.addWidget(self.reset_checkpoint_btn);v.addLayout(row)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
     def busy(self):return self.worker is not None and self.worker.isRunning()
+    def select_configuration(self):
+        if self.busy():return
+        path,_=W.QFileDialog.getOpenFileName(self,"Select local copy of the deployed INI","","XBETune INI (xbetune*.ini)")
+        if not path:return
+        from .debug_configuration import read
+        try:read(path)
+        except (OSError,ValueError) as exc:W.QMessageBox.warning(self,"Configuration refused",str(exc));return
+        self.configuration_path=path
+        from pathlib import Path
+        self.config_label.setText("INI: "+Path(path).name+" (local copy; remote load unverified)")
+    def clear_configuration(self):
+        if self.busy():return
+        self.configuration_path=None;self.config_label.setText("INI: unknown (optional local revision)")
+    def configuration_for(self,patched_sha,source_sha=None):
+        if self.configuration_path is None:return None
+        from .debug_configuration import matching,clean
+        matches=matching(self.configuration_path,patched_sha,source_sha)
+        if not matches:raise ValueError("Selected INI contains no exact XBE identity for this probe. Choose the matching revision or clear the INI for an unscoped capture.")
+        if len(matches)>1:
+            choices=[m["relative_xbe"]+" — "+m["source_sha256"] for m in matches]
+            choice,ok=W.QInputDialog.getItem(self,"Running executable identity","Select the exact game-relative XBE (identical bytes may occur at multiple paths).",choices,0,False)
+            if not ok:raise ValueError("Configuration selection cancelled")
+            scope=matches[choices.index(choice)]
+        else:scope=matches[0]
+        if clean(scope,patched_sha)!=scope:raise ValueError("Invalid configuration scope")
+        if W.QMessageBox.question(self,"Confirm deployed INI revision","Confirm this exact INI revision and game-relative executable are deployed on the console. XBETune cannot yet read the remote INI or verify its effective runtime values.\n\n"+scope["relative_xbe"]+"\nINI SHA-256: "+scope["ini_sha256"])!=W.QMessageBox.Yes:raise ValueError("Configuration confirmation cancelled")
+        return self.configuration_path,scope
     def inspect(self):
         if self.busy():return
         self.probe_path=None;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False);self.out.setPlainText("Connecting…")
@@ -58,10 +94,14 @@ class DebuggerTab(W.QWidget):
         attempts,ok=W.QInputDialog.getInt(self,"Sampling window","Number of observations (one-second interval plus read time)",30,1,120)
         if not ok:return
         if W.QMessageBox.question(self,"Confirm running game","Run the exact selected XBE on your own debug-enabled Xbox. Only verified static arena slots are read; observed peaks can miss activity between samples.")!=W.QMessageBox.Yes:return
+        try:
+            from .xbe import Xbe
+            configuration=self.configuration_for(Xbe.load(p).sha256())
+        except (OSError,ValueError) as exc:W.QMessageBox.warning(self,"Configuration refused",str(exc));return
         self.probe_path=None;self.snapshot=None
         self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False);self.stop_btn.setEnabled(True)
         self.out.setPlainText("Scanning arena structure and sampling usage. Play through the desired test stage; Stop sampling ends the current session.")
-        self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts))
+        self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts),configuration=configuration)
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def stop_arena(self):
         if self.busy() and self.worker.arena:self.worker.requestInterruption()
@@ -70,8 +110,13 @@ class DebuggerTab(W.QWidget):
         p,_=W.QFileDialog.getOpenFileName(self,"Select instrumented XBE probe descriptor","","XBETune probe (*.xbetune-probe.json)")
         if not p:return
         if W.QMessageBox.question(self,"Confirm running game","Only continue if the exact instrumented XBE is running on your own debug-enabled Xbox. Compatible mapped-memory queries are required.")!=W.QMessageBox.Yes:return
+        try:
+            from .stage_probe import validate_descriptor
+            d,_,_=validate_descriptor(p)
+            configuration=self.configuration_for(d["patched_sha256"],d["source_sha256"])
+        except (OSError,ValueError) as exc:W.QMessageBox.warning(self,"Configuration refused",str(exc));return
         self.probe_path=p;self.snapshot=None;self.connect_btn.setEnabled(False);self.probe_btn.setEnabled(False);self.arena_btn.setEnabled(False)
-        self.worker=QueryWorker(self.host.text(),self,probe=p);self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
+        self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration);self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def reset_checkpoints(self):
         if self.busy():return
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.snapshot=None
@@ -89,6 +134,9 @@ class DebuggerTab(W.QWidget):
             if d.get("mode")!="memory_ledger":raise ValueError("Select a memory ledger probe, not an allocation counter")
             if self.memory_profile and d.get("patched_sha256")!=self.memory_profile["patched_sha256"]:raise ValueError("Game changed; start a new memory run")
             if self.memory_host is not None and self.memory_host!=self.host.text().strip():raise ValueError("Console changed; start a new memory run")
+            configuration=self.configuration_for(d["patched_sha256"],d["source_sha256"])
+            scope=configuration[1] if configuration else None
+            if self.memory_profile and self.memory_profile.get("debug_configuration")!=scope:raise ValueError("INI revision or executable path changed; start a new memory run")
         except Exception as e:W.QMessageBox.warning(self,"Checkpoint refused",str(e));return
         stage,ok=W.QInputDialog.getItem(self,"Current game stage","Where are you in the game?",list(STAGES),0,False)
         if not ok:return
@@ -97,7 +145,7 @@ class DebuggerTab(W.QWidget):
         self.memory_path=p;self.memory_host=self.host.text().strip();self.pending_checkpoint=stage
         self.probe_path=None;self.snapshot=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
-        self.worker=QueryWorker(self.host.text(),self,probe=p)
+        self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration)
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def show_result(self,result):
         if self.pending_checkpoint is not None:

@@ -89,3 +89,7 @@ Widescreen development is built in; IPS/JMP reference-pair study is maintainer r
 Preserve compiler unsigned integer-to-float guards (2^32 correction) and downstream stack ABI when modifying computed aspect ratios. Identify separate perspective builders and coordinate-transform consumers; paired additive/subtractive constants are not automatically HUD or black bars. Test movement/aiming and forward/inverse mapping separately. End users must not supply patch references. Explicit advanced FOV options are manual research, not automatic evidence.
 
 Reticle alignment must use the same active viewport origin and extent as projection and any inverse coordinate mapping. Detect pointer-backed mode layouts, preserve 2/4-player views and do not zero shared offsets globally. A centered full-screen expansion must preserve the screen center; a stale origin produces a predictable down/right displacement. Separate camera aspect, border removal and reticle/input mapping experiments; no automatic bar-removal claim without guest/gameplay evidence.
+
+## Configuration-scoped debugger evidence
+
+Keep physical console diagnostics read-only. Record exact game-relative XBE identity, source/candidate hashes and INI SHA-256; local deployment attestation is not remote verification. Do not merge checkpoints across configuration revisions or silently strip scope in public reports. Declared/host-predicted values are not measured effective settings. Preserve legacy unscoped diagnostics but label unknown INI identity. See docs/PATCH-CONFIGURATION.md.

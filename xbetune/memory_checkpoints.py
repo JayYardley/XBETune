@@ -53,7 +53,13 @@ def clean_profile(profile,patched_sha256):
     rows=clean_rows(profile.get("rows"))
     if rows is None:return None
     # Derive the aggregate; never trust caller-provided totals or extra data.
-    return {"schema":SCHEMA,"patched_sha256":patched_sha256,"same_run_attested":True,"rows":rows,"summary":summary(rows)}
+    result={"schema":SCHEMA,"patched_sha256":patched_sha256,"same_run_attested":True,"rows":rows,"summary":summary(rows)}
+    if "debug_configuration" in profile:
+        from .debug_configuration import clean
+        scope=clean(profile["debug_configuration"],patched_sha256)
+        if scope is None:return None
+        result["debug_configuration"]=scope
+    return result
 
 def append(profile,sample,stage,*,same_run_attested=False):
     if same_run_attested is not True or stage not in STAGES:raise ValueError("Confirm the same uninterrupted game run and select a checkpoint")
@@ -61,12 +67,19 @@ def append(profile,sample,stage,*,same_run_attested=False):
     s=clean_memory_ledger(sample)
     if s is None or s["fault_flags"]:raise ValueError("Memory ledger is invalid or faulted; start a new diagnostic run")
     sha=sample["patched_sha256"]
+    scope=None
+    if "debug_configuration" in sample:
+        from .debug_configuration import clean
+        scope=clean(sample["debug_configuration"],sha)
+        if scope is None:raise ValueError("Invalid configuration scope")
     if profile is not None:
         old=clean_profile(profile,sha)
         if old is None:raise ValueError("Checkpoint session does not match this instrumented game")
+        if old.get("debug_configuration")!=scope:raise ValueError("INI revision or executable path differs; start a new run")
         rows=old["rows"]
     else:rows=[]
     candidate={"schema":SCHEMA,"patched_sha256":sha,"same_run_attested":True,"rows":rows+[{"stage":stage,"ledger":s}]}
+    if scope is not None:candidate["debug_configuration"]=scope
     result=clean_profile(candidate,sha)
     if result is None:raise ValueError("Checkpoint limit reached or ledger counters regressed; begin a new run")
     return result
