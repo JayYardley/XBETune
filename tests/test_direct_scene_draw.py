@@ -1,0 +1,105 @@
+import struct
+import pytest
+from xbetune import direct_scene_probe as D,direct_scene_draw as G,direct_composite_geometry as V
+from xbetune.patch import PatchError
+
+@pytest.mark.parametrize("scenario",["ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail"])
+def test_offscreen_textured_draw_never_draws_on_original(scenario):
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as U
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x50000)
+    cave,target,state,sp,stop=0x11000,0x21000,0x24000,0x58000,0x59000
+    cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":None,"nominal_pixel_bytes":640*480*4}
+    names={**D.APIS,**G.APIS};apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
+    payload=D.blob(cave,target,state,apis,cfg,binding="draw")
+    assert len(payload)<0x10000
+    em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
+    for k,va in apis.items():
+        n=names[k][1];em.mem_write(va,b"\xc2"+struct.pack("<H",4*n) if n else b"\xc3")
+    tex,view,dest,original,t0,stream=0x61000,0x62000,0x63000,0x64000,0x65000,0x66000
+    current=original;depth=0;vp=(0,0,640,480,0,0x3f800000)
+    textures=[t0,0,0,0];fvf=2;refs=dict.fromkeys((tex,view,dest,original,t0,stream),0)
+    captured=None;draws=[];clears=[];binds=[];original_calls=[];sets=0
+    def acquire(v):
+        if v:refs[v]+=1
+        return v
+    def hook(m,va,size,user):
+        nonlocal current,depth,vp,textures,fvf,captured,sets
+        top=m.reg_read(U.UC_X86_REG_ESP)
+        if va==target:
+            original_calls.append(m.reg_read(U.UC_X86_REG_EAX));return
+        k=next((k for k,v in apis.items() if va==v),None)
+        if k is None:return
+        n=names[k][1];args=struct.unpack("<"+"I"*n,bytes(m.mem_read(top+4,n*4))) if n else ()
+        result=0
+        if k=="texture":
+            assert args==(640,480,1,1,0x12,0,state+D.TEX)
+            m.mem_write(args[-1],struct.pack("<I",acquire(tex)))
+        elif k=="view":
+            assert args==(tex,0);result=acquire(view)
+        elif k=="depth":
+            assert args==(1280,720,0x12,state+G.DEST)
+            if scenario=="dest_failure":result=0x80004005
+            elif scenario=="dest_alias":m.mem_write(args[-1],struct.pack("<I",original))
+            else:m.mem_write(args[-1],struct.pack("<I",acquire(dest)))
+        elif k=="get_target":result=acquire(current)
+        elif k=="get_depth":result=acquire(depth)
+        elif k=="get_viewport":m.mem_write(args[0],struct.pack("<6I",*vp))
+        elif k=="set_target":
+            binds.append(args)
+            if not (scenario=="bind_ignored" and args[0]==dest or scenario=="restore_fail" and args[0]==original):current,depth=args
+        elif k=="set_viewport":vp=struct.unpack("<6I",bytes(m.mem_read(args[0],24)))
+        elif k=="clear":
+            assert current in (view,dest) and current!=original
+            assert args[:3]==(0,0,0xf0)
+            clears.append(current)
+        elif k=="idle":pass
+        elif k=="busy":result=int(scenario=="draw_busy" and bool(draws))
+        elif k=="get_pixel":
+            assert args[0]==0;m.mem_write(args[1],struct.pack("<I",1 if scenario=="pixel_shader" else 0))
+        elif k=="get_texture":result=acquire(textures[args[0]])
+        elif k=="get_vertex":m.mem_write(args[0],struct.pack("<I",fvf))
+        elif k=="get_stream":
+            assert args[0]==0;m.mem_write(args[1],struct.pack("<I",32));result=acquire(stream)
+        elif k=="block_create":
+            assert args[0]==1;m.mem_write(args[1],struct.pack("<I",0x1234))
+        elif k=="block_capture":captured=(textures.copy(),fvf)
+        elif k=="set_texture":
+            assert args[0]==0;sets+=1
+            if not (scenario=="state_fail" and sets>1):textures[0]=args[1]
+        elif k=="set_vertex":
+            if not (scenario=="state_fail" and sets>1):fvf=args[0]
+        elif k=="block_apply":
+            if scenario!="state_fail":textures,fvf=captured
+        elif k=="block_delete":pass
+        elif k=="draw":
+            assert current==dest and depth==0 and vp==(0,0,1280,720,0,0x3f800000)
+            assert textures==[tex,0,0,0] and fvf==0x104
+            assert args==(6,4,state+G.VERTICES,24)
+            assert bytes(m.mem_read(args[2],96))==V.geometry((640,480),0x12,"4:3")[0]
+            draws.append(current)
+        elif k=="release":
+            assert refs[args[0]]>0;refs[args[0]]-=1;result=refs[args[0]]
+        m.reg_write(U.UC_X86_REG_EAX,result);m.reg_write(U.UC_X86_REG_ECX,0xdead)
+        m.reg_write(U.UC_X86_REG_EFLAGS,0x246)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    for _ in range(2):
+        em.mem_write(sp,struct.pack("<2I",stop,0));em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.reg_write(U.UC_X86_REG_EAX,0x12345678);em.reg_write(U.UC_X86_REG_EFLAGS,0x203)
+        em.emu_start(cave,stop,count=25000)
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
+    raw=bytes(em.mem_read(state,G.SIZE));summary=D.summarize(raw,cfg,binding="draw")
+    expected={"ok":8,"dest_failure":1,"dest_alias":3,"bind_ignored":5,"pixel_shader":7,"draw_busy":9,"state_fail":10,"restore_fail":11}[scenario]
+    assert summary["offscreen_composite_status"]==G.RESULTS[expected]
+    assert not summary["pixels_verified"] and not summary["hd_output_verified"]
+    assert original_calls==[0x12345678]*2
+    assert draws==([dest] if expected in (8,9,10,11) else [])
+    assert summary["resources_quarantined"]==(expected in (9,10,11))
+    if expected not in (9,10,11):
+        assert current==original and vp==(0,0,640,480,0,0x3f800000)
+        assert textures==[t0,0,0,0] and fvf==2
+        assert all(v==0 for v in refs.values())
+    assert struct.unpack_from("<I",raw,G.DEST)==(0,)
+    assert struct.unpack_from("<3I",raw,D.TEX)==(0,0,0)
+    bad=bytearray(raw);struct.pack_into("<I",bad,G.DEST,0x1234)
+    with pytest.raises(PatchError):D.summarize(bad,cfg,binding="draw")
