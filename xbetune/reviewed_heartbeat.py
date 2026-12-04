@@ -1,0 +1,79 @@
+"""Reviewed local XBETune overlay connection heartbeat.
+
+Only a reconstructed overlay on an exact local candidate is eligible. This
+module deliberately exposes no arbitrary address or data input to the monitor.
+A live probe match is not full running-image attestation.
+"""
+import struct
+import time
+from . import compact_overlay as C
+from .xbe import Xbe
+from .xbdm_reader import DebugError, validated_console_path
+from .runtime_graphics import checked_session
+
+class ReviewedHeartbeat:
+    def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
+                 width, height, mode, console_path, reviewed=False,
+                 origin_x=16, origin_y=16, scale=2):
+        if reviewed is not True:
+            raise DebugError("Explicit review and heartbeat opt-in required")
+        if not isinstance(parent,Xbe) or not isinstance(candidate,Xbe):
+            raise DebugError("Exact local clean and instrumented XBEs required")
+        self.console_path=validated_console_path(console_path,".xbe")
+        # Regenerate all bytes and hook identities from the local clean XBE.
+        recs=C.recipes(parent,analysis,call,cave,state,clear,origin_x,origin_y,
+                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=True)
+        trial=checked_session(parent,recs)
+        if bytes(trial.xbe.data)!=bytes(candidate.data):
+            raise DebugError("Candidate differs from reconstructed heartbeat overlay")
+        self.candidate_sha256=candidate.sha256()
+        self.mailbox=state+C.heartbeat_offset(origin_x,origin_y,scale,mode)
+        sec=candidate.section_of_va(self.mailbox)
+        if (self.mailbox%4 or sec is None or sec.executable or not sec.writable
+                or not sec.flags&2 or candidate.read_va(self.mailbox,32)!=bytes(32)
+                or self.mailbox+32>sec.vaddr+min(sec.vsize,sec.raw_size)):
+            raise DebugError("Invalid dedicated heartbeat storage")
+        self.signatures=tuple((r.va,bytes(r.new)) for r in recs if not r.id.endswith("-state"))
+        self.last_refresh=None
+
+    def refresh(self,monitor):
+        """One opt-in refresh; caller owns the connection and scheduling.
+        Revalidate exact path, generated hook/code bytes, and writable region
+        on every write. No retries on refusal or unexpected responses.
+        """
+        now=time.monotonic()
+        if self.last_refresh is not None and now-self.last_refresh<0.8:
+            raise DebugError("Heartbeat refresh rate exceeds bound")
+        self.last_refresh=now
+        def check_path():
+            if monitor.running_image().casefold()!=self.console_path.casefold():
+                raise DebugError("Running title differs from selected candidate")
+        check_path()
+        regions=monitor.readable_regions()
+        def read(va,n):
+            return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions)
+                            for i in range(0,n,64))
+        for va,expected in self.signatures:
+            if read(va,len(expected))!=expected:
+                raise DebugError("Live heartbeat hook or generated code differs")
+        if not any(base<=self.mailbox and self.mailbox+4<=base+size
+                   and protect&0xff==4 and not protect&0x100
+                   for base,size,protect in regions):
+            raise DebugError("Heartbeat mailbox is not in a verified writable mapping")
+        current,=struct.unpack("<I",read(self.mailbox,4))
+        sequence=(current+1)&0xffffffff or 1
+        check_path()
+        # Only this aligned word, and only a fresh sequence, may be written.
+        command=f"setmem addr=0x{self.mailbox:08x} data={struct.pack('<I',sequence).hex()}\r\n"
+        try:
+            monitor.sock.sendall(command.encode("ascii"))
+            code,_=monitor.status()
+            if code!=200 or read(self.mailbox,4)!=struct.pack("<I",sequence):
+                raise DebugError("Heartbeat write refused or readback differs")
+            check_path()
+        except (OSError,DebugError):
+            monitor.close()
+            raise
+        return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
+                "write_readback_verified":True,"guest_connected_verified":False,
+                "full_running_image_hash_verified":False}
