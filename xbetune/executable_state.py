@@ -83,6 +83,11 @@ def describe(x,res):
                 {k:r[k] for k in ("creation_call_va","dimensions","format","nominal_pixel_bytes",
                     "observed_color_binding","observed_depth_binding","whole_surface_copy","viewport_dependency",
                     "external_slot_reference_count","blockers","resize_authorized")} for r in dep["rows"][:32]]
+        from .texture_composite_paths import scan as composite_scan
+        if getattr(res,"xbe",None) is not None and res.xbe.sha256()==x.sha256():
+            composite=composite_scan(x,res)
+            summary["texture_composite_paths"]={k:composite[k] for k in ("counts","truncated","resize_authorized")}
+            summary["texture_composite_paths"]["leads"]=composite["rows"][:32]
         summary["leads"]=[{"category":f.category,"title":str(getattr(f,"title",f.category))[:160],"va":getattr(f,"va",None)} for f in list(res.findings)[:512]]
     return summary
 
