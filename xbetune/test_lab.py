@@ -242,7 +242,9 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     from .internal_resolution import summary as internal_summary
     if getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256():manifest["internal_resolution_inventory"]=internal_summary(xbe,res,ram_mb)
     from .surface_provenance import summary as provenance_summary
-    if getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256():manifest["surface_provenance"]=provenance_summary(xbe,res)
+    if (getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256()
+            and isinstance(getattr(res,"funcs",None),dict) and callable(getattr(res,"disasm_function",None))):
+        manifest["surface_provenance"]=provenance_summary(xbe,res)
     from .frame_analysis import summary as timing_summary
     timing=timing_summary(res)
     if timing is not None:manifest["timing_inventory"]=timing

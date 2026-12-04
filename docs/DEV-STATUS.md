@@ -379,3 +379,8 @@ Extends local surface origins through no-explicit-argument directly called leaf 
 ### Surface and viewport dependency observations (milestone 50, research branch)
 
 Adds conditional paired surface argument dimensions at recognized render-target binding, fresh absolute D3DVIEWPORT8 stores (complete six DWORDs, zero-to-one depth range), dimension fit/mismatch classification and null-rectangle whole-surface CopyRects leads. Separate bounded dependency counts in local/cross-function provenance and sanitized dashboard summaries. Image-surface origins do not prove depth format/usage or actual resource ownership. No scaling inference or executable writes. Corrects helper iterator's captured owner bug and tests exact helper identity. Regression tests for missing viewport stores, branch invalidation and dimension mismatch. Integrated 47–49 verification still underway at start; 50 research only, hardware validation outstanding.
+
+
+### Integration correction
+
+Run 47234861034: 392 passed, 2 failed, 2 skipped; Windows skipped because Linux failed. Both failures were automatic pipeline tests using a partial analysis without function inventory. Manifest exporter now omits the optional surface provenance field when that analysis is unavailable instead of blocking patch generation. The milestone 50 dependency analysis and helper owner correction are included in the next development verification; not yet verified.
