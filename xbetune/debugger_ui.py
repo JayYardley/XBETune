@@ -153,7 +153,7 @@ class DebuggerTab(W.QWidget):
         from uuid import uuid4
         source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
         if not source:return
-        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)"]
+        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts"]
         selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
         if not ok:return
         root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
@@ -164,7 +164,7 @@ class DebuggerTab(W.QWidget):
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_heartbeat(self):
