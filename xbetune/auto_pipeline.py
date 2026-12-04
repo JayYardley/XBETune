@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=8
+DEVELOPMENT_REVISION=9
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -162,9 +162,10 @@ def generated_candidates(xbe,res,s,evidence):
     # Previously a repeated reduction could consume the 128-entry slice.
     seen={R.plan_hash(c.recipes) for c in candidates}
     reduced_count=0
+    recency={h["key"]:i for i,h in enumerate(s["history"])}
     for _ in range(3):
         more=[]
-        for c in candidates:
+        for c in sorted(candidates,key=lambda v:recency.get("plan:"+R.plan_hash(v.recipes),-1),reverse=True):
             key="plan:"+R.plan_hash(c.recipes)
             if key not in tried or tried[key]["outcome"]=="works":continue
             for v in R.reduced_variants(c,xbe,res):
@@ -215,6 +216,35 @@ def generated_candidates(xbe,res,s,evidence):
             unique[k]=Candidate(k,c.key,"generated",c,c.title,scores.get(k[5:],0)+max(-10,min(10,ok-bad)))
     return list(unique.values()),blocked,config
 
+STARTUP_FAILURES=frozenset(("black_screen","freeze","crash"))
+
+def recipe_edits(candidate):
+    """Compare exact original-relative edits, not labels or patch addresses alone."""
+    if candidate.kind!="generated":return frozenset()
+    return frozenset((r.va,r.expected,r.new) for r in candidate.value.recipes)
+
+def isolation_rank(candidate,parent,failed):
+    """Rank strict subsets of the latest failed plan; no causal inference.
+
+    Prefer a subset that does not contain an already failed smaller plan,
+    then a balanced split of atomic recipe groups. These are ordering hints
+    only: non-monotonic interactions can make any subset succeed or fail.
+    """
+    if not parent or candidate.kind!="generated":return None
+    edits=recipe_edits(candidate)
+    if not edits or not edits<recipe_edits(parent):return None
+    units={}
+    for r in parent.value.recipes:
+        units.setdefault(r.group or r.id,set()).add((r.va,r.expected,r.new))
+    # A candidate from independent discovery must not bisect a parent group.
+    if any(edits&unit and not unit<=edits for unit in units.values()):return None
+    kept={r.id for r in parent.value.recipes if (r.va,r.expected,r.new) in edits}
+    if any(not set(r.depends_on)<=kept for r in parent.value.recipes if r.id in kept):return None
+    count=sum(unit<=edits for unit in units.values())
+    if not 0<count<len(units):return None
+    contained=sum(bool(v) and v<=edits for v in failed)
+    return (-contained,-abs(len(units)-2*count))
+
 def select_next(candidates,s):
     history=[h for h in s["history"] if h["key"]!="baseline"]
     tried={h["key"] for h in history}
@@ -244,6 +274,9 @@ def select_next(candidates,s):
             combined={(r.va,r.expected,r.new) for r in c.value.recipes}
             return any({(r.va,r.expected,r.new) for r in x.value.recipes}<combined for x in components)
         pending=[c for c in pending if not c.stage.startswith("research-coordinated-") or supported(c)]
+    by_key={c.key:c for c in candidates}
+    parent=by_key.get(last["key"]) if last and last["outcome"] in STARTUP_FAILURES else None
+    failed=[recipe_edits(by_key[h["key"]]) for h in history[:-1] if h["outcome"] in STARTUP_FAILURES and h["key"] in by_key]
     def priority(c):
         if c.stage.startswith("research-coordinated-"):
             return (4,c.score,0) if last and last["outcome"]=="no_improvement" else (-2,c.score,0)
@@ -251,6 +284,8 @@ def select_next(candidates,s):
             # Prefer smaller or memory-reduced changes after startup failure.
             if c.kind=="known":return (0,-sum(a!=b for a,b in zip(c.value,last["key"].removeprefix("hd:"))),-c.value.count("1"))
             if c.stage.startswith("research-memory-recovery-"):return (5,c.score,0)
+            isolation=isolation_rank(c,parent,failed)
+            if isolation is not None:return (4,*isolation,c.score)
             if c.stage.startswith("display-lean"):return (3,c.score,0)
             if "-reduce-" in c.stage:return (2,c.score,-len(c.value.recipes))
             if c.stage=="display":return (1,c.score,0)

@@ -248,3 +248,41 @@ def test_working_original_debug_references_do_not_block_automatic_test(tmp_path,
     assert s["reports"]==[baseline["report_id"]]
     assert (folder/s["current"]["directory"]/"game"/"empty").is_dir()
     assert source.read_bytes()==original
+
+
+def test_startup_failure_prefers_exact_isolation_over_unrelated_experiment():
+    from types import SimpleNamespace
+    from xbetune.patch import Recipe
+    a=Recipe("a","a",0x10000,b"a",b"A")
+    b=Recipe("b","b",0x10001,b"b",b"B")
+    c=Recipe("c","c",0x10002,b"c",b"C")
+    d=Recipe("d","d",0x10003,b"d",b"D")
+    def candidate(name,recipes,score=0,stage="research-test"):
+        return P.Candidate("plan:"+name,stage,"generated",SimpleNamespace(recipes=recipes),name,score)
+    parent=candidate("parent",(a,b,c,d))
+    old=candidate("old",(a,))
+    repeats=candidate("repeats",(a,b),100)
+    isolated=candidate("isolated",(c,d))
+    unrelated=candidate("unrelated",(Recipe("x","x",0x10002,b"c",b"X"),),1000)
+    history=[{"key":old.key,"outcome":"black_screen","stage":old.stage},
+             {"key":parent.key,"outcome":"freeze","stage":parent.stage}]
+    options=[parent,old,repeats,isolated,unrelated]
+    assert P.select_next(options,{"history":history})[0]==isolated
+    memory=candidate("memory",(b,d),0,"research-memory-recovery-test")
+    assert P.select_next(options+[memory],{"history":history})[0]==memory
+    # A previously failing subset is a soft penalty, not a ban.
+    assert P.select_next([parent,old,repeats],{"history":history})[0]==repeats
+
+def test_isolation_never_splits_atomic_groups_or_drops_dependencies():
+    from types import SimpleNamespace
+    from xbetune.patch import Recipe
+    a=Recipe("a","a",0x10000,b"a",b"A",group="pair")
+    b=Recipe("b","b",0x10001,b"b",b"B",group="pair")
+    c=Recipe("c","c",0x10002,b"c",b"C",depends_on=["a"])
+    def candidate(recipes):
+        return P.Candidate("plan:test","research-test","generated",SimpleNamespace(recipes=recipes),"test")
+    parent=candidate((a,b,c))
+    assert P.isolation_rank(candidate((a,)),parent,[]) is None
+    assert P.isolation_rank(candidate((c,)),parent,[]) is None
+    assert P.isolation_rank(candidate((a,b)),parent,[])==(0,0)
+    assert P.isolation_rank(parent,parent,[]) is None
