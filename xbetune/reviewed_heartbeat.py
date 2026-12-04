@@ -39,7 +39,7 @@ def decode_telemetry(raw,mode):
 class ReviewedHeartbeat:
     def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
                  width, height, mode, console_path, reviewed=False,
-                 origin_x=16, origin_y=16, scale=2):
+                 origin_x=16, origin_y=16, scale=2, ledger_review=None):
         if reviewed is not True:
             raise DebugError("Explicit review and heartbeat opt-in required")
         if not isinstance(parent,Xbe) or not isinstance(candidate,Xbe):
@@ -49,6 +49,21 @@ class ReviewedHeartbeat:
         recs=C.recipes(parent,analysis,call,cave,state,clear,origin_x,origin_y,
                        scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=True)
         trial=checked_session(parent,recs)
+        self.ledger_state=None
+        ledger_recs=[]
+        if ledger_review is not None:
+            from . import surface_lifetime as L
+            from .analysis import Analyzer
+            keys={"call","release","surface_target","release_target","output_slot","cave","storage"}
+            if not isinstance(ledger_review,dict) or set(ledger_review)!=keys or any(type(v)!=int for v in ledger_review.values()):
+                raise DebugError("Invalid reviewed ledger descriptor")
+            lx=trial.xbe
+            lr=Analyzer(lx,learn=False).run()
+            ledger_recs,actual=L.recipes(lx,lr,ledger_review["cave"],ledger_review["storage"],reviewed=True,continuous=True)
+            if actual!=ledger_review:raise DebugError("Ledger reconstruction identity differs")
+            trial=checked_session(lx,ledger_recs)
+            L.validate(trial.xbe,{**actual,"mode":"surface_ledger"})
+            self.ledger_state=actual["storage"]
         if bytes(trial.xbe.data)!=bytes(candidate.data):
             raise DebugError("Candidate differs from reconstructed heartbeat overlay")
         self.candidate_sha256=candidate.sha256()
@@ -59,7 +74,7 @@ class ReviewedHeartbeat:
                 or not sec.flags&2 or candidate.read_va(self.mailbox,32)!=bytes(32)
                 or self.mailbox+32>sec.vaddr+min(sec.vsize,sec.raw_size)):
             raise DebugError("Invalid dedicated heartbeat storage")
-        self.signatures=tuple((r.va,bytes(r.new)) for r in recs if not r.id.endswith("-state"))
+        self.signatures=tuple((r.va,bytes(r.new)) for r in recs+ledger_recs if not r.id.endswith("-state"))
         # The immutable connection label geometry also binds the mailbox to
         # this specific generated state block; do not compare mutable counters.
         geometry=self.mailbox+32
@@ -84,7 +99,7 @@ class ReviewedHeartbeat:
             raise DebugError("Invalid reviewed target")
         analysis=Analyzer(parent,learn=False,cancel=cancel).run()
         if cancel():raise DebugError("Cancelled")
-        return cls(parent,candidate,analysis,console_path=console_path,reviewed=True,**fields)
+        return cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),**fields)
 
     def refresh(self,monitor):
         """One opt-in refresh; caller owns the connection and scheduling.
@@ -127,6 +142,14 @@ class ReviewedHeartbeat:
                 n=64 if self.mode=="advanced" else 32
                 sample=read(self.state,n)
                 if sample==read(self.state,n):telemetry=decode_telemetry(sample,self.mode)
+            ledger=None
+            if getattr(self,"ledger_state",None) is not None:
+                from .surface_ledger import SIZE,summarize
+                from .patch import PatchError
+                raw=read(self.ledger_state,SIZE)
+                if raw==read(self.ledger_state,SIZE):
+                    try:ledger=summarize(raw)
+                    except PatchError:pass
             check_path()
         except (OSError,DebugError):
             monitor.close()
@@ -134,4 +157,5 @@ class ReviewedHeartbeat:
         guest=(observed==struct.pack("<I",sequence) and status==struct.pack("<I",1))
         return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
                 "write_readback_verified":True,"guest_connected_verified":guest,
-                "full_running_image_hash_verified":False,"overlay_telemetry":telemetry}
+                "full_running_image_hash_verified":False,"overlay_telemetry":telemetry,"surface_ledger":ledger,
+                "simultaneous_gpu_memory_verified":False}
