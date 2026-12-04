@@ -1,0 +1,36 @@
+# Halo 2 HD case study — engineering research leads
+
+## Source and scope
+
+Ryan Miceli, [Halo 2 in HD: Pushing the Original Xbox to the Limit](https://icode4.coffee/?p=738), April 11, 2024. The article credits Doom for hardware and technical assistance. This note is independent engineering analysis, not a copy of patch code, a transferable recipe, or proof that other games share the same engine. The source was inspected via indexed article excerpts; the direct URL did not return a readable page. Treat unexamined sections as unreviewed.
+
+## Observations from the article
+
+- Many logical render targets share a handful of physical allocations; the texture accumulator must follow the primary resolution.
+- The runtime arena contains address-sensitive serialized tag data and other potentially movable subsystems. Texture-cache reductions trade memory for visible pop-in.
+- The author distinguishes contiguous GPU-accessible allocation constraints from virtual memory capacity on upgraded consoles; expanded RAM does not automatically expand every allocation's legal range.
+- Triple buffering reduced swap stalls, but required correcting the game's backbuffer tracking. Tiling the accumulator also helped. Hardware measurements distinguished CPU, GPU and memory effects.
+
+These are Halo 2 observations, not universal Xbox patch rules. The author's 720p configuration required upgraded RAM; no stock-64-MiB guarantee follows.
+
+## XBETune engineering backlog (proposed independent implementations)
+
+| ID | Existing foundation | Proposed next step | Validation gate |
+| --- | --- | --- | --- |
+| H2-01 | render_dependencies, surface_layout, surface_provenance | Model resource identity, parent allocation, byte ranges, binding, lifetimes and aliasing; track unknown edges explicitly. | Controlled shared-allocation fixture; reject incompatible pitch/format/extent or overlapping live ownership. |
+| H2-02 | budget, memory_ledger, memory_event_trace | Estimate peak simultaneous unique allocations separately from logical surface counts; preserve reserved memory and alignment. | Compare observed requested bytes, allocation failures, and actual physical page statistics. Unknown aliasing may not be counted as savings. |
+| H2-03 | memory_checkpoints, paired_memory_probe, memory_recovery | Classify arena subregions as address-pinned, relocatable with verified references, or unknown; discover cache consumers and allocation address windows. | Baseline and candidate boot, level transition, save/load, FMV and heavy streaming tests. No automatic movement of pinned/unknown data. |
+| H2-04 | frame_topology, frame_analysis, render_dependencies, performance_triage | Distinguish render completion, present/swap, vblank waiting and simulation timing; inspect explicit backbuffer ownership and cached pointers before suggesting buffer-count changes. | Check every observed swap-dependent consumer, extra buffer budget and frame pacing. Never infer a safe triple-buffer patch from a single constant. |
+| H2-05 | surface_layout, surface_provenance | Research tiled resource layout separately from linear pitch calculations. | Verify format, tile region, physical address alignment, pitch and lifetime against guest observations; refuse unsupported modes. |
+| H2-06 | xemu_compare, guest_observer, xemu_telemetry | Compare exact game trees and repeatable scene phases with matching hardware settings. Add measured per-scene memory and frame observation checkpoints. | Emulator tests establish guest behaviour, not stock hardware throughput. Physical console benchmarks remain mandatory for performance claims. |
+| H2-07 | strategy_knowledge, runtime_config | Retain evidence-bounded strategy signatures and safe fallback values; expose only controls independently validated for the target XBE. | Original and patched checksums, unique runtime identity and reversible experiments. No copied external bytes, offsets or automatic promotion based on this article. |
+
+## Priorities and non-goals
+
+1. Finish portable section/import restructuring and verified runtime injection, then connect diagnostics to isolated xemu comparisons.
+2. Add allocation ownership/aliasing evidence and physical-address-window modeling before attempting automatic memory redistribution.
+3. Establish swap-chain ownership and timing evidence before enabling additional buffers or modifying frame-rate limits.
+4. Track streaming and visual degradation as outcomes alongside boot and FPS; compare across transitions, not just menus.
+5. Use the hardware experiments as a profiling-methodology reference only. No automatic GPU/RAM overclocking, kernel-wide patching, or writes to hardware clocks in a normal game-optimization workflow.
+
+Keep the novice workflow automatic: gather evidence, propose bounded candidates, run controlled comparisons and request physical validation only when it matters. Missing evidence must not block unrelated static patch candidates. These are research tasks, not completed features. No Halo 2 XBE, source code, or hardware experiment was tested as part of this note.
