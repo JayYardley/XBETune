@@ -12,7 +12,8 @@ from . import auto_pipeline as A,reports as R,allocation_dependencies as D,alloc
 from .allocation_order_probe import clean
 from .diagnostic_retest import Retest,eligible as can_diagnose
 from .failure_diagnosis import matched_retest
-from .runtime_graphics import _rel32,checked_session
+from .runtime_graphics import Code,_rel32,checked_session
+from .disasm import disasm
 from .engine_experiments import storage_check
 from .engine_discovery import PlacementIndex
 from .analysis import Analyzer
@@ -79,6 +80,53 @@ def check_constraints(args,ram,statistics):
         second=(first+leading+align-1)//align*align
         if second+trailing>upper:raise PatchError("Combined rounded requests cannot fit the clipped aligned physical window")
 
+def guarded_blob(cave,end,a,b,gap=b""):
+    """Attempt B first. Null B restores entry state and executes original A,B.
+    A successful B is retained on the stack, with no duplicate B request.
+    The original entry GPRs/flags are restored before A on both paths.
+    On success the final state is the saved B return GPRs/flags; the original
+    publication order is A, initialization gap, B. Extra stack use and
+    effects of the failed early kernel call still require real testing.
+    """
+    c=Code(cave)
+    # Entry frame: PUSHFD + PUSHAD (36 bytes).
+    c.emit(b"\x9c\x60"+b[:-5])
+    # Preserve B flags across the null test.
+    c.emit(b"\x9c\x85\xc0");c.jump(b"\x0f\x84","fallback")
+    c.emit(b"\x9d\x9c\x60")
+    # Two 36-byte frames: B at ESP, entry at ESP+36.
+    # Copy entry frame in reverse DWORD order. Each push moves ESP down
+    # four bytes, so the source remains ESP+68 for all nine pushes.
+    c.emit(b"\xff\x74\x24\x44"*9+b"\x61\x9d")
+    c.emit(a+gap)
+    # Restore B's post-call state and discard entry frame without touching
+    # EFLAGS. Publish B only after the original A store and gap.
+    c.emit(b"\x61\x9d\x8d\x64\x24\x24"+b[-5:])
+    c.emit(b"\xe9"+_rel32(cave+len(c.data),end))
+    c.label("fallback")
+    # Drop B flags, restore entry GPRs/flags, then replay exact original.
+    c.emit(b"\x8d\x64\x24\x04\x61\x9d"+a+gap+b)
+    c.emit(b"\xe9"+_rel32(cave+len(c.data),end))
+    return c.finish()
+
+def journal_parts(cave,pad,payload):
+    """Split generated code at decoded instruction boundaries, <=64 bytes.
+    The entire range is verified as a single unused span before splitting.
+    All pieces are one atomic patch group with the entry redirect.
+    """
+    ins=disasm(payload,cave);cursor=cave;start=cave;out=[]
+    for va,n,m,_ in ins:
+        if va!=cursor or n<=0 or m in (".byte","db") or n>64:raise PatchError("Invalid generated ordering instructions")
+        if va+n-start>64:
+            a=start-cave;b=va-cave
+            out.append((start,pad[a:b],payload[a:b]));start=va
+        cursor=va+n
+    if cursor!=cave+len(payload):raise PatchError("Generated ordering code was not fully decoded")
+    a=start-cave
+    if a<len(payload):out.append((start,pad[a:],payload[a:]))
+    if not out or len(out)>4:raise PatchError("Ordering journal exceeds supported replay limit")
+    return out
+
 def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None):
     rows,limited=D.audit(x,res)
     matches=[r for r in rows if (r.earlier,r.later)==(first,later) and r.status in D.SUPPORTED and r.larger_later]
@@ -112,15 +160,11 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     if any(start<v<end for v in destinations|set(res.branch_destinations)|set(res.xrefs)):raise PatchError("Alternate entry into moved code")
     sec=x.section_of_va(start)
     if not sec or not sec.executable or not sec.flags&2 or end>sec.vaddr+min(sec.vsize,sec.raw_size):raise PatchError("Unsupported code section")
-    # Later allocation first; preserve its complete post-call register and
-    # flags state across earlier allocation; publish original A then B.
-    # The reservation remains on the current stack only, never in a
-    # persistent global cache. Replay independent initialization writes
-    # before publishing the second result, with no intervening branch.
-    body=blocks[1][:-5]+b"\x9c\x60"+blocks[0]+gap+b"\x61\x9d"+blocks[1][-5:]
-    # Preserve the small fixed-length journal replay contract.
-    if len(body)+5>64 or len(old)>64:raise PatchError("Expanded ordering patch exceeds replayable journal size")
-    n=len(body)+5
+    # Guarded early reservation: preserve exact entry state and retry
+    # original sequence on a null early return. No persistent pointer cache.
+    # Original code remains one replayable journal span.
+    if len(old)>64:raise PatchError("Original ordering span exceeds replayable journal size")
+    n=len(guarded_blob(start,end,*blocks,gap))
     avoid=[(start,end)]+[(v,v+4) for v in (*row.slots,*slots,*gap_slots)]
     if cave is None:
         found=PlacementIndex(res).find(n,executable=True,exclude=avoid,limit=1)
@@ -130,11 +174,13 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     pad=storage_check(x,res,cave,n,exec=True)
     sec=x.section_of_va(cave)
     if not sec or not sec.flags&2:raise PatchError("Reorder code must be preloaded")
-    body+=b"\xe9"+_rel32(cave+len(body),end)
+    body=guarded_blob(cave,end,*blocks,gap)
+    if len(body)!=n:raise PatchError("Ordering placement size changed")
     redirect=b"\xe9"+_rel32(start,cave)+b"\x90"*(len(old)-5)
     key="allocation-reorder-"+str(first)
-    return [Recipe(key+"-code","Larger contiguous request first; retain result publication order",cave,pad,body,category="allocation ordering",group=key,depends_on=[key+"-redirect"]),
-            Recipe(key+"-redirect","Redirect exact adjacent allocations",start,old,redirect,category="allocation ordering",group=key,depends_on=[key+"-code"])]
+    parts=[("code-"+str(i),va,expected,new) for i,(va,expected,new) in enumerate(journal_parts(cave,pad,body))]
+    parts.append(("redirect",start,old,redirect))
+    return [Recipe(key+"-"+name,"Guarded earlier allocation; fallback to original sequence on null",va,expected,new,category="allocation ordering",group=key,depends_on=[key+"-"+other for other,*_ in parts if other!=name]) for name,va,expected,new in parts]
 
 def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
     if reviewed is not True or not eligible(s):raise PatchError("Requires reviewed eligible failed HD session")
@@ -163,7 +209,7 @@ def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,pro
         if trial.xbe.sha256()!=checked_session(retest.parent,edits).xbe.sha256():raise PatchError("Independent reconstruction differs")
         sha=trial.xbe.sha256();key="plan:"+R.plan_hash(originals+edits)
         if stopped() or any(v.get("sha256")==sha for v in s["history"]):raise PatchError("Cancelled or duplicate experiment")
-        meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":"Experimental HD allocation ordering","source_sha256":x.sha256(),"patched_sha256":sha,"plan_sha256":key[5:],"target_resolution":[1280,720],"output_filename":"default.xbe","ram_mb":s["hardware"]["ram_mb"],"av_cable":"component","quality":"UNVERIFIED","patch_ids":[v.id for v in originals+edits],"warnings":["Experimental request order only; unchanged total requested memory. No proven fragmentation or compatibility benefit."],"tests":[],"allocation_order_evidence":{"parent_sha256":h["sha256"],"diagnostic_sha256":d["patched_sha256"],"diagnostic_report_id":report["report_id"],"request_bytes":list(sizes),"allocator_ordinal":d["ordinal"],"crosses_initialization_gap":d["ordinal"]==165 and len(edits[1].expected)>32}}
+        meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":"Experimental HD allocation ordering","source_sha256":x.sha256(),"patched_sha256":sha,"plan_sha256":key[5:],"target_resolution":[1280,720],"output_filename":"default.xbe","ram_mb":s["hardware"]["ram_mb"],"av_cable":"component","quality":"UNVERIFIED","patch_ids":[v.id for v in originals+edits],"warnings":["Experimental request order; a null early reservation retries the original sequence. Successful reservations are not duplicated. Extra stack use, kernel failure side effects and later allocation failures remain unverified."],"tests":[],"allocation_order_evidence":{"parent_sha256":h["sha256"],"diagnostic_sha256":d["patched_sha256"],"diagnostic_report_id":report["report_id"],"request_bytes":list(sizes),"allocator_ordinal":d["ordinal"],"crosses_initialization_gap":d["ordinal"]==165 and len(edits[-1].expected)>32,"null_reservation_fallback":True}}
         directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
         try:
             with out.open("xb") as f:f.write(trial.xbe.data)

@@ -274,7 +274,7 @@ class AutomaticWindow(W.QMainWindow):
 
     def allocation_order(self):
         if self.busy() or not self.session:return
-        if W.QMessageBox.question(self,tr("Experimental allocation ordering"),tr("Try one separate HD test with the larger allocation executed earlier, only if exact local diagnostic and dependency checks pass? This is experimental: allocator side effects, extra stack usage and asynchronous consumers remain unverified. Back up saves and keep the original game unchanged."))==W.QMessageBox.Yes:
+        if W.QMessageBox.question(self,tr("Experimental allocation ordering"),tr("Try one separate HD test with the larger allocation executed earlier, only if exact local diagnostic and dependency checks pass? If early allocation returns null, the original sequence is retried. This is experimental: allocator side effects, extra stack usage and asynchronous consumers remain unverified. Back up saves and keep the original game unchanged."))==W.QMessageBox.Yes:
             self.start_worker("allocation_order",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir),self.advanced_result)
 
     def refine_recovery(self):

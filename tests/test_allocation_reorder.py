@@ -26,9 +26,9 @@ def test_exact_reorder_and_atomic_bytes(monkeypatch):
     monkeypatch.setattr(C,"scan",lambda *_:({slot:[C.Reference(store,"expected_store")] for slot,store in zip(a.slots,a.stores)},False))
     res.funcs[TEXT].va=TEXT
     edits=O.build(x,res,a.earlier,a.later,(2*1048576,4*1048576),cave=TEXT+0xd00)
-    body=edits[0].new;old=x.read_va(a.earlier-5,32)
-    assert body[:11]==old[16:27] and body[11:13]==b"\x9c\x60" and body[13:29]==old[:16]
-    assert body[29:31]==b"\x61\x9d" and body[31:36]==old[27:32]
+    body=b"".join(r.new for r in edits[:-1]);old=x.read_va(a.earlier-5,32)
+    check_guarded(body,TEXT+0xd00,a.later+11,old[:16],old[16:])
+    assert all(len(r.new)<=64 for r in edits)
     trial=checked_session(x,edits)
     assert trial.xbe.read_va(a.earlier-5,1)==b"\xe9"
     assert trial.xbe.read_va(TEXT+0xd00,len(body))==body
@@ -69,7 +69,7 @@ def test_explicit_ordering_preserves_all_arguments(monkeypatch):
     res.func_at=lambda va:res.funcs[TEXT] if TEXT<=va<TEXT+len(code) else None
     stats={"allocator_ordinal":166,"physical_window_bytes":0x100000000,"alignment_bytes":0,"constraint_class":"window_not_disproven"}
     edits=O.build(x,res,first,later,(2*M,4*M),TEXT+0xd00,ordinal=166,ram=64,statistics=stats)
-    assert edits[0].new[:-5]==b[:-5]+b"\x9c\x60"+a+b"\x61\x9d"+b[-5:]
+    check_guarded(b"".join(r.new for r in edits[:-1]),TEXT+0xd00,later+11,a,b)
     trial=checked_session(x,edits)
     assert trial.xbe.read_va(TEXT,1)==b"\xe9"
     with pytest.raises(PatchError):O.build(x,res,first,later,(2*M,4*M),TEXT+0xd00,ordinal=166,ram=64,statistics={**stats,"alignment_bytes":4096})
@@ -84,10 +84,40 @@ def test_bounded_early_reservation_across_initialization(monkeypatch):
     res.funcs[TEXT].va=TEXT
     res.func_at=lambda va:res.funcs[TEXT] if TEXT<=va<TEXT+res.funcs[TEXT].size else None
     edits=O.build(x,res,a.earlier,a.later,(2*M,4*M),TEXT+0xd00)
-    old=edits[1].expected;body=edits[0].new
+    old=edits[-1].expected;body=b"".join(r.new for r in edits[:-1])
     assert old[16:26]==gap
-    assert body[:-5]==old[26:37]+b"\x9c\x60"+old[:26]+b"\x61\x9d"+old[37:]
+    check_guarded(body,TEXT+0xd00,a.later+11,old[:16],old[26:],gap)
     trial=checked_session(x,edits)
     assert trial.xbe.read_va(TEXT,1)==b"\xe9"
     res.branch_destinations.add(TEXT+16)
     with pytest.raises(PatchError):O.build(x,res,a.earlier,a.later,(2*M,4*M),TEXT+0xd00)
+
+
+def check_guarded(body,cave,end,a,b,gap=b""):
+    from tests.test_engine_experiments import instructions
+    ins=instructions(body,cave)
+    branch=next(i for i in ins if i.mnemonic in ("je","jz"))
+    off=int(branch.op_str,16)-cave
+    assert body[:2]==b"\x9c\x60" and body[2:2+len(b)-5]==b[:-5]
+    assert body[branch.address-cave-3:branch.address-cave]==b"\x9c\x85\xc0"
+    success=body[branch.address-cave+branch.size:off]
+    assert success[:-5]==b"\x9d\x9c\x60"+b"\xff\x74\x24\x44"*9+b"\x61\x9d"+a+gap+b"\x61\x9d\x8d\x64\x24\x24"+b[-5:]
+    assert body[off:-5]==b"\x8d\x64\x24\x04\x61\x9d"+a+gap+b
+    assert [int(i.op_str,16) for i in ins if i.mnemonic=="jmp"]==[end,end]
+    assert sum(i.mnemonic=="call" and i.address<cave+off for i in ins)==2
+    assert sum(i.mnemonic=="call" and i.address>=cave+off for i in ins)==2
+
+def test_guarded_journal_replays_and_rolls_back(monkeypatch):
+    from xbetune.diagnostic_retest import recover_parent
+    from xbetune import reports as R
+    x,res,rows=image()
+    audits,_=D.audit(x,res,rows);a=audits[0]
+    monkeypatch.setattr(D,"audit",lambda *_:(audits,False))
+    res.funcs[TEXT].va=TEXT
+    res.func_at=lambda va:res.funcs[TEXT] if TEXT<=va<TEXT+res.funcs[TEXT].size else None
+    edits=O.build(x,res,a.earlier,a.later,(2*1048576,4*1048576),TEXT+0xd00)
+    assert len(edits)>2 and all(len(r.new)<=64 for r in edits)
+    trial=checked_session(x,edits)
+    assert recover_parent(x,trial.xbe,trial.journal(),R.plan_hash(edits))
+    trial.rollback_all()
+    assert trial.xbe.data==x.data
