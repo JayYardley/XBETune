@@ -41,6 +41,25 @@ class ReviewedHeartbeat:
         self.signatures+=((geometry,candidate.read_va(geometry,size)),)
         self.last_refresh=None
 
+    @classmethod
+    def from_files(cls,parent_path,candidate_path,console_path,*,reviewed=False,cancel=lambda:False):
+        from .diag_overlay_patcher import read_xbe,metadata
+        from .analysis import Analyzer
+        if reviewed is not True:raise DebugError("Explicit heartbeat opt-in required")
+        parent=read_xbe(parent_path);candidate=read_xbe(candidate_path)
+        info=metadata(candidate_path,candidate)
+        if not info or info.get("heartbeat_reviewed") is not True or info.get("source_sha256")!=parent.sha256():
+            raise DebugError("Select the clean parent and matching reviewed heartbeat export")
+        fields=info.get("heartbeat_review")
+        expected={"call","cave","state","clear","width","height","mode","scale","origin_x","origin_y"}
+        if not isinstance(fields,dict) or set(fields)!=expected or fields["mode"] not in C.LIMITS or any(type(fields[k])!=int for k in expected-{"mode"}):
+            raise DebugError("Invalid reviewed heartbeat descriptor")
+        if not 320<=fields["width"]<=1920 or not 240<=fields["height"]<=1080:
+            raise DebugError("Invalid reviewed target")
+        analysis=Analyzer(parent,learn=False,cancel=cancel).run()
+        if cancel():raise DebugError("Cancelled")
+        return cls(parent,candidate,analysis,console_path=console_path,reviewed=True,**fields)
+
     def refresh(self,monitor):
         """One opt-in refresh; caller owns the connection and scheduling.
         Revalidate exact path, generated hook/code bytes, and writable region
