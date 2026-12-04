@@ -8,13 +8,13 @@ import struct
 from .patch import Recipe
 from .texture_composite_paths import scan,LINEAR_COLOR
 from .research_patch import _checked_immediate
-from .display_compatibility import COLOR
+from .display_compatibility import COLOR,DEPTH
 
 TARGET=(1280,720)
 SCALES=((1152,648),(1024,576),(960,540))
 
-def variants(x,res,*,target=TARGET,cable="component"):
-    from .test_lab import Experiment,preflight
+def _variants(x,res,*,target=TARGET,cable="component"):
+    from .test_lab import Experiment
     if target!=TARGET or cable!="component" or getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():return []
     refs=getattr(res,"xrefs",None)
     if not isinstance(refs,dict):return []
@@ -27,7 +27,9 @@ def variants(x,res,*,target=TARGET,cable="component"):
         or r["format"] not in LINEAR_COLOR or not geo["texel_uv_literals"] or geo["uv_extent"]!=list(TARGET)):return []
     # Both viewports must have explicit checked sites. The output viewport
     # and all output geometry are intentionally excluded from edits.
-    groups=[r["creation_sites"],iv["sites"],ov["sites"]]
+    depth=r.get("depth")
+    if depth is not None and (depth["dimensions"]!=list(TARGET) or depth["format"] not in DEPTH):return []
+    groups=[r["creation_sites"],iv["sites"]]+([depth["creation_sites"]] if depth else [])+[ov["sites"]]
     sites=[s for g in groups for s in g]
     if any(s is None for s in sites):return []
     for g in groups:
@@ -36,6 +38,11 @@ def variants(x,res,*,target=TARGET,cable="component"):
         if not _checked_immediate(x,s):return []
         sec=x.section_of_va(s["imm_va"])
         if not sec or not sec.executable or not sec.flags&2 or s["imm_va"]+4>sec.vaddr+min(sec.vsize,sec.raw_size):return []
+    # Viewport storage must not overlap handle slots, even if all observed
+    # immediate writes are disjoint. A shared viewport slot is allowed only
+    # when independently rewritten by the two checked calls.
+    viewport_words={iv["slot"]+i*4 for i in range(6)}|{ov["slot"]+i*4 for i in range(6)}
+    if viewport_words.intersection(r["handle_slots"]):return []
     addresses=sorted(s["imm_va"] for s in sites)
     if any(b<a+4 for a,b in zip(addresses,addresses[1:])):return []
     start,end=r["region_start"],r["call_va"]
@@ -72,7 +79,7 @@ def variants(x,res,*,target=TARGET,cable="component"):
     out=[]
     for w,h in SCALES:
         dims=(w,h);recipes=[];group=f"internal-composite-{w}x{h}"
-        for j,s in enumerate(sites[:4]):
+        for j,s in enumerate(sites[:-2]):
             axis=j%2;old=struct.pack("<I",s["imm"]);new=struct.pack("<I",dims[axis])
             if x.read_va(s["imm_va"],4)!=old:return []
             recipes.append(Recipe(f"{group}-{j}","Internal texture / viewport dimension",s["imm_va"],old,new,
@@ -82,11 +89,33 @@ def variants(x,res,*,target=TARGET,cable="component"):
             if x.read_va(a,4)!=old:return []
             recipes.append(Recipe(f"{group}-uv-{j}","Coordinate matching linear texture texel extent",a,old,new,
                                   category="internal resolution",group=group,confidence="probable"))
+        # A named group alone does not require all members in PatchSession.
+        # Explicit mutual dependencies make partial application invalid.
+        ids=[v.id for v in recipes]
+        for v in recipes:v.depends_on=[i for i in ids if i!=v.id]
         e=Experiment(group,f"Experimental internal {w} × {h} (720p output)",
-            "Reduce one recognized linear render texture, its internal viewport and texel UVs. Preserve the 720p output viewport and quad geometry.",
-            "ready",("One conditional level-zero texture composite, explicit internal and output viewports, null depth arguments and checked literal texel coordinates.",),
+            "Reduce one recognized linear render texture, its internal viewport and texel UVs"+(" and matching depth surface" if depth else "")+". Preserve the 720p output viewport and quad geometry.",
+            "ready",("One conditional level-zero texture composite, explicit internal and output viewports, checked literal texel coordinates and "+("one explicit matching depth surface." if depth else "null depth arguments."),),
             ("Research experiment only: test the same scene, HUD, geometry, sampling and actual output on hardware. Dynamic aliases, projection, shader behavior and physical allocation remain unverified.",),
-            tuple(recipes),"probable",("internal texture","internal viewport","composite texel UV"),TARGET,
-            estimated_color_savings_bytes=(TARGET[0]*TARGET[1]-w*h)*COLOR[r["format"]])
-        if not preflight(x,res,e)[0]:out.append(e)
+            tuple(recipes),"probable",("internal texture","internal viewport","composite texel UV")+(("paired depth surface",) if depth else ()),TARGET,
+            estimated_color_savings_bytes=(TARGET[0]*TARGET[1]-w*h)*COLOR[r["format"]],
+            estimated_depth_savings_bytes=(TARGET[0]*TARGET[1]-w*h)*DEPTH[depth["format"]] if depth else None)
+        out.append(e)
     return out
+
+def variants(x,res,*,target=TARGET,cable="component"):
+    from .test_lab import preflight
+    return [e for e in _variants(x,res,target=target,cable=cable) if not preflight(x,res,e)[0]]
+
+def preflight(x,res,experiment):
+    """Reconstruct the complete exact reviewed composite group, not just a label."""
+    def is_composite(r):
+        return r.category=="internal resolution" or (r.group or "").startswith("internal-composite-") or r.id.startswith("internal-composite-")
+    if not experiment.key.startswith("internal-composite-") and not any(is_composite(r) for r in experiment.recipes):return []
+    def identity(r):
+        return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
+    selected=sorted(identity(r) for r in experiment.recipes)
+    if not any(e.key==experiment.key and sorted(identity(r) for r in e.recipes)==selected
+               for e in _variants(x,res,target=experiment.target)):
+        return ["Internal composite experiment must match the complete reconstructed coordinated recipe group."]
+    return []
