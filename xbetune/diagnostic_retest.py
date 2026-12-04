@@ -22,7 +22,7 @@ def eligible(s):
     return (s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") is True
             and s.get("hardware",{}).get("environment")=="original_xbox"
             and A.confirmed_baseline(s)
-            and str(last.get("key","")).startswith("plan:") and last.get("stage")!="allocation-order-720p" and last.get("outcome") in FAILURES
+            and str(last.get("key","")).startswith("plan:") and last.get("stage") not in ("allocation-order-720p","allocation-order-recovery-720p") and last.get("outcome") in FAILURES
             and len(s.get("reports",[]))<20)
 
 def bounded_json(path):

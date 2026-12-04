@@ -20,6 +20,7 @@ from .analysis import Analyzer
 from .patch import Recipe,PatchError
 
 STAGE="allocation-order-720p"
+RECOVERY_STAGE="allocation-order-recovery-720p"
 def eligible(s):
     history=s.get("history",[])
     return (can_diagnose(s) and s.get("current") is None and s.get("hardware",{}).get("ram_mb") in (64,128)
@@ -80,7 +81,7 @@ def check_constraints(args,ram,statistics):
         second=(first+leading+align-1)//align*align
         if second+trailing>upper:raise PatchError("Combined rounded requests cannot fit the clipped aligned physical window")
 
-def guarded_blob(cave,end,a,b,gap=b"",*,storage=None):
+def guarded_blob(cave,end,a,b,gap=b"",*,storage=None,release_slot=None):
     """Attempt B first. Null B restores entry state and executes original A,B.
     A successful B is retained on the stack, with no duplicate B request.
     The original entry GPRs/flags are restored before A on both paths.
@@ -100,16 +101,33 @@ def guarded_blob(cave,end,a,b,gap=b"",*,storage=None):
     # Copy entry frame in reverse DWORD order. Each push moves ESP down
     # four bytes, so the source remains ESP+68 for all nine pushes.
     c.emit(b"\xff\x74\x24\x44"*9+b"\x61\x9d")
-    c.emit(a[:-5]);result_count(c,storage,"reserved_a");c.emit(a[-5:]+gap)
+    c.emit(a[:-5]);result_count(c,storage,"reserved_a")
+    if release_slot is not None:
+        # Nothing has been published yet. If A failed, release exactly the
+        # saved successful B result (PUSHAD frame EAX at ESP+28).
+        # B's saved flags are no longer needed on this recovery path.
+        c.emit(b"\x9c\x85\xc0");c.jump(b"\x0f\x84","starved")
+        c.emit(b"\x9d")
+    c.emit(a[-5:]+gap)
     # Restore B's post-call state and discard entry frame without touching
     # EFLAGS. Publish B only after the original A store and gap.
     c.emit(b"\x61\x9d\x8d\x64\x24\x24"+b[-5:])
     inc(c,storage,"completed_reserved")
     c.emit(b"\xe9"+_rel32(cave+len(c.data),end))
+    if release_slot is not None:
+        c.label("starved")
+        c.emit(b"\x8d\x64\x24\x04")
+        inc(c,storage,"release_attempted")
+        c.emit(b"\xff\x74\x24\x1c\xff\x15"+struct.pack("<I",release_slot))
+        inc(c,storage,"release_returned")
+        # Discard B frame; restore entry state before the single fallback.
+        c.emit(b"\x8d\x64\x24\x24\x61\x9d")
+        c.jump(b"\xe9","original")
     c.label("fallback")
     # Drop B flags, restore entry GPRs/flags, then replay exact original.
     c.emit(b"\x8d\x64\x24\x04\x61\x9d")
     inc(c,storage,"early_null")
+    if release_slot is not None:c.label("original")
     c.emit(a[:-5]);result_count(c,storage,"fallback_a");c.emit(a[-5:]+gap+b[:-5])
     result_count(c,storage,"fallback_b");c.emit(b[-5:]);inc(c,storage,"completed_fallback")
     c.emit(b"\xe9"+_rel32(cave+len(c.data),end))
@@ -130,10 +148,10 @@ def journal_parts(cave,pad,payload):
     if cursor!=cave+len(payload):raise PatchError("Generated ordering code was not fully decoded")
     a=start-cave
     if a<len(payload):out.append((start,pad[a:],payload[a:]))
-    if not out or len(out)>8:raise PatchError("Ordering journal exceeds supported replay limit")
+    if not out or len(out)>12:raise PatchError("Ordering journal exceeds supported replay limit")
     return out
 
-def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None,observe=False,storage=None,details=None):
+def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None,observe=False,storage=None,details=None,recover_starvation=False):
     rows,limited=D.audit(x,res)
     matches=[r for r in rows if (r.earlier,r.later)==(first,later) and r.status in D.SUPPORTED and r.larger_later]
     if limited or len(matches)!=1:raise PatchError("No unique complete local ordering lead")
@@ -170,10 +188,19 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     # original sequence on a null early return. No persistent pointer cache.
     # Original code remains one replayable journal span.
     if len(old)>64:raise PatchError("Original ordering span exceeds replayable journal size")
-    from .reservation_probe import SAMPLE_BYTES
+    from .reservation_probe import sample_bytes
+    release_slot=None
+    if recover_starvation:
+        free=[v for v,o in x.kernel_imports.items() if o==171]
+        if len(free)!=1:raise PatchError("Recovery requires one existing contiguous release import")
+        release_slot=free[0]
+        free_sec=x.section_of_va(release_slot)
+        if not free_sec or not free_sec.flags&2 or release_slot%4 or x.read_va(release_slot,4) is None:raise PatchError("Release import must be preloaded and file backed")
+    SAMPLE_BYTES=sample_bytes(recover_starvation)
     if not observe and storage is not None:raise PatchError("Unexpected observation storage")
-    n=len(guarded_blob(start,end,*blocks,gap,storage=0x10000 if observe else None))
-    avoid=[(start,end)]+[(v,v+4) for v in (*row.slots,*slots,*gap_slots)]
+    n=len(guarded_blob(start,end,*blocks,gap,storage=0x10000 if observe else None,release_slot=release_slot))
+    occupied_slots=(*row.slots,*slots,*gap_slots)+((release_slot,) if release_slot is not None else ())
+    avoid=[(start,end)]+[(v,v+4) for v in occupied_slots]
     if storage is not None:avoid.append((storage,storage+SAMPLE_BYTES))
     if cave is None:
         found=PlacementIndex(res).find(n,executable=True,exclude=avoid,limit=1)
@@ -186,20 +213,23 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
             found=PlacementIndex(res).find(SAMPLE_BYTES,writable=True,exclude=avoid+[(cave,cave+n)],limit=1)
             if not found:raise PatchError("No verified observation storage")
             storage=found[0]
-        if storage%4 or any(storage<b and a<storage+SAMPLE_BYTES for a,b in [(start,end),(cave,cave+n)]+[(v,v+4) for v in (*row.slots,*slots,*gap_slots)]):raise PatchError("Observation storage overlaps ordering code or data")
+        if storage%4 or any(storage<b and a<storage+SAMPLE_BYTES for a,b in [(start,end),(cave,cave+n)]+[(v,v+4) for v in occupied_slots]):raise PatchError("Observation storage overlaps ordering code or data")
         storage_check(x,res,storage,SAMPLE_BYTES,write=True)
         sec=x.section_of_va(storage)
         if not sec or not sec.flags&2 or sec.executable:raise PatchError("Observation storage must be preloaded writable data")
     sec=x.section_of_va(cave)
     if not sec or not sec.flags&2:raise PatchError("Reorder code must be preloaded")
-    body=guarded_blob(cave,end,*blocks,gap,storage=storage)
-    if details is not None:details.update(call=start,cave=cave,storage=storage,ordinal=ordinal,first_block=blocks[0].hex(),later_block=blocks[1].hex(),gap=gap.hex())
+    body=guarded_blob(cave,end,*blocks,gap,storage=storage,release_slot=release_slot)
+    if details is not None:
+        details.update(call=start,cave=cave,storage=storage,ordinal=ordinal,first_block=blocks[0].hex(),later_block=blocks[1].hex(),gap=gap.hex())
+        if release_slot is not None:details["release_slot"]=release_slot
     if len(body)!=n:raise PatchError("Ordering placement size changed")
     redirect=b"\xe9"+_rel32(start,cave)+b"\x90"*(len(old)-5)
     key="allocation-reorder-"+str(first)
     parts=[("code-"+str(i),va,expected,new) for i,(va,expected,new) in enumerate(journal_parts(cave,pad,body))]
     parts.append(("redirect",start,old,redirect))
-    return [Recipe(key+"-"+name,"Guarded earlier allocation; fallback to original sequence on null",va,expected,new,category="allocation ordering",group=key,depends_on=[key+"-"+other for other,*_ in parts if other!=name]) for name,va,expected,new in parts]
+    description="Guarded earlier allocation; release unpublished reservation on starvation" if recover_starvation else "Guarded earlier allocation; fallback to original sequence on null"
+    return [Recipe(key+"-"+name,description,va,expected,new,category="allocation ordering",group=key,depends_on=[key+"-"+other for other,*_ in parts if other!=name]) for name,va,expected,new in parts]
 
 def verified_input(folder,s,packer,converter,report_dir,progress=lambda t:None,stopped=lambda:False):
     if not eligible(s):raise PatchError("Requires eligible failed HD session")

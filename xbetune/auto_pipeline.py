@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=39
+DEVELOPMENT_REVISION=40
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -111,7 +111,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     s["reports"].append(r["report_id"]);s["current"]=None
     from .failure_diagnosis import classify
     s["last_diagnosis"]=classify(r)
-    if phase=="test" and m.get("stage")=="allocation-order-720p":
+    if phase=="test" and m.get("stage") in ("allocation-order-720p","allocation-order-recovery-720p"):
         s["phase"]="complete" if outcome=="works" else "exhausted"
         s["message"]="Ordering experiment passed the reported test; resolution and wider compatibility remain unverified." if outcome=="works" else "Ordering experiment failed. Original and earlier tests are preserved; evidence saved."
     elif phase=="test" and m.get("stage")=="combined-pacing-720p":

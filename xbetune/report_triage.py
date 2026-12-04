@@ -111,7 +111,7 @@ def build(records):
     for r in rows:
         if r["diagnostic"]:
             parent=by_id.get(r["parent_report_id"])
-            linked=bool(parent and not parent["diagnostic"] and (parent["outcome"] in FAILURES or parent["stage"]=="allocation-order-720p" and parent["outcome"]=="works") and parent["baseline"]=="yes" and r["baseline"]=="yes"
+            linked=bool(parent and not parent["diagnostic"] and (parent["outcome"] in FAILURES or parent["stage"] in ("allocation-order-720p","allocation-order-recovery-720p") and parent["outcome"]=="works") and parent["baseline"]=="yes" and r["baseline"]=="yes"
                    and r["source_sha256"]==parent["source_sha256"] and r["parent_sha256"]==parent["patched_sha256"]
                    and r["parent_plan_sha256"] and r["parent_plan_sha256"]==parent["plan_sha256"]
                    and r["patched_sha256"] not in (parent["patched_sha256"],parent["source_sha256"])

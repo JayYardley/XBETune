@@ -37,6 +37,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         from .reservation_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing reservation identity")
         d.update({k:pair_info[k] for k in ("ordinal","first_block","later_block","gap")})
+        if "release_slot" in pair_info:d["release_slot"]=pair_info["release_slot"]
         validate(patched,d)
     if mode=="allocation_order_trace":
         from .allocation_order_probe import validate
@@ -164,7 +165,7 @@ def capture(path,monitor):
         return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),"mode":"arena_highwater",**capture_highwater(read,d["storage"],d["capacity"])}
     if d["mode"]=="reservation_outcome":
         from .reservation_probe import capture as capture_reservation
-        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**capture_reservation(read,d["storage"])}
+        return {"schema":"xbetune-stage-sample-v1","patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**capture_reservation(read,d["storage"],recovery="release_slot" in d)}
     if d["mode"]=="allocation_order_trace":
         from .allocation_order_probe import capture as capture_order,validate
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))

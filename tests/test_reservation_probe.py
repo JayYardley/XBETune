@@ -51,3 +51,13 @@ def test_report_and_shifted_failure():
     assert R.add_probe_sample(report,{"schema":"xbetune-stage-sample-v1","patched_sha256":"b"*64,**v})
     assert classify(report)["code"]=="reservation_shifted_failure"
     assert not R.add_probe_sample(report,{"schema":"xbetune-stage-sample-v1","patched_sha256":"c"*64,**v})
+
+
+def test_recovery_counters_and_invalid_release():
+    v=sample(entered=1,early_success=1,reserved_a_null=1,release_attempted=1,release_returned=1,fallback_a_success=1,fallback_b_success=1,completed_fallback=1)
+    s=P.clean(v);assert s["classification"]=="recovery_both" and s["complete"]
+    assert P.clean({**v,"release_returned":2}) is None
+    assert P.clean({**v,"completed_reserved":1}) is None
+    incomplete=sample(entered=1,early_success=1,reserved_a_null=1,release_attempted=1,release_returned=0)
+    assert P.clean(incomplete)["classification"]=="incomplete"
+    assert P.clean({**v,"release_returned":0}) is None

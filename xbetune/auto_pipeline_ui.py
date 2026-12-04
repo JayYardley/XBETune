@@ -48,9 +48,11 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
-                elif self.action=="allocation_order":
+                elif self.action in ("allocation_order","reservation_recovery"):
                     from .allocation_reorder import promote
-                    self.done.emit(promote(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                    from .reservation_retest import promote_recovery
+                    fn=promote_recovery if self.action=="reservation_recovery" else promote
+                    self.done.emit(fn(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action in ("open_pacing_parent","promote_pacing"):
                     from . import combined_pacing
                     fn=combined_pacing.open_parent if self.action=="open_pacing_parent" else combined_pacing.promote
@@ -224,8 +226,9 @@ class AutomaticWindow(W.QMainWindow):
             if can_diagnose(s):self.button("Investigate failed patch…",self.diagnostic_retest,True)
             from .allocation_reorder import eligible as can_order
             if can_order(s):self.button("Investigate earlier graphics allocation…",self.allocation_order,True)
-            from .reservation_retest import eligible as can_measure_order
-            if can_measure_order(s):self.button("Measure allocation-order result…",self.measure_order,True)
+            from .reservation_retest import eligible as can_measure_order,can_recover
+            if can_recover(s,self.report_dir):self.button("Try recovery from allocation starvation…",self.reservation_recovery,True)
+            elif can_measure_order(s):self.button("Measure allocation-order result…",self.measure_order,True)
             from .combined_pacing import eligible as can_pace
             if can_pace(s):self.button("Investigate higher frame rate on working HD test…",self.combined_pacing)
             if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
@@ -286,6 +289,11 @@ class AutomaticWindow(W.QMainWindow):
             summary=classify(r);self.status.setText(summary["observation"]+" "+summary["next_action"])
             self.open_report_draft(r["report_id"])
 
+    def reservation_recovery(self):
+        if self.busy() or not self.session:return
+        if W.QMessageBox.question(self,tr("Experimental reservation recovery"),tr("A measured early reservation succeeded but the smaller allocation failed. Try one separate patch that releases the unpublished reservation using the existing contiguous release function, then retries the original order once? The release context and allocator side effects are unverified. Keep the original and all earlier tests."))==W.QMessageBox.Yes:
+            self.start_worker("reservation_recovery",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir),self.advanced_result)
+
     def allocation_order(self):
         if self.busy() or not self.session:return
         if W.QMessageBox.question(self,tr("Experimental allocation ordering"),tr("Try one separate HD test with the larger allocation executed earlier, only if exact local diagnostic and dependency checks pass? If early allocation returns null, the original sequence is retried. This is experimental: allocator side effects, extra stack usage and asynchronous consumers remain unverified. Back up saves and keep the original game unchanged."))==W.QMessageBox.Yes:
@@ -334,7 +342,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery") else "Opening original game")
+        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))

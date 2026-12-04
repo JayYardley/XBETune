@@ -89,12 +89,21 @@ def manifest_report(m,obs,hardware,identity=None):
     strategy=clean_strategy(m.get("strategy_signature"))
     if strategy is not None and report["stage"]=="research-"+strategy["kind"]+"-"+report["plan_sha256"][:16] and report["plan_sha256"]:report["strategy_signature"]=strategy
     ordering=clean_allocation_order_evidence(m.get("allocation_order_evidence"))
-    if report["stage"] in ("allocation-order-720p","allocation-order-diagnostic") and ordering is not None:report["allocation_order_evidence"]=ordering
+    if report["stage"] in ("allocation-order-720p","allocation-order-recovery-720p","allocation-order-diagnostic") and ordering is not None:report["allocation_order_evidence"]=ordering
+    reservation_recovery=clean_reservation_recovery(m.get("reservation_recovery_evidence"))
+    if report["stage"] in ("allocation-order-recovery-720p","allocation-order-diagnostic") and reservation_recovery is not None:report["reservation_recovery_evidence"]=reservation_recovery
     pacing=clean_combined_pacing(m.get("combined_pacing_evidence"))
     if report["stage"]=="combined-pacing-720p" and pacing is not None:report["combined_pacing_evidence"]=pacing
     recovery=clean_heap_recovery(m.get("heap_recovery_evidence"))
     if (m.get("stage")=="arena-reduction-display-720p" or str(m.get("stage","")).startswith("arena-reduction-display-720p-lean-")) and recovery is not None:report["heap_recovery_evidence"]=recovery
     return report
+
+def clean_reservation_recovery(v):
+    hashes=("ordering_sha256","ordering_plan_sha256","measured_sha256")
+    ids=("ordering_report_id","measured_report_id")
+    if not isinstance(v,dict) or any(not hashval(v.get(k)) for k in hashes) or v["ordering_sha256"]==v["measured_sha256"] or v.get("release_unpublished_on_starvation") is not True:return None
+    if any(not isinstance(v.get(k),str) or not re.fullmatch("[a-f0-9]{32}",v[k]) for k in ids) or v[ids[0]]==v[ids[1]]:return None
+    return {**{k:v[k] for k in hashes+ids},"release_unpublished_on_starvation":True}
 
 def clean_allocation_order_evidence(v):
     if not isinstance(v,dict) or any(not hashval(v.get(k)) for k in ("parent_sha256","diagnostic_sha256")):return None
@@ -368,6 +377,7 @@ def evidence_score(reports,source,hardware,*,plan=None,option=None,revision=None
     if any(v is None or v=="unknown" for v in h):return (0,0)
     passed=failed=0
     for r in combined_reports(reports,[]):
+        if r.get("stage") in ("diagnostic-retest","allocation-order-diagnostic"):continue
         if r["source_sha256"]!=source or hardware_key(r)!=h or r.get("baseline")!="yes":continue
         if plan:
             if r.get("plan_sha256")!=plan or r.get("author")!="XBETune":continue
