@@ -72,7 +72,7 @@ def group(rows,events,*,truncated=False):
                   and sum(r["observed_depth_binding"] and not r["observed_color_binding"] and r["format"] in DEPTH for r in members)==1
                   and all(not r["external_slot_reference_count"] and not r["reference_inventory_incomplete"]
                           and not r["alias_slots"] and not r["events_truncated"]
-                          and not any(e["kind"] in ("slot_overwrite","opaque_argument","flow_lost","viewport_unknown","copy_source","copy_destination","release_return_unknown") for e in r["events"])
+                          and not any(e["kind"] in ("slot_overwrite","opaque_argument","flow_lost","viewport_unknown","viewport_exceeds_surface","copy_source","copy_destination","release_return_unknown") for e in r["events"])
                           and not any(e["kind"]=="binding_depth_status" and e["status"]=="unknown" for e in r["events"]) for r in members))
         if eligible:
             nominal=sum(r["nominal_pixel_bytes"] for r in members)
@@ -86,3 +86,44 @@ def group(rows,events,*,truncated=False):
     return {"schema":"xbetune-surface-dependency-groups-v1","groups":groups,
             "group_count":len(groups),"linked_group_count":sum(len(g["origins"])>1 for g in groups),
             "truncated":cut,"resize_authorized":False}
+
+
+def preflight(x,res,recipes):
+    """Reject incoherent edits of positively matched equal-size pairs.
+
+    Only exact creation call identities and original-byte-checked immediate
+    sites participate. Do not extrapolate to unrelated equal-sized surfaces.
+    A pass is not an endorsement of the resize or its visual behavior.
+    """
+    from .internal_resolution import pair
+    from .allocation_layout import effective
+    from .static_surface_dependencies import scan
+    if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():return []
+    findings={}
+    for f in getattr(res,"findings",()):
+        if f.category=="render_target" and f.data.get("callee")=="D3DDevice_CreateImageSurface":
+            findings.setdefault((f.func_va,f.va),[]).append(f)
+    if not findings:return []
+    def touched(f):
+        return any(type(s.get("imm_va"))==int and r.va<s["imm_va"]+4 and s["imm_va"]<r.va+len(r.new)
+                   for s in f.data.get("sites",()) for r in recipes)
+    if not any(touched(f) for fs in findings.values() for f in fs):return []
+    result=scan(x,res)
+    rows={(r["function_va"],r["creation_call_va"]):r for r in result["rows"]}
+    errors=[]
+    for g in result.get("dependency_groups",{}).get("groups",[]):
+        for edge in g["paired_bindings"]:
+            if not edge["dimensions_match"]:continue
+            keys=[tuple(k) for k in edge["origins"]]
+            fs=[findings.get(k,[]) for k in keys]
+            if not any(touched(f) for v in fs for f in v):continue
+            vals=[]
+            for k,v in zip(keys,fs):
+                if len(v)!=1 or not pair(x,v[0]) or list((v[0].data["width"],v[0].data["height"]))!=rows[k]["dimensions"]:
+                    vals.append(None);continue
+                sites={s["role"]:s for s in v[0].data["sites"]}
+                dims=tuple(effective(x,sites[role],recipes) for role in ("width","height"))
+                vals.append(dims if all(type(n)==int and 1<=n<=4096 for n in dims) else None)
+            if None in vals or vals[0]!=vals[1]:
+                errors.append("Recognized equal-size color/depth pair requires matching checked dimensions; isolated or ambiguous resize refused.")
+    return list(dict.fromkeys(errors))
