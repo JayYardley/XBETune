@@ -26,7 +26,8 @@ RESULTS={0:"not_attempted",1:"destination_hresult_failure",2:"destination_null",
          9:"draw_returned_busy",10:"state_restoration_mismatch",11:"original_restoration_mismatch",
          12:"ambiguous_destination_output"}
 
-def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False):
+def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,normalized=False,retained_dest=None):
+    if retained_dest is not None and (pixels or normalized):raise PatchError("Separate retained draw stage required")
     norm_state=state+(P.SIZE-SIZE if pixels else 0)
     def a(k):return u32(state+k)
     def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
@@ -68,12 +69,18 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
     def operation():
         # B has positively read back the new source target. Allocate a
         # separate destination; never use an original game resource here.
+        if retained_dest is not None:
+            load(retained_dest);c.emit(b"\x85\xc0");je("draw_allocate_dest")
+            store(DEST);jump("draw_check_dest")
+            c.label("draw_allocate_dest")
         for v in (state+DEST,cfg["color_format"],720,1280):push(v)
         call("depth");store(DEST_HR);c.emit(b"\x85\xc0");c.jump(b"\x0f\x88","draw_dest_fail")
+        if retained_dest is not None:c.label("draw_check_dest")
         load(DEST);c.emit(b"\x85\xc0");je("draw_dest_null")
         for k in (scene_texture,scene_view,scene_depth,B.ORIGINAL_TARGET,B.ORIGINAL_DEPTH):
             c.emit(b"\x3b\x05"+a(k));je("draw_dest_alias")
         put(DEST_OWNED,1)
+        if retained_dest is not None:store(retained_dest)
         clear(0xff4080c0);idle("draw_operation_end",4)
         for i,v in enumerate((0,0,1280,720,0,0x3f800000)):put(OUTPUT_VIEWPORT+i*4,v)
         push(0);pushmem(DEST);call("set_target")
@@ -146,10 +153,11 @@ def emit(c,state,apis,cfg,scene_texture,scene_view,scene_depth,*,pixels=False,no
         P.emit(c,state,apis,cfg,DEST)
         cmp(P.STATUS,2);c.jump(b"\x0f\x84","draw_finish")
         c.label("pixel_release")
-    pushmem(DEST);call("release");put(DEST_RELEASED,1)
+    if retained_dest is None:
+        pushmem(DEST);call("release");put(DEST_RELEASED,1)
     c.label("draw_finish");put(DEST,0);put(PIXEL,0)
 
-def summarize(raw,allocation,cfg,*,pixels=False,normalized=False):
+def summarize(raw,allocation,cfg,*,pixels=False,normalized=False,retain_destination=False):
     if len(raw)!=(N.SIZE+(P.SIZE-SIZE if pixels else 0) if normalized else P.SIZE if pixels else SIZE):raise PatchError("Incomplete offscreen draw observation")
     status,q,dest,hr,owned,released,clears,draw,idles,pixel,refs,rr=struct.unpack_from("<12I",raw,STATUS)
     retained=pixels and struct.unpack_from("<I",raw,P.STATUS)[0]==2
@@ -158,7 +166,7 @@ def summarize(raw,allocation,cfg,*,pixels=False,normalized=False):
     sb_raw=bytes(48)+raw[SB_BASE+48:SB_BASE+S.SIZE]
     sb=S.summarize(sb_raw,{}, {**cfg,"dimensions":[1280,720]})
     if (status not in RESULTS or q not in (0,1) or dest or pixel or owned not in (0,1)
-        or released!=(0 if q or retained else owned) or clears>2 or draw not in (0,1) or idles>3
+        or released!=(0 if q or retained or retain_destination else owned) or clears>2 or draw not in (0,1) or idles>3
         or refs>4 or refs!=rr or idles!=clears+draw
         or (status==0 and any((q,owned,clears,draw,idles,refs)))
         or (status in (1,2,3,12) and (owned or clears or draw))
@@ -184,6 +192,7 @@ def summarize(raw,allocation,cfg,*,pixels=False,normalized=False):
             "idle_wait_calls_returned":idles,"destination_release_returned":bool(released),
             "resources_quarantined":bool(q),"restart_recommended":bool(q) or retained or status in (3,12),
             "private_destination_retained":bool(retained),
+            "destination_release_deferred_to_owner":bool(retain_destination and owned),
             "offscreen_output_dimensions":[1280,720],"test_pattern_aspect":"4:3",
             "nominal_destination_pixel_bytes":1280*720*G.COLOR[cfg["color_format"]],
             "pixels_verified":False,"gpu_completion_verified":False,
