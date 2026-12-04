@@ -6,10 +6,15 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare
     def run(self):
         try:
+            if self.surface_prepare:
+                from .surface_runtime_probe import prepare
+                path,out,kind=self.surface_prepare
+                result=prepare(path,out,kind,reviewed=True,stopped=self.isInterruptionRequested)
+                self.success.emit({"schema":"xbetune-surface-probe-prepared-v1","output_directory":str(out),"descriptor":result});return
             if self.heartbeat:
                 self.run_heartbeat();return
             from . import debug_configuration as DC
@@ -77,6 +82,7 @@ class DebuggerTab(W.QWidget):
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         self.runtime_btn=W.QPushButton("Read active INI runtime state…");self.runtime_btn.clicked.connect(self.read_runtime);v.addWidget(self.runtime_btn)
         self.heartbeat_btn=W.QPushButton("Connect reviewed overlay…");self.heartbeat_btn.clicked.connect(self.start_heartbeat);v.addWidget(self.heartbeat_btn)
+        self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
         row=W.QHBoxLayout()
         self.arena_btn=W.QPushButton("Sample arena usage from running XBE…");self.arena_btn.clicked.connect(self.read_arena);row.addWidget(self.arena_btn)
         self.stop_btn=W.QPushButton("Stop sampling");self.stop_btn.setEnabled(False);self.stop_btn.clicked.connect(self.stop_arena);row.addWidget(self.stop_btn);v.addLayout(row)
@@ -120,7 +126,7 @@ class DebuggerTab(W.QWidget):
         self.worker.finished.connect(self.ready);self.worker.start()
     def ready(self):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
-        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.pending_checkpoint=None
+        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.pending_checkpoint=None
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -140,7 +146,27 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts),configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def stop_arena(self):
-        if self.busy() and (self.worker.arena or self.worker.heartbeat):self.worker.requestInterruption()
+        if self.busy() and (self.worker.arena or self.worker.heartbeat or self.worker.surface_prepare):self.worker.requestInterruption()
+    def prepare_surface(self):
+        if self.busy():return
+        from pathlib import Path
+        from uuid import uuid4
+        source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
+        if not source:return
+        choices=["Render-target binding requests","Surface creation dimensions and format"]
+        selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
+        if not ok:return
+        root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
+        if not root:return
+        if W.QMessageBox.question(self,"Reviewed experiment","Create a separate diagnostic copy only when the exact named SDK call and unused storage can be identified? No render-target allocation or argument modification is performed. Test this copy separately; results are requested API arguments, not confirmed active GPU targets.")!=W.QMessageBox.Yes:return
+        out=Path(root)/("xbetune-surface-"+uuid4().hex[:12])
+        self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
+        for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
+                  self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
+        self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,"binding" if selected==choices[0] else "creation"))
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
     def start_heartbeat(self):
         if self.busy():return
         candidate,_=W.QFileDialog.getOpenFileName(self,"Select reviewed heartbeat overlay XBE","","Xbox executable (*.xbe)")
@@ -152,7 +178,7 @@ class DebuggerTab(W.QWidget):
         if W.QMessageBox.question(self,"Enable connection indicator",
             "Connect only to your own debug-enabled Xbox running this reviewed candidate. XBETune will revalidate its generated code and write only its dedicated four-byte heartbeat sequence, approximately once per second, for up to 30 minutes or until stopped. The guest turns red after the heartbeat expires. Unsupported monitors remain offline.")!=W.QMessageBox.Yes:return
         self.probe_path=None;self.snapshot=None;self.pending_checkpoint=None
-        for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,
+        for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Validating local candidate and connecting to overlay…")
         self.worker=QueryWorker(self.host.text(),self,heartbeat=(parent,candidate,path))
@@ -225,6 +251,8 @@ class DebuggerTab(W.QWidget):
             except (OSError,ValueError) as e:W.QMessageBox.warning(self,"Memory checkpoint not saved",str(e))
             return
         self.snapshot=result
+        if result.get("schema")=="xbetune-surface-probe-prepared-v1":
+            self.out.setPlainText("Separate copy prepared. Run the matching executable on your test Xbox and use Read stage probe from running Xbox to select its local .xbetune-probe.json.\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-heartbeat-session-v1":
             state="CONNECTED" if result.get("guest_connected_verified") else "OFFLINE / awaiting guest acknowledgement"
             if result.get("status")=="stopped":state="STOPPED — guest heartbeat expires locally"
