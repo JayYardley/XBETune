@@ -168,6 +168,22 @@ class AutomaticWindow(W.QMainWindow):
         if p:
             try:self.resume_session(Path(p).parent)
             except Exception as e:self.error(str(e))
+    def edit_hardware_ini(self):
+        if self.busy() or not self.session or self.session["phase"]!="test":return
+        try:
+            from . import patch_config as config
+            from .hardware_config_ui import HardwareProfileDialog
+            _,m=P.current_manifest(self.folder,self.session)
+            c=self.session["current"];directory=Path(self.folder)/c["directory"]
+            if c["key"].startswith("multi:"):descriptor=m.get("configuration");rows=m["members"]
+            else:descriptor=c.get("configuration");rows=[config.single_row(c["configuration_path"],m)]
+            if not descriptor or descriptor.get("runtime_contract")!=2:
+                W.QMessageBox.information(self,tr("Hardware INI defaults"),tr("This older test has no hardware declaration contract. Create a new test."));return
+            d=HardwareProfileDialog(directory,descriptor,rows,self)
+            if d.exec() and d.result_path:
+                self.status.setText(tr("Separate INI revision saved. Original test unchanged."))
+                G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(d.result_path)))
+        except Exception as exc:self.error(str(exc))
     def render(self):
         self.clear_actions();self.busy_bar.hide();self.output.hide();self.retry_btn.hide()
         self.online_warning.setVisible(bool(self.session and self.session.get("phase") in ("prepare","test","complete","blocked","exhausted")))
@@ -186,6 +202,10 @@ class AutomaticWindow(W.QMainWindow):
         if not s.get("hardware_confirmed") or not P.profile_ready(s.get("hardware")):
             self.step.setText(tr("Target Xbox"));self.title.setText(tr("Confirm your testing hardware"));self.description.setText(tr("Older sessions must be confirmed before continuing. Start a new session if your testing hardware has changed."));self.button("Confirm target Xbox…",self.confirm_session,True);self.button("Start another game",self.new_game);return
         phase=s["phase"];attempt=1+sum(h["key"]!="baseline" for h in s["history"])
+        if phase=="test" and (s["current"].get("configuration") or {}).get("runtime_contract")==2:
+            self.button("Hardware INI defaults…",self.edit_hardware_ini)
+        elif phase=="test" and str(s["current"].get("key","")).startswith("multi:"):
+            self.button("Hardware INI defaults…",self.edit_hardware_ini)
         scope=s.get("executable_scope") or {}
         coverage=s.get("multi_summary")
         if coverage:

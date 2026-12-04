@@ -68,7 +68,8 @@ def revised_copy(source_dir,descriptor,rows,destination,overrides):
     if descriptor.get("runtime_contract")!=2:raise ConfigError("Hardware contract v2 required")
     C.verify(source_dir,descriptor,rows)
     default=validate(descriptor["hardware_defaults"])
-    merged={**descriptor.get("hardware_overrides",{}),**overrides}
+    if not isinstance(overrides,dict):raise ConfigError("Invalid hardware overrides")
+    merged={**descriptor.get("hardware_overrides",{}),**{k:validate(v) for k,v in overrides.items()}}
     data=C.render(rows,descriptor["name"],hardware_defaults=default,hardware_overrides=merged)
     dest=Path(destination)
     if dest.resolve()==Path(source_dir).resolve():raise ConfigError("Create a separate configuration revision")

@@ -82,6 +82,20 @@ def test_native_adapter_read_only_and_fallback(library):
     assert run()==(0,77) and len(state["events"])==1
     state["open_status"]=0;state["raw"]=("["+d["section"]+"]\nenabled=1\n").encode();state["close_status"]=1
     assert run()==(0,77)
+    class HW(ctypes.Structure):
+        _fields_=[(name,U) for name in ("cpu_hz","ram_mb","gpu_hz","timing_mode")]
+    load=library.xbt_load_hardware
+    load.argtypes=[ctypes.POINTER(K),ctypes.c_char_p,U,V,U,V,U,ctypes.POINTER(HW)]
+    load.restype=ctypes.c_int
+    state["close_status"]=0
+    state["raw"]=("["+d["section"]+"]\ncpu_hz=1400000000\nram_mb=128\ngpu_hz=0\ntiming_mode=1\n").encode()
+    out=HW(733333333,64,0,0)
+    assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==1
+    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(1400000000,128,0,1)
+    state["close_status"]=1
+    out=HW(733333333,64,0,0)
+    assert load(ctypes.byref(k),blob,len(blob),path,len(path),scratch,len(scratch),ctypes.byref(out))==0
+    assert (out.cpu_hz,out.ram_mb,out.gpu_hz,out.timing_mode)==(733333333,64,0,0)
 
 
 def test_atomic_hardware_profile_parser(library):
