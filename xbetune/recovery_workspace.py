@@ -60,6 +60,11 @@ def active_arena(root,source_sha256):
 
 def active_trial(root,source_sha256):
     """Resolve the active arena and trial, retaining legacy workspace paths."""
+    root=Path(root)
+    multi=root/"multi-heap"
+    if multi.exists():
+        if multi.is_symlink() or not (multi/"reduced.xbe.xbetune-lab.json").is_file():raise ValueError("Incomplete combined heap trial")
+        return multi
     root=active_arena(root,source_sha256);pointer=root/"active-trial.json"
     if not pointer.exists():return root
     if pointer.is_symlink():raise ValueError("Invalid active trial pointer")
@@ -118,6 +123,7 @@ class Workspace:
         self.res=Analyzer(self.x,symbols=False).run()
         self.combined=self.root/"combined-720p.xbe"
         self.set_arena(active_arena(self.root,self.x.sha256()))
+        self.set_trial(active_trial(self.root,self.x.sha256()))
     def set_arena(self,arena):
         self.arena_root=arena
         self.descriptor=arena/"arena.xbe.xbetune-probe.json"
@@ -151,7 +157,7 @@ class Workspace:
             raise
         return identity
     def next_arena_option(self,session_path=None):
-        if self.combined.exists():return None
+        if self.combined.exists() or self.trial.name=="multi-heap":return None
         if session_path is None:
             if self.phase()!="reduce" or self.plan()["status"]!="no_reduction_candidate":return None
         else:
@@ -225,7 +231,7 @@ class Workspace:
         return arena_resize.export(self.x,self.res,self.descriptor,self.samples(),self.trial/"reduced.xbe",reviewed=reviewed,attested=True,ram_mib=self.ram,**settings)
     def retry_option(self,session_path):
         from . import guided_heap,heap_comparison
-        if self.combined.exists():return None
+        if self.combined.exists() or self.trial.name=="multi-heap":return None
         ids=heap_comparison.identity(self.x,self.res,self.manifest)
         pair=self.verified_pair()
         session=guided_heap.Session.restore(pair,session_path)
@@ -264,6 +270,18 @@ class Workspace:
             raise
         self.set_trial(trial)
         return result
+    def multi_option(self):
+        from . import multi_arena as M
+        if self.combined.exists() or (self.root/M.DIRECTORY).exists():return None
+        return M.choices(self.root,self.x,self.res,self.ram)
+    def prepare_multi(self,*,reviewed=False):
+        from . import multi_arena as M
+        if reviewed is not True:raise ValueError("Review both arena reductions")
+        refs=self.multi_option()
+        if not refs:raise ValueError("No two eligible independently tested arenas")
+        manifest=M.export(self.x,self.res,self.root,refs,reviewed=True)
+        self.set_trial(manifest.parent)
+        return manifest
     def prepare_pair(self,*,reviewed=False):
         return paired_pages.prepare(self.x,self.res,self.manifest,self.pair.parent,reviewed=reviewed)
     def verified_pair(self):

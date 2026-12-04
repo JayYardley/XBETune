@@ -86,14 +86,13 @@ def load_pair(x,res,manifest,pair_path):
             raise ValueError("Diagnostic executable or descriptor changed")
     # Local-only signatures distinguish the two builds, whose diagnostic
     # hook and wrapper bytes are deliberately identical.
-    m=heap_reduction.load_json(manifest)
-    arenas=[a for a,_ in arena_multi.groups(x,res)
-            if m["patch_ids"]==[f"arena-reduction-{a.call:x}-size",f"arena-reduction-{a.call:x}-end"]]
-    if len(arenas)!=1:raise ValueError("Missing unique reduced arena identity")
-    a=arenas[0];ins=res.disasm_function(a.call)
-    i=next((i for i,v in enumerate(ins) if v[0]==a.call),-1)
-    if i<1 or i+3>=len(ins):raise ValueError("Missing capacity instruction signatures")
-    spans=[(ins[j][0],ins[j][1]) for j in (i-1,i+3)]
+    _,_,recipes=C.identity(x,res,manifest,with_recipes=True)
+    if len(recipes) not in (2,4):raise ValueError("Missing verified capacity instruction signatures")
+    spans=[]
+    for r in recipes:
+        if r.id.endswith("-size"):spans.append((r.va-1,5))
+        elif r.id.endswith("-end"):spans.append((r.va-2,6))
+        else:raise ValueError("Unexpected capacity recipe")
     signatures={name:[(va,session.xbe.read_va(va,n)) for va,n in spans] for name,(session,_) in outputs.items()}
     if any(a[0]!=b[0] or not a[1] or not b[1] or a[1]==b[1] for a,b in zip(signatures["original"],signatures["reduced"])):
         raise ValueError("Diagnostic role cannot be distinguished by capacity instructions")

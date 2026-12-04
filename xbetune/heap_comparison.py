@@ -19,6 +19,9 @@ METHODS=("kernel_physical_pages","external_physical_pages")
 
 def identity(x,res,manifest_path,*,with_recipes=False):
     p=Path(manifest_path);m=heap_reduction.load_json(p)
+    if m.get("stage")=="multi-arena-reduction-only":
+        from .multi_arena import identity as combined_identity
+        return combined_identity(x,res,p,with_recipes=with_recipes)
     if res.xbe.sha256()!=x.sha256() or m.get("schema")!="xbetune-lab-v1" or m.get("stage")!="arena-reduction-only" or m.get("source_sha256")!=x.sha256() or m.get("target_resolution")!=[] or m.get("active_mode")!="original":
         raise ValueError("Select the isolated heap-only manifest for the scanned original")
     name=m.get("output_filename")
