@@ -29,6 +29,11 @@ HISTORY=80
 HISTORY_COUNT=24
 ADV_HEADER=HISTORY+4*HISTORY_COUNT
 GRAPH_HEIGHT=26
+HEARTBEAT_OFFLINE=0xffe34b4b
+HEARTBEAT_CONNECTED=0xff36d36b
+HEARTBEAT_WORDS=8
+# sequence (host-owned); seen, expiry tick, last tick, clock seen, status (guest-owned)
+HB_SEQ,HB_SEEN,HB_LO,HB_HI,HB_LAST_LO,HB_LAST_HI,HB_CLOCK,HB_STATUS=range(0,32,4)
 
 def header(mode):return ADV_HEADER if mode=="advanced" else HEADER
 def strip_height(mode):return STRIP_HEIGHT*4+GRAPH_HEIGHT if mode=="advanced" else STRIP_HEIGHT
@@ -52,16 +57,74 @@ def labels(x,y,s,mode="basic"):
         result+=label_rects("MS",x+2*s,y+(4*STRIP_HEIGHT+1)*s,s)
     return result
 
-def initial_state(x,y,s,mode="basic",*,fb_est=None):
+def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False):
     fixed=labels(x,y,s,mode)
     initial=struct.pack("<8I",0,0,0,0,0,0xffffffff,0xffffffff,len(fixed))
     if mode=="advanced":
         if fb_est is not None and (type(fb_est)!=int or not 0<=fb_est<=999):raise PatchError("Invalid framebuffer estimate")
         initial+=u32(0xffffffff)*4+u32(0xffffffff if fb_est is None else fb_est)+u32(0xffffffff)
         initial+=bytes(24)+u32(0xffffffff)*HISTORY_COUNT
-    return initial+b"".join(struct.pack("<4i",*r) for r in fixed)+bytes((len(mode_sources(mode))*21+(HISTORY_COUNT if mode=="advanced" else 0))*16)
+    initial+=b"".join(struct.pack("<4i",*r) for r in fixed)+bytes((len(mode_sources(mode))*21+(HISTORY_COUNT if mode=="advanced" else 0))*16)
+    if heartbeat:
+        # PC label is the connection indicator. Geometry is outside the
+        # numeric rectangle cache and never rewritten by the cache builder.
+        initial+=bytes(HEARTBEAT_WORDS*4)+b"".join(struct.pack("<4i",*r) for r in heartbeat_rects(x,y,s))
+    return initial
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False):
+def heartbeat_rects(x,y,s):
+    return label_rects("PC",x+2*s,y+s,s)
+
+def heartbeat_offset(x,y,s,mode):
+    return len(initial_state(x,y,s,mode))
+
+def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode):
+    """Observe one dedicated sequence word with guest-clock expiry.
+
+    The producer may only write HB_SEQ. The other words are guest-owned.
+    No network thread, additional buffer or generic memory-write API.
+    """
+    base=state+heartbeat_offset(x,y,scale,mode)
+    def a(k):return u32(base+k)
+    def setword(k,n):c.emit(b"\xc7\x05"+a(k)+u32(n))
+    # Frequency was checked by the normal overlay initialization.
+    c.emit(b"\xa1"+u32(state+FREQ)+b"\x85\xc0")
+    c.jump(b"\x0f\x84","hb_invalid")
+    c.emit(b"\x3d"+u32(1000000000))
+    c.jump(b"\x0f\x87","hb_invalid")
+    c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7")
+    # Detect backward clock movement using all 64 bits.
+    c.emit(b"\x83\x3d"+a(HB_CLOCK)+b"\x00")
+    c.jump(b"\x0f\x84","hb_first")
+    c.emit(b"\x2b\x05"+a(HB_LAST_LO)+b"\x1b\x15"+a(HB_LAST_HI))
+    c.jump(b"\x0f\x82","hb_invalid")
+    c.jump(b"\xe9","hb_clock_ready")
+    c.label("hb_first");setword(HB_CLOCK,1)
+    c.label("hb_clock_ready")
+    c.emit(b"\x89\x35"+a(HB_LAST_LO)+b"\x89\x3d"+a(HB_LAST_HI))
+    c.emit(b"\xa1"+a(HB_SEQ)+b"\x85\xc0")
+    c.jump(b"\x0f\x84","hb_invalid")
+    c.emit(b"\x3b\x05"+a(HB_SEEN))
+    c.jump(b"\x0f\x84","hb_age")
+    c.emit(b"\xa3"+a(HB_SEEN)+b"\x89\x35"+a(HB_LO)+b"\x89\x3d"+a(HB_HI))
+    setword(HB_STATUS,1);c.jump(b"\xe9","hb_color")
+    c.label("hb_age")
+    c.emit(b"\x89\xf0\x89\xfa\x2b\x05"+a(HB_LO)+b"\x1b\x15"+a(HB_HI)+b"\x85\xd2")
+    c.jump(b"\x0f\x85","hb_expired")
+    c.emit(b"\x6b\x0d"+u32(state+FREQ)+b"\x03\x39\xc8")
+    c.jump(b"\x0f\x82","hb_color")
+    c.label("hb_expired");setword(HB_STATUS,0);c.jump(b"\xe9","hb_color")
+    c.label("hb_invalid")
+    c.emit(b"\xa1"+a(HB_SEQ)+b"\xa3"+a(HB_SEEN))
+    setword(HB_CLOCK,0);setword(HB_STATUS,0)
+    c.label("hb_color")
+    c.emit(b"\xb8"+u32(HEARTBEAT_OFFLINE)+b"\x83\x3d"+a(HB_STATUS)+b"\x01")
+    c.jump(b"\x0f\x85","hb_draw")
+    c.emit(b"\xb8"+u32(HEARTBEAT_CONNECTED))
+    c.label("hb_draw")
+    c.emit(b"\x6a\x00\x6a\x00\x50\x68"+u32(flags)+b"\x68"+u32(base+HEARTBEAT_WORDS*4)+b"\x68"+u32(len(heartbeat_rects(x,y,scale))))
+    c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
+
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False):
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
     sources=mode_sources(mode);h=header(mode)
     fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[]
@@ -175,6 +238,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     # Single colour-only operation, no background fill and no depth/stencil.
     c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
+    if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode)
     mov(LOCK,0)
     c.label("done");c.emit(b"\x61\x9d\xe9")
     c.emit(_rel32(cave+len(c.data)-1,target))
@@ -191,7 +255,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         rects=glyph_rects(digit,0,0,scale)
         result.extend(bytes([len(rects)])+b"".join(bytes(r) for r in rects)+bytes((7-len(rects))*4))
     max_code,max_state=LIMITS[mode]
-    if len(result)>max_code or len(initial_state(x,y,scale,mode))>max_state:raise PatchError("Overlay budget exceeded")
+    if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat))>max_state:raise PatchError("Overlay budget exceeded")
     return bytes(result),instructions
 
 def named_clear(res):
@@ -266,19 +330,19 @@ def allocator_candidate(x,res):
         except PatchError:continue
     return None
 
-def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic"):
+def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False):
     site,old,target,callee,slots=identity(x,res)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None)
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat)
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
         ac,slot,ordinal,old_alloc=allocator;wrapper=cave+len(payload)
         payload+=alloc_blob(wrapper,slot,state+OBS,ordinal)
         extra=[("alloc-hook",ac,old_alloc,b"\xe8"+_rel32(ac,wrapper)+b"\x90")]
-    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None)
+    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat)
     if len(payload)>LIMITS[mode][0]:raise PatchError("Overlay and allocator wrapper exceed code budget")
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
     spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots]]
@@ -291,10 +355,10 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     members=[("state",state,before,data),("code",cave,pad,payload),("hook",call,old,b"\xe8"+_rel32(call,cave))]+extra
     return [Recipe(key+"-"+name,"Optional compact FPS and free RAM diagnostics",va,a,b,category="diagnostics",group=key,depends_on=[key+"-"+other for other,*_ in members if other!=name]) for name,va,a,b in members]
 
-def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic"):
+def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False):
     call,_,target,clear,slots=identity(x,res)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None)[0]);size=len(initial_state(origin_x,origin_y,scale,mode))
+    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat))
     avoid=[(call,call+5)]+[(v,v+4) for v in slots]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -304,7 +368,7 @@ def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="b
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             try:
-                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode)
-                return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":1,"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
+                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat)
+                return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue
     raise PatchError("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")
