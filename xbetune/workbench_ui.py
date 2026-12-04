@@ -107,6 +107,8 @@ class WorkbenchTab(W.QWidget):
             row=W.QWidget();r=W.QHBoxLayout(row);r.setContentsMargins(0,0,0,0);r.addWidget(field);b=W.QPushButton(tr("Browse…"))
             b.clicked.connect(lambda _,f=field,d=folder:self.browse(f,d));r.addWidget(b);form.addRow(label,row)
         self.seconds=W.QSpinBox();self.seconds.setRange(1,300);self.seconds.setValue(25);form.addRow(tr("Seconds per variant"),self.seconds);v.addLayout(form)
+        from .xemu_firmware_ui import configure_firmware
+        setup=W.QPushButton(tr("xemu testing setup…"));setup.clicked.connect(lambda:configure_firmware(self));v.addWidget(setup)
         self.run=W.QPushButton(tr("Run campaign in xemu"));self.run.clicked.connect(self.run_campaign);v.addWidget(self.run)
         self.iterate=W.QPushButton("Automatically refine and retest (up to 12 runs)…");self.iterate.clicked.connect(self.run_adaptive);v.addWidget(self.iterate)
         self.stop=W.QPushButton(tr("Stop after current operation"));self.stop.clicked.connect(self.stop_campaign);self.stop.setEnabled(False);v.addWidget(self.stop)
@@ -135,10 +137,12 @@ class WorkbenchTab(W.QWidget):
         if not all(f.text().strip() for f in (self.game,self.packer,self.emulator)):
             return W.QMessageBox.warning(self,"Missing paths","Choose the extracted game, packer and xemu first")
         if W.QMessageBox.question(self,"Start campaign","Pack and run each new test image sequentially? This uses disk space and launches your selected xemu executable.")!=W.QMessageBox.StandardButton.Yes:return
+        if self.ram.currentText() not in ("64","128"):
+            W.QMessageBox.warning(self,"Unsupported emulator profile","xemu supports 64 or 128 MB here. Use the real Xbox debugger for other hardware configurations.");return
         from .xemu_firmware_ui import require_firmware
         firmware=require_firmware(self)
         if firmware is None:return
-        self.worker=CampaignWorker(list(self.records),self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,firmware=firmware,ram_mb=128 if self.ram.currentText()=="128" else 64)
+        self.worker=CampaignWorker(list(self.records),self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,firmware=firmware,ram_mb=int(self.ram.currentText()))
         self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.stop.setEnabled(True);self.worker.start()
@@ -162,10 +166,12 @@ class WorkbenchTab(W.QWidget):
         self.source_sha=self.host.xbe.sha256();self.baseline_trace=None;self.queue.clear()
         args=(self.host.xbe,match if match else self.host.res,self.profile(),tuple(self.target.currentData()),folder)
         external=QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool)
+        if self.ram.currentText() not in ("64","128"):
+            W.QMessageBox.warning(self,"Unsupported emulator profile","xemu supports 64 or 128 MB here. Use the real Xbox debugger for other hardware configurations.");return
         from .xemu_firmware_ui import require_firmware
         firmware=require_firmware(self)
         if firmware is None:return
-        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=("known" if match else "generated",args,external),firmware=firmware,ram_mb=128 if self.ram.currentText()=="128" else 64)
+        self.worker=CampaignWorker([],self.game.text(),self.packer.text(),self.emulator.text(),self.seconds.value(),self,adaptive=("known" if match else "generated",args,external),firmware=firmware,ram_mb=int(self.ram.currentText()))
         self.worker.progress.connect(lambda msg:self.host.statusBar().showMessage(msg))
         self.worker.result.connect(self.record_result);self.worker.failed.connect(lambda msg:self.queue.addTopLevelItem(W.QTreeWidgetItem(["Run","Error",msg])))
         self.worker.finished.connect(self.finished);self.create.setEnabled(False);self.run.setEnabled(False);self.iterate.setEnabled(False);self.stop.setEnabled(True);self.worker.start()

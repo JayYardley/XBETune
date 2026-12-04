@@ -90,6 +90,9 @@ class AutomaticWindow(W.QMainWindow):
         top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand);top.addStretch()
         self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
         menu=W.QMenu(self.settings_btn);menu.addAction(tr("Test hardware…"),self.configure_hardware)
+        from .xemu_firmware_ui import configure_firmware
+        menu.addAction(tr("xemu testing setup…"),lambda:configure_firmware(self))
+        menu.addAction(tr("Real Xbox runtime debugger…"),self.open_hardware_debugger)
         menu.addAction(tr("Testing tools…"),lambda:ToolDialog(self).exec());menu.addAction(tr("Test output folder…"),self.choose_storage)
         menu.addAction(tr("Resume saved test…"),self.pick_session);menu.addAction(tr("Advanced research tools…"),self.open_advanced)
         menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
@@ -593,7 +596,10 @@ class AutomaticWindow(W.QMainWindow):
             from .xemu_firmware import launch_private
             firmware=require_firmware(self)
             if firmware is None:return
-            self.render();launch_private(exe,disc,firmware,128 if self.profile.get("ram_mb")==128 else 64)
+            ram=self.session["hardware"].get("ram_mb")
+            if ram not in (64,128):
+                W.QMessageBox.warning(self,tr("Unsupported emulator profile"),tr("Confirm a 64 or 128 MB test profile before launching xemu. Physical Xbox testing remains available."));return
+            self.render();launch_private(exe,disc,firmware,ram)
         except (OSError,ValueError) as exc:self.error(str(exc))
     def configure_hardware(self):
         if self.session:
@@ -609,6 +615,12 @@ class AutomaticWindow(W.QMainWindow):
         from .gui import MainWindow
         self.advanced=MainWindow(self.kb_path);self.advanced.setAttribute(C.Qt.WA_DeleteOnClose)
         self.advanced.destroyed.connect(self.return_from_advanced);self.advanced.show();self.hide()
+    def open_hardware_debugger(self):
+        if self.busy():return
+        self.open_advanced()
+        if self.advanced is not None:
+            self.advanced.workbench.pages.setCurrentWidget(self.advanced.workbench.debugger)
+            self.advanced.tabs.setCurrentWidget(self.advanced.workbench)
     def return_from_advanced(self,*_):
         self.advanced=None;self.show()
     def error(self,message):

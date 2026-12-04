@@ -33,3 +33,5 @@ An existing enabled manual viewport size row can be edited with width/height con
 ## Local emulator inputs and physical hardware testing
 
 All guided and advanced GUI xemu entrypoints now prompt for a local firmware profile when missing. Use explicit private per-run config and HDD snapshot; never include firmware paths or contents in shared reports. This does not replace the physical Xbox XBDM runtime debugger, its stage probes or arena/memory checkpoint measurements. Native texture pixel capture and actual console validation remain outstanding; the existing NV2A traces remain surface evidence only. The CLI isolated runner already accepts explicit files; older low-level trace API calls without a supplied profile retain their existing xemu-configuration behavior for compatibility.
+
+The official setup guide is https://xemu.app/docs/getting-started/ . Use the confirmed session RAM for guided testing and refuse unsupported emulator RAM profiles. The physical debugger is now directly accessible from guided Settings and Test Lab; no emulator firmware validation runs on that path. Exact Windows verification and real xemu/console tests remain pending.

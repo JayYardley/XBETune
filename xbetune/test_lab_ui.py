@@ -285,6 +285,7 @@ class TestLabTab(W.QWidget):
         b=W.QPushButton(tr("Open a previously created test…"));b.clicked.connect(self.open_test);play.insertWidget(1,b)
         b=W.QPushButton(tr("Install or locate xemu / disc tools…"));b.clicked.connect(self.manage_tools);play.addWidget(b)
         b=W.QPushButton(tr("Automated test campaigns…"));b.clicked.connect(lambda:self.open_workbench(2));play.addWidget(b)
+        b=W.QPushButton(tr("Real Xbox runtime debugger…"));b.clicked.connect(self.open_hardware_debugger);play.addWidget(b)
         play.addStretch()
         b=W.QPushButton(tr("Continue to results"));b.clicked.connect(lambda:self.stack.setCurrentIndex(3));play.addWidget(b)
         b=W.QPushButton(tr("View experiment history"));b.clicked.connect(lambda:self.open_workbench(3));results.addWidget(b)
@@ -662,6 +663,12 @@ class TestLabTab(W.QWidget):
     def manage_tools(self):
         from .tool_manager_ui import ToolDialog
         ToolDialog(self).exec()
+
+    def open_hardware_debugger(self):
+        host=self.window()
+        if hasattr(host,"workbench"):
+            host.workbench.pages.setCurrentWidget(host.workbench.debugger)
+            host.tabs.setCurrentWidget(host.workbench)
 
     def open_workbench(self,index):
         host=self.window()

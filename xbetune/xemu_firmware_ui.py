@@ -20,12 +20,12 @@ def configure_firmware(parent):
     dialog.resize(650, 300)
     layout = W.QVBoxLayout(dialog)
     note = W.QLabel(tr("Supply your own Xbox MCPX boot ROM and flash BIOS, as required by xemu. "
-                       "Choose a dedicated test HDD image. An EEPROM is optional. "
+                       "Choose a compatible BIOS and dedicated test HDD image. An EEPROM is optional. "
                        "Files stay on your computer; nothing is uploaded or included in reports. "
                        "Real Xbox debugging does not need these files."))
     note.setWordWrap(True)
     layout.addWidget(note)
-    link = W.QLabel('<a href="https://xemu.app/docs/required-files/">xemu required files and setup guide</a>')
+    link = W.QLabel('<a href="https://xemu.app/docs/getting-started/">xemu required files and setup guide</a>')
     link.setOpenExternalLinks(True)
     layout.addWidget(link)
     form = W.QFormLayout()
