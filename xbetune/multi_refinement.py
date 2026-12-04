@@ -12,6 +12,7 @@ from . import multi_game as M
 from .multi_live import read_json,update_summary
 from .surface_ledger import clean as clean_ledger
 from .runtime_readback import load
+from .patch import PatchError
 
 MAX_BUNDLES=16
 MAX_RUNS=16
@@ -117,7 +118,7 @@ def collect(folder,s,manifest):
                 for tid,value in run.items():
                     old=leads.get(tid)
                     if old is None or rank(value)>rank(old):leads[tid]=value
-        except (OSError,ValueError,KeyError,TypeError,RuntimeError,AttributeError) as exc:
+        except (PatchError,OSError,ValueError,KeyError,TypeError,RuntimeError,AttributeError) as exc:
             warnings.append((bundle.name+": "+str(exc))[:300])
     return leads,warnings[:MAX_BUNDLES]
 
