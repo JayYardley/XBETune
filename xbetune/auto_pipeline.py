@@ -8,7 +8,7 @@ from .xbe import Xbe
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=50
+DEVELOPMENT_REVISION=51
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -342,6 +342,17 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
     folder=Path(folder)
     with source_game(s["source"],packer,converter) as (xbe,media):
         checked_source(s,xbe)
+        progress("Checking all game executables and possible launch relationships…")
+        from .game_scope import scope,summary
+        inventory=scope(xbe,media)
+        if stopped():return s,analysis
+        # Keep the full inventory separate from session/public reports.
+        # The bounded session stores only a summary and gate state.
+        atomic(folder/"executable-scope.json",inventory)
+        s["executable_scope"]={"source_kind":inventory["source_kind"],"member_count":len(inventory["members"]),"multi_executable":inventory["multi_executable"],"block_reason":inventory["block_reason"]}
+        if inventory["block_reason"]:
+            s["phase"]="blocked";s["message"]=inventory["block_reason"];s["details"]=summary(inventory)[:30]
+            s["development_revision"]=DEVELOPMENT_REVISION;save(folder,s);return s,analysis
         progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))

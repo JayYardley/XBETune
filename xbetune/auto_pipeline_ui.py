@@ -179,6 +179,15 @@ class AutomaticWindow(W.QMainWindow):
         if not s.get("hardware_confirmed") or not P.profile_ready(s.get("hardware")):
             self.step.setText(tr("Target Xbox"));self.title.setText(tr("Confirm your testing hardware"));self.description.setText(tr("Older sessions must be confirmed before continuing. Start a new session if your testing hardware has changed."));self.button("Confirm target Xbox…",self.confirm_session,True);self.button("Start another game",self.new_game);return
         phase=s["phase"];attempt=1+sum(h["key"]!="baseline" for h in s["history"])
+        scope=s.get("executable_scope") or {}
+        if phase=="blocked" and scope.get("block_reason"):
+            self.step.setText(tr("Game executable coverage"));self.title.setText(tr("This game needs a multi-executable review"))
+            self.description.setText(tr(scope["block_reason"])+"\n\n"+tr("The original game and previous test results are preserved."))
+            self.button("View executable inventory…",self.show_executable_scope)
+            self.button("Open complete game folder…",self.pick_folder,True)
+            self.button("Open game disc image…",self.pick_file)
+            if scope.get("source_kind")=="complete_media":self.button("Whole-game coverage tools…",self.open_scope_coverage)
+            self.status.setText(tr("No new patch was produced; whole-game compatibility is not established."));return
         if phase=="baseline":
             self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))
             self.description.setText(tr("Test the unmodified game on the Xbox or emulator you intend to use. If you already know it works on that setup, confirm below."))
@@ -397,6 +406,18 @@ class AutomaticWindow(W.QMainWindow):
             from .overlay_checkout import restore_clean
             restore_clean(self.folder,self.session);self.render()
         except Exception as e:self.error(str(e))
+
+    def show_executable_scope(self):
+        try:
+            info=json.loads((self.folder/"executable-scope.json").read_text(encoding="utf-8"))
+            from .game_scope import summary
+            dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Executable inventory"));dialog.setText(tr("Potential launch relationships — static evidence only"));dialog.setDetailedText("\n".join(summary(info)));dialog.exec()
+        except Exception as e:self.error(str(e))
+
+    def open_scope_coverage(self):
+        from .game_coverage_ui import GameCoverageDialog
+        path=Path(self.session["source"])
+        GameCoverageDialog(self,default_folder=str(path) if path.is_dir() else None,last_iso=str(path) if path.is_file() else None).exec()
 
     def loading(self,title):
         self.clear_actions();self.retry_btn.hide();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()

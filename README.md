@@ -21,6 +21,10 @@ These acknowledgements are permanent and must remain visible in the application 
 
 ---
 
+## Mandatory executable-scope check
+
+Automatic preparation now inventories every XBE in complete media and records a local `executable-scope.json` with relative paths, hashes and potential launch relationships. Loose launchers referencing other XBEs request complete media. Multi-XBE titles are routed to whole-game coverage review rather than silently patched as if `default.xbe` were the entire game. Full coordinated multi-XBE patch planning and normal launch-flow validation remain outstanding. Static references may be unused, debug-only or dynamically constructed; they do not prove a runtime launch.
+
 ## Whole-game xemu coverage (new experimental capability)
 
 **Home → Whole game / ISO / CCI…** or **720p Lab → Game coverage & unattended checks…** now inventories **every** `.xbe` in complete game media, not just `default.xbe`. It maps embedded references to other XBEs (with confidence labels), reports missing targets, and optionally attempts each executable in an isolated temporary XISO and time-limited xemu instance. The source game is never modified. `xdvdfs` is required for ISO extraction and repacking; CCI additionally requires a user-provided `xverter` converter. `-display none` NV2A traces are experimental, and target-sized surfaces **do not prove** native 720p scene rendering. See [Game coverage and headless tracing](docs/GAME-COVERAGE-HEADLESS.md) for commands, safety, and limitations.

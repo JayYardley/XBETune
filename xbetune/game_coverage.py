@@ -230,6 +230,31 @@ def _correlate_code_xrefs(xbe: Xbe, refs: list[LaunchReference]) -> None:
                 break
 
 
+def executable_references(xbe: Xbe) -> list[LaunchReference]:
+    """Mapped path leads only; retain the exact pointer into a longer string.
+    A path may begin inside an adjacent printable byte (e.g. C + D:\\game.xbe).
+    Only promote a suffix if there is corroborating immediate/call evidence.
+    """
+    refs=[]
+    for sec in xbe.sections:
+        if not sec.raw_size:continue
+        for ref in _references(xbe.section_bytes(sec)):
+            ref.at_file_offset+=sec.raw_addr
+            refs.append(ref)
+            if len(refs)>=128:break
+        if len(refs)>=128:break
+    suffixes=[]
+    for r in refs:
+        match=re.search(r'(?i)[a-z]:[\\/]',r.text)
+        if match and match.start()>0:
+            start=match.start()
+            suffixes.append((r,LaunchReference(r.text[start:],r.encoding,r.at_file_offset+start*(2 if r.encoding=='utf16le' else 1))))
+    _correlate_code_xrefs(xbe,refs+[v for _,v in suffixes])
+    for original,suffix in suffixes:
+        if suffix.possible_callsite_va and not original.possible_callsite_va:
+            refs[refs.index(original)]=suffix
+    return refs
+
 def scan_game_folder(folder: str | Path, *, source_name: str | None = None,
                      source_kind: str = 'folder') -> GameCoverage:
     selected = Path(folder)
@@ -243,6 +268,7 @@ def scan_game_folder(folder: str | Path, *, source_name: str | None = None,
         raise GameSourceError('No XBE executables found in the supplied game media')
     known = {p.relative_to(root).as_posix().casefold(): p.relative_to(root).as_posix()
              for p in xbe_paths}
+    if len(known)!=len(xbe_paths):raise GameSourceError("Ambiguous case-insensitive executable paths")
     entries = []
     missing = set()
     for file in xbe_paths:
@@ -260,12 +286,10 @@ def scan_game_folder(folder: str | Path, *, source_name: str | None = None,
             title = xbe.cert.title_name if xbe.cert else ''
             entry_va = f'0x{xbe.entry_point:08X}'
             valid, warning = True, ''
-        except (XbeError, ValueError, IndexError) as exc:
+        except (XbeError, ValueError, IndexError, struct.error) as exc:
             valid, tid, title, entry_va = False, None, '', None
             warning = f'Cannot parse executable: {exc}'
-        refs = _references(content) if valid else []
-        if valid:
-            _correlate_code_xrefs(xbe, refs)
+        refs = executable_references(xbe) if valid else []
         for ref in refs:
             target, state = _resolve_ref(rel, ref.text, known)
             ref.target, ref.state = target, state
