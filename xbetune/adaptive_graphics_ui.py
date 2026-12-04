@@ -5,6 +5,7 @@ from PySide6 import QtWidgets as W, QtCore
 from . import adaptive_graphics as ag
 from . import runtime_graphics as rg
 from . import overlay_graphics as og
+from . import compact_overlay as co
 from .patch import PatchSession, save_recipes
 from .xbe import Xbe
 
@@ -560,32 +561,38 @@ class AdaptiveGraphicsTab(W.QWidget):
         v.addWidget(self.external_telemetry)
         self.ov_fields={}
         for key,label in (("call","Before-present direct CALL VA"),("cave","Large executable padding VA"),
-                          ("state","16-byte writable zero storage VA"),("clear","Verified Clear function VA"),
-                          ("minimum","Minimum pages DWORD VA"),("flags","Verified colour-only Clear flags")):
+                          ("state","Writable overlay storage VA"),("clear","Verified Clear function VA"),
+                          ("flags","Verified colour-only Clear flags")):
             widget=W.QLineEdit(); widget.setPlaceholderText("0x…"); self.ov_fields[key]=widget; form.addRow(label,widget)
-        self.ov_w=W.QSpinBox(); self.ov_w.setRange(320,1920); self.ov_w.setValue(1280)
-        self.ov_h=W.QSpinBox(); self.ov_h.setRange(240,1080); self.ov_h.setValue(720)
+        self.ov_w=W.QSpinBox(); self.ov_w.setRange(320,1920); self.ov_w.setValue(640)
+        self.ov_h=W.QSpinBox(); self.ov_h.setRange(240,1080); self.ov_h.setValue(480)
         self.ov_x=W.QSpinBox(); self.ov_x.setRange(0,1920); self.ov_x.setValue(16)
         self.ov_y=W.QSpinBox(); self.ov_y.setRange(0,1080); self.ov_y.setValue(16)
-        self.ov_scale=W.QSpinBox(); self.ov_scale.setRange(1,4); self.ov_scale.setValue(2)
+        self.ov_scale=W.QSpinBox(); self.ov_scale.setRange(1,2); self.ov_scale.setValue(2)
         for label,widget in (("Render target width",self.ov_w),("Render target height",self.ov_h),("X",self.ov_x),("Y",self.ov_y),("Digit scale",self.ov_scale)):
             form.addRow(label,widget)
         v.addLayout(form)
-        self.ov_confirm=W.QCheckBox("Verified single-threaded once-per-frame hook, no live floating-point state, colour-only Clear ABI, render target and telemetry storage.")
+        self.overlay_suggest=W.QPushButton("Find compact overlay placement automatically")
+        self.overlay_suggest.clicked.connect(self.suggest_overlay);v.addWidget(self.overlay_suggest)
+        self.ov_confirm=W.QCheckBox("Verified single-threaded final-backbuffer hook, colour-only Clear ABI, no live floating-point/SIMD state, render target and unused storage. Timing and memory queries are safe here.")
         v.addWidget(self.ov_confirm)
         self.overlay_export=W.QPushButton("Export XBETune diagnostics overlay XBE…"); self.overlay_export.clicked.connect(self.export_overlay); v.addWidget(self.overlay_export)
         self.external_telemetry.toggled.connect(self.set_external_telemetry)
         self.set_external_telemetry(self.external_telemetry.isChecked())
-        info=W.QLabel("XBETUNE diagnostic strip: amber FPS and cyan minimum free MiB, white pixel-font labels, no opaque panel. Only glyph pixels are written; the game remains visible between them. Intended for a verified final backbuffer hook before presentation, so captured frames should include it. True alpha blending and hardware capture validation are outstanding. Optional; leave off when using Cerbios debug or another profiler.")
+        self.ov_info=W.QLabel("Compact XBETUNE: one foreground-only Clear per selected presentation call; cached FPS (presentation-call rate) and current free MiB updated approximately once per second. No textures, additional framebuffer or runtime allocation. Optional experimental adapter; actual FPS, rendering safety and overhead require hardware testing. Leave off when using Cerbios debug or another profiler.")
+        info=self.ov_info
+        for field in (*self.ov_fields.values(),self.ov_w,self.ov_h,self.ov_x,self.ov_y,self.ov_scale):
+            signal=field.textChanged if isinstance(field,W.QLineEdit) else field.valueChanged
+            signal.connect(lambda *_:self.ov_confirm.setChecked(False))
         info.setWordWrap(True); v.addWidget(info); v.addStretch()
         preview=W.QLabel();preview.setToolTip("Geometry preview on a sample background, not an Xbox screenshot")
         from PySide6 import QtGui
         pix=QtGui.QPixmap(og.STRIP_WIDTH*3,og.STRIP_HEIGHT*3)
         pix.fill(QtGui.QColor("#526f80"))
         painter=QtGui.QPainter(pix)
-        for rect in og.strip_labels(0,0,3):
+        for rect in co.labels(0,0,3):
             a,b,c,d=rect;painter.fillRect(a,b,c-a,d-b,QtGui.QColor("#e2e9f1"))
-        for row,values,color in ((0,(0,6,0),"#ffb347"),(1,(0,0,8),"#54d9df")):
+        for row,values,color in ((0,(0,6,0),"#e2e9f1"),(1,(0,0,8),"#e2e9f1")):
             for col,digit in enumerate(values):
                 for a,b,c,d in og.glyph_rects(digit,*og.digit_origin(0,0,3,row,col),3):
                     painter.fillRect(a,b,c-a,d-b,QtGui.QColor(color))
@@ -644,22 +651,35 @@ class AdaptiveGraphicsTab(W.QWidget):
         except Exception as exc:
             W.QMessageBox.warning(self,"Scalar patch refused",str(exc))
 
+    def suggest_overlay(self):
+        try:
+            if self.external_telemetry.isChecked() or not self.host.xbe or not self.host.res:raise ValueError("Scan the game and enable the optional overlay first")
+            fields,_,budget=co.suggest(self.host.xbe,self.host.res,self.ov_x.value(),self.ov_y.value(),self.ov_scale.value(),self.ov_w.value(),self.ov_h.value())
+            for key,value in zip(("call","cave","state","clear"),fields):self.ov_fields[key].setText(hex(value))
+            self.ov_fields["flags"].setText(hex(co.COLOR_FLAGS))
+            self.ov_confirm.setChecked(False)
+            self.ov_info.setText(f"Candidate: {budget['code_bytes']} bytes code/table + {budget['state_bytes']} bytes cached state; 1 colour-only Clear per selected presentation. No extra framebuffer. Verify target and ABI before export.")
+        except Exception as exc:W.QMessageBox.warning(self,"No compatible compact overlay",str(exc))
+
     def export_overlay(self):
         try:
             if self.external_telemetry.isChecked():raise ValueError("External telemetry selected; no overlay injection required")
             if not self.host.xbe or not self.host.res or not self.ov_confirm.isChecked():
                 raise ValueError("Scan a game and verify overlay prerequisites first")
-            recs=og.overlay_recipes(self.host.xbe,self.host.res,
-                *(int(self.ov_fields[key].text(),16) for key in ("call","cave","state","clear","minimum")),
+            recs=co.recipes(self.host.xbe,self.host.res,
+                *(int(self.ov_fields[key].text(),16) for key in ("call","cave","state","clear")),
                 self.ov_x.value(),self.ov_y.value(),self.ov_scale.value(),int(self.ov_fields["flags"].text(),16),
                 self.ov_w.value(),self.ov_h.value())
             session=rg.checked_session(self.host.xbe,recs)
             path=self._new_output("Save experimental overlay")
-            if path:session.save(path)
+            if path:
+                session.save(path)
+                W.QMessageBox.information(self,"Compact overlay test saved","Run this separate copy on the same Xbox and display mode. Check that XBETUNE, FPS and FREE appear without corrupting the picture, menus, depth or HUD. Compare the same scene against the uninstrumented game for stutter or slowdown, and compare free RAM with an external measurement if available. Test a level transition and FMV; retain the original and stop on any regression. Values are presentation-call rate and free MiB, not independently verified display FPS.")
         except Exception as exc:
             W.QMessageBox.warning(self,"Overlay refused",str(exc))
 
     def set_external_telemetry(self,on):
         QtCore.QSettings("xbetune","xbetune").setValue("external_telemetry",bool(on))
         self.overlay_export.setEnabled(not on)
+        self.overlay_suggest.setEnabled(not on)
         if on:self.ov_confirm.setChecked(False)

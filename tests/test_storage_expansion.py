@@ -39,7 +39,7 @@ def test_refuse_invalid_layout():
     with pytest.raises(PatchError):E.plan(x,65536)
 
 def test_control_separate_from_hd_history(tmp_path):
-    src=tmp_path/"original.xbe";src.write_bytes(image().data)
+    game=tmp_path/"original";game.mkdir();src=game/"default.xbe";src.write_bytes(image().data)
     folder,s=A.create(tmp_path/"sessions",src,HW)
     reports=tmp_path/"reports"
     A.report(folder,s,reports,"works")
@@ -58,7 +58,7 @@ def test_control_separate_from_hd_history(tmp_path):
     assert src.read_bytes()==bytes(image().data)
 
 def test_control_tampered_manifest_refused(tmp_path):
-    src=tmp_path/"original.xbe";src.write_bytes(image().data)
+    game=tmp_path/"original";game.mkdir();src=game/"default.xbe";src.write_bytes(image().data)
     folder,s=A.create(tmp_path/"sessions",src,HW)
     A.report(folder,s,tmp_path/"reports","works");s["phase"]="blocked"
     s,_=C.prepare(folder,s,reviewed=True);p,m=A.current_manifest(folder,s)

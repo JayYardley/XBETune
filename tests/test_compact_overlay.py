@@ -1,0 +1,68 @@
+import struct
+import pytest
+from capstone import Cs,CS_ARCH_X86,CS_MODE_32
+from xbetune import compact_overlay as C
+from xbetune.patch import PatchError
+
+def test_compact_size_and_clear_budget():
+    code,n=C.blob(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,2)
+    state=C.initial_state(16,16,2)
+    assert len(code)<=4096 and len(state)<=4096
+    assert len(code)+len(state)<8192
+    ins=list(Cs(CS_ARCH_X86,CS_MODE_32).disasm(code[:n],0x11000))
+    assert sum(i.size for i in ins)==n
+    assert sum(i.mnemonic=="call" and i.op_str=="0x13000" for i in ins)==1
+    assert struct.unpack_from("<I",state,28)[0]==len(C.labels(16,16,2))
+    with pytest.raises(PatchError):C.blob(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,3)
+    with pytest.raises(PatchError):C.blob(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,2,3)
+
+@pytest.mark.parametrize("stats_ok",[True,False])
+def test_execute_cached_overlay(stats_ok):
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import (UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_ESP,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI,UC_X86_REG_EFLAGS)
+    cave,target,clear,thunk,state=0x11000,0x12000,0x13000,0x14000,0x15000
+    qpc,qpf,stats=0x16000,0x16100,0x16200
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
+    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2)
+    initial=C.initial_state(16,16,2);em.mem_write(state,initial);em.mem_write(cave,code)
+    em.mem_write(thunk,struct.pack("<III",qpc,qpf,stats))
+    em.mem_write(qpc,b"\xc3");em.mem_write(qpf,b"\xc3");em.mem_write(stats,b"\xc2\x04\x00");em.mem_write(clear,b"\xc2\x18\x00")
+    regs=(UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI)
+    values=(11,22,33,44,55,66,77);sp=0x3f000;calls=[];drawn=[];frame=0
+    def hook(machine,address,size,user):
+        if address not in (qpc,qpf,stats,clear):return
+        calls.append(address);esp=machine.reg_read(UC_X86_REG_ESP)
+        if address==qpc:
+            tick=(1<<32)-100+frame*250
+            machine.reg_write(UC_X86_REG_EAX,tick&0xffffffff);machine.reg_write(UC_X86_REG_EDX,tick>>32)
+        elif address==qpf:
+            machine.reg_write(UC_X86_REG_EAX,1000);machine.reg_write(UC_X86_REG_EDX,0)
+        elif address==stats:
+            buf=struct.unpack("<I",bytes(machine.mem_read(esp+4,4)))[0]
+            assert bytes(machine.mem_read(buf,36))==struct.pack("<I",36)+bytes(32)
+            machine.mem_write(buf,struct.pack("<9I",36,16384,2048,0,0,0,0,0,0))
+            machine.reg_write(UC_X86_REG_EAX,0 if stats_ok else 1)
+        else:
+            n,ptr,flags,color,z,stencil=struct.unpack("<6I",bytes(machine.mem_read(esp+4,24)))
+            assert len(C.labels(16,16,2))<=n<=len(C.labels(16,16,2))+42
+            assert (ptr,flags,color,z,stencil)==(state+32,C.COLOR_FLAGS,C.COLOR,0,0)
+            rects=list(struct.iter_unpack("<4i",bytes(machine.mem_read(ptr,16*n))))
+            assert all(16<=a<b<=16+192 and 16<=c<d<=16+44 for a,c,b,d in rects)
+            drawn.append(rects)
+        # Simulate volatile register/flag clobbers for the renderer.
+        if address==clear:
+            for reg in regs[:3]:machine.reg_write(reg,0xdeadbeef)
+            machine.reg_write(UC_X86_REG_EFLAGS,0x242)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    for frame in range(9):
+        for reg,value in zip(regs,values):em.reg_write(reg,value)
+        em.reg_write(UC_X86_REG_ESP,sp);em.reg_write(UC_X86_REG_EFLAGS,0x203)
+        em.emu_start(cave,target,count=5000)
+        assert em.reg_read(UC_X86_REG_ESP)==sp
+        assert tuple(em.reg_read(reg) for reg in regs)==values
+        assert em.reg_read(UC_X86_REG_EFLAGS)&0x8d5==0x203&0x8d5
+    assert calls.count(clear)==9 and calls.count(qpf)==1 and calls.count(qpc)==3 and calls.count(stats)==3
+    assert drawn[0]==drawn[1]==drawn[2]==drawn[3] and drawn[4]==drawn[5]==drawn[6]==drawn[7]
+    h=struct.unpack("<8I",bytes(em.mem_read(state,32)))
+    assert h[0]==0 and h[5]==4 and h[6]==(8 if stats_ok else 0xffffffff)
+    assert drawn[4]!=drawn[0]
