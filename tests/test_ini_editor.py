@@ -50,3 +50,23 @@ def test_editor_window_load_and_presets(tmp_path):
     w.preset.setCurrentIndex(4);assert w.hardware_values()["cpu_hz"]==1400000000
     assert w.stage();assert w.doc.pending[w.active]["timing_mode"]==1
     w.dirty=False;w.close()
+
+
+def test_runtime_limits_and_future_schema():
+    assert I.Document(sample()).render()==sample()
+    with pytest.raises(C.ConfigError):I.Document(sample().replace(b"\r\n",b"\r"))
+    with pytest.raises(C.ConfigError):I.Document(sample().replace(b"runtime_contract = 2",b"runtime_contract = 99"))
+    from xbetune.runtime_config import descriptor
+    name=descriptor("default.xbe","a"*64,"diagnostic-config","xbetune.ini")["section"]
+    raw=("["+name+"]\nenabled=0\n"+"; padding\n"*1700).encode()
+    d=I.Document(raw);d.set_diagnostic(name,1)
+    with pytest.raises(C.ConfigError,match="16 KiB"):d.render()
+
+def test_baked_descriptor_is_not_execution_proof(tmp_path):
+    from xbetune.runtime_config import descriptor,encode
+    d=I.Document(sample());name=next(k for k,v in d.members.items() if v["path"]=="default.xbe")
+    m=d.members[name]
+    assert "not available" in I.binding_status(tmp_path,name,m,"xbetune.ini")
+    (tmp_path/"default.xbe").write_bytes(b"XBEH"+encode(descriptor("default.xbe","a"*64,"hardware-profile","xbetune.ini")))
+    assert "execution unverified" in I.binding_status(tmp_path,name,m,"xbetune.ini")
+    assert "No matching" in I.binding_status(tmp_path,name,m,"xbetune-1.ini")

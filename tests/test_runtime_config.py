@@ -148,3 +148,10 @@ def test_freestanding_i386_machine_code_in_unicorn(parser,tmp_path):
     uc.mem_write(0x200000,blob);uc.mem_write(0x201000,loaded)
     assert invoke("xbt_resolve_ini",[0x200000,len(blob),0x201000,len(loaded),0x203000,1024])==1
     assert bytes(uc.mem_read(0x203000,64)).split(b"\0",1)[0]==b"E:\\Games\\Example\\xbetune.ini"
+
+
+def test_runtime_descriptor_ascii_and_invalid_loaded_path():
+    d=R.descriptor("Engine/game.xbe","a"*64,"hardware-profile","xbetune.ini")
+    with pytest.raises(C.ConfigError):R.encode(R.descriptor("Engine/café.xbe","a"*64,"hardware-profile","xbetune.ini"))
+    for path in (r"D:\bad:folder\Engine\game.xbe",r"D:\bad?folder\Engine\game.xbe",r"D:\café\Engine\game.xbe"):
+        with pytest.raises(C.ConfigError):R.resolve_ini(d,path)

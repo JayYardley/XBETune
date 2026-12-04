@@ -10,7 +10,7 @@ from urllib.parse import unquote
 from . import hardware_config as H
 from .patch_config import ConfigError,section
 
-MAX_BYTES=256*1024
+from .runtime_config import MAX_INI_BYTES as MAX_BYTES,CURRENT_READER_BYTES
 NAME=re.compile(r"xbetune(?:-[1-9][0-9]{0,3})?\.ini")
 RUNTIME=re.compile(r"runtime:([^:]+):([0-9a-f]{64}):([^:]+)")
 HEADER=re.compile(r"[ \t]*\[([^\[\]]+)\][ \t]*")
@@ -26,16 +26,17 @@ class Document:
     def __init__(self,raw):
         if not isinstance(raw,bytes) or len(raw)>MAX_BYTES or any(c not in (9,10,13) and not 32<=c<=126 for c in raw):
             raise ConfigError("Unsupported INI encoding or size; expected bounded ASCII.")
+        if re.search(rb"\r(?!\n)",raw):raise ConfigError("Use LF or CRLF line endings.")
         self.raw=raw;self.lines=raw.decode("ascii").splitlines(keepends=True)
         self.sections={};current=None
         for i,line in enumerate(self.lines):
             s=line.rstrip("\r\n")
-            if len(s)>4096:raise ConfigError("INI line exceeds runtime limit.")
+            if len(line.rstrip("\n"))>4096:raise ConfigError("INI line exceeds runtime limit.")
             if "\r" in s:raise ConfigError("Unsupported line endings.")
             if not s.strip() or s.lstrip().startswith(("#",";")):continue
             if s.lstrip().startswith("["):
                 m=HEADER.fullmatch(s)
-                if not m:raise ConfigError("Malformed section header.")
+                if not m or len(m[1])>2048:raise ConfigError("Malformed or oversized section header.")
                 current=m[1]
                 if current in self.sections:raise ConfigError("Duplicate section; refusing ambiguous edits.")
                 self.sections[current]={};continue
@@ -51,8 +52,14 @@ class Document:
             try:
                 path=unquote(m[1],errors="strict")
                 if section(path,m[2])!="xbe:"+m[1]+":"+m[2]:continue
+                if any(ord(c)<32 or ord(c)>126 or c in '<>"|?*' for c in path):continue
             except (UnicodeError,ValueError):continue
             values=self.values(name)
+            # A future declared schema is read-only to this editor. Legacy
+            # standalone diagnostic exports have no [xbetune] header.
+            if "xbetune" in self.sections:
+                header=self.values("xbetune")
+                if header.get("schema")!="xbetune-patch-ini-v1" or header.get("runtime_contract") not in (None,"1","2"):continue
             if m[3]==H.PATCH_ID:
                 # Recognize known four-key schema; allow repair of invalid
                 # values but never insert missing keys or new identities.
@@ -71,8 +78,11 @@ class Document:
         vals=self.values(name)
         try:
             if any(not re.fullmatch(r"[0-9]{1,10}",vals[k]) for k in H.FIELDS):raise ValueError()
-            return H.validate({k:int(vals[k]) for k in H.FIELDS})
+            return H.effective({k:int(vals[k]) for k in H.FIELDS})
         except (ValueError,KeyError):return H.stock()
+    def hardware_status(self,name):
+        from .hardware_config import resolve
+        return resolve(self.raw,name)["source"]
     def set_hardware(self,name,values):
         if self.members[name]["kind"]!="hardware":raise ConfigError("Not a hardware profile.")
         self.pending[name]=H.validate(values)
@@ -89,7 +99,35 @@ class Document:
                 lines[i]=m[1]+m[2]+m[3]+str(value)+m[5]+line[len(s):]
         data="".join(lines).encode("ascii")
         if len(data)>MAX_BYTES:raise ConfigError("Edited INI exceeds runtime size.")
+        if self.pending and len(data)>CURRENT_READER_BYTES and any(m["kind"]=="diagnostic" or m["consumer"] not in ("not_installed","unknown") for m in self.members.values()):
+            raise ConfigError("Edited INI exceeds the current 16 KiB runtime file-reader capacity.")
         return data
+
+def binding_status(root,name,member,ini_name):
+    """Bounded read-only descriptor search. Not proof of a live hook.
+    Preserve editable detached INIs; report missing/mismatched binaries.
+    """
+    from .runtime_config import descriptor,encode
+    try:
+        path=Path(root)
+        for part in member["path"].split("/"):
+            # Case-insensitive exact components (Xbox paths); no basename fallback.
+            if not path.is_dir():return "XBE not available"
+            matches=[p for p in path.iterdir() if p.name.casefold()==part.casefold()]
+            if len(matches)!=1 or matches[0].is_symlink():return "XBE not available or ambiguous"
+            path=matches[0]
+        if not path.is_file() or path.stat().st_size>64*1024*1024:return "XBE not available for bounded check"
+        expected=encode(descriptor(member["path"],member["checksum"],H.PATCH_ID if member["kind"]=="hardware" else "diagnostic-config",ini_name))
+        # Descriptor contains original-case path; matching bytes may differ
+        # from the normalized section path only in that field. Reconstruct
+        # spelling from actual directory components when possible.
+        rel=path.relative_to(root).as_posix()
+        other=encode(descriptor(rel,member["checksum"],H.PATCH_ID if member["kind"]=="hardware" else "diagnostic-config",ini_name))
+        raw=path.read_bytes()
+        if raw[:4]!=b"XBEH":return "Not an XBE"
+        if expected in raw or other in raw:return "Matching embedded descriptor found (execution unverified)"
+        return "No matching embedded descriptor found"
+    except (OSError,ValueError):return "XBE check unavailable"
 
 def load(path):
     p=Path(path)
@@ -110,7 +148,13 @@ def save(path,doc,*,destination=None):
     data=doc.render()
     if target.resolve()!=source.resolve():
         if target.exists() or target.is_symlink():raise ConfigError("Destination already exists; choose an empty folder.")
-        with target.open("xb") as f:f.write(data)
+        made=False
+        try:
+            with target.open("xb") as f:
+                made=True;f.write(data);f.flush();os.fsync(f.fileno())
+        except BaseException:
+            if made:target.unlink(missing_ok=True)
+            raise
         return None
     if target.is_symlink():raise ConfigError("Linked INI is not supported.")
     if data==doc.raw:return None

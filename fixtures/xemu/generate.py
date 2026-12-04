@@ -21,6 +21,9 @@ def generate(root):
         blob=encode(d)
         h.append("static const unsigned char "+name+"_blob[] = {"+",".join(map(str,blob))+"};")
         p[d["section"]]={"cpu_hz":str(cpu),"ram_mb":str(ram),"gpu_hz":"0","timing_mode":str(mode)}
+    d=descriptor("default.xbe","b"*64,"hardware-profile","xbetune.ini")
+    h.append("static const unsigned char editor_blob[] = {"+",".join(map(str,encode(d)))+"};")
+    p[d["section"]]={"cpu_hz":"733333333","ram_mb":"64","gpu_hz":"233000000","timing_mode":"0","runtime_consumer":"fixture_only"}
     (root/"fixture_descriptors.h").write_text("\n".join(h)+"\n",encoding="ascii")
     out=StringIO();p.write(out)
     (root/"bin"/"xbetune.ini").write_bytes(out.getvalue().encode("ascii"))

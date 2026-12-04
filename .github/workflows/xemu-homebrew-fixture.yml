@@ -7,6 +7,8 @@ on:
       - 'fixtures/xemu/**'
       - 'runtime/ini_reader.c'
       - 'xbetune/runtime_config.py'
+      - 'xbetune/ini_editor.py'
+      - 'xbetune/hardware_config.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,6 +63,11 @@ jobs:
           (root/'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+str(p.relative_to(root))+'\n' for p in paths))
           print((root/'SHA256SUMS').read_text())
           PY
+      - name: Generate exact same-XBE editor variants
+        run: |
+          python -m fixtures.xemu.editor_variants fixtures/xemu
+          cd fixtures/xemu/editor-variants
+          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v5
         with:
           name: xbetune-original-runtime-probe
@@ -69,5 +76,6 @@ jobs:
             fixtures/xemu/bin/default.xbe
             fixtures/xemu/bin/xbetune.ini
             fixtures/xemu/SHA256SUMS
+            fixtures/xemu/editor-variants/
           retention-days: 7
           if-no-files-found: error

@@ -18,7 +18,7 @@ class IniWindow(W.QWidget):
         self.stack=W.QStackedWidget();v.addWidget(self.stack)
         hw=W.QWidget();form=W.QFormLayout(hw)
         self.preset=W.QComboBox()
-        for name,values in (("Custom",None),("Stock Xbox (733 MHz / 64 MB)",H.stock()),("128 MB RAM upgrade",{**H.stock(),"ram_mb":128}),("1 GHz CPU upgrade",{**H.stock(),"cpu_hz":1000000000,"timing_mode":1}),("1.4 GHz CPU upgrade",{**H.stock(),"cpu_hz":1400000000,"timing_mode":1})):
+        for name,values in (("Custom",None),("Stock Xbox (733 MHz / 64 MB)",H.stock()),("128 MB RAM upgrade",{"ram_mb":128}),("1 GHz CPU upgrade",{"cpu_hz":1000000000,"timing_mode":1}),("1.4 GHz CPU upgrade",{"cpu_hz":1400000000,"timing_mode":1})):
             self.preset.addItem(tr(name),values)
         form.addRow(tr("Quick preset"),self.preset)
         self.cpu=W.QDoubleSpinBox();self.cpu.setRange(0,2000);self.cpu.setDecimals(6);self.cpu.setSuffix(" MHz");self.cpu.setSpecialValueText(tr("Stock fallback"));form.addRow(tr("CPU speed"),self.cpu)
@@ -41,7 +41,9 @@ class IniWindow(W.QWidget):
         self.preset.currentIndexChanged.connect(self.apply_preset)
         self.editor.setEnabled(False);self.save_btn.setEnabled(False);self.copy_btn.setEnabled(False)
     def edited(self,*_):
-        if not self.loading:self.changed_fields=True;self.dirty=True
+        if not self.loading:
+            self.changed_fields=True;self.dirty=True
+            self.loading=True;self.preset.setCurrentIndex(0);self.loading=False
     def discard_ok(self):
         return not self.dirty or W.QMessageBox.question(self,tr("Unsaved changes"),tr("Discard unsaved changes?"),W.QMessageBox.Yes|W.QMessageBox.No,W.QMessageBox.No)==W.QMessageBox.Yes
     def browse(self):
@@ -57,7 +59,7 @@ class IniWindow(W.QWidget):
             self.member.addItem(label,name)
         self.file.setText(str(self.path));self.loading=False;self.dirty=False;self.changed_fields=False
         self.editor.setEnabled(True);self.save_btn.setEnabled(True);self.copy_btn.setEnabled(True);self.switch()
-        self.status.setText(tr("Ready. Save creates a backup of the original INI."));return True
+        self.status.setText(tr("Ready. Save creates a backup of the original INI.")+(" "+tr("Warning: exceeds current 16 KiB guest reader capacity.") if len(doc.raw)>I.CURRENT_READER_BYTES else ""));return True
     def hardware_values(self):
         return H.validate({"cpu_hz":round(self.cpu.value()*1000000),"gpu_hz":round(self.gpu.value()*1000000),"ram_mb":self.ram.currentData(),"timing_mode":self.mode.currentData()})
     def stage(self):
@@ -79,15 +81,17 @@ class IniWindow(W.QWidget):
         self.active=name;meta=self.doc.members[name];self.loading=True
         if meta["kind"]=="hardware":
             self.stack.setCurrentIndex(0);self.preset.setCurrentIndex(0);self.show_values(self.doc.hardware(name))
-            self.note.setText(tr("Runtime hardware consumer: ")+meta["consumer"]+". "+tr("These settings only affect patches with a matching installed consumer."))
+            self.note.setText(tr("Runtime hardware consumer: ")+meta["consumer"]+". "+I.binding_status(self.path.parent,name,meta,self.path.name)+". "+tr("These settings only affect patches with a matching installed consumer.")+(" "+tr("Invalid profile: showing stock fallback.") if self.doc.hardware_status(name)=="stock_fallback" and name not in self.doc.pending else ""))
         else:
             self.stack.setCurrentIndex(1);self.enabled.setChecked(str(self.doc.pending.get(name,{}).get("enabled",self.doc.values(name)["enabled"]))=="1")
-            self.note.setText(tr("Experimental diagnostic only."))
+            self.note.setText(tr("Experimental diagnostic only.")+" "+I.binding_status(self.path.parent,name,meta,self.path.name))
         self.loading=False;self.changed_fields=False
     def apply_preset(self,*_):
         if self.loading:return
         values=self.preset.currentData()
-        if values is not None:self.loading=True;self.show_values(values);self.loading=False;self.edited()
+        if values is not None:
+            current={"cpu_hz":round(self.cpu.value()*1000000),"gpu_hz":round(self.gpu.value()*1000000),"ram_mb":self.ram.currentData(),"timing_mode":self.mode.currentData()}
+            self.loading=True;self.show_values({**current,**values});self.loading=False;self.changed_fields=True;self.dirty=True
     def apply_all(self):
         try:
             values=self.hardware_values()

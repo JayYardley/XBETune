@@ -12,7 +12,7 @@ from .adaptive_graphics import _space,_rel32
 from .patch import Recipe,PatchError
 from .xbe import Xbe
 
-SCRATCH=16385
+SCRATCH=R.CURRENT_READER_BYTES+1
 PATH_CAPACITY=2049
 PATCH_ID="diagnostic-config"
 

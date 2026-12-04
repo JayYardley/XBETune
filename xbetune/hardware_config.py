@@ -66,10 +66,19 @@ def read_values(data,section):
     import configparser,re
     if len(data)>256*1024:raise ConfigError("Hardware INI exceeds runtime reader limit")
     try:
-        p=parser();p.read_string(data.decode("ascii"))
+        if any(c not in (9,10,13) and not 32<=c<=126 for c in data) or any(len(line)>4096 for line in data.split(b"\n")) or re.search(rb"\r(?!\n)",data):raise ConfigError("Unsupported runtime INI syntax")
+        p=parser();p.optionxform=str;p.read_string(data.decode("ascii"))
         if p.defaults() or section not in p:raise ConfigError("Missing exact hardware section")
         s=p[section]
         if any(not re.fullmatch(r"[0-9]{1,10}",s[k]) for k in FIELDS):raise ConfigError("Invalid hardware value")
+        # Native reader treats only equals as a separator and keys as exact case.
+        active=False
+        for raw in data.decode("ascii").split("\n"):
+            line=raw.strip(" \t\r")
+            if line.startswith("["):
+                if not line.endswith("]"):raise ConfigError("Malformed runtime section")
+                active=line[1:-1]==section;continue
+            if active and line and not line.startswith(("#",";")) and "=" not in line:raise ConfigError("Runtime fields require equals")
         return validate({k:int(s[k]) for k in FIELDS})
     except (UnicodeError,configparser.Error,KeyError) as exc:raise ConfigError("Invalid hardware INI") from exc
 

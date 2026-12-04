@@ -34,6 +34,7 @@ int xbt_ini_u32(const char *data,u32 len,const char *section,const char *key,
         while(i<len && data[i]!='\n') {
             unsigned char c=(unsigned char)data[i];
             if(!c || (c<32 && c!='\t' && c!='\r') || c>126) return 0;
+            if(c=='\r' && (i+1>=len || data[i+1]!='\n'))return 0;
             if(i-a>=MAX_LINE) return 0;
             i++;
         }
