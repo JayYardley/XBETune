@@ -135,7 +135,7 @@ def scan(x,res,rows=None):
     else:limited=False
     targets={}
     for r in rows:
-        if r.status!="local_independent_blocks":continue
+        if r.status not in D.SUPPORTED:continue
         for slot,store in zip(r.slots,r.stores):
             targets.setdefault(slot,set()).add(store)
     if len(targets)>MAX_SLOTS:limited=True

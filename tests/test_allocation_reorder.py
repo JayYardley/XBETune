@@ -73,3 +73,21 @@ def test_explicit_ordering_preserves_all_arguments(monkeypatch):
     trial=checked_session(x,edits)
     assert trial.xbe.read_va(TEXT,1)==b"\xe9"
     with pytest.raises(PatchError):O.build(x,res,first,later,(2*M,4*M),TEXT+0xd00,ordinal=166,ram=64,statistics={**stats,"alignment_bytes":4096})
+
+
+def test_bounded_early_reservation_across_initialization(monkeypatch):
+    M=1048576;gap=b"\xc7\x05"+struct.pack("<II",DATA+0xc08,1)
+    x,res,rows=image(gap=gap)
+    audits,limited=D.audit(x,res,rows)
+    a=audits[0];assert a.status=="local_initialization_gap"
+    monkeypatch.setattr(D,"audit",lambda *_:(audits,False))
+    res.funcs[TEXT].va=TEXT
+    res.func_at=lambda va:res.funcs[TEXT] if TEXT<=va<TEXT+res.funcs[TEXT].size else None
+    edits=O.build(x,res,a.earlier,a.later,(2*M,4*M),TEXT+0xd00)
+    old=edits[1].expected;body=edits[0].new
+    assert old[16:26]==gap
+    assert body[:-5]==old[26:37]+b"\x9c\x60"+old[:26]+b"\x61\x9d"+old[37:]
+    trial=checked_session(x,edits)
+    assert trial.xbe.read_va(TEXT,1)==b"\xe9"
+    res.branch_destinations.add(TEXT+16)
+    with pytest.raises(PatchError):O.build(x,res,a.earlier,a.later,(2*M,4*M),TEXT+0xd00)

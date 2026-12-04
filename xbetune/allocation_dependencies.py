@@ -6,12 +6,41 @@ failure handling, asynchronous readers, aliases and address-dependent
 consumers are outside the bounded local audit. No patch recipes are emitted.
 """
 from dataclasses import dataclass
+import struct
 from . import allocation_order as O,heap_inventory as H
 from .allocation_lifetime import exact_call
 
-KEYS=("pairs","local_independent_blocks","shared_result_slot","intervening_operations",
+BASE_KEYS=("pairs","local_independent_blocks","shared_result_slot","intervening_operations",
       "unresolved_arguments_or_result","branch_or_reference","larger_later_candidates")
+KEYS=BASE_KEYS+("local_initialization_gap","larger_later_gap_candidates")
+SUPPORTED=("local_independent_blocks","local_initialization_gap")
 MAX_SPAN=128
+MAX_GAP_BYTES=20
+
+def initialization_gap(x,ins,start,end,slots,branches):
+    """Exact absolute DWORD immediate stores and NOPs only.
+    No stack/register reads, flag changes, calls, or pointer-slot writes.
+    This is a local observation, not a proof of concurrent independence.
+    """
+    if not 0<end-start<=MAX_GAP_BYTES:return None
+    cursor=start;targets=[]
+    for va,n,m,_ in ins:
+        if va<start:continue
+        if va>=end:break
+        if va!=cursor or va+n>end or any(va+k in branches for k in range(n)):return None
+        raw=x.read_va(va,n)
+        if raw==b"\x90":pass
+        elif m=="mov" and n==10 and raw and raw[:2]==b"\xc7\x05":
+            slot,value=struct.unpack_from("<II",raw,2)
+            if slot in slots or slot in targets or not H._writable(x,slot):return None
+            # Require preloaded, file-backed global storage, not an
+            # allocator return or a guessed hardware register.
+            sec=x.section_of_va(slot)
+            if not sec.flags&2:return None
+            targets.append(slot)
+        else:return None
+        cursor=va+n
+    return tuple(targets) if cursor==end and targets else None
 
 @dataclass(frozen=True)
 class Audit:
@@ -21,6 +50,7 @@ class Audit:
     larger_later:bool
     slots:tuple=()
     stores:tuple=()
+    gap_slots:tuple=()
 
 def result_block(x,ins,i,ordinal,branches):
     n={165:1,166:5}.get(ordinal)
@@ -47,7 +77,7 @@ def audit(x,res,rows=None):
     decoded={};remaining=O.MAX_BYTES;out=[]
     for row in rows[:O.LIMIT]:
         a,b=locations.get(row.earlier,[]),locations.get(row.later,[])
-        status="unresolved_arguments_or_result";slots=();stores=()
+        status="unresolved_arguments_or_result";slots=();stores=();gap_slots=()
         if len(a)==len(b)==1 and a[0][0]==b[0][0]:
             fn,ordinal=a[0];_,later_ordinal=b[0]
             if fn not in decoded:
@@ -64,14 +94,18 @@ def audit(x,res,rows=None):
                 right=result_block(x,ins,j,later_ordinal,branches)
                 if left and right:
                     start,end=left[0],right[1]
-                    if end-start>MAX_SPAN or left[1]!=right[0]:status="intervening_operations"
+                    if end-start>MAX_SPAN:status="intervening_operations"
                     elif left[2]==right[2]:status="shared_result_slot"
                     elif any(v in branches or v in getattr(res,"xrefs",{}) for v in range(start+1,end)):
                         status="branch_or_reference"
+                    elif left[1]==right[0]:status="local_independent_blocks"
                     else:
-                        status="local_independent_blocks"
+                        gap=initialization_gap(x,ins,left[1],right[0],(left[2],right[2]),branches)
+                        status="local_initialization_gap" if gap else "intervening_operations"
+                        gap_slots=gap or ()
+                    if status in SUPPORTED:
                         slots=(left[2],right[2]);stores=(ins[i+1][0],ins[j+1][0])
-        out.append(Audit(row.earlier,row.later,status,row.later_size>row.earlier_size,slots,stores))
+        out.append(Audit(row.earlier,row.later,status,row.later_size>row.earlier_size,slots,stores,gap_slots))
     return out,limited
 
 def summary(x,res):
@@ -80,11 +114,14 @@ def summary(x,res):
     for r in rows:
         counts[r.status]+=1
         if r.status=="local_independent_blocks" and r.larger_later:counts["larger_later_candidates"]+=1
+        if r.status=="local_initialization_gap" and r.larger_later:counts["larger_later_gap_candidates"]+=1
     return {"counts":counts,"truncated":limited}
 
 def clean(v):
     if not isinstance(v,dict) or type(v.get("truncated"))!=bool:return None
     c=v.get("counts")
-    if not isinstance(c,dict) or any(type(c.get(k))!=int or not 0<=c[k]<=O.LIMIT for k in KEYS):return None
-    if c["pairs"]!=sum(c[k] for k in KEYS[1:-1]) or c["larger_later_candidates"]>c["local_independent_blocks"]:return None
-    return {"counts":{k:c[k] for k in KEYS},"truncated":v["truncated"]}
+    if not isinstance(c,dict):return None
+    keys=KEYS if any(k in c for k in KEYS[len(BASE_KEYS):]) else BASE_KEYS
+    if any(type(c.get(k))!=int or not 0<=c[k]<=O.LIMIT for k in keys):return None
+    if c["pairs"]!=sum(c[k] for k in BASE_KEYS[1:-1])+c.get("local_initialization_gap",0) or c["larger_later_candidates"]>c["local_independent_blocks"] or c.get("larger_later_gap_candidates",0)>c.get("local_initialization_gap",0):return None
+    return {"counts":{k:c[k] for k in keys},"truncated":v["truncated"]}

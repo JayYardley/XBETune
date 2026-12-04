@@ -1,6 +1,6 @@
 """One evidence-gated allocation ordering experiment, not a general optimizer.
 
-Only two adjacent exact immediate requests of the same supported
+Only two adjacent or narrowly separated exact immediate requests of the same supported
 contiguous allocator family and distinct EAX stores are supported.
 Explicit constraints must match and fit the confirmed physical RAM. The later request executes first, but its result
 is published second. Extra stack use, allocator side effects and unknown
@@ -81,7 +81,7 @@ def check_constraints(args,ram,statistics):
 
 def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=None):
     rows,limited=D.audit(x,res)
-    matches=[r for r in rows if (r.earlier,r.later)==(first,later) and r.status=="local_independent_blocks" and r.larger_later]
+    matches=[r for r in rows if (r.earlier,r.later)==(first,later) and r.status in D.SUPPORTED and r.larger_later]
     if limited or len(matches)!=1:raise PatchError("No unique complete local ordering lead")
     row=matches[0]
     consumers,limited=C.scan(x,res,[row])
@@ -96,9 +96,15 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     a=block(x,res,first,row.stores[0],row.slots[0],sizes[0],ordinal)
     b=block(x,res,later,row.stores[1],row.slots[1],sizes[1],ordinal)
     start,end=a[0],b[1];blocks=(a[2],b[2]);slots=(a[3],b[3])
-    if a[1]!=b[0] or not all(blocks) or slots[0]!=slots[1]:raise PatchError("Allocator blocks are not adjacent or thunk differs")
+    if a[1]>b[0] or not all(blocks) or slots[0]!=slots[1]:raise PatchError("Allocator blocks overlap or thunk differs")
+    gap=x.read_va(a[1],b[0]-a[1]) if a[1]<b[0] else b""
+    gap_slots=()
+    if a[1]<b[0]:
+        gap_slots=D.initialization_gap(x,res.disasm_function(first),a[1],b[0],row.slots,res.branch_destinations)
+        if ordinal!=165 or row.status!="local_initialization_gap" or not gap_slots or gap_slots!=row.gap_slots or gap is None:raise PatchError("Unsupported or changed initialization gap")
+    elif row.status!="local_independent_blocks":raise PatchError("Initialization gap disappeared")
     old=x.read_va(start,end-start)
-    if old!=blocks[0]+blocks[1]:raise PatchError("Allocation bytes changed")
+    if old!=blocks[0]+gap+blocks[1]:raise PatchError("Allocation bytes changed")
     if ordinal==166:check_constraints((a[4],b[4]),ram,statistics)
     if ram is not None and (ram not in (64,128) or sum((v+4095)//4096*4096 for v in sizes)>ram*1048576):raise PatchError("Combined requests exceed confirmed RAM")
     # Refuse all indexed interior targets, including direct call destinations.
@@ -108,11 +114,14 @@ def build(x,res,first,later,sizes,cave=None,*,ordinal=165,ram=None,statistics=No
     if not sec or not sec.executable or not sec.flags&2 or end>sec.vaddr+min(sec.vsize,sec.raw_size):raise PatchError("Unsupported code section")
     # Later allocation first; preserve its complete post-call register and
     # flags state across earlier allocation; publish original A then B.
-    body=blocks[1][:-5]+b"\x9c\x60"+blocks[0]+b"\x61\x9d"+blocks[1][-5:]
+    # The reservation remains on the current stack only, never in a
+    # persistent global cache. Replay independent initialization writes
+    # before publishing the second result, with no intervening branch.
+    body=blocks[1][:-5]+b"\x9c\x60"+blocks[0]+gap+b"\x61\x9d"+blocks[1][-5:]
     # Preserve the small fixed-length journal replay contract.
     if len(body)+5>64 or len(old)>64:raise PatchError("Expanded ordering patch exceeds replayable journal size")
     n=len(body)+5
-    avoid=[(start,end)]+[(v,v+4) for v in (*row.slots,*slots)]
+    avoid=[(start,end)]+[(v,v+4) for v in (*row.slots,*slots,*gap_slots)]
     if cave is None:
         found=PlacementIndex(res).find(n,executable=True,exclude=avoid,limit=1)
         if not found:raise PatchError("No verified executable padding for ordering experiment")
@@ -154,7 +163,7 @@ def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,pro
         if trial.xbe.sha256()!=checked_session(retest.parent,edits).xbe.sha256():raise PatchError("Independent reconstruction differs")
         sha=trial.xbe.sha256();key="plan:"+R.plan_hash(originals+edits)
         if stopped() or any(v.get("sha256")==sha for v in s["history"]):raise PatchError("Cancelled or duplicate experiment")
-        meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":"Experimental HD allocation ordering","source_sha256":x.sha256(),"patched_sha256":sha,"plan_sha256":key[5:],"target_resolution":[1280,720],"output_filename":"default.xbe","ram_mb":s["hardware"]["ram_mb"],"av_cable":"component","quality":"UNVERIFIED","patch_ids":[v.id for v in originals+edits],"warnings":["Experimental request order only; unchanged total requested memory. No proven fragmentation or compatibility benefit."],"tests":[],"allocation_order_evidence":{"parent_sha256":h["sha256"],"diagnostic_sha256":d["patched_sha256"],"diagnostic_report_id":report["report_id"],"request_bytes":list(sizes),"allocator_ordinal":d["ordinal"]}}
+        meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":"Experimental HD allocation ordering","source_sha256":x.sha256(),"patched_sha256":sha,"plan_sha256":key[5:],"target_resolution":[1280,720],"output_filename":"default.xbe","ram_mb":s["hardware"]["ram_mb"],"av_cable":"component","quality":"UNVERIFIED","patch_ids":[v.id for v in originals+edits],"warnings":["Experimental request order only; unchanged total requested memory. No proven fragmentation or compatibility benefit."],"tests":[],"allocation_order_evidence":{"parent_sha256":h["sha256"],"diagnostic_sha256":d["patched_sha256"],"diagnostic_report_id":report["report_id"],"request_bytes":list(sizes),"allocator_ordinal":d["ordinal"],"crosses_initialization_gap":d["ordinal"]==165 and len(edits[1].expected)>32}}
         directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
         try:
             with out.open("xb") as f:f.write(trial.xbe.data)
@@ -163,7 +172,7 @@ def promote(folder,s,packer="",converter="",report_dir=None,*,reviewed=False,pro
             if A.digest(out)!=sha or stopped():raise PatchError("Export changed or cancelled")
         except Exception:
             shutil.rmtree(directory);raise
-        s["current"]={"directory":directory.name,"key":key,"sha256":sha,"title":meta["stage_title"],"author":"XBETune","disc":"","media_pending":bool(media),"media_note":"Separate uninstrumented ordering test. Check startup, menus, gameplay, level transitions and cinematics. Stop on the first failure; do not replace the original."}
+        s["current"]={"directory":directory.name,"key":key,"sha256":sha,"title":meta["stage_title"],"author":"XBETune","disc":"","media_pending":bool(media),"media_note":"Separate uninstrumented ordering test. Restart from dashboard, watch the same startup and failure checkpoint, check picture and audio, navigate the menus, load the same save and play through a level transition or cinematic if reachable. Stop at the first failure; keep the original and back up saves."}
         s["phase"]="test";s["message"]="";A.save(folder,s)
         if media:A.prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return s,None

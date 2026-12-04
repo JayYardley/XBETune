@@ -59,6 +59,8 @@ def for_report(report):
     dependencies=clean_dependencies(report.get("allocation_dependencies"))
     if dependencies and not dependencies["truncated"] and dependencies["counts"]["larger_later_candidates"]:
         out.append(advice("allocation_dependency_candidate",59,"A larger later allocation has a narrow local constant-argument and distinct-result-slot ordering lead.","Inspect all result-slot consumers, allocator side effects and asynchronous access. Reproduce the allocation failure with linked physical-page and lifetime observations before any isolated ordering experiment. Local independence is not permission to reorder."))
+    if dependencies and not dependencies["truncated"] and dependencies["counts"].get("larger_later_gap_candidates"):
+        out.append(advice("allocation_early_reservation_lead",60,"A larger later allocation is separated by a bounded sequence of exact global initialization writes.","An isolated earlier-reservation test may be possible after matched local runtime and consumer checks. Unknown concurrent access and allocator side effects remain risks."))
     from .allocation_consumers import clean as clean_consumers
     consumers=clean_consumers(report.get("allocation_consumers"))
     if consumers and consumers["slots"]:

@@ -40,3 +40,16 @@ def test_public_summary(monkeypatch):
     r=reports.manifest_report({"source_sha256":x.sha256(),"patched_sha256":"a"*64,"stage":"test","allocation_dependencies":s},
         {"outcome":"black_screen","baseline":"yes","environment":"xemu"},HW)
     assert r["allocation_dependencies"]==s
+
+
+def test_initialization_gap_is_narrow_and_preserves_legacy_summary():
+    p=lambda n:struct.pack("<I",n)
+    gap=b"\xc7\x05"+p(DATA+0xc08)+p(1)
+    x,res,rows=image(gap=gap)
+    audits,limited=D.audit(x,res,rows)
+    assert not limited and audits[0].status=="local_initialization_gap" and audits[0].gap_slots==(DATA+0xc08,)
+    for other in (b"\xc7\x05"+p(DATA+0xc00)+p(1),b"\xa1"+p(DATA+0xc08),b"\x89\xc3",gap+gap):
+        x,res,rows=image(gap=other)
+        assert D.audit(x,res,rows)[0][0].status=="intervening_operations"
+    old={"counts":dict.fromkeys(D.BASE_KEYS,0),"truncated":False}
+    assert D.clean(old)==old
