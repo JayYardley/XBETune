@@ -8,12 +8,13 @@ import struct,math
 from collections import Counter
 from .surface_provenance import slot,absolute_out
 from .disasm import split_ops,parse_imm,branch_target
-from .display_compatibility import COLOR
+from .display_compatibility import COLOR,DEPTH
 
 LIMIT=128
 MAX_INSNS=4096
 MAX_TOTAL=32768
 EXPECTED={
+ "D3DDevice_CreateImageSurface":("Width","Height","Format","ppBackBuffer"),
  "D3DDevice_CreateTexture":("Width","Height","Levels","Usage","Format","Pool","ppTexture"),
  "D3DTexture_GetSurfaceLevel2":("pThis","Level"),
  "D3DDevice_GetBackBuffer2":("BackBuffer",),
@@ -85,11 +86,11 @@ def scan(x,res):
         joins=set(getattr(res,"branch_destinations",()))
         joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
         regs={};slots={};args=[];arg_sites=[];arg_addrs=[];textures={};rendered=set();stores={};bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
-        view=None;inner={};depth_null=False;region_start=None
+        view=None;inner={};depths={};depth_binding=None;depth_null=False;region_start=None
         def reset():
-            nonlocal bound,sample,quad,fvf,pixel,view,depth_null,region_start
-            regs.clear();slots.clear();args.clear();arg_sites.clear();arg_addrs.clear();textures.clear();rendered.clear();stores.clear();inner.clear()
-            bound=sample=quad=fvf=pixel=view=region_start=None;depth_null=False
+            nonlocal bound,sample,quad,fvf,pixel,view,depth_binding,depth_null,region_start
+            regs.clear();slots.clear();args.clear();arg_sites.clear();arg_addrs.clear();textures.clear();rendered.clear();stores.clear();inner.clear();depths.clear()
+            bound=sample=quad=fvf=pixel=view=region_start=depth_binding=None;depth_null=False
         def val(o):
             if o in ("eax","ebx","ecx","edx","esi","edi"):return regs.get(o)
             v=parse_imm(o)
@@ -137,6 +138,12 @@ def scan(x,res):
                 inner[va]={"creation_sites":sites[:2],"draws":[],"bindings":0}
                 emit("render_textures",fn,va,dimensions=[w,h],format=fmt,output_slot=out)
                 sample=quad=None
+            elif name=="D3DDevice_CreateImageSurface":
+                w,h,fmt=map(imm,a[:3]);out=absolute_out(x,a[3])
+                if (not textures or depths or type(w)!=int or type(h)!=int or not 1<=w<=4096 or not 1<=h<=4096 or fmt not in DEPTH or out is None or out in slots):
+                    reset();continue
+                depths[va]={"origin":va,"dimensions":[w,h],"format":fmt,"creation_sites":sites[:2],"output_slot":out}
+                slots[out]=("depth",va);sample=quad=None
             elif name=="D3DTexture_GetSurfaceLevel2":
                 if not a[0] or a[0][0]!="texture" or a[0][1] not in textures or imm(a[1])!=0:reset();continue
                 regs["eax"]=("surface",a[0][1]);emit("level_zero_views",fn,va,origin=a[0][1])
@@ -149,6 +156,7 @@ def scan(x,res):
                     slots[out]=("backbuffer",va)
             elif name=="D3DDevice_SetRenderTarget":
                 bound=a[0];sample=quad=view=None;depth_null=imm(a[1])==0
+                depth_binding=depths.get(a[1][1]) if a[1] and a[1][0]=="depth" else None
                 if bound and bound[0]=="surface" and bound[1] in textures:
                     inner[bound[1]]["bindings"]+=1
                     emit("render_to_texture",fn,va,origin=bound[1])
@@ -175,7 +183,7 @@ def scan(x,res):
                 primitive,count,ptr,stride=map(imm,a)
                 if bound and bound[0]=="surface" and bound[1] in textures:
                     rendered.add(bound[1]);quad=None
-                    inner[bound[1]]["draws"].append({"viewport":view,"depth_null":depth_null})
+                    inner[bound[1]]["draws"].append({"viewport":view,"depth_null":depth_null,"depth":depth_binding})
                 elif sample and bound and bound[0]=="backbuffer" and count in (4,6) and type(stride)==int and 16<=stride<=128:
                     geo=geometry(x,ptr,count,stride,primitive,output,textures[sample[0]]) if type(ptr)==int and fvf==0x104 and pixel==0 else None
                     quad=(va,geo)
@@ -188,11 +196,13 @@ def scan(x,res):
                         origin=sample[0];info=inner[origin]
                         if len(textures)==1 and info["bindings"]==1 and len(info["draws"])==1 and depth_null and view and view["dimensions"]==list(output) and all(imm(v)==0 for v in a):
                             draw=info["draws"][0];iv=draw["viewport"]
-                            if draw["depth_null"] and iv and iv["dimensions"]==list(textures[origin][:2]) and all(info["creation_sites"]):
+                            depth=draw["depth"]
+                            known_depth=(draw["depth_null"] and not depths) or (depth is not None and len(depths)==1 and depth["dimensions"]==list(textures[origin][:2]) and all(depth["creation_sites"]))
+                            if known_depth and iv and iv["dimensions"]==list(textures[origin][:2]) and all(info["creation_sites"]):
                                 emit("explicit_viewport_composite",fn,va,origin=origin,creation_sites=info["creation_sites"],
                                     internal_viewport=iv,output_viewport=view,handle_slots=sorted(slots),
                                     region_start=region_start,output_dimensions=list(output),dimensions=list(textures[origin][:2]),format=textures[origin][2],
-                                    geometry=quad[1],draw_call=quad[0])
+                                    geometry=quad[1],draw_call=quad[0],depth=depth)
                 reset()
     return {"counts":dict(counts),"rows":rows,"truncated":truncated,"resize_authorized":False,
             "interpretation":"Conditional texture/level-zero view identity and literal geometry only; successful rendering, sampler semantics, native scaling and physical savings are unverified."}
