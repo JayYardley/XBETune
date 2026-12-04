@@ -7,14 +7,14 @@ from .localization import tr
 
 class Worker(Q.QThread):
     progress=Q.Signal(str);done=Q.Signal(object);failed=Q.Signal(str)
-    def __init__(self,action,path,mode,out,parent,helper=""):
-        super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out;self.helper=helper
+    def __init__(self,action,path,mode,out,parent,helper="",heartbeat=False):
+        super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out;self.helper=helper;self.heartbeat=heartbeat
     def run(self):
         try:
             if self.action=="restore":self.done.emit(D.restore(self.path,self.out));return
             if self.action=="storage":self.done.emit(D.storage_control(self.path,self.out,self.mode,helper=self.helper,stopped=self.isInterruptionRequested));return
             if self.action=="batch":self.done.emit(D.batch_storage(self.path,self.out,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
-            x,s,info=D.prepare(self.path,self.mode,self.progress.emit,self.isInterruptionRequested)
+            x,s,info=D.prepare(self.path,self.mode,self.progress.emit,self.isInterruptionRequested,heartbeat=self.heartbeat)
             if self.isInterruptionRequested():return
             if self.out and info["status"]!="blocked":info=D.export(self.path,self.out,x,s,info,reviewed=True)
             self.done.emit(info)
@@ -32,6 +32,10 @@ class OverlayWindow(W.QWidget):
         for i,(mode,label,detail) in enumerate(OPTIONS):
             radio=W.QRadioButton(tr(label));radio.setToolTip(tr(detail));g.addWidget(radio);self.modes.addButton(radio,i)
             if mode=="none":radio.setChecked(True)
+        self.heartbeat=W.QCheckBox(tr("Show red/green PC debugger connection"))
+        self.heartbeat.setToolTip(tr("Optional reviewed overlay. Requires a compatible local XBDM monitor; remains red until the guest receives a fresh XBETune heartbeat."))
+        self.heartbeat.setEnabled(False);g.addWidget(self.heartbeat)
+        self.modes.idToggled.connect(lambda i,checked:self.heartbeat.setEnabled(self.mode()!="none") if checked else None)
         layout.addWidget(group)
         self.result=W.QPlainTextEdit();self.result.setReadOnly(True);layout.addWidget(self.result,1)
         self.status=W.QLabel(tr("Ready — original never overwritten."));self.status.setWordWrap(True);layout.addWidget(self.status)
@@ -95,7 +99,7 @@ class OverlayWindow(W.QWidget):
         if not p:self.status.setText(tr("Choose an XBE first."));return
         for w in self.controls:w.setEnabled(False)
         self.stop.show();self.result.clear();self.status.setText(tr("Checking executable…"))
-        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip())
+        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip(),heartbeat=action=="prepare" and self.mode()!="none" and self.heartbeat.isChecked())
         self.worker.progress.connect(self.status.setText);self.worker.done.connect(self.finished_result);self.worker.failed.connect(self.error);self.worker.finished.connect(self.finished);self.worker.start()
     def cancel(self):
         if self.worker:self.worker.requestInterruption()
@@ -106,6 +110,7 @@ class OverlayWindow(W.QWidget):
             self.result.setPlainText(json.dumps(info,indent=2));self.status.setText(tr("Batch complete. See report.json in the output folder; hardware testing remains required."));return
         lines=[info["title"],"Mode: "+info["mode"],"Status: "+info["status"]]
         if "code_bytes" in info:lines.append(f"Code: {info['code_bytes']} bytes; state: {info['state_bytes']} bytes")
+        if info.get("heartbeat_review"):lines.append("Connection indicator: PC (red offline / green connected). Keep the clean parent and sidecar for the Xbox debugger.")
         lines.extend("Blocker: "+s for s in info["blockers"]);lines.extend("Note: "+s for s in info["notes"])
         if info.get("patched_sha256") and info["mode"]!="none" and info["status"]!="storage_control":lines.append("Separate copy saved. Cold boot, check overlay, menus, HUD, FMV, gameplay and transitions. Compare against the same uninstrumented revision. Stop on regression. CPU unavailable; FBEST is estimated framebuffer MiB; FAIL covers selected allocator only.")
         self.result.setPlainText("\n".join(lines)+"\n\n"+json.dumps(info,indent=2))
