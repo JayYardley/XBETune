@@ -2,16 +2,18 @@ import struct
 import pytest
 from xbetune import direct_scene_probe as D,direct_scene_draw as G,direct_composite_geometry as V
 from xbetune.patch import PatchError
+from xbetune import direct_scene_pixels as P
 
 @pytest.mark.parametrize("scenario",["ok","dest_failure","dest_alias","bind_ignored","pixel_shader","draw_busy","state_fail","restore_fail"])
-def test_offscreen_textured_draw_never_draws_on_original(scenario):
+@pytest.mark.parametrize("pixel_mode",[False,True])
+def test_offscreen_textured_draw_never_draws_on_original(scenario,pixel_mode):
     u=pytest.importorskip("unicorn")
     from unicorn import x86_const as U
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x50000)
     cave,target,state,sp,stop=0x11000,0x21000,0x24000,0x58000,0x59000
     cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":None,"nominal_pixel_bytes":640*480*4}
-    names={**D.APIS,**G.APIS};apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
-    payload=D.blob(cave,target,state,apis,cfg,binding="draw")
+    names={**D.APIS,**G.APIS,**(P.APIS if pixel_mode else {})};mode="pixels" if pixel_mode else "draw";apis={k:0x21100+i*0x100 for i,k in enumerate(names)}
+    payload=D.blob(cave,target,state,apis,cfg,binding=mode)
     assert len(payload)<0x10000
     em.mem_write(cave,payload);em.mem_write(target,b"\xc2\x04\x00")
     for k,va in apis.items():
@@ -78,6 +80,12 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario):
             assert args==(6,4,state+G.VERTICES,24)
             assert bytes(m.mem_read(args[2],96))==V.geometry((640,480),0x12,"4:3")[0]
             draws.append(current)
+        elif k=="describe":
+            assert current==original and args==(dest,state+P.DESC)
+            m.mem_write(args[1],struct.pack("<7I",0x12,1,0,1280*720*4,0x11,1280,720))
+        elif k=="lock":
+            assert current==original and args==(dest,state+P.PITCH,0,0x80)
+            m.mem_write(args[1],struct.pack("<2I",5120,0x1000000))
         elif k=="release":
             assert refs[args[0]]>0;refs[args[0]]-=1;result=refs[args[0]]
         m.reg_write(U.UC_X86_REG_EAX,result);m.reg_write(U.UC_X86_REG_ECX,0xdead)
@@ -88,7 +96,7 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario):
         em.reg_write(U.UC_X86_REG_EAX,0x12345678);em.reg_write(U.UC_X86_REG_EFLAGS,0x203)
         em.emu_start(cave,stop,count=25000)
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+8
-    raw=bytes(em.mem_read(state,G.SIZE));summary=D.summarize(raw,cfg,binding="draw")
+    raw=bytes(em.mem_read(state,D.storage_size(mode)));summary=D.summarize(raw,cfg,binding=mode)
     expected={"ok":8,"dest_failure":1,"dest_alias":3,"bind_ignored":5,"pixel_shader":7,"draw_busy":9,"state_fail":10,"restore_fail":11}[scenario]
     assert summary["offscreen_composite_status"]==G.RESULTS[expected]
     assert not summary["pixels_verified"] and not summary["hd_output_verified"]
@@ -98,19 +106,32 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario):
     if expected not in (9,10,11):
         assert current==original and vp==(0,0,640,480,0,0x3f800000)
         assert textures==[t0,0,0,0] and fvf==2
-        assert all(v==0 for v in refs.values())
+        assert all(v==int(pixel_mode and scenario=="ok" and k==dest) for k,v in refs.items())
     assert not summary["gpu_completion_verified"]
     assert summary["offscreen_output_dimensions"]==[1280,720]
     assert summary["nominal_destination_pixel_bytes"]==1280*720*4
     assert struct.unpack_from("<I",raw,G.DEST)==(0,)
     assert struct.unpack_from("<3I",raw,D.TEX)==(0,0,0)
     bad=bytearray(raw);struct.pack_into("<I",bad,G.DEST,0x1234)
-    with pytest.raises(PatchError):D.summarize(bad,cfg,binding="draw")
+    with pytest.raises(PatchError):D.summarize(bad,cfg,binding=mode)
+    if pixel_mode:
+        assert summary["private_destination_retained"]==(scenario=="ok")
+        if scenario=="ok":
+            assert P.layout(raw,cfg)==(0x1000000,5120,1280*720*4,4)
+            assert summary["restart_recommended"]
+            def read(va,n):
+                if va==state:return raw
+                y,offset=divmod(va-0x1000000,5120);x=offset//4
+                assert n==4 and (x,y) in P.POINTS
+                return struct.pack("<I",0xff4080c0 if (x,y) in P.INSIDE else 0xff000000)
+            result=D.capture(read,state,cfg,binding=mode)
+            assert result["sampled_pattern_matched"] and result["sample_count"]==29
+            assert not result["pixels_verified"]
 
 
 def test_real_symbol_discovery_retains_borrowed_apis():
     from xbetune.symbols import Symbol,SIGS
-    for name,_ in G.APIS.values():
+    for name,_ in {**G.APIS,**P.APIS}.values():
         assert name in SIGS
         symbol=Symbol(name,name,"D3D8",5849,0x11000,False)
         assert symbol.relevant,name
