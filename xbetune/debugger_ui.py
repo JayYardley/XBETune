@@ -6,10 +6,12 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat
     def run(self):
         try:
+            if self.heartbeat:
+                self.run_heartbeat();return
             from . import debug_configuration as DC
             if self.configuration:DC.verify_local(*self.configuration)
             scope=self.configuration[1] if self.configuration else None
@@ -39,13 +41,29 @@ class QueryWorker(QtCore.QThread):
             self.success.emit(DC.attach(result,scope))
         except Exception as exc:self.failure.emit(str(exc))
 
+    def run_heartbeat(self):
+        import time
+        from .reviewed_heartbeat import ReviewedHeartbeat
+        parent,candidate,console_path=self.heartbeat
+        hb=ReviewedHeartbeat.from_files(parent,candidate,console_path,reviewed=True,cancel=self.isInterruptionRequested)
+        deadline=time.monotonic()+1800
+        with Monitor(self.host) as m:
+            while not self.isInterruptionRequested() and time.monotonic()<deadline:
+                start=time.monotonic()
+                result=hb.refresh(m)
+                self.success.emit({"schema":"xbetune-heartbeat-session-v1",**result})
+                while not self.isInterruptionRequested() and time.monotonic()-start<1:
+                    self.msleep(50)
+        self.success.emit({"schema":"xbetune-heartbeat-session-v1","status":"stopped",
+                           "guest_connected_verified":False,"candidate_sha256":hb.candidate_sha256})
+
 class DebuggerTab(W.QWidget):
     def __init__(self,parent=None):
         super().__init__(parent);self.worker=None;self.snapshot=None;self.probe_path=None
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.pending_checkpoint=None
         self.configuration_path=None
         v=W.QVBoxLayout(self)
-        info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. No memory writes, execution control or arbitrary commands. Stage probes and arena sampling allow bounded reads of validated code and known static slots only.")
+        info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. Normal diagnostics are read-only. The optional reviewed overlay heartbeat writes only its dedicated sequence word. No general memory writes, execution control or arbitrary commands. Stage probes and arena sampling allow bounded reads of validated code and known static slots only.")
         info.setWordWrap(True);v.addWidget(info)
         row=W.QHBoxLayout();self.host=W.QLineEdit();self.host.setPlaceholderText("Local Xbox IPv4 address");row.addWidget(self.host)
         self.connect_btn=W.QPushButton("Inspect console");self.connect_btn.clicked.connect(self.inspect);row.addWidget(self.connect_btn);v.addLayout(row)
@@ -58,6 +76,7 @@ class DebuggerTab(W.QWidget):
         self.out=W.QPlainTextEdit();self.out.setReadOnly(True);v.addWidget(self.out,1)
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         self.runtime_btn=W.QPushButton("Read active INI runtime state…");self.runtime_btn.clicked.connect(self.read_runtime);v.addWidget(self.runtime_btn)
+        self.heartbeat_btn=W.QPushButton("Connect reviewed overlay…");self.heartbeat_btn.clicked.connect(self.start_heartbeat);v.addWidget(self.heartbeat_btn)
         row=W.QHBoxLayout()
         self.arena_btn=W.QPushButton("Sample arena usage from running XBE…");self.arena_btn.clicked.connect(self.read_arena);row.addWidget(self.arena_btn)
         self.stop_btn=W.QPushButton("Stop sampling");self.stop_btn.setEnabled(False);self.stop_btn.clicked.connect(self.stop_arena);row.addWidget(self.stop_btn);v.addLayout(row)
@@ -101,7 +120,7 @@ class DebuggerTab(W.QWidget):
         self.worker.finished.connect(self.ready);self.worker.start()
     def ready(self):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
-        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.pending_checkpoint=None
+        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.pending_checkpoint=None
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -121,7 +140,24 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,arena=(p,rank,attempts),configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def stop_arena(self):
-        if self.busy() and self.worker.arena:self.worker.requestInterruption()
+        if self.busy() and (self.worker.arena or self.worker.heartbeat):self.worker.requestInterruption()
+    def start_heartbeat(self):
+        if self.busy():return
+        candidate,_=W.QFileDialog.getOpenFileName(self,"Select reviewed heartbeat overlay XBE","","Xbox executable (*.xbe)")
+        if not candidate:return
+        parent,_=W.QFileDialog.getOpenFileName(self,"Select matching clean parent XBE","","Xbox executable (*.xbe)")
+        if not parent:return
+        path,ok=W.QInputDialog.getText(self,"Exact deployed XBE path","Running XBE path reported by Inspect console (include drive or device path):")
+        if not ok:return
+        if W.QMessageBox.question(self,"Enable connection indicator",
+            "Connect only to your own debug-enabled Xbox running this reviewed candidate. XBETune will revalidate its generated code and write only its dedicated four-byte heartbeat sequence, approximately once per second, for up to 30 minutes or until stopped. The guest turns red after the heartbeat expires. Unsupported monitors remain offline.")!=W.QMessageBox.Yes:return
+        self.probe_path=None;self.snapshot=None;self.pending_checkpoint=None
+        for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,
+                  self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
+        self.stop_btn.setEnabled(True);self.out.setPlainText("Validating local candidate and connecting to overlay…")
+        self.worker=QueryWorker(self.host.text(),self,heartbeat=(parent,candidate,path))
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
     def read_runtime(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select reviewed runtime-probe.json bundle","","Runtime probe (runtime-probe.json)")
@@ -189,6 +225,10 @@ class DebuggerTab(W.QWidget):
             except (OSError,ValueError) as e:W.QMessageBox.warning(self,"Memory checkpoint not saved",str(e))
             return
         self.snapshot=result
+        if result.get("schema")=="xbetune-heartbeat-session-v1":
+            state="CONNECTED" if result.get("guest_connected_verified") else "OFFLINE / awaiting guest acknowledgement"
+            if result.get("status")=="stopped":state="STOPPED — guest heartbeat expires locally"
+            self.out.setPlainText(state+"\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-runtime-readback-v1":
             self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-stage-sample-v1":
