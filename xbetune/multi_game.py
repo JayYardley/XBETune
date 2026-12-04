@@ -127,6 +127,10 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                 out=patches/str(i)/"default.xbe";out.parent.mkdir()
                 try:
                     x=Xbe.load(str(src))
+                    from .runtime_io import inspect as runtime_inspect
+                    try:target["runtime_preflight"]=runtime_inspect(x,rel,ini_name)
+                    except C.ConfigError as exc:target["runtime_preflight"]={"injected":False,"reason":str(exc)}
+                    E.save(folder,target)
                     if not target["analysis"]:
                         target["analysis"]=E.describe(x,None);E.save(folder,target)
                     meta=choose(x,{**s,"_target_record":target,"_target_folder":folder},out,kb_path,evidence,progress,stopped)

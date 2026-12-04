@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=55
+DEVELOPMENT_REVISION=56
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -369,6 +369,10 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         E.inventory(folder,s,inventory["members"])
         target_record=E.open_target(folder,s,inventory["members"][0],xbe.sha256())
         ini_name=C.choose_name(media)
+        from .runtime_io import inspect as runtime_inspect
+        try:target_record["runtime_preflight"]=runtime_inspect(xbe,inventory["members"][0]["path"],ini_name)
+        except C.ConfigError as exc:target_record["runtime_preflight"]={"injected":False,"reason":str(exc)}
+        E.save(folder,target_record)
         if not target_record["analysis"]:
             target_record["analysis"]=E.describe(xbe,None);E.save(folder,target_record)
         progress("Developing a resolution patch for this game…")

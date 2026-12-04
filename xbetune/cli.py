@@ -487,6 +487,21 @@ def cmd_xemu(a):
 
 
 
+def cmd_runtime_preflight(a):
+    from .runtime_io import inspect
+    print(json.dumps(inspect(Xbe.load(a.xbe),a.path,a.ini),indent=2))
+
+
+def cmd_runtime_probe(a):
+    from .runtime_inject import build,export
+    from .analysis import Analyzer
+    x=Xbe.load(a.xbe)
+    analysis=Analyzer(x,None,False).run()
+    result,manifest=build(x,analysis,path=a.path,ini_name=a.ini,call_va=a.call,cave_va=a.cave,reviewed=a.reviewed)
+    export(a.out,result,manifest,a.enabled)
+    print(json.dumps(manifest,indent=2))
+
+
 def cmd_xemu_preflight(a):
     from .xemu_host import inspect
     print(json.dumps(inspect(xemu=a.xemu,xdvdfs=a.xdvdfs,mcpx=a.mcpx,bios=a.bios,hdd=a.hdd),indent=2))
@@ -566,6 +581,13 @@ def build_parser():
     s.add_argument("--timeout", type=float, default=900.0, help="seconds before a stuck file is killed and reported")
     s.add_argument("--no-learn", action="store_true"); s.add_argument("--no-kb", action="store_true")
     s.set_defaults(fn=cmd_scan)
+    s = add("runtime-preflight",cmd_runtime_preflight,help="inspect existing kernel imports and runtime configuration identity")
+    s.add_argument("--path",required=True);s.add_argument("--ini",default="xbetune.ini")
+    s = add("runtime-probe",cmd_runtime_probe,help="research-only reviewed diagnostic INI injection (Linux compiler required)")
+    s.add_argument("--path",required=True);s.add_argument("--ini",default="xbetune.ini")
+    s.add_argument("--call",type=lambda v:int(v,0),required=True);s.add_argument("--cave",type=lambda v:int(v,0),required=True)
+    s.add_argument("--reviewed",action="store_true");s.add_argument("--enabled",type=int,choices=(0,1),default=1)
+    s.add_argument("--out",required=True)
     s = sub.add_parser('xemu-preflight', help='inspect host headless test readiness without launching or installing anything')
     for name in ('xemu','xdvdfs','mcpx','bios','hdd'):s.add_argument('--'+name)
     s.set_defaults(fn=cmd_xemu_preflight)
