@@ -36,3 +36,35 @@ def test_indexed_summary_and_missing_reference(monkeypatch):
     r=reports.manifest_report({"source_sha256":x.sha256(),"patched_sha256":"a"*64,"stage":"test","allocation_consumers":s},
         {"outcome":"black_screen","baseline":"yes","environment":"xemu"},HW)
     assert r["allocation_consumers"]==s
+
+
+def test_exact_null_branch_and_release_leads():
+    from tests.synth import RDATA
+    x,_,_=image();slot=DATA+0xc00;p=struct.pack("<I",slot)
+    for tail,kind in ((b"\x85\xc0\x74\x02\x90\xc3\xc3","read_null_branch"),
+                      (b"\x85\xc0\x74\x20\x90\xc3","read_null_check"),
+                      (b"\x50\xff\x15"+struct.pack("<I",RDATA+12),"read_release")):
+        code=b"\xa1"+p+tail
+        raw=bytearray(x.data);raw[0x1000:0x1000+len(code)]=code
+        y=Xbe(bytes(raw));ins=disasm(code,TEXT)
+        assert C.classify(y,ins,0,slot,set(),set())==kind
+
+def test_exact_leaf_reader_and_direct_argument_flow():
+    x,_,_=image();slot=DATA+0xc00;target=TEXT+0x300
+    leaf=b"\x8b\x44\x24\x04\x8b\x40\x08\xc2\x04\x00"
+    code=b"\xa1"+struct.pack("<I",slot)+b"\x50"
+    code+=b"\xe8"+struct.pack("<i",target-(TEXT+len(code)+5))
+    raw=bytearray(x.data);raw[0x1000:0x1000+len(code)]=code;raw[0x1300:0x1300+len(leaf)]=leaf
+    y=Xbe(bytes(raw))
+    res=SimpleNamespace(funcs={target:SimpleNamespace(size=len(leaf))},branch_destinations=set(),xrefs={},disasm_function=lambda _:disasm(leaf,target))
+    resolve=lambda t:C.leaf_reader(y,res,t)
+    assert resolve(target)
+    assert C.classify(y,disasm(code,TEXT),0,slot,set(),set(),resolve)=="read_leaf_dereference"
+    res.branch_destinations.add(target+4)
+    assert not resolve(target)
+    assert C.classify(y,disasm(code,TEXT),0,slot,set(),set(),resolve)=="read_escape"
+
+def test_legacy_consumer_summary():
+    old={"slots":1,"counts":dict.fromkeys(C.BASE_KINDS,0),"truncated":False}
+    assert C.clean(old)==old
+    assert C.clean({**old,"counts":{**old["counts"],"read_null_branch":1}}) is None

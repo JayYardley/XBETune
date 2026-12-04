@@ -67,6 +67,10 @@ def for_report(report):
             out.append(advice("allocation_consumer_blockers",80,"Indexed result-pointer consumers include additional writers, escapes, unresolved references or incomplete coverage.","Investigate the identified consumers and aliases before any ordering experiment. Missing indexed references cannot establish independence."))
         else:
             out.append(advice("allocation_consumer_review",59,"The bounded indexed consumer audit found no explicit escape or additional writer.","Review indirect callers, data-table aliases, concurrent access and failure handling; this is not proof of safe allocation reordering."))
+        if c.get("read_null_branch"):
+            out.append(advice("allocation_failure_branch",77,"An indexed pointer null comparison has a decoded zero/nonzero branch.","Inspect both paths for cleanup, early return and error propagation. A branch alone is not proof of graceful failure."))
+        if c.get("read_leaf_dereference") or c.get("read_release"):
+            out.append(advice("allocation_cross_function_consumer",61,"Exact direct leaf read or matching-family release consumer recognized.","Review pointer ownership, release timing and caller dependencies before a separate ordering experiment."))
     timing=clean_timing(report.get("timing_inventory"))
     inv=R.clean_allocation_inventory(report.get("allocation_inventory"))
     # Static recognition only suggests which independent measurement might
