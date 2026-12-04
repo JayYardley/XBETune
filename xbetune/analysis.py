@@ -610,10 +610,23 @@ class Analyzer:
                             else:
                                 drop.add(f.id)
                                 sites = [x for x in f.data["sites"] if x["role"] in ("width", "height")]
+                                origin=None
+                                # Trace only a nearby pair of immediate X/Y stores in
+                                # the same pointer and stack epoch as the linked viewport.
+                                width_site=next((s for s in sites if s["role"]=="width"),None)
+                                if width_site:
+                                    stores=self.func_stores.get(f.func_va,[])
+                                    wi=next((v[5] for v in stores if v[0]==width_site["insn_va"]),None)
+                                    if wi is not None:
+                                        vals=[]
+                                        for offset in (-8,-4):
+                                            found=[v for v in stores if v[2]==st["base"] and v[3]==st["disp"]+offset and v[6]==st["sp"] and v[7]==st["ep"] and 0<wi-v[5]<=8 and 0<=v[4]<=8192]
+                                            vals.append(found[0][4] if len(found)==1 else None)
+                                        if all(v is not None for v in vals):origin=vals
                                 self.add("viewport_setup", f"Viewport {f.data['width']}x{f.data['height']} set via {sy.base}",
                                          f.va, f.func_va, "probable",
                                          [f"width/height stores at +8/+0xC of the D3DVIEWPORT8 passed to {sy.base} at 0x{a:X}"] + f.evidence[:1],
-                                         {"width": f.data["width"], "height": f.data["height"], "sites": sites, "linked": sy.base},
+                                         {"width": f.data["width"], "height": f.data["height"], "sites": sites, "linked": sy.base,"origin":origin},
                                          patchable=bool(sites))
         if drop:
             res.findings = [f for f in res.findings if f.id not in drop]
@@ -790,6 +803,26 @@ class Analyzer:
                 linked.heuristic_confidence = "probable"
                 if lvl(linked.confidence) < 1:
                     linked.confidence = "probable"
+
+    def find_widescreen_dataflow(self):
+        from .widescreen import inspect,framing
+        report=inspect(self.res)
+        self.res.stats["widescreen_analysis"]=report
+        for row in report["ratio_flows"]:
+            self.add("projection_ratio_flow","Horizontal projection ratio with preserved vertical scale",
+                     row["ratio_va"],row["function_va"],"probable",
+                     ["Decoded adjacent x87 stores to m00 and m11 of the linked projection matrix",
+                      "Both use the same vertical scale; only m00 consumes the ratio",
+                      "Static candidate only; computed aliases and active camera path remain unverified"],
+                     {"const":{"va":row["ratio_va"],"bits":row["ratio_bits"]},"value":row["value"],
+                      "representation":row["representation"],"shared":not row["exclusive_decoded_reference"],
+                      "matrix":row["matrix_id"],"candidate_eligible":row["candidate_eligible"]},
+                     patchable=row["candidate_eligible"])
+        report["framing_leads"]=framing(self.res)
+        for row in report["framing_leads"]:
+            self.add("screen_framing","Inset viewport; investigate intentional framing and composition",
+                     row["va"],None,"speculative",["Smaller linked viewport than a detected display canvas; intent unresolved"],
+                     row,patchable=False)
 
     def find_floats(self):
         res, xbe = self.res, self.xbe
@@ -1204,6 +1237,7 @@ class Analyzer:
             self.find_libs(); self.find_resolution(); self.find_projection()
             stage("symbol_analysis_checkpoint",self.apply_symbols); self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
+            stage("widescreen_dataflow",self.find_widescreen_dataflow)
             self.find_media_dependencies()
             self.res.timing_inventory.finish(self.xbe,self.res)
             self.res.nv2a_inventory.finish(self.res.branch_destinations)

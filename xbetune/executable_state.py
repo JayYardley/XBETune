@@ -68,6 +68,8 @@ def describe(x,res):
         from .cpu_compat import frequency_helpers
         summary["frequency_helpers"]=frequency_helpers(x,res)
         summary["symbol_checkpoint"]=dict(getattr(res,"stats",{}).get("symbol_checkpoint",{"status":"unknown","symbols":0}))
+        ws=getattr(res,"stats",{}).get("widescreen_analysis")
+        if isinstance(ws,dict):summary["widescreen_analysis"]={k:ws[k] for k in ("schema","linked_matrices","ratio_flows","computed_ratio_leads","framing_leads","truncated","runtime_verified") if k in ws}
         summary["leads"]=[{"category":f.category,"title":str(getattr(f,"title",f.category))[:160],"va":getattr(f,"va",None)} for f in list(res.findings)[:512]]
     return summary
 

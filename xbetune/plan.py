@@ -38,6 +38,7 @@ class PlanOptions:
     near_scale: Optional[float] = None
     scale_screen_floats: bool = False
     scale_render_targets: bool = True
+    projection_evidence_only: bool = False # automatic workflow: only decoded ratio dataflow
     include_speculative: bool = False
     scenario: str = "auto"                 # existing source-code branch: auto|any|sd4x3|sd_wide|480p|720p|1080i|pal
 
@@ -115,7 +116,7 @@ def _float_row(f, base, current_val, units, proposed_val, include, kind, label, 
     """Row that rewrites a float constant in data (const) or a float immediate (sites)."""
     const = f.data.get("const")
     site = f.data.get("sites", [None])[0] if f.data.get("sites") else None
-    fmt = (lambda v: f"{v:.5g}")
+    fmt = (lambda v: f"{v:.9g}" if getattr(f,"category",None)=="projection_ratio_flow" else f"{v:.5g}")
 
     def build(txt):
         v = float(txt)
@@ -174,6 +175,8 @@ def auto_source_mode(findings, target: Optional[tuple]) -> Optional[str]:
 def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
     findings = res.findings
     ws_paths = [f for f in findings if f.category == "widescreen_path"]
+    inset_ids={f.data.get("finding_id") for f in findings if f.category=="screen_framing"}
+    verified_ratio=any(f.category=="projection_ratio_flow" and f.data.get("candidate_eligible") for f in findings)
     base0 = base_resolution(findings)
     bb = opts.backbuffer
     vp = opts.viewport or bb
@@ -209,7 +212,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             if f.data.get("video_aware") and not branched:
                 note += "reads video settings: the size can vary with cable/region"
             rows.append(PlanRow(f"{f.id}:size", kind, lab, cur, f"{tgt[0]}x{tgt[1]}" if tgt else cur,
-                                bool(tgt) and _ok(f, opts) and scen_ok, f.confidence,
+                                bool(tgt) and _ok(f, opts) and scen_ok and not (opts.projection_evidence_only and f.id in inset_ids), f.confidence,
                                 "display-mode" if (linked and not branched) else f.id, note, f.va, _wh_builder(f, base), True, f.id))
         if cat == "resolution_setup" and f.data.get("fields") is not None:
             if "FullScreen_PresentationInterval" in sites:
@@ -271,14 +274,18 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
                                        "screenfloat", f"Screen-space constant ({match['axis']}-axis, {match['frac']:g}x{'/' if match['power'] < 0 else ''}{match['dim']}) @0x{f.va:X}",
                                        "speculative: also used for non-screen maths in some games"))
         # ---- FOV / aspect / near / far
+        elif cat == "projection_ratio_flow" and f.data.get("const"):
+            v=f.data["value"]
+            new=(1/opts.aspect_to if f.data["representation"]=="inverse_aspect" else opts.aspect_to) if opts.aspect_to else v
+            rows.append(_float_row(f,base,v,None,new,bool(opts.aspect_to) and f.data.get("candidate_eligible") and not ws_paths and abs(new-v)>1e-5,"aspect",f"Linked horizontal projection ratio @0x{f.va:X}","Preserve vertical projection scale; verify camera modes and culling in game"))
         elif cat == "fov_constant" and (f.data.get("const") or f.data.get("sites")):
             v, u = f.data.get("value"), f.data.get("units", "rad")
             if v is None:
                 v = b2f(f.data["sites"][0]["imm"])
             new, inc = v, False
-            if opts.fov_horplus:
+            if opts.fov_horplus and not (opts.projection_evidence_only or verified_ratio or opts.aspect_to):
                 new, inc = _hor_plus(v, u, *opts.fov_horplus), True
-            elif opts.fov_scale:
+            elif opts.fov_scale and not opts.projection_evidence_only:
                 new, inc = v * opts.fov_scale, True
             rows.append(_float_row(f, base, v, u, new, inc and (f.confidence != "speculative" or opts.include_speculative or bool(f.data.get("matrix"))),
                                    "fov", f"FOV constant @0x{f.va:X}"))
@@ -288,7 +295,7 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             new = (opts.aspect_to if abs(v - 4 / 3) < 0.02 else 1 / opts.aspect_to) if (opts.aspect_to and is43) else v
             ws_note = ("game has its own 4:3/16:9 switching (see 'widescreen_path'): rewriting this forces 16:9 for every dashboard/cable setting "
                        "and may double-correct anamorphic output" if ws_paths else "")
-            rows.append(_float_row(f, base, v, None, new, bool(opts.aspect_to) and is43, "aspect", f"Aspect-ratio constant @0x{f.va:X}", ws_note))
+            rows.append(_float_row(f, base, v, None, new, bool(opts.aspect_to) and is43 and not (opts.projection_evidence_only or verified_ratio), "aspect", f"Aspect-ratio constant @0x{f.va:X}", ws_note))
         elif cat in ("near_plane", "far_plane") and (f.data.get("const") or f.data.get("sites")):
             sc = opts.near_scale if cat == "near_plane" else opts.far_scale
             v = f.data.get("value")
@@ -316,9 +323,9 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
                 role = s["role"]
                 v = b2f(s["imm"])
                 new, inc = v, False
-                if role == "fov" and (opts.fov_horplus or opts.fov_scale):
+                if role == "fov" and (opts.fov_horplus or opts.fov_scale) and not (opts.projection_evidence_only or verified_ratio or opts.aspect_to):
                     new, inc = (_hor_plus(v, "rad", *opts.fov_horplus) if opts.fov_horplus else v * opts.fov_scale), True
-                elif role == "aspect" and opts.aspect_to and abs(v - 4 / 3) < 0.02:
+                elif role == "aspect" and opts.aspect_to and abs(v - 4 / 3) < 0.02 and not (opts.projection_evidence_only or verified_ratio):
                     new, inc = opts.aspect_to, True
                 elif role == "far" and opts.far_scale:
                     new, inc = v * opts.far_scale, True

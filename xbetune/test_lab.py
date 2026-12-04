@@ -62,6 +62,8 @@ def render_evidence(res) -> dict:
         "internal_render_targets": bool(has("render_target")),
         "projection_math": bool(has("projection_matrix") or has("projection_call") or has("fov_constant")),
         "known_widescreen_path": bool(has("widescreen_path")),
+        "linked_ratio_flows":sum(bool(f.data.get("candidate_eligible")) for f in has("projection_ratio_flow")),
+        "screen_framing_leads":len(has("screen_framing")),
         "native_render_measured": False,
         "working_on_hardware": False,
     }
@@ -110,7 +112,7 @@ def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="auto", cable
     opts = PlanOptions(backbuffer=target, viewport=target, internal=target,
                        scenario=active_mode, scale_render_targets=True,
                        include_speculative=include_low,
-                       fov_horplus=(4 / 3, 16 / 9), aspect_to=16 / 9)
+                       aspect_to=16 / 9, projection_evidence_only=True)
     rows = build_plan(res, opts)
     observations = render_evidence(res)
     results = []
@@ -132,11 +134,13 @@ def experiments(res, *, target=(1280, 720), ram_mb=64, active_mode="auto", cable
                 r.include and r.kind in ("rt-full", "rt-frac") for r in stage_rows):
             missing.append("No independently identified screen-sized internal render targets")
         if stage == "projection" and not any(r.include and r.kind in ("fov", "aspect", "fov-arg", "aspect-arg") for r in stage_rows):
-            missing.append("No safe perspective/aspect correction candidates")
+            missing.append("No decoded horizontal projection ratio correction candidates")
         if not observations["linked_viewport"]:
             warnings.append("No linked viewport control found; output may be scaled or misplaced")
         if observations["known_widescreen_path"]:
             warnings.append("Game already has widescreen logic; generic aspect edits are omitted")
+        if observations["screen_framing_leads"]:
+            warnings.append("Inset viewport detected: preserve its framing until camera, cinematic or effect intent is established.")
         if ram_mb == 64 and target == (1280, 720):
             warnings.append("Stock 64 MB Xbox: 720p may require reducing other memory allocations; high risk of black screen or crash")
         if active_mode == "any":
