@@ -32,6 +32,34 @@ def root_path(value):
     validated_console_path(root+"default.xbe",".xbe")
     return root
 
+def update_summary(previous,record):
+    """Bounded per-member isolation leads, never a synthetic game outcome.
+
+    Counter maxima are per observed snapshot, not totals across restarts.
+    A transition or a same-path relaunch can reset the guest counters.
+    """
+    identity={k:record[k] for k in ("target_id","relative_xbe","original_sha256","clean_sha256","patched_sha256","ini_sha256","ini_name")}
+    if previous is None:
+        previous={**identity,"samples":0,"ledger_valid_samples":0,"ledger_fault_samples":0,
+                  "max_observed_failed_creations":0,"max_observed_nominal_peak_bytes":None,
+                  "execution_confirmed":False,"individual_compatibility":"unverified"}
+    if any(previous.get(k)!=v for k,v in identity.items()):raise DebugError("Observation identity differs")
+    v=dict(previous);v["samples"]+=1
+    ledger=clean_ledger(record.get("surface_ledger"))
+    if ledger:
+        if ledger["coverage_incomplete"]:v["ledger_fault_samples"]+=1
+        else:
+            v["ledger_valid_samples"]+=1
+            v["max_observed_failed_creations"]=max(v["max_observed_failed_creations"],ledger["failed_creations"])
+            peak=ledger["nominal_peak_pixel_bytes"]
+            if peak is not None:v["max_observed_nominal_peak_bytes"]=max(v["max_observed_nominal_peak_bytes"] or 0,peak)
+    v["latest_sequence"]=record["sequence"]
+    v["next_investigation"]=("isolate_surface_dimensions_and_format" if v["max_observed_failed_creations"] else
+        "compare_selected_surface_footprint_and_kernel_pages" if v["max_observed_nominal_peak_bytes"] else
+        "repeat_stable_observation" if v["ledger_fault_samples"] else "collect_more_evidence")
+    v["automatic_patch_authorized"]=False
+    return v
+
 class Session:
     def __init__(self,bundle,console_root,*,heartbeat=False,reviewed=False):
         if reviewed is not True:raise DebugError("Explicit local diagnostic session opt-in required")
@@ -62,7 +90,7 @@ class Session:
             elif A.digest(M.safe(self.root/"combined"/"game",rel))!=clean:
                 raise DebugError("Retained game member differs")
             self.members[remote]=row
-        self.run=uuid4().hex;self.count=0
+        self.run=uuid4().hex;self.count=0;self.summaries={}
         self.run_dir=self.root/"observations"/self.run
         if self.run_dir.parent.is_symlink():raise DebugError("Linked observations directory")
         self.run_dir.mkdir(parents=True,exist_ok=False)
@@ -145,4 +173,8 @@ class Session:
         target=self.run_dir/row["target_id"];target.mkdir(exist_ok=True)
         if target.is_symlink():raise DebugError("Linked observation target")
         A.atomic(target/(f"{self.count:06d}.json"),record)
+        self.summaries[row["target_id"]]=update_summary(self.summaries.get(row["target_id"]),record)
+        A.atomic(self.run_dir/"summary.json",{"schema":"xbetune-multi-live-summary-v1","run_id":self.run,
+            "bundle_sha256":self.bundle_sha,"diagnostic_index_sha256":self.index_sha,"members":list(self.summaries.values()),
+            "scope":"local_revision_observations_not_individual_compatibility"})
         return record
