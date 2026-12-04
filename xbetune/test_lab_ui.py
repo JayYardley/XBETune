@@ -359,6 +359,12 @@ class TestLabTab(W.QWidget):
         try:
             self.candidates = experiments(self.analysis, target=target, ram_mb=ram, active_mode=mode,
                                           cable=self.cable.currentData())
+            if target==(1280,720):
+                from .internal_composite_experiment import variants as composite_variants
+                try:self.candidates.extend(composite_variants(self.xbe,self.analysis,target=target,cable=self.cable.currentData()))
+                except (ValueError,KeyError,TypeError,AttributeError,RuntimeError,PatchError):
+                    # Optional research variants must not hide normal patches.
+                    pass
         except Exception as exc:
             self.status.setText("Unable to prepare test stages: " + str(exc))
             self.list.blockSignals(False)
