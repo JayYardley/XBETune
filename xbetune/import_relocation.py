@@ -24,7 +24,10 @@ def inventory(x):
     # be mistaken for a normal imported function call.
     lookup={u32(va):va for va in slots|{end}}
     pattern=re.compile(b"(?=("+b"|".join(re.escape(v) for v in sorted(lookup))+b"))")
-    refs=[];count=0
+    refs=[];structural=[];count=0
+    # A section start equal to the first thunk address is loader-owned
+    # section metadata, not an operand pointing at the imported function.
+    section_starts={x.base+s.header_off+4:s.vaddr for s in x.sections}
     spans=[(x.base,bytes(x.data[:x.size_of_headers]),None)]
     for s in x.sections:
         if s.raw_size and s.raw_addr+s.raw_size>len(x.data):raise PatchError("Invalid original raw extent")
@@ -34,6 +37,8 @@ def inventory(x):
         if count>MAX_SCAN:raise PatchError("Import reference inventory exceeds scan limit")
         for hit in pattern.finditer(raw):
             i=hit.start();va=base+i;slot=lookup[hit[1]]
+            if sec is None and section_starts.get(va)==slot:
+                structural.append({"header_va":va,"section_start_va":slot});continue
             if x.thunk_addr<=va<end+4:raise PatchError("Unexpected embedded thunk table address")
             kind="ambiguous";instruction=None
             if sec is not None and sec.executable and slot!=end:
@@ -52,7 +57,7 @@ def inventory(x):
         raise PatchError("Overlapping import reference leads")
     return {"schema":"xbetune-import-review-v1","source_sha256":x.sha256(),"thunk_va":x.thunk_addr,
             "slots":n,"references":refs,"ambiguous_count":sum(r["kind"]=="ambiguous" for r in refs),
-            "computed_references_verified":False,"review_required":True}
+            "structural_header_matches":structural,"computed_references_verified":False,"review_required":True}
 
 def review(original,approval):
     report=inventory(original)

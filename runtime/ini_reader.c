@@ -321,3 +321,21 @@ int xbt_memory_budget(xbt_query_memory query,xbt_irql irql,u32 declared_mb,u32 r
     *out=v;
     return 1;
 }
+
+
+/* Diagnostic probe with one supplemental, independently relocated kernel
+ * import. Original enabled semantics remain unchanged. Output dwords:
+ * enabled, reserved for trampoline return status, memory success,
+ * total pages, available pages. No graphics or allocator modifications.
+ */
+typedef struct {xbt_kernel core;xbt_query_memory query;} xbt_kernel_memory;
+int xbt_load_enabled_and_memory(const xbt_kernel_memory *k,const unsigned char *blob,u32 blob_len,
+                                char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    xbt_memory m;
+    int ok;
+    if(!k || !out)return 0;
+    ok=xbt_load_enabled(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,out);
+    out[2]=(u32)xbt_memory_budget(k->query,k->core.irql,0,0,&m);
+    out[3]=m.total_pages;out[4]=m.available_pages;
+    return ok;
+}

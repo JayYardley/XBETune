@@ -19,7 +19,7 @@ PATCH_ID="diagnostic-config"
 def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
     """Link trusted repository C source at its actual candidate address."""
     if not 0x10000<=base<0x7fff0000:raise PatchError("Invalid runtime link address")
-    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz"):raise PatchError("Unknown runtime entry")
+    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory"):raise PatchError("Unknown runtime entry")
     source=Path(source) if source else Path(__file__).resolve().parents[1]/"runtime"/"ini_reader.c"
     tools={k:shutil.which(k) for k in ("gcc","ld","objcopy","nm")}
     if not all(tools.values()) or not source.is_file():raise PatchError("Linux i386 compiler and trusted runtime source required")
@@ -37,7 +37,7 @@ def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
         if len(symbols)!=1 or not 0<len(code)<=16384 or not base<=symbols[0]<base+len(code):raise PatchError("Invalid linked runtime payload")
         return code,symbols[0]
 
-def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va,timing_va=None,timing_original=None):
+def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va,timing_va=None,timing_original=None,memory_telemetry=False):
     c=Code(va)
     # preserve flags, all GPRs and x87/MMX/SSE state; align FXSAVE area.
     c.emit(b"\x9c\x60\x31\xc0\xb9\x01\x00\x00\x00")
@@ -46,13 +46,14 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\x89\xe5\x83\xe4\xf0\x81\xec\x00\x02\x00\x00\x0f\xae\x04\x24")
     # struct xbt_kernel on stack: image/open/read/close/irql, each
     # pointer read from its resolved kernel thunk, not a fixed VA.
+    if memory_telemetry:c.emit(b"\xff\x35"+u32(slots["query_memory"]))
     for k in ("irql","close","read","open","image"):c.emit(b"\xff\x35"+u32(slots[k]))
     c.emit(b"\x89\xe3\xfc")
     for v in (storage+4,SCRATCH,scratch_va,PATH_CAPACITY,path_va,blob_len,blob_va):
         c.emit(b"\x68"+u32(v))
     c.emit(b"\x53")
     c.emit(b"\xe8"+_rel32(va+len(c.data),entry))
-    c.emit(b"\x83\xc4\x34\xa3"+u32(storage+8))
+    c.emit(b"\x83\xc4"+bytes([56 if memory_telemetry else 52])+b"\xa3"+u32(storage+8))
     if timing_va is not None:
         # Only publish at an exact reviewed original data slot, and only
         # if the valid explicit mode requested a correction. If another
@@ -73,7 +74,7 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     timing_original=None
@@ -98,12 +99,14 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         raise PatchError("Incomplete timing review")
     info=I.inspect(xbe,path,ini_name,patch_id)
     original=xbe
+    if memory_telemetry and timing_va is not None:raise PatchError("Memory diagnostic and timing experiment are separate")
+    required=list(I.REQUIRED.values())+([181] if memory_telemetry else [])
     import_plan=None
     if import_review is not None and (not relocate_headers or extend_kernel):
         raise PatchError("Import relocation requires independent sections, not in-place extension")
-    if not info["existing_imports_eligible"] and extend_kernel:
+    if (not info["existing_imports_eligible"] or any(v not in xbe.kernel_imports.values() for v in required)) and extend_kernel:
         from .runtime_structure import extend_imports
-        xbe=extend_imports(xbe,analysis,I.REQUIRED.values(),reviewed=reviewed)
+        xbe=extend_imports(xbe,analysis,required,reviewed=reviewed)
         current=I.inspect(xbe,path,ini_name,patch_id)
         info={**current,"descriptor":info["descriptor"]}
     if not info["existing_imports_eligible"] and import_review is None:raise PatchError("; ".join(info["missing_or_ambiguous"]))
@@ -116,7 +119,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         offset=0
         if import_review is not None:
             from .import_relocation import relocate
-            xbe,import_plan=relocate(original,xbe,I.REQUIRED.values(),header_plan["metadata_vas"][0],import_review,analysis,reviewed=True)
+            xbe,import_plan=relocate(original,xbe,required,header_plan["metadata_vas"][0],import_review,analysis,reviewed=True)
             current=I.inspect(xbe,path,ini_name,patch_id)
             info={**current,"descriptor":info["descriptor"]}
             if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
@@ -124,6 +127,11 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         xbe,cave_va=append_section(xbe,".xbtcode",8192,header_plan["metadata_vas"][offset],executable=True,reviewed=True)
         data_header=header_plan["metadata_vas"][offset+1]
     elif cave_va is None:raise PatchError("Select reviewed code cave or header relocation")
+    if memory_telemetry:
+        matches=[a for a,v in xbe.kernel_imports.items() if v==181]
+        if len(matches)!=1 or xbe.read_va(matches[0],4)!=u32(0x80000000|181):
+            raise PatchError("Memory diagnostic requires exactly one mapped MmQueryStatistics import")
+        info["kernel_slots"]["query_memory"]=matches[0]
     old=_space(xbe,call_va,5,executable=True)
     if old[0]!=0xe8 or not any(a==call_va and n==5 and mn=="call" for a,n,mn,_ in analysis.disasm_function(call_va)):
         raise PatchError("Requires decoded direct initialization CALL")
@@ -131,7 +139,8 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     _space(xbe,target,1,executable=True)
     blob=R.encode(info["descriptor"])
     last=max(xbe.sections,key=lambda s:s.vaddr)
-    size=(12+len(blob)+15)&~15
+    data_prefix=24 if memory_telemetry else 12
+    size=(data_prefix+len(blob)+15)&~15
     if data_va is not None:
         if data_header is not None or data_va%16:raise PatchError("Invalid reserved data storage")
         required=size+PATH_CAPACITY+SCRATCH
@@ -151,12 +160,13 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     else:
         if not last.writable or last.executable:raise PatchError("Final section must be writable non-executable storage")
         expanded,storage=expand_tail(xbe,last.index,size+PATH_CAPACITY+SCRATCH)
-    blob_va=storage+12;path_va=storage+size;scratch_va=path_va+PATH_CAPACITY
+    blob_va=storage+data_prefix;path_va=storage+size;scratch_va=path_va+PATH_CAPACITY
     # Reserve a fixed prefix for the trampoline; link body at actual VA.
     if timing_va is not None and storage<timing_va+4 and timing_va<scratch_va+SCRATCH:
         raise PatchError("Timing divisor overlaps runtime storage")
-    body,entry=compile_payload(cave_va+256,source,"xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled")
-    stub=trampoline(cave_va,target,entry,info["kernel_slots"],storage,blob_va,len(blob),path_va,scratch_va,timing_va,timing_original)
+    entry_name="xbt_load_enabled_and_memory" if memory_telemetry else "xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled"
+    body,entry=compile_payload(cave_va+256,source,entry_name)
+    stub=trampoline(cave_va,target,entry,info["kernel_slots"],storage,blob_va,len(blob),path_va,scratch_va,timing_va,timing_original,memory_telemetry)
     if len(stub)>256:raise PatchError("Runtime trampoline exceeds reserved prefix")
     code=stub+b"\xcc"*(256-len(stub))+body
     padding=_space(expanded,cave_va,len(code),executable=True)
@@ -172,7 +182,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
         raise PatchError("Runtime code overlaps discovered reference")
     if any(lo<a+4 and a<hi for a in xbe.kernel_imports):raise PatchError("Runtime code overlaps kernel import")
     if timing_read_va is not None and lo<timing_read_va+6 and timing_read_va<hi:raise PatchError("Runtime code overlaps timing consumer")
-    data=bytes(12)+blob
+    data=bytes(data_prefix)+blob
     recipes=[Recipe("runtime-config-data","Baked diagnostic identity",storage,bytes(len(data)),data),
              Recipe("runtime-config-code","Linked diagnostic INI reader",cave_va,padding,code,depends_on=["runtime-config-data"]),
              Recipe("runtime-config-hook","Reviewed initialization CALL",call_va,old,b"\xe8"+_rel32(call_va,cave_va),depends_on=["runtime-config-code"])]
@@ -188,6 +198,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
               "diagnostic_only":timing_va is None,"requires_unsigned_xbe_support":True}
     if header_plan is not None:manifest["section_table_copy"]=header_plan
     if import_plan is not None:manifest["import_relocation"]=import_plan
+    if memory_telemetry:manifest.update(memory_success_va=storage+12,total_pages_va=storage+16,available_pages_va=storage+20)
     if timing_va is not None:
         manifest.update(timing_va=timing_va,timing_read_va=timing_read_va,timing_original_hz=timing_original,
                         timing_review_required=True,timing_value_va=storage+4,hardware_clock_change=False)

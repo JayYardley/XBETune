@@ -18,6 +18,7 @@ def analysis():return SimpleNamespace(xrefs={},funcs={},branch_destinations=())
 def test_relocate_reviewed_operands_and_preserve_original_thunks():
     x=fixture();a=analysis();report=R.inventory(x)
     assert report["ambiguous_count"]==0 and len(report["references"])==2
+    assert report["structural_header_matches"]==[{"header_va":0x10280+56+4,"section_start_va":0x12000}]
     approval={"source_sha256":x.sha256(),"all_consumers_reviewed":True,"operand_vas":[r["operand_va"] for r in report["references"]]}
     y,plan=S.relocate_section_table(x,a,3,reviewed=True)
     z,m=R.relocate(x,y,[103,326],plan["metadata_vas"][0],approval,a,reviewed=True)

@@ -37,9 +37,7 @@ __asm__(".text\n"
 
 int main(void) {
     unsigned first,second,state,enabled,loaded;
- #ifndef MISSING_IMPORT_FIXTURE
     keep[0]=(uintptr_t)XeImageFileName;
-    #endif
     keep[1]=(uintptr_t)NtOpenFile;
     keep[2]=(uintptr_t)NtReadFile;
     keep[3]=(uintptr_t)NtClose;
