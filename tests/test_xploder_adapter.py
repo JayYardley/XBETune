@@ -135,3 +135,43 @@ def test_batch_storage_isolated_results(tmp_path,monkeypatch):
     assert not (folder/"002/default.xbe").exists()
     assert json.loads((folder/"report.json").read_text())["completed"]==2
     assert p.read_bytes()==bytes(fixture()) and q.read_bytes()==b"invalid"
+
+def test_strict_shared_workspace(tmp_path):
+    raw=fixture();p=tmp_path/"source.xbe";p.write_bytes(raw)
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    parts=[("diagnostic-code","code",4097),("overlay-code","code",1024),
+           ("ini-scratch","data",4608),("heartbeat","data",64)]
+    out,e,j=X.shared_workspace(p,parts,helper,runner=fake)
+    assert len(out)-len(raw)==32768
+    assert e["code_bytes"]==8192 and e["data_bytes"]==24576
+    assert e["section_placement_verified"] and not e["guest_verified"]
+    assert p.read_bytes()==X.restore(out,j)==bytes(raw)
+    y=Xbe(out)
+    for c in e["layout"]["components"]:
+        sec=y.section_of_va(c["va"])
+        assert sec.flags==(6 if c["role"]=="code" else 3)
+        assert c["va"]%16==0 and y.va_to_off(c["va"])==c["raw_offset"]
+        assert y.read_va(c["va"],c["bytes"])==bytes(c["bytes"])
+    code,overlay=e["layout"]["components"][:2]
+    assert overlay["va"]>=code["va"]+code["bytes"]
+
+@pytest.mark.parametrize("parts",[
+    [("code","code",16385),("data","data",16384)],
+    [("same","code",1),("same","data",1)],
+    [("code","code",1),("second","code",1)],
+    [("code","code",True),("data","data",1)],
+    [("code","code",32768),("data","data",1)],
+])
+def test_shared_workspace_rejects_invalid_layout(parts):
+    with pytest.raises(PatchError):X.shared_plan(parts)
+
+def test_shared_workspace_second_failure_preserves_source(tmp_path):
+    raw=fixture();p=tmp_path/"source.xbe";p.write_bytes(raw)
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    calls=[]
+    def fail_second(args,**kw):
+        calls.append(args)
+        return fake(args,**kw) if len(calls)==1 else SimpleNamespace(returncode=0)
+    with pytest.raises(PatchError):
+        X.shared_workspace(p,[("code","code",4096),("data","data",4096)],helper,runner=fail_second)
+    assert len(calls)==2 and p.read_bytes()==bytes(raw)
