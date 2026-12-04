@@ -102,16 +102,23 @@ def test_freestanding_i386_machine_code_in_unicorn(parser,tmp_path):
     obj=parser[2]
     objcopy=shutil.which("objcopy")
     nm=shutil.which("nm")
-    if not objcopy or not nm:pytest.skip("Binutils unavailable")
+    ld=shutil.which("ld")
+    if not objcopy or not nm or not ld:pytest.skip("Binutils unavailable")
     code=tmp_path/"reader.bin"
-    subprocess.run([objcopy,"-O","binary","-j",".text",str(obj),str(code)],check=True)
+    elf=tmp_path/"reader.elf"
+    base=0x100000;stop=base+0xf000
+    # Link local calls and constant-pool relocations before extracting.
+    # A raw relocatable .text section would omit the referenced strings.
+    script=tmp_path/"reader.ld"
+    script.write_text("ENTRY(xbt_ini_u32)\nSECTIONS { . = 0x100000; .text : { *(.text*) } .rodata : { *(.rodata*) } /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }\n",encoding="ascii")
+    subprocess.run([ld,"-m","elf_i386","-T",str(script),"-o",str(elf),str(obj)],check=True)
+    subprocess.run([objcopy,"-O","binary",str(elf),str(code)],check=True)
     symbols={}
-    for line in subprocess.check_output([nm,"-n",str(obj)],text=True).splitlines():
+    for line in subprocess.check_output([nm,"-n",str(elf)],text=True).splitlines():
         parts=line.split()
         if len(parts)==3 and parts[2] in ("xbt_ini_u32","xbt_resolve_ini"):
             symbols[parts[2]]=int(parts[0],16)
     raw=code.read_bytes()
-    base=0x100000;stop=base+0xf000
     assert len(raw)<0xf000
     uc=unicorn.Uc(unicorn.UC_ARCH_X86,unicorn.UC_MODE_32)
     uc.mem_map(base,0x10000);uc.mem_write(base,raw)
@@ -122,7 +129,7 @@ def test_freestanding_i386_machine_code_in_unicorn(parser,tmp_path):
         uc.reg_write(X.UC_X86_REG_ESP,sp)
         for r in (X.UC_X86_REG_EBX,X.UC_X86_REG_ESI,X.UC_X86_REG_EDI,X.UC_X86_REG_EBP):
             uc.reg_write(r,0x12345678)
-        uc.emu_start(base+symbols[symbol],stop,count=1000000)
+        uc.emu_start(symbols[symbol],stop,count=1000000)
         assert uc.reg_read(X.UC_X86_REG_EIP)==stop
         assert uc.reg_read(X.UC_X86_REG_ESP)==sp+4
         for r in (X.UC_X86_REG_EBX,X.UC_X86_REG_ESI,X.UC_X86_REG_EDI,X.UC_X86_REG_EBP):
