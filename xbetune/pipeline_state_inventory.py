@@ -37,7 +37,7 @@ def immediate(x,row):
     if v is None:return None
     b=x.read_va(va,n)
     if n==5 and b==b"\x68"+struct.pack("<I",v):return v
-    if n==2 and b and b[0]==0x6a and (struct.unpack("b",b[1:])[0]&0xffffffff)==v:return v
+    if n==2 and b and len(b)==2 and b[0]==0x6a and (struct.unpack("b",b[1:])[0]&0xffffffff)==v:return v
     return None
 
 def inventory(x,res):
