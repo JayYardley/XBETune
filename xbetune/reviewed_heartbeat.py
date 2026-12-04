@@ -11,6 +11,31 @@ from .xbe import Xbe
 from .xbdm_reader import DebugError, validated_console_path
 from .runtime_graphics import checked_session
 
+def decode_telemetry(raw,mode):
+    """Decode only validated compact overlay state, with unknown sentinels."""
+    if mode not in C.LIMITS or len(raw)!=(64 if mode=="advanced" else 32):
+        raise DebugError("Invalid overlay telemetry size")
+    words=struct.unpack("<"+"I"*(len(raw)//4),raw)
+    if words[C.LOCK//4]!=0:return None
+    def value(offset,max_value):
+        n=words[offset//4]
+        return n if n<=max_value else None
+    out={"presentation_calls_per_second":value(C.FPS,999),
+         "kernel_free_ram_mib":value(C.FREE,256),
+         "actual_displayed_fps_verified":False,
+         "live_render_targets":None}
+    if mode=="advanced":
+        total=value(C.TOTAL,256);minimum=value(C.MINIMUM,256)
+        free=out["kernel_free_ram_mib"]
+        if total is not None and (free is not None and free>total or minimum is not None and minimum>total):
+            raise DebugError("Inconsistent memory telemetry")
+        out.update(kernel_total_ram_mib=total,minimum_sampled_free_ram_mib=minimum,
+                   last_presentation_interval_ms=value(C.FRAME_MS,999),
+                   estimated_framebuffer_mib=value(C.FB_EST,999),
+                   selected_allocator_null_returns_capped=value(C.FAIL,999),
+                   actual_cpu_usage_percent=None)
+    return out
+
 class ReviewedHeartbeat:
     def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
                  width, height, mode, console_path, reviewed=False,
@@ -27,6 +52,7 @@ class ReviewedHeartbeat:
         if bytes(trial.xbe.data)!=bytes(candidate.data):
             raise DebugError("Candidate differs from reconstructed heartbeat overlay")
         self.candidate_sha256=candidate.sha256()
+        self.state=state;self.mode=mode
         self.mailbox=state+C.heartbeat_offset(origin_x,origin_y,scale,mode)
         sec=candidate.section_of_va(self.mailbox)
         if (self.mailbox%4 or sec is None or sec.executable or not sec.writable
@@ -96,6 +122,11 @@ class ReviewedHeartbeat:
                 raise DebugError("Heartbeat write refused or readback differs")
             observed=read(self.mailbox+C.HB_SEEN,4)
             status=read(self.mailbox+C.HB_STATUS,4)
+            telemetry=None
+            if hasattr(self,"state"):
+                n=64 if self.mode=="advanced" else 32
+                sample=read(self.state,n)
+                if sample==read(self.state,n):telemetry=decode_telemetry(sample,self.mode)
             check_path()
         except (OSError,DebugError):
             monitor.close()
@@ -103,4 +134,4 @@ class ReviewedHeartbeat:
         guest=(observed==struct.pack("<I",sequence) and status==struct.pack("<I",1))
         return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
                 "write_readback_verified":True,"guest_connected_verified":guest,
-                "full_running_image_hash_verified":False}
+                "full_running_image_hash_verified":False,"overlay_telemetry":telemetry}
