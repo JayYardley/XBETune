@@ -125,3 +125,22 @@ def test_recheck_previous_sibling_observations(tmp_path,monkeypatch):
     assert M.checked_attempts(tmp_path,{"hardware":{}},q)==({"1"*64},{"f"*64})
     op.write_text(json.dumps({**obs,"outcome":"works"}))
     with pytest.raises(PatchError,match="outcome differs"):M.checked_attempts(tmp_path,{"hardware":{}},q)
+
+
+def test_composite_fallback_only_after_presentation_options_exhausted(monkeypatch):
+    from xbetune import internal_composite_experiment as C
+    a=Recipe("parent","Parent",0x11000,b"abcd",b"ABCD")
+    b=Recipe("buffer","Buffer",0x11010,b"abcd",b"ABCD")
+    c=Recipe("inner","Inner",0x11020,b"abcd",b"ABCD")
+    parent=NS(target=(1280,720),recipes=(a,))
+    def exp(recipes,saving):
+        return NS(target=parent.target,recipes=recipes,estimated_color_savings_bytes=saving,estimated_depth_savings_bytes=0)
+    simple=exp((a,b),200);inner=exp((a,c),100)
+    monkeypatch.setattr(R,"variants",lambda *a:[(1,simple)])
+    monkeypatch.setattr(C,"recovery_variants",lambda *a:[inner])
+    monkeypatch.setattr(M.lab,"preflight",lambda *a:([],[]))
+    assert M.select_variant(None,None,parent) is simple
+    excluded={M.R.plan_hash(simple.recipes)}
+    assert M.select_variant(None,None,parent,excluded) is inner
+    with pytest.raises(PatchError,match="No independently"):
+        M.select_variant(None,None,parent,excluded|{M.R.plan_hash(inner.recipes)})
