@@ -1,7 +1,7 @@
-"""Reviewed SD-first allocation and optional target round-trip experiment.
+"""Reviewed SD-first allocation, target, state and offscreen draw experiments.
 
-One-shot, no drawing or HD mode change. Exercise temporary scene allocation
-and, in a separate reviewed variant, binding and restoration readback.
+One-shot, no display mode change. Exercise temporary scene allocation,
+selected restoration, or a separate offscreen textured draw.
 Results are observations of selected APIs, not proof of HD compatibility.
 """
 import struct
@@ -268,7 +268,7 @@ def capture(read,state,cfg,*,binding=False):
     return summarize(raw,cfg,binding=binding)
 
 def prepare(path,out,*,reviewed=False,helper=None,binding=False,stopped=lambda:False):
-    if reviewed is not True:raise PatchError("Explicit review of a separate allocation-only test required")
+    if reviewed is not True:raise PatchError("Explicit review of a separate scene diagnostic test required")
     import json,shutil
     from pathlib import Path
     from .analysis import Analyzer
