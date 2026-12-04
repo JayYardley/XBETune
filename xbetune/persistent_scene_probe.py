@@ -257,7 +257,8 @@ def summarize(raw,cfg):
     elif successes and phase in (1,2):
         if B.summarize(raw[:B.SIZE],{},cfg)["binding_status"]!=B.RESULTS[3]:raise PatchError("Last round-trip evidence differs")
     return {"mode":"persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse","status":"invalidated_pending" if phase==1 and fault else ("not_reached","retained","completed","stopped","quarantined")[phase],
-            "eligible_presentation_attempts":attempts,"matched_binding_restore_roundtrips":successes,
+            "eligible_presentation_attempts":None if capture else attempts,"eligible_game_draw_attempts":attempts if capture else None,
+            "matched_binding_restore_roundtrips":successes,
             "allocation_batches":batches,"release_calls_returned":released.bit_count(),"fault_flags":fault,
             "matched_offscreen_draw_entries":successes if draw else None,
             "original_game_draw_replays_returned":captured if capture else None,
@@ -265,6 +266,7 @@ def summarize(raw,cfg):
             "complete_game_scene_captured":False,
             "last_draw_status":last["offscreen_composite_status"] if draw else None,
             "private_destination_reused":bool(draw and successes>=2),
+            "source_capture_is_selected_draw_only":capture,
             "pixels_verified":False,"gpu_completion_verified":False,
             "known_boundary_invalidated":bool(boundaries),"resources_retained":phase in (1,4),
             "restart_recommended":bool(fault) or phase in (1,4),
