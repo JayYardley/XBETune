@@ -40,3 +40,22 @@ def test_session_diagnosis_validates_local_identity_and_prefers_direct_measureme
     assert D.session_diagnosis(s,[direct,r])["code"]=="graphics_call_error"
     assert D.session_diagnosis(s,[{**p,"audio":"yes"},r])["memory_priority"]
     assert D.session_diagnosis(s,[{**p,"audio":"yes"}])["code"]=="audio_without_picture"
+
+
+def test_pressure_retest_routes_by_measured_page_counts():
+    r,h,p,s=fixture()
+    r["diagnostic_mode"]="allocation_pressure"
+    probe={"mode":"allocation_pressure","allocator_ordinal":165,"failure_observed":True,
+           "requested_bytes":6*1024*1024,"statistics_status":0,"total_pages":16384,
+           "available_pages":1024,"cache_pages":0,"pool_pages":0,"stack_pages":0,"image_pages":0,
+           "classification":"post_failure_aggregate_shortfall"}
+    r["stage_probe"]=probe
+    assert D.matched_retest(r,h,p,s)["memory_priority"]
+    s["history"]=[h]
+    assert D.session_diagnosis(s,[p,r])["code"]=="post_failure_shortfall"
+    r["stage_probe"]={**probe,"available_pages":2048,"classification":"aggregate_sufficient_cause_unknown"}
+    assert D.session_diagnosis(s,[p,r])["code"]=="contiguous_constraints_unknown"
+    r["stage_probe"]={**probe,"available_pages":2048}
+    assert D.matched_retest(r,h,p,s) is None
+    r["stage_probe"]={**probe,"failure_observed":False}
+    assert D.matched_retest(r,h,p,s) is None

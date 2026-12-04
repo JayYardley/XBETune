@@ -114,8 +114,13 @@ def matched_retest(report,history,parent_report,session):
     if not isinstance(links,dict):return None
     link=links.get(history["sha256"])
     if link!={"report_id":rid,"diagnostic_sha256":report["patched_sha256"],"parent_report_id":history["report_id"]}:return None
-    sample=clean_counts(report.get("stage_probe"))
-    if sample is None or sample["mode"]!=report.get("diagnostic_mode") or sample["mode"] not in ("allocation","return","counter"):return None
+    mode=report.get("diagnostic_mode")
+    if mode=="allocation_pressure":
+        sample=R.clean_allocation_pressure(report.get("stage_probe"))
+        if sample is None or not sample["failure_observed"]:return None
+    else:
+        sample=clean_counts(report.get("stage_probe"))
+        if sample is None or sample["mode"]!=mode or mode not in ("allocation","return","counter"):return None
     return classify(report)
 
 

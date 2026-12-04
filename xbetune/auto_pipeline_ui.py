@@ -239,14 +239,14 @@ class AutomaticWindow(W.QMainWindow):
             P.save(self.folder,self.session);self.render()
             diagnosis=classify(r)
             self.status.setText("Separate diagnostic result: "+diagnosis["observation"]+" "+diagnosis["next_action"])
-            from .failure_diagnosis import matched_retest
+            from .failure_diagnosis import matched_retest,ISOLATION_HINTS
             records=P.session_reports(self.session,self.report_dir)
             parent_report=next((v for v in records if v["report_id"]==parent["report_id"]),None)
             hint=matched_retest(r,parent,parent_report,self.session)
             # Re-evaluate at most once per diagnostic, within the existing
             # budget. Combined heap follow-ups use their own restricted path.
-            if hint and hint["memory_priority"] and len(self.session["history"])-1<P.MAX_TESTS and not parent["stage"].startswith("arena-reduction-display-720p") and r["report_id"] not in self.session.get("diagnostic_rechecks",[]):
-                if W.QMessageBox.question(self,tr("Recheck patch options"),tr("The separate diagnostic reproduced the failure and observed a null contiguous allocation. Re-evaluate eligible patch options within the existing test limit?"))==W.QMessageBox.Yes:
+            if hint and (hint["memory_priority"] or hint["code"] in ISOLATION_HINTS) and len(self.session["history"])-1<P.MAX_TESTS and not parent["stage"].startswith(("arena-reduction-display-720p","combined-pacing-720p")) and r["report_id"] not in self.session.get("diagnostic_rechecks",[]):
+                if W.QMessageBox.question(self,tr("Recheck patch options"),tr("The separate diagnostic reproduced the failure and collected relevant observations. Re-evaluate eligible patch options within the existing test limit?"))==W.QMessageBox.Yes:
                     self.session.setdefault("diagnostic_rechecks",[]).append(r["report_id"])
                     self.session["phase"]="prepare";self.session["current"]=None;P.save(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
 

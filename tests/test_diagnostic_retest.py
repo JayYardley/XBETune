@@ -56,3 +56,29 @@ def test_diagnostic_media_reuses_confirmed_baseline_policy(tmp_path,monkeypatch)
     retest.s["history"][0]["sha256"]="a"*64
     with pytest.raises(DependencyError,match="bump_light"):retest.prepare(reviewed=True)
     assert not game.exists()
+
+
+def test_pressure_selection_falls_back_and_preserves_saved_mode(monkeypatch):
+    from types import SimpleNamespace
+    class Image:
+        def section_of_va(self,va):return SimpleNamespace(flags=2)
+        def read_va(self,va,n):return bytes(n)
+    x=Image()
+    res=SimpleNamespace()
+    a=("allocation","allocator",100,200,300)
+    p=("allocation_pressure","pressure",100,400,600)
+    monkeypatch.setattr(D.allocation_pressure,"suggestions",lambda res:[p])
+    monkeypatch.setattr(D.allocation_probe,"suggestions",lambda res:[a])
+    monkeypatch.setattr(D.allocation_pressure,"stats_slot",lambda x:800)
+    monkeypatch.setattr(D.allocation_probe,"import_at",lambda *args:(b"",900,165))
+    def recipes(x,res,call,cave,storage):
+        return [SimpleNamespace(va=call,new=bytes(6)),SimpleNamespace(va=cave,new=bytes(20))]
+    monkeypatch.setattr(D.allocation_pressure,"recipes",recipes)
+    monkeypatch.setattr(D.allocation_probe,"recipes",recipes)
+    monkeypatch.setattr(D,"checked_session",lambda *args:SimpleNamespace(xbe=x))
+    assert D.select_probe(x,x,res,[])[0]=="allocation_pressure"
+    assert D.select_probe(x,x,res,[(650,b"\0")])[0]=="allocation"
+    assert D.select_probe(x,x,res,[(800,b"\0")])[0]=="allocation"
+    saved={"mode":"allocation","call":100,"cave":200,"storage":300}
+    assert D.select_probe(x,x,res,[],existing=saved)[0]=="allocation"
+    with pytest.raises(PatchError):D.select_probe(x,x,res,[],existing={**saved,"call":101})

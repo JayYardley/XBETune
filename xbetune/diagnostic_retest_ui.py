@@ -52,9 +52,15 @@ class RetestDialog(W.QDialog):
     def ready(self):
         w=self.worker;self.worker=None;w.deleteLater();self.refresh()
     def loaded(self,r):
-        self.retest=r;self.note.setText("Selected "+r.mode+" observation: "+r.stage+" — "+r.name+". The failed patch is preserved. No new kernel calls are introduced.")
+        self.retest=r
+        detail=("Uses an existing memory-statistics import after the first failed contiguous allocation; expert review of kernel-call context is required."
+                if r.mode=="allocation_pressure" else "No new kernel calls are introduced.")
+        self.note.setText("Selected "+r.mode+" observation: "+r.stage+" — "+r.name+". The failed patch is preserved. "+detail)
     def prepare_test(self):
-        if W.QMessageBox.question(self,"Expert diagnostic review","Verify selected code/data padding is unused at runtime and the selected call ABI is appropriate. Use isolated game copies and backed-up saves. Prepare a separate diagnostic build?")!=W.QMessageBox.Yes:return
+        review="Verify selected code/data padding is unused at runtime and the selected call ABI is appropriate. Use isolated game copies and backed-up saves."
+        if self.retest.mode=="allocation_pressure":
+            review+=" Verify that the selected allocator's call context permits MmQueryStatistics after a null return (including IRQL and stack constraints). If uncertain, do not proceed."
+        if W.QMessageBox.question(self,"Expert diagnostic review",review+" Prepare a separate diagnostic build?")!=W.QMessageBox.Yes:return
         self.start(lambda:self.retest.prepare(reviewed=True),self.prepared)
     def prepared(self,path):
         self.output=path;self.sample=None
@@ -87,7 +93,14 @@ class RetestDialog(W.QDialog):
             with Monitor(host) as m:return self.retest.capture(m)
         self.start(run,self.captured)
     def captured(self,sample):
-        self.sample=sample;self.status.setText("Verified running diagnostic observations captured. Select the observed result and save.")
+        self.sample=sample
+        message="Verified running diagnostic observations captured."
+        if sample.get("mode")=="allocation_pressure":
+            if sample.get("failure_observed") and sample.get("statistics_status")==0:
+                message+=" Requested bytes: "+str(sample["requested_bytes"])+"; available bytes after failure: "+str(sample["available_pages"]*4096)+"."
+            elif sample.get("failure_observed"):message+=" Null return recorded; page statistics unavailable."
+            else:message+=" No null return recorded at the selected call site; this does not rule out memory problems."
+        self.status.setText(message+" Select the observed result and save.")
     def save_result(self):
         if self.sample is None and W.QMessageBox.question(self,"No capture","Save only the observed diagnostic outcome, without memory evidence?")!=W.QMessageBox.Yes:return
         try:self.result_data=self.retest.report(self.report_dir,self.outcome.currentText(),self.sample);self.accept()
