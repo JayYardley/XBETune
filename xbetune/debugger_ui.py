@@ -13,9 +13,9 @@ class QueryWorker(QtCore.QThread):
             if self.surface_prepare:
                 from .surface_runtime_probe import prepare
                 path,out,kind=self.surface_prepare
-                if kind=="persistent_scene_reuse":
+                if kind in ("persistent_scene_reuse","persistent_scene_draw"):
                     from .persistent_scene_probe import prepare as prepare_reuse
-                    result=prepare_reuse(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
+                    result=prepare_reuse(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),draw=kind=="persistent_scene_draw",stopped=self.isInterruptionRequested)
                 elif kind=="frame_lifecycle":
                     from .frame_lifecycle_probe import prepare as prepare_frame
                     result=prepare_frame(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
@@ -193,45 +193,47 @@ class DebuggerTab(W.QWidget):
         from uuid import uuid4
         source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
         if not source:return
-        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)","SD-to-720p offscreen textured draw (separate test)","SD-to-720p private pixel readback (restart after test)","SDK deferred render-state normalization (separate test)","SDK sampler-state normalization (separate test)","SD-to-720p normalized offscreen draw (separate test)","SD-to-720p normalized pixel readback (restart required)","Observe repeated frame boundaries and device lifecycle","Reuse private SD targets across three presentations (separate test)"]
+        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)","SD-to-720p offscreen textured draw (separate test)","SD-to-720p private pixel readback (restart after test)","SDK deferred render-state normalization (separate test)","SDK sampler-state normalization (separate test)","SD-to-720p normalized offscreen draw (separate test)","SD-to-720p normalized pixel readback (restart required)","Observe repeated frame boundaries and device lifecycle","Reuse private SD targets across three presentations (separate test)","Reuse SD and 720p targets for three offscreen draws (separate test)"]
         selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
         if not ok:return
         root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
         if not root:return
         message=("Create a separate test that attempts one temporary scene texture and matching depth allocation, then releases owned references before the original presentation call? This adds temporary memory pressure. No HD output or target redirection is performed. Use only as an offline diagnostic on a separate copy."
-                 if selected==choices[-11] else "Create a separate diagnostic copy only when the exact named SDK call and unused storage can be identified? No render-target allocation or argument modification is performed. Test this copy separately; results are requested API arguments, not confirmed active GPU targets.")
-        if selected==choices[-10]:
+                 if selected==choices[-12] else "Create a separate diagnostic copy only when the exact named SDK call and unused storage can be identified? No render-target allocation or argument modification is performed. Test this copy separately; results are requested API arguments, not confirmed active GPU targets.")
+        if selected==choices[-11]:
             message=("Create a separate offline test that temporarily binds newly allocated scene color/depth resources, then restores and reads back the original target, depth and viewport? "
                      "Getter reference ownership and GPU state restoration require real hardware testing. If restoration is not observed, the diagnostic holds potentially bound references and recommends restarting the title. "
                      "No draw or HD mode change is performed. Do not use this test copy for normal gameplay.")
-        if selected==choices[-9]:
+        if selected==choices[-10]:
             message=("Create a separate offline state-block test that temporarily changes stage-zero texture and a recognized fixed vertex format, then checks restoration? "
                      "The state-block type and getter ownership are reviewed assumptions, not verified retail behavior. A failed restoration can require restarting. No draw or HD mode change is performed.")
-        if selected==choices[-8]:
+        if selected==choices[-9]:
             message=("Run a separate offline experimental textured draw into a newly allocated 1280x720 surface, not the display buffer? "
                      "This adds memory pressure and calls a GPU idle wait that may stall. Selected graphics-state restoration and resource ownership are reviewed assumptions. Restart if the test fails. No HD output or pixel correctness is established.")
-        if selected==choices[-7]:
+        if selected==choices[-8]:
             message=("Prepare a separate offline pixel test? It retains a read-only locked private 720p destination until restart because the unlock contract is unresolved. "
                      "Connect the debugger to sample its test pattern, then restart the title. This does not change the display mode. Allocation, GPU wait and lock may stall or fail on real hardware.")
-        if selected==choices[-6]:
+        if selected==choices[-7]:
             message=("Run a separate offline test of five deferred render-state cache fields? It requires an exact recognized SDK setter and supported build, restores through that same setter, and performs no draw. Cache readback is not GPU verification. Restart if restoration differs.")
-        if selected==choices[-5]:
+        if selected==choices[-6]:
             message=("Run an isolated sampler-state normalization test? Only a complete supported setter body may be invoked. It changes eleven stage-zero cache fields and checks restoration. No draw or GPU correctness is claimed. Restart if restoration differs.")
-        if selected==choices[-4]:
+        if selected==choices[-5]:
             message=("Run an isolated offscreen 720p draw with both exact SDK render and sampler cache contracts? Selected state is normalized and restored, then checked after target restoration. GPU and remaining blend/depth state are not verified. Restart on any restoration failure.")
-        if selected==choices[-3]:
+        if selected==choices[-4]:
             message=("Run a separate normalized 720p offscreen pixel test? The private destination remains locked until restart. Selected cache settings are restored, but full GPU state and blend/depth controls remain unverified. Restart after reading the diagnostic.")
-        if selected==choices[-2]:
+        if selected==choices[-3]:
             message=("Create a separate passive frame-lifecycle observation copy? It counts selected bind, presentation, initialization, reset and release call entries. No GPU allocation or redirection occurs; these are not completed frames or proof of full coverage.")
-        if selected==choices[-1]:
+        if selected==choices[-2]:
             message=("Run a separate offline test retaining one private SD allocation for three presentation entries? It temporarily binds and restores targets but does not draw or change output mode. Known device boundaries invalidate reuse; unrecognized resets and concurrent rendering remain risks. Restart if stopped, invalidated or incomplete.")
+        if selected==choices[-1]:
+            message=("Run an isolated three-presentation offscreen draw test with retained private SD and 720p resources? It adds memory pressure, may stall on GPU waits and does not change scanout. Restart if incomplete or invalidated. Actual GPU completion and state correctness are unverified.")
         if W.QMessageBox.question(self,"Reviewed experiment",message)!=W.QMessageBox.Yes:return
         out=Path(root)/("xbetune-surface-"+uuid4().hex[:12])
         self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_multi_live(self):
