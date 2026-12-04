@@ -52,7 +52,17 @@ def select_variant(x,res,parent,excluded=()):
         if saving<=0 or lab.preflight(x,res,exp)[0]:continue
         plan=R.plan_hash(exp.recipes)
         if plan not in excluded:eligible.append((saving,plan,exp))
-    if not eligible:raise PatchError("No independently validated presentation-cost reduction found")
+    # Prefer simple presentation reductions. Only when those are exhausted,
+    # try a single complete independently reconstructed composite group.
+    if not eligible:
+        from .internal_composite_experiment import recovery_variants
+        for exp in recovery_variants(x,res,parent):
+            if exp.target!=parent.target or exp.recipes[:len(parent.recipes)]!=parent.recipes:continue
+            saving=(exp.estimated_color_savings_bytes or 0)+(exp.estimated_depth_savings_bytes or 0)
+            plan=R.plan_hash(exp.recipes)
+            if saving>0 and plan not in excluded and not lab.preflight(x,res,exp)[0]:
+                eligible.append((saving,plan,exp))
+    if not eligible:raise PatchError("No independently validated presentation-cost or internal-composite reduction found")
     # Smallest known nominal saving first, limiting the scope of the test.
     return min(eligible,key=lambda v:(v[0],v[1]))[2]
 
@@ -154,6 +164,7 @@ def build(folder,s,previous,prior,src,out,kb_path,evidence,progress,stopped):
     return result,{"parent_bundle_sha256":parent["sha256"],"parent_xbe_sha256":prior["patched_sha256"],
                    "diagnostic_index_sha256":q["diagnostic_index_sha256"],"run_id":q["run_id"],
                    "attempt":len(excluded)+1,"variant_plan_sha256":result["plan_sha256"],
+                   "strategy":"internal_composite" if reduced.key.startswith("research-memory-recovery-composite-") else "presentation_setting",
                    "nominal_color_savings_bytes":reduced.estimated_color_savings_bytes,
                    "nominal_depth_savings_bytes":reduced.estimated_depth_savings_bytes,
                    "individual_compatibility":"unverified","physical_gpu_attribution_verified":False}
