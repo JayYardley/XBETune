@@ -133,7 +133,7 @@ class DebuggerTab(W.QWidget):
         self.checkpoint_btn=W.QPushButton("Record memory checkpoint…");self.checkpoint_btn.clicked.connect(self.record_checkpoint);row.addWidget(self.checkpoint_btn)
         self.reset_checkpoint_btn=W.QPushButton("New memory run");self.reset_checkpoint_btn.clicked.connect(self.reset_checkpoints);row.addWidget(self.reset_checkpoint_btn);v.addLayout(row)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
-    def busy(self):return self.worker is not None and self.worker.isRunning()
+    def busy(self):return self.worker is not None
     def select_configuration(self):
         if self.busy():return
         path,_=W.QFileDialog.getOpenFileName(self,"Select local copy of the deployed INI","","XBETune INI (xbetune*.ini)")
@@ -168,6 +168,8 @@ class DebuggerTab(W.QWidget):
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def ready(self):
+        w=self.worker;self.worker=None
+        if w:w.deleteLater()
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None
     def read_arena(self):
@@ -375,6 +377,10 @@ class DebuggerTab(W.QWidget):
                 try:p.write_text(json.dumps(result,indent=2),encoding="utf-8")
                 except OSError as e:W.QMessageBox.warning(self,"Sample not saved",str(e))
         else:self.out.setPlainText("\n\n".join(k+"\n"+"\n".join(v) for k,v in result.items()))
+    def closeEvent(self,event):
+        if self.busy():
+            self.worker.requestInterruption();self.out.appendPlainText("Stopping debugger; close again after the current safe read finishes.");event.ignore();return
+        super().closeEvent(event)
     def save(self):
         if self.snapshot is None:return
         path,_=W.QFileDialog.getSaveFileName(self,"Save console snapshot","","JSON (*.json)")

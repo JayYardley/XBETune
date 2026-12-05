@@ -136,7 +136,7 @@ class AutomaticWindow(W.QMainWindow):
     def __init__(self,kb_path=None,*,resume=True,root=None,report_dir=None):
         super().__init__();initialize()
         self.kb_path=kb_path or default_kb_path();self.root=Path(root) if root else storage();self.report_dir=Path(report_dir) if report_dir else report_root()
-        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.hardware_debugger=None;self.lock=None;self.profile=default_profile()
+        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.hardware_debugger=None;self.investigation=None;self.lock=None;self.profile=default_profile()
         raw=settings().value("auto_hardware","")
         if raw:
             try:self.profile.update(json.loads(raw))
@@ -191,7 +191,7 @@ class AutomaticWindow(W.QMainWindow):
             if last:
                 try:self.resume_session(Path(last))
                 except Exception as e:self.status.setText(tr("Could not resume saved test: ")+str(e))
-    def busy(self):return self.worker is not None
+    def busy(self):return self.worker is not None or self.investigation is not None
     def clear_actions(self):
         while self.actions.count():
             i=self.actions.takeAt(0)
@@ -371,12 +371,33 @@ class AutomaticWindow(W.QMainWindow):
             P.set_scaled_fallback(self.folder,s,enabled);self.render()
             if s["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
         except Exception as exc:self.error(str(exc))
+    def begin_investigation(self,dialog,callback):
+        # Modeless window: keep painting, scrolling and the independent debugger
+        # available, but do not allow another operation to mutate this session.
+        self.investigation=dialog
+        self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.retry_btn.setEnabled(False)
+        for i in range(self.actions.count()):
+            w=self.actions.itemAt(i).widget()
+            if w:w.setEnabled(False)
+        self.button("Open runtime debugger",self.open_hardware_debugger)
+        self.button("Return to investigation",lambda:(dialog.showNormal(),dialog.raise_(),dialog.activateWindow()))
+        self.status.setText(tr("Investigation open — session changes paused; debugger available."))
+        def finished(result):
+            self.investigation=None
+            self.render()
+            try:callback(dialog,result)
+            except Exception as exc:self.error(str(exc))
+            finally:dialog.deleteLater()
+        dialog.finished.connect(finished)
+        dialog.setWindowModality(C.Qt.NonModal);dialog.show();dialog.raise_()
     def diagnostic_retest(self):
         if self.busy() or not self.session:return
         from .diagnostic_retest_ui import RetestDialog
-        from .failure_diagnosis import classify
         d=RetestDialog(self.folder,copy.deepcopy(self.session),self.report_dir,configured("xdvdfs"),configured("xverter"),self)
-        if d.exec() and d.result_data:
+        self.begin_investigation(d,self.diagnostic_retest_finished)
+    def diagnostic_retest_finished(self,d,result):
+        from .failure_diagnosis import classify
+        if result and d.result_data:
             r=d.result_data
             if r["report_id"] not in self.session["reports"]:self.session["reports"].append(r["report_id"])
             parent=self.session["history"][-1]
@@ -464,7 +485,9 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not self.session:return
         from .recovery_workspace_ui import RecoveryDialog
         d=RecoveryDialog(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self,analysis=self.analysis)
-        d.exec()
+        self.begin_investigation(d,self.recover_memory_finished)
+    def recover_memory_finished(self,d,result):
+        if d.ws is None:return
         root=Path(self.folder)/"memory-recovery"
         if (root/"combined-720p.xbe").is_file() and W.QMessageBox.question(self,tr("Prepare combined test"),tr("Prepare the approved combined experiment as the next regular test? The original game is unchanged."))==W.QMessageBox.Yes:
             from .recovery_workspace import active_trial
@@ -641,7 +664,8 @@ class AutomaticWindow(W.QMainWindow):
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False)
         self.button("Stop after current operation",self.stop)
     def stop(self):
-        if self.busy():self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
+        if self.worker is not None:self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
+        elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
         self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout") else "Opening original game")
@@ -800,5 +824,8 @@ class AutomaticWindow(W.QMainWindow):
         if len(urls)==1 and urls[0].isLocalFile():self.choose_source(urls[0].toLocalFile());event.acceptProposedAction()
     def closeEvent(self,event):
         if self.busy():self.stop();event.ignore();return
+        if self.hardware_debugger is not None and self.hardware_debugger.busy():
+            self.hardware_debugger.worker.requestInterruption();event.ignore();self.status.setText(tr("Stopping active debugger; close again after the current read."));return
+        if self.hardware_debugger is not None:self.hardware_debugger.close()
         if self.lock:self.lock.unlock()
         super().closeEvent(event)

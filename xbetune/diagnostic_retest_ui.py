@@ -14,7 +14,7 @@ class Worker(QtCore.QThread):
 class RetestDialog(W.QDialog):
     def __init__(self,folder,s,report_dir,packer,converter,parent=None,*,reservation=False):
         super().__init__(parent);self.worker=None;self.retest=None;self.sample=None;self.output=None;self.result_data=None
-        self.report_dir=report_dir
+        self.report_dir=report_dir;self.pending_accept=False
         self.setWindowTitle("Measure allocation-order result" if reservation else "Investigate failed patch");self.resize(650,350)
         v=W.QVBoxLayout(self)
         self.note=W.QLabel("Selecting a supported diagnostic automatically…");self.note.setWordWrap(True);v.addWidget(self.note)
@@ -54,6 +54,7 @@ class RetestDialog(W.QDialog):
     @QtCore.Slot()
     def ready(self):
         w=self.worker;self.worker=None;w.deleteLater();self.refresh()
+        if self.pending_accept:self.pending_accept=False;self.accept()
     def loaded(self,r):
         self.retest=r
         detail=("Uses an existing memory-statistics import after the first failed contiguous allocation; expert review of kernel-call context is required."
@@ -123,8 +124,11 @@ class RetestDialog(W.QDialog):
         self.status.setText(message+" Select the observed result and save.")
     def save_result(self):
         if self.sample is None and W.QMessageBox.question(self,"No capture","Save only the observed diagnostic outcome, without memory evidence?")!=W.QMessageBox.Yes:return
-        try:self.result_data=self.retest.report(self.report_dir,self.outcome.currentText(),self.sample);self.accept()
-        except Exception as e:self.failed(str(e))
+        if self.worker:return
+        outcome=self.outcome.currentText();sample=self.sample
+        self.start(lambda:self.retest.report(self.report_dir,outcome,sample),self.report_saved)
+    def report_saved(self,result):
+        self.result_data=result;self.pending_accept=True
     def reject(self):
         if not self.worker:super().reject()
         elif self.worker.transfer:self.cancel_transfer()
