@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=64
+DEVELOPMENT_REVISION=65
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -197,10 +197,20 @@ def generated_candidates(xbe,res,s,evidence):
     from .patch import PatchError
     try:native=native_candidate(xbe,res,target=target,ram_mb=config["ram"])
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):native=None
-    if native is not None:hypotheses.insert(0,(130,native))
-    from .sd_composite_experiment import native_variants
+    if native is not None:
+        hypotheses.insert(0,(130,native))
+        try:projected=native_candidate(xbe,res,target=target,ram_mb=config["ram"],projection=True)
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):projected=None
+        if projected is not None:hypotheses.insert(0,(135,projected))
+    from .sd_composite_experiment import native_variants,enhanced_variants
     try:hypotheses[:0]=[(140,c) for c in native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])]
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
+    # Fixed higher-detail siblings, only after an attempted native composite.
+    # Keep all native memory-recovery paths ahead of these alternatives.
+    attempted_native=any(h.get("stage","").startswith("research-native-composite-") and h.get("outcome") in ("black_screen","freeze","crash","slow","fmv","no_improvement") for h in s["history"])
+    if attempted_native:
+        try:hypotheses.extend((80-i,c) for i,c in enumerate(enhanced_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])))
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     from .strategy_knowledge import Index,rank_hint
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}
@@ -334,14 +344,15 @@ def select_next(candidates,s,diagnosis=None):
         return None,"exhausted","Test limit reached. Results are saved for developer investigation."
     if history and history[-1]["outcome"]=="works" and history[-1]["stage"].startswith("mulzoffh-"):
         return None,"complete","The credited HD patch passed your test. Keep the tested copy; further gameplay checks are recommended."
-    pending=[c for c in candidates if c.key not in tried and (not c.stage.startswith("research-sd-composite-") or s.get("allow_scaled_output") is True)]
+    from .quality_selection import allowed
+    pending=[c for c in candidates if c.key not in tried and allowed(c,s)]
     last=history[-1] if history else None
     if last and last["outcome"] in ("works","no_improvement") and last["stage"] in ("projection","surfaces","display"):
         stages=["display","surfaces","projection"]
         pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
         if not pending:
             if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
-            pending=[c for c in candidates if c.key not in tried and c.stage.startswith("research-") and (not c.stage.startswith("research-sd-composite-") or s.get("allow_scaled_output") is True)]
+            pending=[c for c in candidates if c.key not in tried and c.stage.startswith("research-") and allowed(c,s)]
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
     if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
@@ -388,7 +399,8 @@ def select_next(candidates,s,diagnosis=None):
         pending=[c for c in pending if c.kind=="known" or priority(c)[0]>=0]
         if not pending:return None,"exhausted","The tested patch failed and no further isolated or memory-reduced experiment is available."
     if not pending:return None,"exhausted" if history else "blocked","No additional eligible isolated experiment is available."
-    return max(pending,key=priority),"test",""
+    from .quality_selection import fallback_tier
+    return max(pending,key=lambda c:(-fallback_tier(c),priority(c))),"test",""
 
 def can_resume_development(s):
     return s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") and bool(s.get("history")) and s["history"][0].get("key")=="baseline" and s["history"][0].get("outcome")=="works" and len(s["history"])-1<MAX_TESTS and s.get("development_revision",0)<DEVELOPMENT_REVISION

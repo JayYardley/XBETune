@@ -59,7 +59,7 @@ def _fields(x,f,*,allow_aa=False):
     if any(a<d and c<b for i,(a,b) in enumerate(spans) for c,d in spans[i+1:]):return None
     return required,spans
 
-def candidate(x,res,*,target=TARGET,ram_mb=64):
+def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False):
     from .internal_resolution import pair,overlaps
     from .test_lab import Experiment
     if target!=TARGET or ram_mb not in (64,128,256):return None
@@ -130,9 +130,30 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
             if x.read_va(va,4)!=before:return None
             recipes.append(Recipe(group+"-"+str(len(recipes)),label+" "+role,va,before,struct.pack("<I",next_value),
                                   category="native mode hypothesis",group=group,confidence="probable"))
+    if projection:
+        # Only one independently established 4:3 horizontal-ratio consumer;
+        # preserve the original no-projection sibling for fault isolation.
+        if source!=(640,480) or known["Flags"]!=0x40:return None
+        from .screen_space import automatic_ratio_blocker
+        if automatic_ratio_blocker(fs,TARGET,TARGET) or any(f.category=="widescreen_path" for f in fs):return None
+        ratios=[f for f in fs if f.category=="projection_ratio_flow" and f.data.get("candidate_eligible")]
+        if len(ratios)!=1:return None
+        f=ratios[0];const=f.data.get("const") or {};va=const.get("va");bits=const.get("bits")
+        if type(va)!=int or type(bits)!=int or not 0<=bits<=0xffffffff or f.data.get("shared"):return None
+        if not _related(res,d.func_va,f.func_va):return None
+        old=struct.pack("<I",bits);value=struct.unpack("<f",old)[0]
+        rep=f.data.get("representation")
+        if rep not in ("aspect","inverse_aspect"):return None
+        expected_ratio=4/3 if rep=="aspect" else 3/4
+        if abs(value-expected_ratio)>1e-5 or x.read_va(va,4)!=old:return None
+        sec=x.section_of_va(va)
+        if not sec or sec.executable or not sec.flags&2 or va+4>sec.vaddr+min(sec.vsize,sec.raw_size) or overlaps([(va,va+4)],spans):return None
+        group+="-projection"
+        for i,r in enumerate(recipes):r.id=group+"-"+str(i);r.group=group
+        recipes.append(Recipe(group+"-ratio","Linked horizontal projection ratio",va,old,struct.pack("<f",16/9 if rep=="aspect" else 9/16),category="native mode hypothesis",group=group,confidence="probable"))
     ids=[r.id for r in recipes]
     for r in recipes:r.depends_on=[i for i in ids if i!=r.id]
-    return Experiment(group,"Native-oriented 720p · coordinated display and viewport",
+    return Experiment(group,"Native-oriented 720p · coordinated display, viewport and projection" if projection else "Native-oriented 720p · coordinated display and viewport",
         "Resize linked primary creation and viewport together, preserving original depth, format, samples and timing.",
         "ready",(f"Unique linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
                  "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
@@ -140,7 +161,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
         ("Native raster, actual output, other resource consumers, aspect and hardware fit are unverified.",
          "No separate compositor or depth-format change; verify scene pixels, HUD, input and transitions.",
          "Tiled storage and compression are conditional estimates, not physical allocation evidence."),
-        tuple(recipes),"probable",("native mode hypothesis","backbuffer","viewport"),TARGET)
+        tuple(recipes),"probable",("native mode hypothesis","backbuffer","viewport")+(("linked projection ratio",) if projection else ()),TARGET)
 
 def is_candidate(e):
     return e.key.startswith(PREFIX) or any((r.group or "").startswith(PREFIX) or r.id.startswith(PREFIX) for r in e.recipes)
@@ -148,8 +169,9 @@ def is_candidate(e):
 def preflight(x,res,e):
     if not is_candidate(e):return []
     def ident(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
-    expected=candidate(x,res,target=e.target)
-    if expected is not None:
+    for projection in (False,True):
+        expected=candidate(x,res,target=e.target,projection=projection)
+        if expected is None:continue
         if expected.key==e.key and sorted(map(ident,e.recipes))==sorted(map(ident,expected.recipes)):return []
         if e.key.startswith("research-memory-recovery-"):
             from .memory_recovery import variants

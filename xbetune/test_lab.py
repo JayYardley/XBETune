@@ -289,7 +289,9 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     manifest["quality_policy"]=strategy_policy()
     from .tile_budget import checked_changes as tile_changes
     manifest["tile_budget_scenarios"]=tile_changes(xbe,res,experiment.recipes)
-    manifest["rendering_hypothesis"]=("native_mode" if experiment.key.startswith("research-native-mode-") or any((r.group or "").startswith("research-native-mode-") for r in experiment.recipes) else "native_composite" if experiment.key.startswith("research-native-composite-") or any((r.group or "").startswith("research-native-composite-") for r in experiment.recipes) else "scaled_output" if experiment.key.startswith("research-sd-composite-") else "unclassified")
+    from .quality_selection import hypothesis
+    manifest["rendering_hypothesis"]=hypothesis(experiment.key,experiment.recipes)
+    manifest["native_raster_verified"]=False
     from .nv2a_dependencies import summary as gpu_summary
     manifest["nv2a_dependencies"]=gpu_summary(res)
     from .allocation_layout import gpu_links

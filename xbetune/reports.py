@@ -45,6 +45,8 @@ def manifest_report(m,obs,hardware,identity=None):
             "video_displayed":obs.get("video_displayed") if type(obs.get("video_displayed")) is bool else None,
             "hud_ok":obs.get("hud_ok") if type(obs.get("hud_ok")) is bool else None,
             "perspective_ok":obs.get("perspective_ok") if type(obs.get("perspective_ok")) is bool else None}
+    from .quality_selection import report_fields
+    report.update(report_fields(m))
     from .gameplay_integrity import clean as clean_symptom
     symptom=clean_symptom(obs.get("gameplay_symptom"),report["outcome"])
     if symptom:report["gameplay_symptom"]=symptom

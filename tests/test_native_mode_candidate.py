@@ -159,3 +159,36 @@ def test_native_msaa_recovery_preserves_resolution_and_depth():
     assert not N.preflight(x,r,v)
     r.findings.append(NS(category="render_target",data=dict(width=256,height=256)))
     assert N.candidate(x,r) is None
+
+
+def test_projection_sibling_requires_exact_linked_ratio():
+    x,r=fixture()
+    addr=0x18000;raw=struct.pack("<f",4/3)
+    old_read=x.read_va;old_section=x.section_of_va
+    x.read_va=lambda va,n:raw[va-addr:va-addr+n] if addr<=va and va+n<=addr+4 else old_read(va,n)
+    x.section_of_va=lambda va:NS(executable=False,flags=2,vaddr=addr,vsize=4,raw_size=4) if addr<=va<addr+4 else old_section(va)
+    f=NS(category="projection_ratio_flow",func_va=0x11000,data={"candidate_eligible":True,"representation":"aspect","const":{"va":addr,"bits":struct.unpack("<I",raw)[0]}})
+    r.findings.append(f)
+    e=N.candidate(x,r,projection=True)
+    assert e and len(e.recipes)==5 and e.key.endswith("-projection")
+    assert abs(struct.unpack("<f",e.recipes[-1].new)[0]-16/9)<1e-6
+    assert not N.preflight(x,r,e)
+    assert len(N.candidate(x,r).recipes)==4
+    f.data["shared"]=True
+    assert N.candidate(x,r,projection=True) is None
+
+def test_fallback_priority_and_derived_scaled_optin():
+    from xbetune.quality_selection import hypothesis,report_fields
+    x,r=fixture();e=N.candidate(x,r)
+    native=A.Candidate("native",e.key,"generated",e,e.title,1)
+    enhanced=A.Candidate("enhanced","research-enhanced-composite-640x480-to-720p-scene-1152x648","generated",e,"enhanced",1000)
+    from copy import deepcopy
+    scaled_e=deepcopy(e)
+    scaled_e.recipes[0].group="research-sd-composite-x"
+    scaled=A.Candidate("scaled","research-memory-recovery-x","generated",scaled_e,"scaled",2000)
+    s={"history":[],"allow_scaled_output":True}
+    assert A.select_next([native,enhanced,scaled],s)[0]==native
+    assert A.select_next([enhanced,scaled],s)[0]==enhanced
+    assert A.select_next([scaled],{"history":[]})[0] is None
+    assert hypothesis(scaled.stage,scaled_e.recipes)=="scaled_output"
+    assert report_fields({"rendering_hypothesis":"native_mode","native_raster_verified":True})=={"rendering_hypothesis":"native_mode","native_raster_verified":False}

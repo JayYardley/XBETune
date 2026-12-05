@@ -312,3 +312,24 @@ def test_native_sd_composite_changes_scene_not_just_output():
         assert not {s["imm_va"] for s in lead["creation_sites"]}.intersection(q.va for q in scaled.recipes)
         r.findings.append(S(category="render_target",data=dict(width=640,height=480,sites=[])))
         assert not E.candidates(x,r,native=True)
+
+
+def test_enhanced_sd_origin_keeps_output_and_resizes_paired_scene():
+    from xbetune import sd_composite_experiment as E
+    from dataclasses import replace
+    x,r=native_sd_fixture(True)
+    lead=T.scan(x,r)["rows"][-1]
+    for dims in E.ENHANCED:
+        c=E.candidates(x,r,native=True,scene=dims)[0]
+        assert c.key.startswith(E.ENHANCED_PREFIX) and c.target==(1280,720)
+        edits={v.va:v for v in c.recipes}
+        for sites in (lead["creation_sites"],lead["internal_viewport"]["sites"],lead["depth"]["creation_sites"]):
+            assert tuple(struct.unpack("<I",edits[s["imm_va"]].new)[0] for s in sites)==dims
+        assert tuple(struct.unpack("<I",edits[s["imm_va"]].new)[0] for s in lead["output_viewport"]["sites"])==(1280,720)
+        vertex=lead["geometry"]["vertex_va"]
+        assert struct.unpack("<f",edits[vertex+24+16].new)[0]==dims[0]
+        assert struct.unpack("<f",edits[vertex+48+20].new)[0]==dims[1]
+        assert c.estimated_color_savings_bytes>0 and c.estimated_depth_savings_bytes>0
+        assert not E.preflight(x,r,c)
+        assert E.preflight(x,r,replace(c,recipes=c.recipes[:-1]))
+    assert not E.candidates(x,r,native=True,scene=(640,480))

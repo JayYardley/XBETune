@@ -21,6 +21,10 @@ These acknowledgements are permanent and must remain visible in the application 
 
 ---
 
+## Development revision 65 — hardware testing
+
+Use the [revision 65 testing checklist](docs/TESTING-REVISION-65.md) with the matching successful Windows debug artifact/prerelease. Native-oriented candidates, fixed enhanced-detail fallback, guarded diagnostics and memory models are experimental. The historical Beta 11.2 version label is unchanged; identify the exact debug build by commit. CI is not physical Xbox verification.
+
 ## Mandatory executable-scope check
 
 Automatic preparation now inventories every XBE in complete media and records a local `executable-scope.json` with relative paths, hashes and potential launch relationships. Loose launchers recommend complete media without blocking. Missing XBE references are advisory. Multi-XBE titles consider every available executable and create a combined test copy with eligible patches at original paths. Individual refinement and normal launch-flow validation remain outstanding. Static references may be unused, debug-only or dynamically constructed; they do not prove a runtime launch.
