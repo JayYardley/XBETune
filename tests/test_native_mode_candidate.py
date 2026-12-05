@@ -214,15 +214,21 @@ def test_native_unit_scale_and_optin_fixed_factor_siblings(monkeypatch):
     assert N.candidate(x,r) is None
 
 
-def test_reset_coordinated_native_group_and_no_partial_memory_recovery(monkeypatch):
+def test_reset_coordinated_native_group_and_atomic_memory_recovery(monkeypatch):
     from copy import deepcopy
     from xbetune import native_display_scope as S,memory_recovery as M
     x,r=fixture()
     init=r.findings[0]
+    init.data["fields"]["BackBufferCount"]=3
+    init.data["fields"]["MultiSampleType"]=0x1022
+    altered={}
+    for site in init.data["sites"]:
+        if site["role"] in ("BackBufferCount","MultiSampleType"):
+            site["imm"]=init.data["fields"][site["role"]];altered[site["insn_va"]]=b"\x68"+struct.pack("<I",site["imm"])
     init.data["presentation_calls"]=[dict(api="Direct3D_CreateDevice",call_va=0x15000,function_va=init.func_va)]
     reset=deepcopy(init);reset.data["linked"]="D3DDevice_Reset"
     reset.data["presentation_calls"]=[dict(api="D3DDevice_Reset",call_va=0x15010,function_va=reset.func_va)]
-    extra={}
+    extra=dict(altered)
     for site in reset.data["sites"]:
         site["imm_va"]+=0x800;site["insn_va"]+=0x800
         extra[site["insn_va"]]=b"\x68"+struct.pack("<I",site["imm"])
@@ -239,7 +245,16 @@ def test_reset_coordinated_native_group_and_no_partial_memory_recovery(monkeypat
     assert e and "-reset-coordinated" in e.key and len(e.recipes)==6
     assert not N.preflight(x,r,e)
     assert N.preflight(x,r,replace(e,recipes=e.recipes[:-1]))
-    assert not M.variants(x,r,e,validate=False)
+    variants=M.variants(x,r,e,validate=False)
+    assert len(variants)==8
+    for _,v in variants:
+        assert len(v.recipes) in (8,10) and not N.preflight(x,r,v)
+        assert N.preflight(x,r,replace(v,recipes=v.recipes[:-1]))
+        changes=v.recipes[len(e.recipes):]
+        assert len(changes)%2==0
+        assert all(len(q.depends_on)==len(v.recipes)-1 for q in changes)
+    both=next(v for _,v in variants if len(v.recipes)==10 and v.estimated_color_savings_bytes==11*1280*720*4)
+    assert both.estimated_depth_savings_bytes==3*1280*720*4
     known[0x15020]=("D3DDevice_Reset",reset.func_va)
     assert N.candidate(x,r) is None
     del known[0x15020]

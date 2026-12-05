@@ -98,6 +98,7 @@ def implicit_primary(x,res,d,hazards):
     if any(m!="push" or parse_imm(o)!=0 or x.read_va(va,n) not in (b"\x6a\x00",b"\x68\x00\x00\x00\x00") for va,n,m,o in pushes):return False
     if any(q[0]+q[1]!=r[0] for q,r in zip(pushes,ins[i-argc+1:i+1])):return False
     joins=set(getattr(res,"branch_destinations",()))|set(getattr(res,"xrefs",{}))
+    if any(v[0] in joins for v in ins[i-argc:i+1]):return False
     for j in range(i-argc-1,-1,-1):
         va,n,m,o=ins[j]
         if va in joins or va+n!=ins[j+1][0]:break

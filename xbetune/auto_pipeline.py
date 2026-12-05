@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=76
+DEVELOPMENT_REVISION=77
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -409,6 +409,19 @@ def select_next(candidates,s,diagnosis=None):
     if not pending:return None,"exhausted" if history else "blocked","No additional eligible isolated experiment is available."
     from .quality_selection import fallback_tier
     return max(pending,key=lambda c:(-fallback_tier(c),priority(c))),"test",""
+
+def set_scaled_fallback(folder,s,enabled):
+    """Explicit per-session opt-in; never change an awaiting test."""
+    if type(enabled)!=bool or s.get("phase") not in ("baseline","blocked","exhausted"):
+        raise PipelineError("Change fallback preference before testing or after investigation ends.")
+    if enabled and s.get("phase") in ("blocked","exhausted"):
+        if (s.get("multi_summary") or not s.get("hardware_confirmed") or not s.get("history")
+            or s["history"][0].get("key")!="baseline" or s["history"][0].get("outcome")!="works"
+            or len(s["history"])-1>=MAX_TESTS or any(h.get("outcome")=="works" for h in s["history"][1:])):
+            raise PipelineError("No eligible single-XBE fallback continuation remains.")
+        s["phase"]="prepare";s["current"]=None;s["message"]=""
+    s["allow_scaled_output"]=enabled
+    save(folder,s)
 
 def can_resume_development(s):
     return s.get("phase") in ("blocked","exhausted") and s.get("hardware_confirmed") and bool(s.get("history")) and s["history"][0].get("key")=="baseline" and s["history"][0].get("outcome")=="works" and len(s["history"])-1<MAX_TESTS and s.get("development_revision",0)<DEVELOPMENT_REVISION

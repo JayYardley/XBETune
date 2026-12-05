@@ -115,6 +115,14 @@ def inventory(x,res):
                 "nominal_added_hd_backbuffer_bytes":(1280*720-640*480)*COLOR[cfg["color_format"]] if hd else 0}
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
             lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
+    try:
+        identity=identities(x,res,generation=True)
+        cfg,call=identity[:2];n=len(payloads(call,call&~3,*identity)[0])
+        shared_plan([("recreation-code","code",n),("recreation-state","data",storage_size(cfg))])
+        lifecycle["bounded_recreation_experiment"]={"eligible_for_review":True,"code_bytes":n,"data_bytes":storage_size(cfg),
+            "maximum_generations":2,"maximum_binding_rounds":6,"guest_verified":False,"automatic_gameplay_eligible":False}
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        lifecycle["bounded_recreation_experiment"]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
     return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,
             "quality_policy":policy,"graphics_contracts":contracts,"effective_state":state,
             "adaptive_capability":adaptive_capability(),"hybrid_composite_leads":hybrid["counts"].get("hybrid_viewport_composite",0),

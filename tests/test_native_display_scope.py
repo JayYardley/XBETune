@@ -17,5 +17,7 @@ def test_implicit_draw_and_default_present_exact_sequence(monkeypatch):
     assert S.implicit_primary(x,r,d,h)
     r.branch_destinations.add(draw)
     assert not S.implicit_primary(x,r,d,h)
+    r.branch_destinations.clear();r.branch_destinations.add(draw+5)
+    assert not S.implicit_primary(x,r,d,h)
     r.branch_destinations.clear();h["counts"]["target_binding"]=1
     assert not S.implicit_primary(x,r,d,h)

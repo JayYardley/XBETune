@@ -73,10 +73,8 @@ def _site_recipe(xbe,site,new,label,parent):
 def variants(xbe,res,parent,*,graduated=True,validate=True):
     if not parent.ready or not parent.recipes or parent.key.startswith("research-memory-recovery-"):return []
     if parent.target!=(1280,720):return []
-    # Coordinated display/reset structures cannot be reduced independently.
-    # Keep exact native resolution candidates, but do not derive partial
-    # buffer/MSAA edits that would diverge at a known reset.
-    if any("-reset-coordinated" in (r.group or "") for r in parent.recipes):return []
+    if any("-reset-coordinated" in (r.group or "") for r in parent.recipes):
+        return coordinated_variants(xbe,res,parent,graduated=graduated,validate=validate)
     out=[];seen=set()
     # Only match the exact width/height writes of this parent, not a different
     # mode branch or other structure with coincidentally equal dimensions.
@@ -139,3 +137,74 @@ def variants(xbe,res,parent,*,graduated=True,validate=True):
             seen.add(key);out.append((len(kinds),exp))
             if len(out)>=12:return out
     return out
+
+
+def coordinated_variants(xbe,res,parent,*,graduated=True,validate=True):
+    """Reduce matching settings at every original init/reset fill atomically.
+
+    Device generations are alternative configurations, not simultaneous
+    allocations. Report nominal savings per configuration.
+    """
+    from .native_mode_candidate import candidate, _fields
+    from .native_display_scope import display_group
+    from .internal_resolution import pair,overlaps
+    from .patch import PatchError
+    def ident(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
+    try:
+        expected=candidate(xbe,res,target=parent.target,projection=parent.key.endswith("-projection"))
+        if expected is None or parent.key!=expected.key or sorted(map(ident,parent.recipes))!=sorted(map(ident,expected.recipes)):return []
+        displays=[f for f in res.findings if f.category=="resolution_setup" and f.data.get("linked")]
+        scope=display_group(xbe,res,displays)
+        if scope is None or not scope[2]:return []
+        initial,resets,_=scope
+        rows=[]
+        for f in (initial,*resets):
+            checked=_fields(xbe,f,allow_aa=True)
+            if checked is None or not pair(xbe,f):return []
+            rows.append((checked[0],{v["role"]:v for v in f.data["sites"]}))
+        known=rows[0][0]
+        if any(fields!=known for fields,_ in rows):return []
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):return []
+    count=known["BackBufferCount"];aa=known["MultiSampleType"]
+    counts=([1,2] if graduated and count==3 else [1]) if count in (2,3) else []
+    modes=(["none","2x"] if graduated and aa==plan.MSAA_CODES["4x"] else ["none"]) if aa in (plan.MSAA_CODES["2x"],plan.MSAA_CODES["4x"]) else []
+    buffers=[(("BackBufferCount",n,"backbuffers-"+str(n)),) for n in counts]
+    samples=[(("MultiSampleType",plan.MSAA_CODES[m],"multisampling-"+m),) for m in modes]
+    choices=buffers+samples+[b+m for b in buffers for m in samples]
+    out=[];seen=set()
+    for choice in choices:
+        extra=[];valid=True
+        for role,value,label in choice:
+            for fields,sites in rows:
+                r=_site_recipe(xbe,sites.get(role),value,label,parent)
+                if r is None or overlaps([(r.va,r.va+4)],[(v.va,v.va+len(v.new)) for v in extra]):
+                    valid=False;break
+                extra.append(r)
+            if not valid:break
+        if not valid or not extra:continue
+        all_ids=[r.id for r in (*parent.recipes,*extra)]
+        group=parent.key+"-memory-"+"-".join(q[2] for q in choice)
+        for r in extra:
+            r.group=group;r.depends_on=[i for i in all_ids if i!=r.id]
+        recipes=parent.recipes+tuple(extra)
+        key=plan_hash(recipes)
+        if key in seen:continue
+        fields,sites=rows[0]
+        before=_effective_fields(xbe,fields,sites,parent.recipes)
+        after=_effective_fields(xbe,fields,sites,recipes)
+        color=nominal_color_savings(parent.target,before,after) if before and after else None
+        roles=("EnableAutoDepthStencil","AutoDepthStencilFormat","MultiSampleType")
+        z0=_effective_fields(xbe,fields,sites,parent.recipes,roles)
+        z1=_effective_fields(xbe,fields,sites,recipes,roles)
+        depth=nominal_depth_savings(parent.target,z0,z1) if z0 and z1 else None
+        kinds=tuple(q[2] for q in choice)
+        estimate=tuple(f"Nominal {label} reduction per matching configuration: {n} bytes." for label,n in (("color",color),("depth",depth)) if n is not None)
+        exp=replace(parent,key="research-memory-recovery-"+key[:16],title="Experimental coordinated memory recovery · "+" + ".join(kinds),
+            description="Preserve native dimensions while reducing matching settings at every recognized init/reset fill.",
+            evidence=parent.evidence+(f"Atomic reduction across {len(rows)} distinct presentation structures; generations are not additive.",)+estimate,
+            estimated_color_savings_bytes=color,estimated_depth_savings_bytes=depth,
+            warnings=parent.warnings+("Nominal savings per configuration only; transition peaks, actual allocation and reclamation remain unverified.",),
+            recipes=recipes,touched=tuple(sorted(set(parent.touched)|set(kinds))))
+        if validate and lab.preflight(xbe,res,exp)[0]:continue
+        seen.add(key);out.append((len(kinds),exp))
+    return out[:12]

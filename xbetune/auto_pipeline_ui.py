@@ -282,6 +282,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Original works on my Xbox",lambda:self.record("works",environment="original_xbox"),True)
                 self.button("Original works in xemu",lambda:self.record("works",environment="xemu"))
             self.button("No, original game fails",lambda:self.record("crash"))
+            self.button("Scaled fallback: "+(tr("Allowed") if s.get("allow_scaled_output") is True else tr("Off")),self.toggle_scaled_fallback)
         elif phase=="prepare":
             self.step.setText(tr("3 · Automatic preparation"));self.title.setText(tr("Preparing your next test"))
             self.description.setText(tr("XBETune develops the next experimental patch automatically. No patch settings are required."))
@@ -343,6 +344,8 @@ class AutomaticWindow(W.QMainWindow):
             if good and good.get("directory"):
                 self.button("Open last working test",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/good["directory"]))),True)
             if P.can_resume_development(s):self.button("Continue developing patches",self.retry_development,True)
+            if phase in ("blocked","exhausted") and not good and not s.get("allow_scaled_output") and P.confirmed_baseline(s) and len(s["history"])-1<P.MAX_TESTS:
+                self.button("Try scaled fallback as last resort…",self.toggle_scaled_fallback)
             from .recovery_workspace import eligible
             from .combined_refinement import eligible as can_refine
             if can_refine(s):self.button("Try a leaner combined patch…",self.refine_recovery,True)
@@ -364,6 +367,14 @@ class AutomaticWindow(W.QMainWindow):
         if isinstance(diagnosis,dict) and diagnosis.get("code") not in ("no_failure_evidence","baseline_unknown",None) and phase in ("test","blocked","exhausted"):
             self.description.setText(self.description.text()+"\n\n"+tr("Previous test observation: ")+str(diagnosis.get("observation",""))+"\n"+str(diagnosis.get("next_action","")))
         self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+    def toggle_scaled_fallback(self):
+        if self.busy() or not self.session:return
+        s=self.session;enabled=s.get("allow_scaled_output") is not True
+        if enabled and W.QMessageBox.question(self,tr("Optional scaled output"),tr("Native, hybrid and enhanced internal paths are still preferred. Permit lower-detail scale-factor experiments and unchanged-SD upscaling only as a last resort? This does not guarantee new scene detail."))!=W.QMessageBox.Yes:return
+        try:
+            P.set_scaled_fallback(self.folder,s,enabled);self.render()
+            if s["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+        except Exception as exc:self.error(str(exc))
     def diagnostic_retest(self):
         if self.busy() or not self.session:return
         from .diagnostic_retest_ui import RetestDialog
