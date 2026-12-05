@@ -663,16 +663,19 @@ static void xbt_native_num(const xbt_native_surface *s,u32 x,u32 y,u32 n,u32 rgb
     }
 }
 int xbt_native_overlay(const xbt_native_surface *s,const xbt_native_metrics *m) {
-    u32 scale,i,v,base,y;
+    u32 scale,i,v,base,top,y;
     if(!m||m->mode>3u||!xbt_native_valid(s))return 0;
     if(m->mode==0u)return 1;
     scale=s->width>=640u?2u:1u;
-    base=8u*scale;
+    /* Keep 5% horizontal and vertical action-safe margins on TV-sized
+     * surfaces. Tiny private self-test surfaces retain the exact old origin. */
+    base=s->width>=320u?s->width/20u:8u*scale;
+    top=s->height>=240u?s->height/20u:8u*scale;
     /* One unmistakable 12x12 marker; marker mode performs no text or sampling. */
-    xbt_native_rect(s,base,base,12u*scale,12u*scale,0xff00ffu);
+    xbt_native_rect(s,base,top,12u*scale,12u*scale,0xff00ffu);
     if(m->mode==1u)return 1;
-    xbt_native_text(s,base+16u*scale,base,"XBETUNE",0xf3f7ffu,scale);
-    y=base+16u*scale;
+    xbt_native_text(s,base+16u*scale,top,"XBETUNE",0xf3f7ffu,scale);
+    y=top+16u*scale;
     xbt_native_text(s,base,y,"FPS:",0xffce60u,scale);xbt_native_num(s,base+30u*scale,y,m->fps,0xffffffu,scale);
     xbt_native_text(s,base+56u*scale,y,"FREE:",0x60dfe8u,scale);xbt_native_num(s,base+92u*scale,y,m->free_mib,0xffffffu,scale);
     if(m->mode==3u) {

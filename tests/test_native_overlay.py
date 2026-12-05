@@ -63,3 +63,15 @@ def test_advanced_glyph_and_history():
 def test_decode_separates_scratch_from_visible():
     r=N.decode(struct.pack("<4I",10,2,1,144))
     assert r["selftest_passed"] and not r["visible_pixels_verified"]
+
+
+def test_tv_action_safe_margin():
+    u,call=emulator("xbt_native_overlay")
+    fb=0x200000;w,h,pitch=640,480,1280;size=pitch*h
+    u.mem_map(fb,(size+4095)&~4095)
+    u.mem_write(fb,b"\x5a"*size)
+    u.mem_write(RAM,struct.pack("<7I",fb,size,w,h,pitch,0x11,7))
+    u.mem_write(RAM+0x100,struct.pack("<31I",1,*([0]*30)))
+    assert call(RAM,RAM+0x100)==1
+    assert bytes(u.mem_read(fb+24*pitch+32*2,2))==b"\x1f\xf8"
+    assert bytes(u.mem_read(fb+16*pitch+16*2,2))==b"\x5a\x5a"

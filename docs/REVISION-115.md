@@ -1,0 +1,10 @@
+
+# Revision 115 — independent loader bootstrap, kernel display observation and TV-safe native overlay
+
+User supplied a photograph showing the native Xbox fixture visibly rendering the magenta marker, embedded labels, fixed example telemetry and frame history. No retail-game visibility or live telemetry is inferred. Left/top cropping motivates a 5% action-safe margin (small scratch test geometry is unchanged). Photograph remains private, not committed.
+
+A new loader-entry control redirects the XBE header's encoded entry address to the exact empty Xploder RX reservation, increments a counter in RW storage, restores flags and tail-jumps to the original entry without touching game code, GPRs, FP state, imports or graphics. Retail/debug encoding, preloaded original entry, unique XOR identity, section integrity and exact replay are required. Prepared even when presentation recognition fails. Existing allocator header limitations, firmware loading, executable chains and runtime surface acquisition still matter.
+
+Separate display-mode controls observe exact decoded AvSetDisplayMode calls via ordinal 3 (absolute imported CALL or exact direct JMP thunk). They forward all six original arguments and return value, record requests and completed calls without following the framebuffer value, and do not patch the kernel or write GPU registers. The read-only native debugger validates exact deployed disk and generated code before capturing each control. Returned values are step values, not generic HRESULTs. No proof of final scanout address, mapping, lifetime, GPU completion, or visible pixels.
+
+References: XboxDev/nxdk pinned xboxkrnl.h declaration; https://xboxdevwiki.net/Kernel (ordinal table); xemu NV2A scanout and tile register definitions; no upstream code copied. Next: correlate actual scanout, GPU synchronization, CPU mapping and buffer rotation; qualify one visible retail marker, then telemetry. Hardware PVIDEO overlay is another possible independent backend but must not take over games' FMV/overlay resources.

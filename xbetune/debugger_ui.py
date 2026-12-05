@@ -428,7 +428,10 @@ class DebuggerTab(W.QWidget):
                 self.live_status.setText("Game: "+(["None","Basic","Advanced"][control["applied_mode"]] if control.get("applied_mode") in (0,1,2) else "awaiting hook")+(" · pending" if control.get("status")=="pending" else ""))
             self.out.setPlainText(state+"\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-native-overlay-observation-v1":
-            self.out.setPlainText(("Private native raster self-test passed." if result.get("selftest_passed") else "Private native raster self-test not yet passed.")+"\nThis does not establish visible game pixels.\n\n"+json.dumps(result,indent=2));return
+            if result.get("kind")=="loader_entry":message="SDK-independent loader bootstrap executed." if result.get("bootstrap_execution_observed") else "Loader bootstrap execution not observed."
+            elif result.get("kind")=="display_mode_observation":message="Display-mode request/return observed." if result.get("last_completed_request") else "No completed display-mode observation."
+            else:message="Private native raster self-test passed." if result.get("selftest_passed") else "Private native raster self-test not yet passed."
+            self.out.setPlainText(message+"\nThis does not establish visible game pixels.\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-overlay-observation-v1":
             messages={"counters_unavailable":"Counters could not be read consistently.","no_hook_execution_observed":"No entry into the installed hook has been observed.","hook_observed_no_drawing":"The hook executed, but no drawing call has been observed. Check the accepted mode and startup guard.","draw_entered_no_return_observed":"Drawing was attempted, but no return has been observed.","clear_return_observed_visibility_unverified":"Clear returned; if no overlay is visible, investigate the active target, viewport, clipping and later rendering."}
             self.out.setPlainText(messages.get(result.get("execution_assessment"),"Counter evidence is inconclusive.")+"\nLive hook/code matched. Counter observations do not prove visible pixels.\n\n"+json.dumps(result,indent=2));return
