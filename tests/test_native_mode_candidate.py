@@ -192,3 +192,23 @@ def test_fallback_priority_and_derived_scaled_optin():
     assert A.select_next([scaled],{"history":[]})[0] is None
     assert hypothesis(scaled.stage,scaled_e.recipes)=="scaled_output"
     assert report_fields({"rendering_hypothesis":"native_mode","native_raster_verified":True})=={"rendering_hypothesis":"native_mode","native_raster_verified":False}
+
+
+def test_native_unit_scale_and_optin_fixed_factor_siblings(monkeypatch):
+    from xbetune import scale_contract as S
+    from xbetune.quality_selection import hypothesis,allowed
+    x,r=fixture()
+    r.findings.append(NS(category="d3d_callsite",va=0x14010,data={"callee":"D3DDevice_SetBackBufferScale"}))
+    monkeypatch.setattr(S,"unit_site",lambda *a:{"function_va":0x11000,"call_va":0x14010,"target_va":0x15000,
+        "argument_vas":[0x14001,0x14006],"sequence_span":(0x14000,0x14015)})
+    e=N.candidate(x,r)
+    assert e and len(e.recipes)==4 and not N.preflight(x,r,e)
+    v=N.candidate(x,r,scale_factor=.875)
+    assert v and len(v.recipes)==6 and not N.preflight(x,r,v)
+    assert all(struct.unpack("<f",q.new)[0]==.875 for q in v.recipes[-2:])
+    assert N.preflight(x,r,replace(v,recipes=v.recipes[:-1]))
+    c=A.Candidate("factor",v.key,"generated",v,v.title,999)
+    assert hypothesis(v.key,v.recipes)=="scale_factor_experiment"
+    assert not allowed(c,{}) and allowed(c,{"allow_scaled_output":True})
+    r.findings.append(NS(category="d3d_callsite",va=0x14020,data={"callee":"D3DDevice_SetRenderTargetScale"}))
+    assert N.candidate(x,r) is None

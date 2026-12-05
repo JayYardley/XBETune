@@ -21,7 +21,7 @@ def select(original,parent,res,spans,mode,existing=None):
         from . import frame_lifecycle_probe as P
         rows=P.sites(parent,res);call=rows[0][0]
         info={"lifecycle_sites":rows}
-        n=len(P.payloads(call,call,rows)[0]);d=P.size(len(rows))
+        n=len(P.payloads(call,call,rows)[0]);d=P.state_size(rows)
         make=lambda c,s:P.recipes(parent,res,c,s,rows,reviewed=True)
         occupied=[(a,5) for a,_,_ in rows]+[(t,16) for _,t,_ in rows]
         name="Selected target bindings, device boundaries and presentation entries"

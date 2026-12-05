@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=69
+DEVELOPMENT_REVISION=70
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -202,6 +202,14 @@ def generated_candidates(xbe,res,s,evidence):
         try:projected=native_candidate(xbe,res,target=target,ram_mb=config["ram"],projection=True)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):projected=None
         if projected is not None:hypotheses.insert(0,(135,projected))
+        # Only offer nonunit original-API factors after this exact native
+        # group ran slowly, and only with explicit scaling opt-in. Not adaptive.
+        if s.get("allow_scaled_output") is True and any(h.get("key")=="plan:"+R.plan_hash(native.recipes) and h.get("outcome")=="slow" for h in s["history"]):
+            from .scale_contract import FACTORS
+            for factor in FACTORS:
+                try:variant=native_candidate(xbe,res,target=target,ram_mb=config["ram"],scale_factor=factor)
+                except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):continue
+                if variant is not None:hypotheses.append((30+int(factor*10),variant))
     from .sd_composite_experiment import native_variants,enhanced_variants
     try:hypotheses[:0]=[(140,c) for c in native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])]
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass

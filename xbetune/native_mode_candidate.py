@@ -6,7 +6,7 @@ No independent scene texture, HD mode, or injected compositor is required.
 Unresolved engines continue through the existing research paths.
 """
 import struct
-from .patch import Recipe
+from .patch import Recipe,PatchError
 from .display_compatibility import COLOR,DEPTH
 from .surface_budget import presentation,peak,Allocation
 
@@ -59,7 +59,7 @@ def _fields(x,f,*,allow_aa=False):
     if any(a<d and c<b for i,(a,b) in enumerate(spans) for c,d in spans[i+1:]):return None
     return required,spans
 
-def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False):
+def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None):
     from .internal_resolution import pair,overlaps
     from .test_lab import Experiment
     if target!=TARGET or ram_mb not in (64,128,256):return None
@@ -89,7 +89,20 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False):
     if any(f.category=="resolution_setup" and f is not d and f.data.get("branch_group") is not None for f in fs):return None
     from .graphics_contracts import inventory
     hazards=inventory(res)
-    if hazards["truncated"] or any(hazards["counts"][k] for k in ("recorded_commands","scaling")):return None
+    if hazards["truncated"] or hazards["counts"]["recorded_commands"]:return None
+    from .scale_contract import FACTORS,unit_site
+    if scale_factor is not None and (type(scale_factor)!=float or scale_factor not in FACTORS):return None
+    scale=None
+    if hazards["counts"]["scaling"]:
+        if hazards["counts"]["scaling"]!=1 or any(hazards["counts"][k] for k in ("fast_target","copy","copy_state","tile")):return None
+        if any(f.category=="render_target" for f in fs):return None
+        try:scale=unit_site(x,res)
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError):return None
+        if not _related(res,d.func_va,scale["function_va"]) and not any(_related(res,v.func_va,scale["function_va"]) for v in primary):return None
+        from .nv2a_dependencies import summary
+        inline=summary(res)
+        if inline["truncated"] or any(inline["counts"][k] for k in ("runtime_aa","surface_format","surface_pitch","surface_offsets")):return None
+    if scale_factor is not None and (scale is None or projection):return None
     fields=_fields(x,d,allow_aa=True)
     dp=pair(x,d)
     if fields is None or not dp or overlaps(dp,fields[1]):return None
@@ -104,6 +117,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False):
         vp=pair(x,v)
         if not vp or overlaps(vp,spans):return None
     known=fields[0]
+    if scale and (known["MultiSampleType"]!=0x11 or overlaps([scale["sequence_span"]],spans)):return None
     if known["MultiSampleType"]!=0x11:
         # Keep the first AA path narrow: no known manual target allocations,
         # copy or tile paths, fast target changes or inline AA/layout leads.
@@ -151,17 +165,24 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False):
         group+="-projection"
         for i,r in enumerate(recipes):r.id=group+"-"+str(i);r.group=group
         recipes.append(Recipe(group+"-ratio","Linked horizontal projection ratio",va,ratio_bytes,struct.pack("<f",16/9 if rep=="aspect" else 9/16),category="native mode hypothesis",group=group,confidence="probable"))
+    if scale_factor is not None:
+        group+=f"-scale-factor-{int(scale_factor*1000)}"
+        for i,r in enumerate(recipes):r.id=group+"-"+str(i);r.group=group
+        for role,va in zip(("x","y"),scale["argument_vas"]):
+            recipes.append(Recipe(group+"-"+role,"Existing scale factor "+role,va,struct.pack("<f",1.),struct.pack("<f",scale_factor),category="experimental backbuffer scale",group=group,confidence="probable"))
     ids=[r.id for r in recipes]
     for r in recipes:r.depends_on=[i for i in ids if i!=r.id]
-    return Experiment(group,"Native-oriented 720p · coordinated display, viewport and projection" if projection else "Native-oriented 720p · coordinated display and viewport",
+    evidence=(f"Unique linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
+              "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
+              (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])+tile_note)
+    if scale:evidence+=("Existing unique conventional scale call; factor "+str(scale_factor if scale_factor is not None else 1.)+" is an API input, not measured raster.",)
+    return Experiment(group,(f"Experimental 720p · existing scale factor {scale_factor:g}" if scale_factor is not None else "Native-oriented 720p · coordinated display, viewport and projection" if projection else "Native-oriented 720p · coordinated display and viewport"),
         "Resize linked primary creation and viewport together, preserving original depth, format, samples and timing.",
-        "ready",(f"Unique linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
-                 "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
-                 (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])+tile_note),
+        "ready",evidence,
         ("Native raster, actual output, other resource consumers, aspect and hardware fit are unverified.",
          "No separate compositor or depth-format change; verify scene pixels, HUD, input and transitions.",
          "Tiled storage and compression are conditional estimates, not physical allocation evidence."),
-        tuple(recipes),"probable",("native mode hypothesis","backbuffer","viewport")+(("linked projection ratio",) if projection else ()),TARGET)
+        tuple(recipes),"probable",("native mode hypothesis","backbuffer","viewport")+(("linked projection ratio",) if projection else ())+(("fixed scale factor experiment",) if scale_factor is not None else ()),TARGET)
 
 def is_candidate(e):
     return e.key.startswith(PREFIX) or any((r.group or "").startswith(PREFIX) or r.id.startswith(PREFIX) for r in e.recipes)
@@ -169,11 +190,13 @@ def is_candidate(e):
 def preflight(x,res,e):
     if not is_candidate(e):return []
     def ident(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
-    for projection in (False,True):
-        expected=candidate(x,res,target=e.target,projection=projection)
+    from .scale_contract import FACTORS
+    modes=((False,None),(True,None))+tuple((False,v) for v in FACTORS)
+    for projection,factor in modes:
+        expected=candidate(x,res,target=e.target,projection=projection,scale_factor=factor)
         if expected is None:continue
         if expected.key==e.key and sorted(map(ident,e.recipes))==sorted(map(ident,expected.recipes)):return []
-        if e.key.startswith("research-memory-recovery-"):
+        if e.key.startswith("research-memory-recovery-") and factor is None:
             from .memory_recovery import variants
             if any(v.key==e.key and sorted(map(ident,v.recipes))==sorted(map(ident,e.recipes)) for _,v in variants(x,res,expected,validate=False)):return []
     return ["Native mode hypothesis requires its full reconstructed display and viewport group."]
