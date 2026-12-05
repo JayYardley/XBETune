@@ -10,12 +10,7 @@ from .tool_manager_ui import configured,ToolDialog
 from . import tool_manager as TM
 
 class WrappingNote(W.QLabel):
-    """A wrapped label must reserve its measured height, including on resize.
-
-    Qt's preferred vertical size can be compressed by an aligned group box
-    inside a scroll area. Recompute a real minimum at the actual label width
-    so the following control cannot cover the final lines.
-    """
+    """Reserve wrapped height without resizing from inside a resize event."""
     def __init__(self,text="",parent=None):
         super().__init__(text,parent)
         self.setWordWrap(True)
@@ -23,22 +18,30 @@ class WrappingNote(W.QLabel):
         self.setAlignment(C.Qt.AlignLeft|C.Qt.AlignTop)
         policy=W.QSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
         policy.setHeightForWidth(True);self.setSizePolicy(policy)
+        self._height_timer=C.QTimer(self)
+        self._height_timer.setSingleShot(True)
+        self._height_timer.timeout.connect(self.sync_wrapped_height)
+
+    def schedule_height(self):
+        timer=getattr(self,"_height_timer",None)
+        if timer is not None:timer.start(0)
 
     def sync_wrapped_height(self):
         if self.width()<80:return
         needed=max(0,self.heightForWidth(self.width()))
+        # Called outside the geometry event stack. Height-only changes never
+        # schedule another resize calculation.
         if needed and self.minimumHeight()!=needed+2:
             self.setMinimumHeight(needed+2)
-            self.updateGeometry()
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        self.sync_wrapped_height()
+        if event.oldSize().width()!=event.size().width():self.schedule_height()
 
     def changeEvent(self,event):
         super().changeEvent(event)
         if event.type() in (C.QEvent.FontChange,C.QEvent.StyleChange):
-            self.sync_wrapped_height()
+            self.schedule_height()
 
 
 class PipelineWorker(C.QThread):
@@ -788,7 +791,7 @@ class AutomaticWindow(W.QMainWindow):
         panel.setMaximumWidth(560);panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter)
         # Recalculate after polish/layout has assigned the actual available width.
-        C.QTimer.singleShot(0,note,note.sync_wrapped_height)
+        note.schedule_height()
 
 
     def choose_overlay_success(self):
