@@ -58,6 +58,7 @@ def targets(x,res,*,binding=False):
         if blockers:raise PatchError("; ".join(blockers))
     from .symbols import SIGS
     cfg=configuration(x,res);out={}
+    if binding is True or binding in ("draw","pixels","normalized","normalized_pixels"):cfg["restore_viewport_retry"]=True
     required={**APIS,**stage_apis(binding)}
     for k,(name,n) in required.items():
         if k=="depth" and cfg["depth_format"] is None and binding not in ("draw","pixels","normalized","normalized_pixels"):continue

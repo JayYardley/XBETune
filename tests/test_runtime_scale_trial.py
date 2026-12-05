@@ -104,3 +104,51 @@ def test_response_analysis_rejects_unstable_baselines_and_wait_only_changes():
     with pytest.raises(PatchError):R.descriptor_response({"trial_response":False})
     assert R.summarize(bytes(R.RESPONSE_SIZE),response=True)["response_decision"]=="pending"
     assert R.state_size(False)==144 and R.state_size(True)==156
+
+
+def test_repeated_runtime_response_requalifies_and_withdraws():
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as U
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x20000)
+    cave,target,state,sp,stop=0x14000,0x12400,0x18000,0x28000,0x29000
+    code=R.actuator(cave,target,state,.875,response=True,repeat=True)
+    em.mem_write(cave,code);em.mem_write(target,b"\xc2\x08\x00")
+    requested=[]
+    def hook(m,addr,n,_):
+        if addr==target:
+            top=m.reg_read(U.UC_X86_REG_ESP);requested.append(struct.unpack("<2f",bytes(m.mem_read(top+4,8))))
+            m.reg_write(U.UC_X86_REG_EAX,0x12345678)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    def put(off,n):em.mem_write(state+off,struct.pack("<I",n))
+    def get(off):return struct.unpack("<I",bytes(em.mem_read(state+off,4)))[0]
+    def snap():return R.summarize(bytes(em.mem_read(state,R.REPEAT_SIZE)),response=True,repeat=True)
+    for n in range(1,1500):
+        cycle=get(R.CYCLES);phase=get(R.PHASE)
+        reduced=bool(requested and requested[-1]==(.875,.875))
+        # Cycle 1: measurable benefit, but deterioration in the hold.
+        # Cycle 2: no benefit. Cycle 3: stable measured benefit.
+        useful=reduced and ((cycle==0 and phase==1) or cycle==2 and phase==1 or cycle==3 and phase==3)
+        put(T.BOUND,1);put(T.ENTRIES,n);put(T.VALID,1);put(T.MATCHED,n-1);put(T.WAITS,n)
+        put(T.FRAME,800 if useful else 1000);put(T.WAIT,600 if useful else 800)
+        em.mem_write(sp,struct.pack("<I2f",stop,1.,1.));em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.emu_start(cave,stop,count=8000)
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+12 and em.reg_read(U.UC_X86_REG_EAX)==0x12345678
+        v=snap()
+        assert not v["trial_fault"]
+        if v["all_comparison_cycles_finished"]:break
+    assert v["all_comparison_cycles_finished"] and v["completed_comparison_cycles"]==3
+    assert v["early_native_returns"]==1 and v["last_hold_end_reason"]=="limit"
+    assert v["total_additional_reduced_requests"]==R.HOLD_LIMIT+R.WARMUP+R.BAD_LIMIT
+    assert requested[-1]==(1.,1.) and not v["effective_raster_verified"]
+    assert sum(a==(.875,.875) for a in requested)==3*R.WINDOW+v["total_additional_reduced_requests"]
+    assert R.state_size(True,True)==180
+    with pytest.raises(PatchError):R.state_size(False,True)
+    with pytest.raises(PatchError):R.descriptor_repeat({"trial_repeat":True})
+    assert R.descriptor_repeat({"trial_response":True,"trial_repeat":True})
+    assert R.summarize(bytes(R.REPEAT_SIZE),response=True,repeat=True)["completed_comparison_cycles"]==0
+
+def test_repeated_payload_in_shared_workspace():
+    from xbetune.xploder_adapter import shared_plan
+    code,hooks=R.payloads(0x14000,0x18000,P,W,B,S,.875,"6a00",response=True,repeat=True)
+    assert len(hooks)==5
+    assert shared_plan([("scale-trial-code","code",len(code)),("scale-trial-state","data",R.REPEAT_SIZE)])["capacity_bytes"]==32768

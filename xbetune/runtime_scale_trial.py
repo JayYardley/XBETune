@@ -27,10 +27,15 @@ SIZE=BASE+3*20
 HOLD_LIMIT=120
 DECISION,HOLD_REQUESTS,HOLD_RESTORED=range(SIZE,SIZE+12,4)
 RESPONSE_SIZE=SIZE+12
+CYCLES,TOTAL_HOLD,COOLDOWN,HOLD_BAD,EARLY_EXITS,STOP_REASON=range(RESPONSE_SIZE,RESPONSE_SIZE+24,4)
+REPEAT_SIZE=RESPONSE_SIZE+24
+MAX_CYCLES=3
+COOLDOWN_LIMIT=120
+BAD_LIMIT=3
 
-def state_size(response=False):
-    if type(response)!=bool:raise PatchError("Invalid scale response mode")
-    return RESPONSE_SIZE if response else SIZE
+def state_size(response=False,repeat=False):
+    if type(response)!=bool or type(repeat)!=bool or (repeat and not response):raise PatchError("Invalid scale response mode")
+    return REPEAT_SIZE if repeat else RESPONSE_SIZE if response else SIZE
 KEYS=("timing_present","timing_wait","timing_boundaries","trial_scale","trial_factor","trial_present_args")
 
 def check(p,w,b,s,factor,args):
@@ -88,10 +93,10 @@ def identity(x,res,factor):
     if not spans or not vp or overlaps(spans,vp) or overlaps([(w[0],call+5)],spans+vp):raise PatchError("Display or viewport sites not independent")
     return info
 
-def actuator(cave,target,state,factor,*,response=False):
+def actuator(cave,target,state,factor,*,response=False,repeat=False):
     """At the selected scale CALL, change only its duplicated arguments."""
     if type(factor)!=float or factor not in FACTORS or state%4:raise PatchError("Invalid scale trial")
-    state_size(response)
+    state_size(response,repeat)
     bits=struct.unpack("<I",struct.pack("<f",factor))[0]
     c=Code(cave)
     def a(off):return u32(state+off)
@@ -142,6 +147,8 @@ def actuator(cave,target,state,factor,*,response=False):
         def threshold():
             c.emit(b"\x89\xc1\xc1\xe9\x03\x29\xc8")
         c.label("assess")
+        if repeat:
+            cmp(CYCLES,MAX_CYCLES);j("0f83","abort");inc(CYCLES)
         # Stable native baselines plus strict improvement in both interval
         # and original wait means, not inferred GPU utilization.
         for offset in (4,12):
@@ -156,32 +163,63 @@ def actuator(cave,target,state,factor,*,response=False):
         put(DECISION,2);go("hold_request")
         c.label("no_benefit");put(DECISION,1);go("original")
         c.label("hold_entry")
-        cmp(DECISION,2);j("0f85","original")
-        cmp(HOLD_RESTORED,1);j("0f84","original")
+        if not repeat:
+            cmp(DECISION,2);j("0f85","original")
+            cmp(HOLD_RESTORED,1);j("0f84","original")
         load(SEEN);c.emit(b"\x40\x3b\x05"+a(T.ENTRIES));j("0f85","abort");store(SEEN)
         cmp(T.REJECTED,0);j("0f85","abort")
         load(SEEN);c.emit(b"\x48\x3b\x05"+a(T.MATCHED));j("0f85","abort")
         cmp(T.FRAME,0);j("0f84","abort");cmp(T.WAIT,0);j("0f84","abort")
+        if repeat:
+            cmp(DECISION,1);j("0f84","cooldown")
+            cmp(DECISION,2);j("0f85","abort")
+            cmp(HOLD_RESTORED,1);j("0f84","cooldown")
         cmp(HOLD_REQUESTS,HOLD_LIMIT);j("0f84","hold_restore");j("0f87","abort")
+        if repeat:
+            # Exclude warmup; withdraw after three successive matched
+            # intervals more than 12.5% worse than the reduced trial mean.
+            cmp(HOLD_REQUESTS,WARMUP);j("0f86","hold_request")
+            for source,offset in ((T.FRAME,4),(T.WAIT,12)):
+                average(1,offset)
+                c.emit(b"\x8b\x1d"+a(source)+b"\x39\xc3");j("0f86","healthy_"+str(offset))
+                # Subtract before comparing to avoid overflow in threshold.
+                c.emit(b"\x29\xc3\xc1\xe8\x03\x39\xc3");j("0f87","bad_hold")
+                c.label("healthy_"+str(offset))
+            put(HOLD_BAD,0);go("hold_request")
+            c.label("bad_hold");inc(HOLD_BAD);cmp(HOLD_BAD,BAD_LIMIT);j("0f82","hold_request");j("0f85","abort")
+            inc(EARLY_EXITS);put(STOP_REASON,2);put(HOLD_RESTORED,1);go("original")
         c.label("hold_request");inc(HOLD_REQUESTS)
+        if repeat:inc(TOTAL_HOLD)
         c.emit(b"\x61\x9d\x68"+u32(bits)+b"\x68"+u32(bits));go("call")
-        c.label("hold_restore");put(HOLD_RESTORED,1);go("original")
+        c.label("hold_restore");put(HOLD_RESTORED,1)
+        if repeat:put(STOP_REASON,1)
+        go("original")
+        if repeat:
+            c.label("cooldown")
+            cmp(CYCLES,MAX_CYCLES);j("0f84","original");j("0f87","abort")
+            inc(COOLDOWN);cmp(COOLDOWN,COOLDOWN_LIMIT);j("0f82","original");j("0f85","abort")
+            # Restart a fresh A/B/A trial only after a native-only cooldown.
+            # Global timing counters, observed sequence and sticky faults
+            # remain intact. The interval after this call starts phase zero.
+            for k in (PHASE,POSITION,REQUESTS,DECISION,HOLD_REQUESTS,HOLD_RESTORED,COOLDOWN,HOLD_BAD,STOP_REASON,*range(BASE,SIZE,4)):
+                put(k,0)
+            go("original")
     c.label("abort");c.emit(b"\xf0\x83\x0d"+a(FAULT)+b"\x01")
     c.label("original");c.emit(b"\x61\x9d"+b"\xff\x74\x24\x08"*2)
     c.label("call");c.emit(b"\xe8"+_rel32(cave+len(c.data),target))
     c.emit(b"\x9c\xf0\xff\x0d"+a(T.ACTIVE)+b"\x9d\xc2\x08\x00")
     return c.finish()
 
-def payloads(cave,state,p,w,b,s,factor,args,*,response=False):
+def payloads(cave,state,p,w,b,s,factor,args,*,response=False,repeat=False):
     check(p,w,b,s,factor,args)
     code,hooks=T.payloads(cave,state,p,w,b)
-    va=cave+len(code);code+=actuator(va,s[1],state,factor,response=response)
+    va=cave+len(code);code+=actuator(va,s[1],state,factor,response=response,repeat=repeat)
     return code,hooks+[(s[0],b"\xe8"+_rel32(s[0],va))]
 
-def spans(x,cave,state,info,code,*,response=False):
+def spans(x,cave,state,info,code,*,response=False,repeat=False):
     p,w,b,s,factor,args=info;raw=check(*info)
     seq=(w[0],s[0]+5-w[0],True)
-    all_spans=[(cave,len(code),True),(state,state_size(response),False),seq]+[(a,5,True) for a,_,_ in b]
+    all_spans=[(cave,len(code),True),(state,state_size(response,repeat),False),seq]+[(a,5,True) for a,_,_ in b]
     all_spans.extend((t,16,True) for t in sorted({p[1],w[1],s[1],*[r[1] for r in b]}))
     for i,(a,n,exe) in enumerate(all_spans):
         if not T.mapped(x,a,n,exe) or any(a<q+m and q<a+n for q,m,_ in all_spans[:i]):
@@ -190,26 +228,30 @@ def spans(x,cave,state,info,code,*,response=False):
     if state%4 or x.read_va(w[0]+5,len(raw))!=raw or x.read_va(p[0]+5,10)!=(b"\x68"+u32(UNIT))*2:
         raise PatchError("Trial argument sequence differs")
 
-def recipes(x,res,cave,state,info,*,response=False):
+def recipes(x,res,cave,state,info,*,response=False,repeat=False):
     if info!=identity(x,res,info[4]):raise PatchError("Trial identity differs")
-    code,hooks=payloads(cave,state,*info,response=response);spans(x,cave,state,info,code,response=response)
+    code,hooks=payloads(cave,state,*info,response=response,repeat=repeat);spans(x,cave,state,info,code,response=response,repeat=repeat)
     pad=storage_check(x,res,cave,len(code),exec=True)
-    if storage_check(x,res,state,state_size(response),write=True)!=bytes(state_size(response)):raise PatchError("Trial state must be zero")
+    if storage_check(x,res,state,state_size(response,repeat),write=True)!=bytes(state_size(response,repeat)):raise PatchError("Trial state must be zero")
     parts=[("code",cave,pad,code)]+[(str(i),a,x.read_va(a,5),h) for i,(a,h) in enumerate(hooks)]
     return [Recipe(MODE+"-"+name,"Reviewed runtime scale trial "+name,a,old,new,category=MODE,group=MODE,
                    depends_on=[MODE+"-"+k for k,*_ in parts if k!=name]) for name,a,old,new in parts]
 
 def validate(x,d):
     info=tuple(d[k] for k in KEYS);c,s=d["cave"],d["storage"]
-    response=descriptor_response(d)
-    code,hooks=payloads(c,s,*info,response=response);spans(x,c,s,info,code,response=response)
-    if d["call"]!=info[0][0] or x.read_va(c,len(code))!=code or x.read_va(s,state_size(response))!=bytes(state_size(response)) or any(x.read_va(a,5)!=h for a,h in hooks):
+    response=descriptor_response(d);repeat=descriptor_repeat(d)
+    code,hooks=payloads(c,s,*info,response=response,repeat=repeat);spans(x,c,s,info,code,response=response,repeat=repeat)
+    if d["call"]!=info[0][0] or x.read_va(c,len(code))!=code or x.read_va(s,state_size(response,repeat))!=bytes(state_size(response,repeat)) or any(x.read_va(a,5)!=h for a,h in hooks):
         raise PatchError("Runtime scale trial payload differs")
     return hooks[0][1],code,hooks
 
 def descriptor_response(d):
     if "trial_response" in d and d["trial_response"] is not True:raise PatchError("Invalid response descriptor")
     return d.get("trial_response") is True
+
+def descriptor_repeat(d):
+    if "trial_repeat" in d and (d["trial_repeat"] is not True or not descriptor_response(d)):raise PatchError("Invalid repeated-response descriptor")
+    return d.get("trial_repeat") is True
 
 def response_decision(phases):
     """Exact host counterpart of the guest integer mean comparisons."""
@@ -219,8 +261,8 @@ def response_decision(phases):
         if c<a-a//8 or a<c-c//8 or b>=a or b>=c or b>a-a//8 or b>c-c//8:return False
     return True
 
-def summarize(raw,*,response=False):
-    if len(raw)!=state_size(response):raise PatchError("Incomplete runtime scale trial")
+def summarize(raw,*,response=False,repeat=False):
+    if len(raw)!=state_size(response,repeat):raise PatchError("Incomplete runtime scale trial")
     timing=T.summarize(raw[:T.SIZE])
     phase,seen,pos,fault,requests=struct.unpack_from("<5I",raw,T.SIZE)
     if phase>3 or pos>=WINDOW or fault>1 or requests>WINDOW or seen>timing["presentation_entries"] or (phase==3 and pos):
@@ -236,25 +278,37 @@ def summarize(raw,*,response=False):
     if not invalid and requests!=(0 if phase==0 else pos+1 if phase==1 else WINDOW):
         raise PatchError("Inconsistent scale requests")
     extra={}
+    if repeat:
+        cycles,total,cooldown,bad,early,reason=struct.unpack_from("<6I",raw,RESPONSE_SIZE)
+        if (cycles>MAX_CYCLES or total>cycles*HOLD_LIMIT or cooldown>=COOLDOWN_LIMIT or bad>BAD_LIMIT or early>cycles or reason not in (0,1,2)
+            or (phase<3 and (cooldown or bad or reason or cycles>=MAX_CYCLES))
+            or (phase==3 and not cycles and not invalid)):
+            raise PatchError("Inconsistent repeated response state")
+        extra={"repeat_mode":True,"completed_comparison_cycles":cycles,"max_comparison_cycles":MAX_CYCLES,
+               "total_additional_reduced_requests":total,"native_cooldown_calls":cooldown,"early_native_returns":early,
+               "last_hold_end_reason":("none","limit","timing_regression")[reason]}
     if response:
         decision,hold,restored=struct.unpack_from("<3I",raw,SIZE)
-        if decision not in (0,1,2) or hold>HOLD_LIMIT or restored not in (0,1) or (decision!=2 and (hold or restored)) or (restored and hold!=HOLD_LIMIT):
+        if decision not in (0,1,2) or hold>HOLD_LIMIT or restored not in (0,1) or (decision!=2 and (hold or restored)) or (restored and hold!=HOLD_LIMIT and not (repeat and reason==2 and WARMUP<hold<HOLD_LIMIT)):
+            raise PatchError("Inconsistent response hold state")
+        if repeat and ((phase<3 and (hold or decision or restored)) or bool(reason)!=bool(restored) or (reason==2 and (bad!=BAD_LIMIT or not early)) or (reason==1 and hold!=HOLD_LIMIT) or (cooldown and not (decision==1 or restored)) or total<hold):
             raise PatchError("Inconsistent response hold state")
         if phase!=3 and decision:raise PatchError("Premature response decision")
         if phase==3 and not invalid and (decision!=(2 if response_decision(phases) else 1) or (decision==2 and not hold)):
             raise PatchError("Response decision differs from measured totals")
-        extra={"response_mode":True,"response_decision":("pending","no_benefit","bounded_reduced_hold")[decision],
-               "hold_requests":hold,"hold_limit":HOLD_LIMIT,"original_request_after_hold":bool(restored and not invalid)}
+        extra.update({"response_mode":True,"response_decision":("pending","no_benefit","bounded_reduced_hold")[decision],
+               "hold_requests":hold,"hold_limit":HOLD_LIMIT,"original_request_after_hold":bool(restored and not invalid)})
+        if repeat:extra["all_comparison_cycles_finished"]=bool(cycles==MAX_CYCLES and phase==3 and (decision==1 or restored) and not invalid)
     return {**extra,"mode":MODE,"phase":phase,"position":pos,"observed_scale_boundaries":seen,"reduced_factor_requests":requests,
             "trial_fault":bool(fault),"timing":timing,"phases":phases,
             "trial_sequence_complete":phase==3 and not invalid,"effective_raster_verified":False,"gpu_busy_time_verified":False}
 
-def capture(read,state,*,response=False):
-    n=state_size(response);raw=read(state,n)
+def capture(read,state,*,response=False,repeat=False):
+    n=state_size(response,repeat);raw=read(state,n)
     if raw!=read(state,n):raise PatchError("Trial changed during capture")
-    return summarize(raw,response=response)
+    return summarize(raw,response=response,repeat=repeat)
 
-def export(x,res,factor,out,*,reviewed=False,response=False):
+def export(x,res,factor,out,*,reviewed=False,response=False,repeat=False):
     if reviewed is not True:raise PatchError("Review working 720p and isolated fixed-factor test results first")
     from .engine_discovery import PlacementIndex
     from .xploder_adapter import shared_plan
@@ -265,19 +319,19 @@ def export(x,res,factor,out,*,reviewed=False,response=False):
         if src.parent==out.parent or src.parent in out.parents:raise PatchError("Choose output outside original game")
         if src.read_bytes()!=bytes(x.data):raise PatchError("Source changed after scan")
     info=identity(x,res,factor);p,w,b,s,_,_=info
-    size=state_size(response);n=len(payloads(p[0],p[0],*info,response=response)[0])
+    size=state_size(response,repeat);n=len(payloads(p[0],p[0]&~3,*info,response=response,repeat=repeat)[0])
     shared_plan([("scale-trial-code","code",n),("scale-trial-state","data",size)])
     idx=PlacementIndex(res);recs=None
     avoid=[(w[0],s[0]+5)]+[(a,a+5) for a,_,_ in b]+[(t,t+16) for t in {p[1],w[1],s[1],*[r[1] for r in b]}]
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
-            try:recs=recipes(x,res,cave,state,info,response=response)
+            try:recs=recipes(x,res,cave,state,info,response=response,repeat=repeat)
             except (PatchError,ValueError):continue
             break
         if recs:break
     if not recs:raise PatchError("No verified unused storage for isolated trial")
     trial=checked_session(x,recs)
-    d=descriptor(x,trial.xbe,out.name,p[0],cave,state,MODE,pair_info={**dict(zip(KEYS,info)),**({"trial_response":True} if response else {})})
+    d=descriptor(x,trial.xbe,out.name,p[0],cave,state,MODE,pair_info={**dict(zip(KEYS,info)),**({"trial_response":True} if response else {}),**({"trial_repeat":True} if repeat else {})})
     made=[]
     try:
         for path,data in ((out,bytes(trial.xbe.data)),(Path(str(out)+".xbetune-patch.json"),json.dumps(trial.journal(),indent=2).encode()),
@@ -288,7 +342,7 @@ def export(x,res,factor,out,*,reviewed=False,response=False):
         for path in made:path.unlink()
         raise
     return {"source_sha256":d["source_sha256"],"patched_sha256":d["patched_sha256"],"factor":factor,
-            "state_bytes":size,"code_bytes":n,"response_mode":response,"max_additional_reduced_requests":HOLD_LIMIT if response else 0,"warmup_intervals_per_phase":WARMUP,"measured_intervals_per_phase":SAMPLES,
+            "state_bytes":size,"code_bytes":n,"response_mode":response,"repeat_mode":repeat,"max_comparison_cycles":MAX_CYCLES if repeat else 1,"max_additional_reduced_requests":HOLD_LIMIT*(MAX_CYCLES if repeat else 1) if response else 0,"warmup_intervals_per_phase":WARMUP,"measured_intervals_per_phase":SAMPLES,
             "experimental":True,"live_adaptive_verified":False,"descriptor":str(out)+".xbetune-probe.json"}
 
 

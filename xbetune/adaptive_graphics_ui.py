@@ -191,10 +191,11 @@ class AdaptiveGraphicsTab(W.QWidget):
             if not ok:return
             factor=float(value);T.identity(x,res,factor)
             response=W.QMessageBox.question(self,"Optional measured-response hold","After the native–reduced–native comparison, briefly request the reduced factor again only if both native windows are consistent and both measured interval and wait time improve? Maximum 120 additional original calls, then restore original arguments. Choose No for the ordinary A/B/A trial.")==W.QMessageBox.Yes
+            repeat=response and W.QMessageBox.question(self,"Repeat adaptive qualification","Repeat the native/reduced/native comparison up to three times, separated by 120 native calls? During each reduced hold, restore original arguments early if matched timing deteriorates. This is an experimental measured-response mode, not verified GPU timing or effective raster.")==W.QMessageBox.Yes
             if W.QMessageBox.question(self,"Review runtime scale trial","Confirm the same game and console already passed separate unit-scale and chosen fixed-factor tests, including menu, gameplay and transitions. Review exclusive rendering-thread ownership and storage. This separate experimental copy requests native, reduced and native scale on original calls; it may fail. Use backed-up saves. No new GPU calls or debugger writes. Proceed?")!=W.QMessageBox.Yes:return
             path,_=W.QFileDialog.getSaveFileName(self,"Save separate runtime scale trial","runtime-scale-test.xbe","Xbox executable (*.xbe)")
             if not path:return
-            result=T.export(x,res,factor,path,reviewed=True,response=response)
+            result=T.export(x,res,factor,path,reviewed=True,response=response,repeat=repeat)
             self.internal_details.setPlainText(json.dumps(result,indent=2)+"\nRepeat the same scene without changing camera or pausing. Read the companion probe descriptor in the debugger after the trial. Factors are requests, not measured raster; timing is CPU elapsed, not GPU busy time.")
         except Exception as exc:W.QMessageBox.warning(self,"Runtime scale trial refused",str(exc))
     def inspect_internal_resolution(self):

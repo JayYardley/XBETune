@@ -39,6 +39,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         if not isinstance(pair_info,dict):raise PatchError("Missing runtime trial identities")
         d.update({k:pair_info[k] for k in KEYS})
         if "trial_response" in pair_info:d["trial_response"]=pair_info["trial_response"]
+        if "trial_repeat" in pair_info:d["trial_repeat"]=pair_info["trial_repeat"]
         validate(patched,d)
     if mode=="frame_timing":
         from .frame_timing_probe import validate
@@ -246,8 +247,8 @@ def capture(path,monitor):
         if running.rsplit("\\",1)[-1].casefold()!=d["output_filename"].casefold():raise DebugError("Running executable differs")
         verify()
         if trial:
-            from .runtime_scale_trial import descriptor_response,assessment
-            result=capture_timing(read,d["storage"],response=descriptor_response(d))
+            from .runtime_scale_trial import descriptor_response,descriptor_repeat,assessment
+            result=capture_timing(read,d["storage"],response=descriptor_response(d),repeat=descriptor_repeat(d))
             result["assessment"]=assessment(result)
             result["requested_reduced_factor"]=d["trial_factor"]
         else:result=capture_timing(read,d["storage"])

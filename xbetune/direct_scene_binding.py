@@ -30,6 +30,8 @@ def emit(c,state,apis,cfg,scene_view,scene_depth,scene_texture,*,on_bound=None):
     """
     w,h=cfg["dimensions"]
     depth=cfg["depth_format"] is not None
+    retry=cfg.get("restore_viewport_retry") is True
+    if "restore_viewport_retry" in cfg and not retry:raise PatchError("Invalid viewport retry contract")
     def a(k):return u32(state+k)
     def put(k,v):c.emit(b"\xc7\x05"+a(k)+u32(v))
     def load(k):c.emit(b"\xa1"+a(k))
@@ -84,7 +86,16 @@ def emit(c,state,apis,cfg,scene_view,scene_depth,scene_texture,*,on_bound=None):
             load(READ_VIEWPORT+4*i)
             c.emit(b"\x3b\x05"+a(SAVED_VIEWPORT+4*i));jne("round_view_mismatch_"+tag)
         jump("round_read_done_"+tag)
-        c.label("round_view_mismatch_"+tag);c.emit(b"\x31\xdb")
+        c.label("round_view_mismatch_"+tag)
+        if retry and tag=="old":
+            # Only retry the original viewport when original target and
+            # depth were both independently observed. Hold original refs.
+            # Never retry unknown bindings or a failed target restoration.
+            c.emit(b"\x85\xdb");je("round_read_done_"+tag)
+            push(state+SAVED_VIEWPORT);call("set_viewport")
+            readback(color,z,"retry")
+            jump("round_read_done_"+tag)
+        c.emit(b"\x31\xdb")
         c.label("round_read_done_"+tag)
 
     bind(scene_view,scene_depth)
@@ -119,15 +130,18 @@ def summarize(raw,allocation,cfg):
     original_viewport=v[5:11];final_viewport=v[11:17]
     expected_refs=2 if cfg["depth_format"] is not None else 1
     expected_viewport=(0,0,*cfg["dimensions"],0,0x3f800000)
-    if (stage not in RESULTS or rt or z or refs>2 or released>refs or queries>4
+    retry=cfg.get("restore_viewport_retry") is True
+    if "restore_viewport_retry" in cfg and not retry:raise PatchError("Invalid viewport retry contract")
+    if (stage not in RESULTS or rt or z or refs>2 or released>refs or queries>(6 if retry else 4)
         or query_released!=queries or (stage==0 and (refs or released or queries))
         or (stage==4 and released) or (stage!=4 and refs!=released)
         or (stage in (2,3,4) and (refs!=expected_refs or original_viewport!=expected_viewport))
         or (stage in (2,3) and (queries<expected_refs or final_viewport!=expected_viewport))
-        or (stage==3 and queries!=2*expected_refs)
+        or (stage==3 and queries not in ((2*expected_refs,3*expected_refs) if retry else (2*expected_refs,)))
         or (stage==1 and queries)):
         raise PatchError("Invalid target round-trip observation")
-    return {**allocation,"binding_status":RESULTS[stage],"binding_attempted":stage in (2,3,4),
+    extra={"viewport_retry_supported":True,"viewport_retry_observed":True if stage==3 and queries==3*expected_refs else None} if retry else {}
+    return {**allocation,**extra,"binding_status":RESULTS[stage],"binding_attempted":stage in (2,3,4),
             "temporary_binding_readback_matched":True if stage==3 else False if stage==2 else None,
             "restoration_readback_matched":True if stage in (2,3) else False if stage==4 else None,
             "original_getter_refs_acquired":refs,"original_getter_refs_released":released,

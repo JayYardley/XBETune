@@ -4,7 +4,7 @@ from xbetune import direct_scene_probe as D,direct_scene_binding as B
 from xbetune.patch import PatchError
 
 @pytest.mark.parametrize("has_depth",[False,True])
-@pytest.mark.parametrize("scenario",["ok","wrong_viewport","bind_ignored","restore_ignored","viewport_restore_ignored"])
+@pytest.mark.parametrize("scenario",["ok","wrong_viewport","bind_ignored","restore_ignored","viewport_restore_ignored","viewport_retry_ok","viewport_retry_failed","target_retry_forbidden"])
 def test_guest_binding_round_trip(has_depth,scenario):
     u=pytest.importorskip("unicorn")
     from unicorn import x86_const as U
@@ -12,6 +12,7 @@ def test_guest_binding_round_trip(has_depth,scenario):
     cave,target,state,sp,stop=0x11000,0x16000,0x18000,0x28000,0x29000
     cfg={"dimensions":[640,480],"color_format":0x12,"depth_format":0x2e if has_depth else None,
          "nominal_pixel_bytes":640*480*(8 if has_depth else 4)}
+    if scenario in ("viewport_retry_ok","viewport_retry_failed","target_retry_forbidden"):cfg["restore_viewport_retry"]=True
     names={**D.APIS,**B.APIS}
     if not has_depth:del names["depth"]
     apis={k:0x16100+i*0x100 for i,k in enumerate(names)}
@@ -24,7 +25,7 @@ def test_guest_binding_round_trip(has_depth,scenario):
     old=(original,original_depth if has_depth else 0);new=(view,new_depth if has_depth else 0)
     full=(0,0,640,480,0,0x3f800000);partial=(0,0,320,240,0,0x3f800000)
     current=old;vp=partial if scenario=="wrong_viewport" else full
-    binds=[];releases=[];present=[];refs={v:0 for v in (texture,view,new_depth,original,original_depth)}
+    binds=[];viewport_sets=[];releases=[];present=[];refs={v:0 for v in (texture,view,new_depth,original,original_depth)}
     def acquire(v):
         if v:refs[v]+=1
         return v
@@ -53,12 +54,13 @@ def test_guest_binding_round_trip(has_depth,scenario):
         elif k=="set_target":
             binds.append(args)
             assert args==(new if len(binds)==1 else old)
-            if not (scenario=="bind_ignored" and len(binds)==1 or scenario=="restore_ignored" and len(binds)==2):current=args
+            if not (scenario=="bind_ignored" and len(binds)==1 or scenario in ("restore_ignored","target_retry_forbidden") and len(binds)==2):current=args
             vp=partial
         elif k=="set_viewport":
             wanted=struct.unpack("<6I",bytes(m.mem_read(args[0],24)))
             assert wanted==full
-            if not (scenario=="viewport_restore_ignored" and len(binds)==2):vp=wanted
+            viewport_sets.append(wanted)
+            if not (scenario in ("viewport_restore_ignored","viewport_retry_failed","target_retry_forbidden") and len(binds)==2 or scenario=="viewport_retry_ok" and len(viewport_sets)==2):vp=wanted
         elif k=="release":
             assert refs[args[0]]>0
             refs[args[0]]-=1;releases.append(args[0]);result=refs[args[0]]
@@ -76,11 +78,16 @@ def test_guest_binding_round_trip(has_depth,scenario):
     assert summary["binding_status"]=={
         "ok":"binding_and_restore_readback_matched","wrong_viewport":"original_context_mismatch",
         "bind_ignored":"binding_mismatch_restored","restore_ignored":"restore_readback_mismatch",
-        "viewport_restore_ignored":"restore_readback_mismatch"}[scenario]
+        "viewport_restore_ignored":"restore_readback_mismatch","viewport_retry_ok":"binding_and_restore_readback_matched",
+        "viewport_retry_failed":"restore_readback_mismatch","target_retry_forbidden":"restore_readback_mismatch"}[scenario]
     assert summary["all_graphics_state_restored_verified"] is False and summary["hd_output_verified"] is False
     if scenario=="wrong_viewport":assert not binds
     else:assert binds==[new,old]
-    if scenario in ("restore_ignored","viewport_restore_ignored"):
+    if scenario in ("viewport_retry_ok","viewport_retry_failed","target_retry_forbidden"):
+        assert len(viewport_sets)==(2 if scenario=="target_retry_forbidden" else 3)
+        assert summary["viewport_retry_supported"]
+        assert summary["viewport_retry_observed"] is (True if scenario=="viewport_retry_ok" else None)
+    if scenario in ("restore_ignored","viewport_restore_ignored","viewport_retry_failed","target_retry_forbidden"):
         assert summary["resources_quarantined"] and summary["restart_recommended"]
         assert summary["release_calls_returned"]==0
         assert refs[original]==refs[texture]==refs[view]==1

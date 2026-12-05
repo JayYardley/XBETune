@@ -58,5 +58,5 @@ class Controller:
 
 def capability():
     return {"policy_implemented":True,"supported_rasters":[list(v) for v in LADDER],
-            "guest_actuator_installed":False,"reviewed_runtime_scale_trial_implemented":True,"bounded_response_hold_implemented":True,"live_adaptive_verified":False,
+            "guest_actuator_installed":False,"reviewed_runtime_scale_trial_implemented":True,"bounded_response_hold_implemented":True,"repeated_response_requalification_implemented":True,"live_adaptive_verified":False,
             "requires":["verified_gpu_timing","safe_frame_boundary","effective_state","resource_generation","observed_raster_acknowledgment"]}
