@@ -9,7 +9,8 @@ HW={"environment":"original_xbox","ram_mb":64,"cpu_mhz":733,"encoder":"Focus","c
 
 
 def test_analysis_is_not_a_boot_observation(tmp_path):
-    source=tmp_path/"original.xbe"
+    game=tmp_path/"game";game.mkdir()
+    source=game/"original.xbe"
     source.write_bytes(build())
     folder,s=P.create(tmp_path/"sessions",source,HW)
     assert not s["prerequisites_started"]
@@ -26,7 +27,8 @@ def test_analysis_is_not_a_boot_observation(tmp_path):
 
 
 def test_analysis_rechecks_source(tmp_path):
-    source=tmp_path/"original.xbe"
+    game=tmp_path/"game";game.mkdir()
+    source=game/"original.xbe"
     source.write_bytes(build())
     folder,s=P.create(tmp_path/"sessions",source,HW)
     source.write_bytes(source.read_bytes()+b"changed")
@@ -51,7 +53,8 @@ def test_first_page_only_has_begin_analysis(tmp_path,monkeypatch):
     from PySide6 import QtWidgets as W
     from xbetune.auto_pipeline_ui import AutomaticWindow
     app=W.QApplication.instance() or W.QApplication([])
-    source=tmp_path/"original.xbe"
+    game=tmp_path/"game";game.mkdir()
+    source=game/"original.xbe"
     source.write_bytes(build())
     folder,s=P.create(tmp_path/"sessions",source,HW)
     win=AutomaticWindow(resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
