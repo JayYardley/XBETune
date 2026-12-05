@@ -57,12 +57,16 @@ def recover_parent(original,parent,journal,plan):
     return spans
 
 def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None):
-    modes=("return","counter","allocation","allocation_pressure","allocation_order_trace") if prefer_graphics else ("allocation_order_trace","allocation_pressure","allocation","return","counter")
+    from . import graphics_retest as GFX
+    modes=(*GFX.MODES,"return","counter","allocation","allocation_pressure","allocation_order_trace") if prefer_graphics else ("allocation_order_trace","allocation_pressure","allocation","return","counter",*GFX.MODES)
     if existing is not None:
         mode=existing.get("mode")
         if mode not in modes:raise PatchError("Unsupported saved diagnostic mode")
         modes=(mode,)
     for mode in modes:
+        if mode in GFX.MODES:
+            try:return GFX.select(original,parent,res,spans,mode,existing)
+            except (PatchError,ValueError,AttributeError,KeyError,TypeError):continue
         if mode=="allocation_order_trace":
             from . import allocation_order_probe as O
             if existing is None:
@@ -120,11 +124,11 @@ class Retest:
             if existing.get("source_sha256")!=self.parent.sha256():raise PatchError("Saved diagnostic parent changed")
         with A.source_game(s["source"],packer,converter) as (x,_):
             A.checked_source(s,x);self.spans=recover_parent(x,self.parent,j,h["key"][5:])
-            res=Analyzer(self.parent,symbols=False).run()
-            prefer=s.get("last_diagnosis",{}).get("code") in ("audio_without_picture","graphics_call_error","graphics_call_returned","rendering_symptom")
+            res=Analyzer(self.parent,learn=False).run()
+            prefer=s.get("last_diagnosis",{}).get("code") in ("audio_without_picture","graphics_call_error","graphics_call_returned","rendering_symptom","paired_surface_error","surface_generation_invalidated") or h.get("outcome") in ("distorted","hud","no_improvement")
             self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer,existing=existing)
         if existing is not None and existing.get("patched_sha256")!=self.trial.xbe.sha256():raise PatchError("Saved diagnostic could not be reproduced")
-        self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses[:3],self.mode,pair_info=self.addresses[3] if self.mode=="allocation_order_trace" else None)
+        self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses[:3],self.mode,pair_info=self.addresses[3] if len(self.addresses)==4 else None)
         self.meta={"schema":"xbetune-lab-v1","stage":"diagnostic-retest","source_sha256":s["source_sha256"],
                    "patched_sha256":self.trial.xbe.sha256(),"target_resolution":m.get("target_resolution",[]),
                    "patch_ids":[],"quality":"UNVERIFIED","diagnostic_parent_sha256":self.parent.sha256(),"diagnostic_mode":self.mode}
@@ -169,6 +173,13 @@ class Retest:
         if A.digest(self.out)!=self.d["patched_sha256"] or bounded_json(self.desc)!=self.d or bounded_json(str(self.out)+".xbetune-lab.json")!=self.meta:
             raise PatchError("Diagnostic output or descriptor changed")
         return stage_probe.validate_descriptor(self.desc)
+    def add_sample(self,report,sample):
+        if not isinstance(sample,dict) or sample.get("source_sha256")!=self.parent.sha256() or sample.get("mode")!=self.mode:return False
+        local={**report,"source_sha256":self.parent.sha256()}
+        if not R.add_probe_sample(local,sample):return False
+        report["stage_probe"]=local["stage_probe"]
+        return True
+
     def capture(self,monitor):
         self.verify_local()
         def verify():
@@ -181,13 +192,13 @@ class Retest:
         verify()
         if {k:v for k,v in first.items() if k!="utc"}!={k:v for k,v in second.items() if k!="utc"}:raise PatchError("Counters changed during capture; retry at a stable checkpoint")
         report=R.manifest_report(self.meta,{"outcome":"unknown","baseline":"yes","environment":"original_xbox"},self.s["hardware"])
-        if second.get("mode")!=self.mode or not R.add_probe_sample(report,second):raise PatchError("Invalid diagnostic observations")
+        if second.get("mode")!=self.mode or not self.add_sample(report,second):raise PatchError("Invalid diagnostic observations")
         return second
     def report(self,report_dir,outcome,sample):
         if outcome not in (*FAILURES,"works"):raise PatchError("Select observed diagnostic outcome")
         self.verify_local()
         r=R.manifest_report(self.meta,{"outcome":outcome,"baseline":"yes","environment":"original_xbox"},self.s["hardware"],{"title_id":self.s["title_id"]})
-        if sample is not None and (not isinstance(sample,dict) or sample.get("mode")!=self.mode or not R.add_probe_sample(r,sample)):raise PatchError("Invalid diagnostic sample")
+        if sample is not None and (not isinstance(sample,dict) or sample.get("mode")!=self.mode or not self.add_sample(r,sample)):raise PatchError("Invalid diagnostic sample")
         r["diagnostic_parent_sha256"]=self.parent.sha256()
         r["diagnostic_mode"]=self.mode
         r["diagnostic_parent_plan_sha256"]=self.parent_history["key"][5:]

@@ -579,6 +579,13 @@ def add_probe_sample(report,sample):
     if not isinstance(sample,dict) or sample.get("schema")!="xbetune-stage-sample-v1" or sample.get("patched_sha256")!=report.get("patched_sha256"):return False
     if not _scope_matches_report(report,sample):return False
     mode=sample.get("mode")
+    if mode=="frame_lifecycle":
+        from .frame_lifecycle_probe import clean
+        if sample.get("source_sha256")!=report.get("source_sha256"):return False
+        result=clean(sample)
+        if result is None:return False
+        report["stage_probe"]=result
+        return True
     if mode in ("surface_lifetime","surface_ledger"):
         from .surface_lifetime import clean
         if mode=="surface_ledger":

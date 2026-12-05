@@ -55,6 +55,16 @@ def classify(report):
     if report.get("outcome") in ("works","no_patch","unknown"):
         return result("no_failure_evidence","No failed patched test established.","Continue normal verification.")
     probe=report.get("stage_probe")
+    from .frame_lifecycle_probe import clean as clean_frame
+    frame=clean_frame(probe)
+    if frame and not frame["fault_flags"] and frame["entries"]:
+        counts=frame["selected_entry_counts"]
+        if counts["bind"] and not counts["present"]:
+            return result("selected_bind_no_present","Selected target-binding entries observed without a selected presentation entry.","Inspect changed target/depth/viewport paths; other presentation paths remain possible.")
+        if counts["present"]:
+            return result("selected_present_entry","Selected presentation calls entered; completed frames and visible output unknown.","Compare presentation arguments, active raster and screenshots. Entry counts are not FPS.")
+        if frame["lifecycle_boundary_entries"]:
+            return result("selected_lifecycle_entry","Selected device boundaries entered without selected binding or presentation.","Investigate initialization and reset returns; entry does not establish success.")
     from .surface_lifetime import clean as clean_lifetime
     lifetime=clean_lifetime(probe)
     if not lifetime:
@@ -182,6 +192,13 @@ def matched_retest(report,history,parent_report,session):
         from .allocation_order_probe import clean
         sample=clean(report.get("stage_probe"))
         if sample is None or not any(sample["null_counts"]):return None
+    elif mode in ("frame_lifecycle","surface_ledger"):
+        if mode=="frame_lifecycle":
+            from .frame_lifecycle_probe import clean
+        else:
+            from .surface_ledger import clean
+        sample=clean(report.get("stage_probe"))
+        if sample is None:return None
     else:
         sample=clean_counts(report.get("stage_probe"))
         if sample is None or sample["mode"]!=mode or mode not in ("allocation","return","counter"):return None
@@ -193,6 +210,8 @@ def matched_retest(report,history,parent_report,session):
 ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphics_call_returned",
                           "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint","ordered_allocation_failure",
                           "surface_creation_observed","surface_binding_observed","surface_creation_error","surface_creation_returned","paired_surface_error","paired_surface_footprint"))
+
+ISOLATION_HINTS=ISOLATION_HINTS|frozenset(("selected_bind_no_present","selected_present_entry","selected_lifecycle_entry","surface_generation_invalidated"))
 
 def session_diagnosis(session,evidence):
     """Revalidate the newest local test and any linked diagnostic observation.

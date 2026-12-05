@@ -130,6 +130,26 @@ def summarize(raw,rows):
             "lifecycle_boundary_entries":epochs,"coverage_complete":False,
             "completed_frames_verified":False,"persistent_redirection_authorized":False}
 
+def clean(v):
+    """Validate bounded counters without claiming completed frames."""
+    if not isinstance(v,dict) or v.get("mode")!="frame_lifecycle":return None
+    def uint(n):return type(n)==int and 0<=n<=0xffffffff
+    c=v.get("selected_entry_counts")
+    if not isinstance(c,dict) or set(c)!=set(ROLES) or not all(uint(n) for n in c.values()):return None
+    keys=("selected_sites","observed_sites","entries","fault_flags","lifecycle_boundary_entries")
+    if any(not uint(v.get(k)) for k in keys):return None
+    selected,observed,entries,fault,epochs=(v[k] for k in keys)
+    if not 2<=selected<=MAX_SITES or observed>min(selected,entries) or (entries==0)!=(observed==0) or fault&~3:return None
+    if sum(c.values())!=entries or epochs!=sum(c[k] for k in ("initialize","reset","release")):return None
+    derived=("bind_then_present_entries","present_without_selected_bind_entries","pending_bind_invalidations")
+    paired,unpaired,invalidated=(v.get(k) for k in derived)
+    if fault:
+        if any(n is not None for n in (paired,unpaired,invalidated)):return None
+    elif not all(uint(n) for n in (paired,unpaired,invalidated)) or paired+unpaired!=c["present"] or paired+invalidated>c["bind"] or invalidated>epochs:return None
+    flags=("coverage_complete","completed_frames_verified","persistent_redirection_authorized")
+    if any(v.get(k) is not False for k in flags):return None
+    return {"mode":"frame_lifecycle","selected_entry_counts":dict(c),**{k:v[k] for k in (*keys,*derived,*flags)}}
+
 def capture(read,state,rows):
     raw=read(state,size(len(rows)))
     if raw!=read(state,len(raw)):raise PatchError("Lifecycle state changed during capture")
