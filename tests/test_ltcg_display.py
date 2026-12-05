@@ -21,3 +21,22 @@ def test_complete_group_and_wrong_revision():
     assert L.exact_experiment(x,L.TARGET) is None
     x=Fake();x.sha="0"*64
     assert L.exact_experiment(x,L.TARGET) is None
+
+
+def test_exact_request_requires_identical_replay(monkeypatch):
+    from xbetune import runtime_graphics
+    original=Fake();original.data[0x117215]=L.u32(640)
+    exp=L.exact_experiment(original,L.TARGET)
+    class Candidate:
+        data=b"candidate"
+        def sha256(self):return "c"*64
+    c=Candidate()
+    m={"source_sha256":L.SHA,"patched_sha256":c.sha256(),"stage":exp.key,
+       "target_resolution":list(L.TARGET),"patch_ids":[r.id for r in exp.recipes]}
+    monkeypatch.setattr(runtime_graphics,"checked_session",lambda *a:SimpleNamespace(xbe=SimpleNamespace(data=b"candidate")))
+    assert L.reviewed_request(original,c,m)==L.TARGET
+    assert L.reviewed_request(original,c,{**m,"patch_ids":m["patch_ids"][:-1]}) is None
+    assert L.reviewed_request(original,c,{**m,"stage":"unrelated"}) is None
+    assert L.reviewed_request(original,c,{**m,"target_resolution":[640,480]}) is None
+    c.data=b"altered"
+    assert L.reviewed_request(original,c,m) is None

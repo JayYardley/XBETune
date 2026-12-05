@@ -45,6 +45,11 @@ def dimensions(x,res):
         rows=[s for s in f.data.get("sites",()) if s.get("role") in ("width","height") and _checked_immediate(x,s)]
         if len(rows)!=2 or {s["role"] for s in rows}!={"width","height"}:continue
         v={s["role"]:s["imm"] for s in rows};sizes.add((v["width"],v["height"]))
+    if not sizes:
+        from .ltcg_display import SHA,exact_experiment,TARGET
+        # Only the unchanged reviewed source can be recognized standalone
+        # without its original parent. This is static request evidence.
+        if x.sha256()==SHA and exact_experiment(x,TARGET) is not None:return (640,480)
     if len(sizes)!=1:raise PatchError("No unique linked backbuffer size; cannot safely position overlay")
     w,h=next(iter(sizes))
     if not 320<=w<=1920 or not 240<=h<=1080:raise PatchError("Unsupported backbuffer size")
@@ -74,6 +79,8 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=Fa
     if stopped():raise PatchError("Cancelled")
     try:
         w,h=dimensions(x,res)
+        from .ltcg_display import SHA
+        if x.sha256()==SHA:info["notes"].append("Reviewed original LTCG device request; active render-target dimensions remain unmeasured.")
         scale=2 if h>=480 else 1
         placement,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode,heartbeat=heartbeat,observability=True)
         call,cave,state,clear=placement

@@ -67,3 +67,21 @@ def test_overlay_configuration_preserves_hardware_override(tmp_path):
     assert (tmp_path/d["name"]).read_bytes()==raw
     (tmp_path/d["name"]).write_bytes(raw+b"# tampered")
     with pytest.raises(C.ConfigError):O.configuration_for(tmp_path,dict(configuration=d,configuration_path=path),m,overlay)
+
+
+def test_distinct_dimension_failure_and_exact_static_evidence(monkeypatch):
+    from types import SimpleNamespace as N
+    from xbetune import research_patch
+    monkeypatch.setattr(research_patch,"_checked_immediate",lambda x,s:True)
+    def f(w,h):
+        return N(category="resolution_setup",data={"linked":True,"sites":[{"role":"width","imm":w},{"role":"height","imm":h}]})
+    res=N(xbe=None,findings=[])
+    m={"target_resolution":[1280,720]}
+    with pytest.raises(O.LinkedTargetUnavailable):O.target(res,m)
+    res.findings=[f(1280,720),f(640,480)]
+    with pytest.raises(O.PatchError,match="Conflicting"):O.target(res,m)
+    res.findings=[f(1280,720)]
+    assert O.target(res,m)==(1280,720)
+    b={"mode":"advanced","parent_sha256":"a"*64,"code_bytes":5000,"state_bytes":5000,"clear_calls_per_present":1,"dimension_source":"exact_ltcg_request_replay"}
+    assert O.clean(b)==b
+    assert O.clean({**b,"dimension_source":"guessed"}) is None

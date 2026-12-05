@@ -12,7 +12,7 @@ STATES=("not_requested","not_installed","installed_bytes_verified","recorded_leg
 def reason_code(exc):
     msg=str(exc).lower()
     if "cancel" in msg or "stopped" in msg:return "cancelled"
-    if "backbuffer" in msg or "target differ" in msg:return "backbuffer_unresolved"
+    if "backbuffer" in msg or "device-request replay" in msg or "target differ" in msg:return "backbuffer_unresolved"
     if "clear" in msg:return "clear_abi_unresolved"
     if "presentation" in msg:return "presentation_unresolved"
     if "import" in msg:return "imports_unresolved"
@@ -61,6 +61,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         return s,None
     if reviewed is not True:raise PatchError("Overlay requires explicit approval")
     reason=None;detail=""
+    if s.get("overlay_parent") and s.get("current",{}).get("overlay_status",{}).get("status")=="installed_bytes_verified":return s,None
     if stopped():reason="cancelled"
     elif not O.eligible(s):
         reason="linked_executable" if str(s["current"].get("key","")).startswith("multi:") else "not_eligible"
@@ -89,8 +90,10 @@ def describe(current,preference="none"):
     if mode=="none" and not st.get("live_mode_control"):return ["Not requested — clean test."]
     if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")==current.get("sha256"):
         detail="None / Basic / Advanced can be switched in the connected debugger." if st.get("live_mode_control") else "Standard overlay is not INI-controlled."
-        return [("Starts hidden" if mode=="none" else mode.title()+" requested")+" · code, state and CALL bytes verified in exported XBE.",
+        lines=[("Starts hidden" if mode=="none" else mode.title()+" requested")+" · code, state and CALL bytes verified in exported XBE.",
                 "Runtime execution and visible pixels: not verified. "+detail]
+        if st.get("dimension_source")=="exact_ltcg_request_replay":lines.append("LTCG device requests checked by exact replay. Active backbuffer dimensions and framebuffer usage are not measured.")
+        return lines
     if st.get("status")=="not_installed":
         return [mode.title()+" requested · NOT INSTALLED — clean test.",
                 st.get("detail") or st.get("reason","unknown").replace("_"," ")]

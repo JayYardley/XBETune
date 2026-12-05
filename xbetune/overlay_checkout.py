@@ -51,6 +51,9 @@ def clean(v):
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
     if v.get("heartbeat") is True:result["heartbeat"]=True
     if "startup_mode" in v:result["startup_mode"]=v["startup_mode"]
+    if "dimension_source" in v:
+        if v["dimension_source"] not in ("linked_static_request","exact_ltcg_request_replay"):return None
+        result["dimension_source"]=v["dimension_source"]
     if "presentation_hook_count" in v:
         if type(v["presentation_hook_count"])!=int or not 1<=v["presentation_hook_count"]<=16:return None
         result["presentation_hook_count"]=v["presentation_hook_count"]
@@ -63,15 +66,20 @@ def clean(v):
         result.update(tracked_allocation_sites=sites,framebuffer_estimate_mib=estimate)
     return result
 
+class LinkedTargetUnavailable(PatchError):
+    """No conventional linked pair; other independent evidence may qualify."""
+
 def target(res,manifest):
     from .research_patch import _checked_immediate
     sizes=set()
     for f in res.findings:
         if f.category!="resolution_setup" or not f.data.get("linked"):continue
         sites=f.data.get("sites",())
-        values={s["role"]:s["imm"] for s in sites if s.get("role") in ("width","height") and _checked_immediate(res.xbe,s)}
-        if set(values)=={"width","height"}:sizes.add((values["width"],values["height"]))
-    if len(sizes)!=1:raise PatchError("Cannot establish a unique linked backbuffer size for this overlay")
+        rows=[s for s in sites if s.get("role") in ("width","height") and _checked_immediate(res.xbe,s)]
+        if len(rows)==2 and {s["role"] for s in rows}=={"width","height"}:
+            values={s["role"]:s["imm"] for s in rows};sizes.add((values["width"],values["height"]))
+    if not sizes:raise LinkedTargetUnavailable("No conventional linked backbuffer request; LTCG or dynamic graphics setup may require other evidence.")
+    if len(sizes)!=1:raise PatchError("Conflicting linked backbuffer requests; active surface dimensions unresolved")
     w,h=next(iter(sizes))
     if [w,h]!=manifest.get("target_resolution") or (w,h) not in ((640,480),(720,480),(1280,720)):raise PatchError("Backbuffer and test target differ; keep the clean test")
     return w,h
@@ -83,10 +91,24 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     x=Xbe.load(str(parent))
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
     res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run()
-    w,h=target(res,meta)
+    dimension_source="linked_static_request"
+    try:w,h=target(res,meta)
+    except LinkedTargetUnavailable:
+        from .ltcg_display import SHA,PREFIX,reviewed_request
+        if s.get("source_sha256")!=SHA or not str(meta.get("stage","")).startswith(PREFIX):raise
+        progress("Checking exact LTCG device-request replay against the original executable…")
+        with A.source_game(s["source"],packer,converter) as (source,_):
+            A.checked_source(s,source);request=reviewed_request(source,x,meta)
+        if not request:raise PatchError("LTCG backbuffer request replay failed; clean test preserved")
+        w,h=request;dimension_source="exact_ltcg_request_replay"
+        progress("Both device creation requests verified at the requested dimensions; actual active surface remains unmeasured.")
     requested_mode=mode;live_default=C.MODES.index(mode)
     mode="advanced" # reserve both display modes in the same XBE
     overlay_base=x;workspace_journal=None
+    # The geometry is a small top-left strip; use only the existing
+    # conventional ABI adapter. A replayed mode request does not authorize
+    # register-specialized Clear, unverified presentation, or GPU state.
+    progress("Checking presentation and Clear ABI independently of device-request dimensions…")
     try:
         placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,**({"heartbeat":True} if heartbeat else {}))
     except C.PaddingUnavailable:
@@ -104,7 +126,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if local_review:
         from .overlay_status import verify_payload
         verify_payload(trial.xbe,recs,local_review,heartbeat=heartbeat,observability=True,live_default=live_default)
-    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"startup_mode":live_default} if local_review else {}),**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
+    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,"dimension_source":dimension_source,**({"startup_mode":live_default} if local_review else {}),**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
     edits=[{"va":r.va,"expected":r.expected.hex(),"new":r.new.hex(),"id":r.id} for r in recs]
@@ -134,7 +156,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 from .diag_overlay_patcher import SCHEMA
                 hb={"schema":SCHEMA,"source_sha256":overlay_base.sha256(),"patched_sha256":trial.xbe.sha256(),
                     **({"expanded_clean_sha256":x.sha256()} if workspace_journal else {}),
-                    "overlay_review":local_review,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live_default,
+                    "overlay_review":local_review,"dimension_source":dimension_source,"active_backbuffer_verified":False,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live_default,
                     **({"heartbeat_review":local_review,"heartbeat_reviewed":True} if heartbeat else {}),"mode":mode}
                 with Path(str(out)+".xbetune-overlay-tool.json").open("x",encoding="utf-8") as f:json.dump(hb,f,indent=2)
             if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
@@ -147,6 +169,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             from .overlay_status import installed
             s["current"]["overlay_status"]=installed(requested_mode,trial.xbe.sha256(),heartbeat)
             s["current"]["overlay_status"]["live_mode_control"]=True
+            s["current"]["overlay_status"]["dimension_source"]=dimension_source
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)

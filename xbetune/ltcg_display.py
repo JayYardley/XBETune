@@ -82,3 +82,26 @@ def preflight(x,e):
     def key(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
     if want and e.key==want.key and sorted(map(key,e.recipes))==sorted(map(key,want.recipes)):return []
     return ["LTCG coordinated experiment must retain every verified original byte and group member."]
+
+
+def reviewed_request(original,candidate,manifest):
+    """Static device-request evidence, not an observed backbuffer.
+
+    The original must be the exact supported revision, every coordinated
+    edit must be present, and replay including section digests must yield
+    the identical candidate. Neither a target-resolution manifest field
+    nor plausible integers at known addresses grant overlay authority.
+    """
+    if manifest.get("source_sha256")!=SHA or manifest.get("patched_sha256")!=candidate.sha256():
+        return None
+    if manifest.get("target_resolution")!=list(TARGET):
+        return None
+    e=exact_experiment(original,TARGET)
+    if not e or manifest.get("stage")!=e.key or manifest.get("patch_ids")!=[r.id for r in e.recipes]:
+        return None
+    from .runtime_graphics import checked_session
+    from .patch import PatchError
+    try:replay=checked_session(original,list(e.recipes)).xbe
+    except (PatchError,ValueError):return None
+    if bytes(replay.data)!=bytes(candidate.data):return None
+    return TARGET
