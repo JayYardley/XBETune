@@ -53,7 +53,7 @@ def candidate(current):
     return c
 
 def state(s):
-    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","memory_preparation","last_native_overlay_diagnostic","multi_result","details")),
+    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","memory_preparation","last_native_overlay_diagnostic","multi_result","details","ui_checklists")),
             "current":candidate(s.get("current")),
             "history_count":len(s.get("history",[])),
             "report_count":len(s.get("reports",[])),

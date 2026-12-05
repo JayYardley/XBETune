@@ -32,6 +32,9 @@ def current_details(folder,s,title,description,delivery):
     if delivery:lines.append(delivery)
     if c.get("media_note"):lines.append(tr("Media: ")+str(c["media_note"]))
     if c.get("author"):lines.append(tr("Patch source: ")+str(c["author"]))
+    if s.get("phase") in ("prepare","test","complete","blocked","exhausted"):
+        from .online_safety import WARNING
+        lines.append(tr(WARNING))
     info=read_json(Path(folder)/"executable-scope.json")
     if info:
         from .game_scope import summary
@@ -43,7 +46,9 @@ def current_details(folder,s,title,description,delivery):
         from .patch_summary_ui import extract
         try:
             for name,target,rows,h in extract(Path(folder)/c["directory"],s):
-                lines.append(f"{name} · {len(rows)} recorded edits/options"+(f" · requested {target[0]} × {target[1]}" if len(target)==2 else ""))
+                lines.append(f"{name} · {len(rows)} recorded edits/options"+(f" · requested {target[0]} × {target[1]}" if isinstance(target,(list,tuple)) and len(target)==2 else ""))
+                for kind,label,before,after,va in rows[:12]:lines.append(f"  {label}: {before} → {after} ({va})")
+                if len(rows)>12:lines.append(tr("Additional edits available in recorded patch details."))
         except (OSError,ValueError,TypeError,KeyError):pass
         from .overlay_status import describe
         try:lines.extend(describe(c,s.get("overlay_preference","none")))
@@ -66,5 +71,8 @@ def event_text(row):
     if event=="memory_preparation":
         value=row.get("result") or {}
         return prefix+tr("Memory preparation: ")+str(value.get("note",""))
+    if event=="checklist_updated":
+        label=next((label for key,label,_ in CHECKS if key==row.get("check")),str(row.get("check","")))
+        return prefix+tr("Checklist: ")+tr(label)+" — "+tr("checked" if row.get("checked") else "unchecked")
     if event=="independent_overlay_ready":return prefix+tr("Separate overlay and INI prepared; hardware verification pending.")
     return prefix+event.replace("_"," ").capitalize()

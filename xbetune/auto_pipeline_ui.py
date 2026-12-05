@@ -95,7 +95,10 @@ class PipelineWorker(C.QThread):
                 if choice=="current":
                     path,meta=P.current_manifest(folder,session)
                     c=session["current"];relative=c.get("configuration_path") or "default.xbe"
-                    result=export(path,relative,(c.get("configuration") or {}).get("name") or "xbetune.ini")
+                    # A separate diagnostic bundle targets the verified primary executable only.
+                    if str(c.get("key","")).startswith("multi:"):
+                        relative=next(r["path"] for r in meta["members"] if r["path"].casefold()=="default.xbe")
+                    result=export(path,relative,(c.get("configuration") or meta.get("configuration") or {}).get("name") or "xbetune.ini")
                 else:
                     source=Path(session["source"]);ext=source.suffix.lower()
                     if source.is_file() and ext in (".iso",".xiso",".cci"):
@@ -217,7 +220,7 @@ class AutomaticWindow(W.QMainWindow):
         self.activity=W.QPlainTextEdit();self.activity.setReadOnly(True);self.activity.setMinimumHeight(120);self.activity.setMaximumHeight(225);self.activity.setMaximumBlockCount(2500);activity.addWidget(self.activity)
         self.body.addWidget(self.activity_box)
         from .online_safety import WARNING
-        self.online_warning=W.QLabel(tr(WARNING));self.online_warning.setObjectName("onlineSafetyWarning");self.online_warning.setTextFormat(C.Qt.PlainText);self.online_warning.setWordWrap(True);self.online_warning.setStyleSheet("font-weight:600;");self.body.addWidget(self.online_warning)
+        self.online_warning=W.QLabel(tr("Offline testing only — do not use experimental patches in online multiplayer."));self.online_warning.setToolTip(tr(WARNING));self.online_warning.setObjectName("onlineSafetyWarning");self.online_warning.setTextFormat(C.Qt.PlainText);self.online_warning.setWordWrap(True);self.online_warning.setStyleSheet("font-weight:600;");self.body.addWidget(self.online_warning)
         self.cpu_note=W.QLabel();self.cpu_note.setObjectName("cpuCompatibilityNote");self.cpu_note.setWordWrap(True);self.cpu_note.setTextFormat(C.Qt.PlainText);self.body.addWidget(self.cpu_note)
         self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
@@ -316,7 +319,7 @@ class AutomaticWindow(W.QMainWindow):
         from .cpu_compat import plan,status_text
         hw=self.session["hardware"] if self.session else self.profile
         self.cpu_note.setText(tr(status_text(hw)));self.cpu_note.setVisible(bool(self.session and plan(hw)["timing_correction_recommended"]))
-        self.overlay_btn.setEnabled(not self.busy());self.hardware_ini_action.setEnabled(bool(self.session and self.session.get("phase")=="test" and (self.session.get("current") or {}).get("configuration",{}).get("runtime_contract")==2 and not self.busy()));self.settings_btn.setEnabled(not self.busy());self.new_btn.setVisible(self.session is not None);self.new_btn.setEnabled(not self.busy())
+        self.overlay_btn.setEnabled(bool(self.session and not self.busy()));self.hardware_ini_action.setEnabled(bool(self.session and self.session.get("phase")=="test" and ((self.session.get("current") or {}).get("configuration") or {}).get("runtime_contract")==2 and not self.busy()));self.settings_btn.setEnabled(not self.busy());self.new_btn.setVisible(self.session is not None);self.new_btn.setEnabled(not self.busy())
         self.share_btn.setVisible(bool(self.session and self.session["reports"]));self.share_btn.setEnabled(not self.busy())
         self.log_btn.setVisible(self.session is not None);self.log_btn.setEnabled(not self.busy())
         self.export_log_action.setEnabled(self.session is not None and not self.busy())
@@ -705,7 +708,10 @@ class AutomaticWindow(W.QMainWindow):
             values=s.setdefault("ui_checklists",{}).setdefault(key,[])
             if on and check not in values:values.append(check)
             elif not on and check in values:values.remove(check)
+            from .session_log import append
+            append(self.folder,"checklist_updated",attempt=key,check=check,checked=bool(on))
             P.save(self.folder,s)
+            self.refresh_activity()
         for check,label,detail in CHECKS:
             box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));layout.addWidget(box)
         self.actions.addWidget(panel)
@@ -934,10 +940,10 @@ class AutomaticWindow(W.QMainWindow):
             scroll=self.activity.verticalScrollBar();at_end=scroll.value()>=scroll.maximum()-4;old=scroll.value()
             self.activity.setPlainText(text)
             scroll.setValue(scroll.maximum() if at_end or snapshot else min(old,scroll.maximum()))
-        if self.session.get("phase")=="test" and self.title.text() not in (tr("Finishing test preparation"),tr("Preparing original-resolution overlay"),tr("Clean patch passed")):
+        if snapshot and self.session.get("phase")=="test" and self.title.text() not in (tr("Finishing test preparation"),tr("Preparing original-resolution overlay"),tr("Clean patch passed")):
             self.description.setText(tr("Use the steps below to test the current build. Original files are preserved."))
             self.output.hide()
-        # Full online warning remains visible; activity is not a substitute for safety guidance.
+        # Keep a compact warning on screen; full guidance is retained in activity.
 
     def loading(self,title):
         self.activity_box.show();self.overlay_btn.setEnabled(False);self.hardware_ini_action.setEnabled(False)
@@ -958,7 +964,7 @@ class AutomaticWindow(W.QMainWindow):
         from .session_log import append
         append(worker.log_folder,"operation_started",operation=action)
         if worker.log_folder:self.refresh_activity()
-        progress_seen=set()
+        progress_seen=set();self.opening_activity=[]
         def progress(message):
             import re
             self.status.setText(message)
@@ -967,7 +973,7 @@ class AutomaticWindow(W.QMainWindow):
             if stage not in progress_seen and len(progress_seen)<200:
                 progress_seen.add(stage);append(worker.log_folder,"operation_progress",operation=action,message=message)
                 if worker.log_folder:self.refresh_activity()
-                else:self.activity.appendPlainText(str(message))
+                else:self.opening_activity.append(str(message));self.activity.appendPlainText(str(message))
         worker.progress.connect(progress)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
@@ -1001,6 +1007,9 @@ class AutomaticWindow(W.QMainWindow):
         self.start_worker("create",(self.root,str(p),dict(h),configured("xdvdfs"),configured("xverter")),self.created)
     def created(self,result):
         folder,s=result;self.lock_folder(folder);self.folder=folder;self.session=s;self.analysis=None
+        from .session_log import append
+        for message in getattr(self,"opening_activity",[]):append(folder,"operation_progress",operation="create",message=message)
+        self.opening_activity=[]
         s["incremental_output"]=True;s["overlay_preference"]="none";s["overlay_heartbeat"]=False;P.save(folder,s)
         settings().setValue("auto_last_session",str(folder));self.render()
     def pick_folder(self):
