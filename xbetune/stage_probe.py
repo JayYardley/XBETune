@@ -34,6 +34,11 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         if not isinstance(pair_info,dict):raise PatchError("Missing reuse identities")
         d.update({k:pair_info[k] for k in ("scene_configuration","scene_target","scene_apis","scene_presentation_argc","reuse_boundaries")})
         validate(patched,d)
+    if mode=="visibility_query":
+        from .visibility_query_probe import validate
+        if not isinstance(pair_info,dict):raise PatchError("Missing visibility identities")
+        d.update({k:pair_info[k] for k in ("visibility_site","visibility_boundaries")})
+        validate(patched,d)
     if mode=="frame_lifecycle":
         from .frame_lifecycle_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing lifecycle identities")
@@ -111,6 +116,10 @@ def validate_descriptor(path):
     mode=d.get("mode")
     if mode in ("persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"):
         from .persistent_scene_probe import validate
+        hook,stub,_=validate(x,d)
+        return d,hook,stub
+    if mode=="visibility_query":
+        from .visibility_query_probe import validate
         hook,stub,_=validate(x,d)
         return d,hook,stub
     if mode=="frame_lifecycle":
@@ -195,6 +204,23 @@ def capture(path,monitor):
         verify()
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
                 "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
+    if d["mode"]=="visibility_query":
+        from .visibility_query_probe import validate,capture as capture_visibility
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,hooks=validate(x,d)
+        row=d["visibility_site"]
+        targets={row[1],*[r[1] for r in d["visibility_boundaries"]]}
+        signatures=[(va,x.read_va(va,16)) for va in sorted(targets)]
+        def verify():
+            if any(read(va,len(h))!=h for va,h in hooks) or read(d["cave"],len(stub))!=stub or read(row[0]-15,15)!=x.read_va(row[0]-15,15):
+                raise DebugError("Visibility observer hook or arguments differ")
+            if any(raw is None or len(raw)!=16 or read(va,16)!=raw for va,raw in signatures):raise DebugError("Visibility target differs")
+        running=monitor.running_image()
+        if running.rsplit("\\",1)[-1].casefold()!=d["output_filename"].casefold():raise DebugError("Running executable differs")
+        verify();result=capture_visibility(read,d["storage"]);verify()
+        if monitor.running_image()!=running:raise DebugError("Running executable changed during capture")
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],"patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
     if d["mode"]=="frame_lifecycle":
         from .frame_lifecycle_probe import validate,capture as capture_lifecycle
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))

@@ -56,9 +56,10 @@ def recover_parent(original,parent,journal,plan):
     if not any(original.read_va(va,len(raw))!=raw for va,raw in spans):raise PatchError("No changed parent instructions")
     return spans
 
-def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None):
+def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None,prefer_visibility=False):
     from . import graphics_retest as GFX
     modes=(*GFX.MODES,"return","counter","allocation","allocation_pressure","allocation_order_trace") if prefer_graphics else ("allocation_order_trace","allocation_pressure","allocation","return","counter",*GFX.MODES)
+    if prefer_visibility:modes=("visibility_query",)+tuple(m for m in modes if m!="visibility_query")
     if existing is not None:
         mode=existing.get("mode")
         if mode not in modes:raise PatchError("Unsupported saved diagnostic mode")
@@ -126,7 +127,7 @@ class Retest:
             A.checked_source(s,x);self.spans=recover_parent(x,self.parent,j,h["key"][5:])
             res=Analyzer(self.parent,learn=False).run()
             prefer=s.get("last_diagnosis",{}).get("code") in ("audio_without_picture","graphics_call_error","graphics_call_returned","rendering_symptom","paired_surface_error","surface_generation_invalidated") or h.get("outcome") in ("distorted","hud","no_improvement")
-            self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer,existing=existing)
+            self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer,existing=existing,prefer_visibility=h.get("outcome")=="slow")
         if existing is not None and existing.get("patched_sha256")!=self.trial.xbe.sha256():raise PatchError("Saved diagnostic could not be reproduced")
         self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses[:3],self.mode,pair_info=self.addresses[3] if len(self.addresses)==4 else None)
         self.meta={"schema":"xbetune-lab-v1","stage":"diagnostic-retest","source_sha256":s["source_sha256"],

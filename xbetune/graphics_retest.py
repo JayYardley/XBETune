@@ -4,7 +4,7 @@ from .runtime_graphics import checked_session
 from .engine_discovery import PlacementIndex
 from .xploder_adapter import shared_plan
 
-MODES=("frame_lifecycle","surface_ledger")
+MODES=("frame_lifecycle","surface_ledger","visibility_query")
 
 def unchanged(original,parent,spans,occupied):
     for va,n in occupied:
@@ -17,7 +17,15 @@ def unchanged(original,parent,spans,occupied):
 
 def select(original,parent,res,spans,mode,existing=None):
     if mode not in MODES:raise PatchError("Unsupported graphics retest")
-    if mode=="frame_lifecycle":
+    if mode=="visibility_query":
+        from . import visibility_query_probe as P
+        row,rows=P.identity(parent,res);call=row[0]
+        info={"visibility_site":row,"visibility_boundaries":rows}
+        n=len(P.payloads(call,call,row,rows)[0]);d=P.SIZE
+        make=lambda c,s:P.recipes(parent,res,c,s,row,rows)
+        occupied=P.occupied(row,rows)
+        name="Original visibility query return and timestamp observation"
+    elif mode=="frame_lifecycle":
         from . import frame_lifecycle_probe as P
         rows=P.sites(parent,res);call=rows[0][0]
         info={"lifecycle_sites":rows}

@@ -55,6 +55,10 @@ def classify(report):
     if report.get("outcome") in ("works","no_patch","unknown"):
         return result("no_failure_evidence","No failed patched test established.","Continue normal verification.")
     probe=report.get("stage_probe")
+    from .visibility_query_probe import clean as clean_visibility
+    visibility=clean_visibility(probe)
+    if visibility and not visibility["fault_flags"] and visibility["successful_returns"]:
+        return result("visibility_result_observed","An original selected visibility query returned successfully; its pixels and raw timestamp interval are observations, not GPU busy time.","Compare equivalent gameplay scenes and query intervals. Establish timing units and query scope before adaptive changes; do not infer allocation failure.")
     from .frame_lifecycle_probe import clean as clean_frame
     frame=clean_frame(probe)
     if frame and not frame["fault_flags"] and frame["entries"]:
@@ -192,8 +196,10 @@ def matched_retest(report,history,parent_report,session):
         from .allocation_order_probe import clean
         sample=clean(report.get("stage_probe"))
         if sample is None or not any(sample["null_counts"]):return None
-    elif mode in ("frame_lifecycle","surface_ledger"):
-        if mode=="frame_lifecycle":
+    elif mode in ("frame_lifecycle","surface_ledger","visibility_query"):
+        if mode=="visibility_query":
+            from .visibility_query_probe import clean
+        elif mode=="frame_lifecycle":
             from .frame_lifecycle_probe import clean
         else:
             from .surface_ledger import clean
@@ -211,7 +217,7 @@ ISOLATION_HINTS=frozenset(("audio_without_picture","graphics_call_error","graphi
                           "entered_no_return_observed","contiguous_constraints_unknown","zero_size_allocation","contiguous_request_constraint","ordered_allocation_failure",
                           "surface_creation_observed","surface_binding_observed","surface_creation_error","surface_creation_returned","paired_surface_error","paired_surface_footprint"))
 
-ISOLATION_HINTS=ISOLATION_HINTS|frozenset(("selected_bind_no_present","selected_present_entry","selected_lifecycle_entry","surface_generation_invalidated"))
+ISOLATION_HINTS=ISOLATION_HINTS|frozenset(("selected_bind_no_present","selected_present_entry","selected_lifecycle_entry","surface_generation_invalidated","visibility_result_observed"))
 
 def session_diagnosis(session,evidence):
     """Revalidate the newest local test and any linked diagnostic observation.
