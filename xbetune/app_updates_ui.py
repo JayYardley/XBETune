@@ -6,12 +6,12 @@ from . import app_updates as U
 from .localization import tr
 
 class Worker(C.QThread):
-    done=C.Signal(object);failed=C.Signal(str);progress=C.Signal(int,int)
+    done=C.Signal(object);failed=C.Signal(str);progress=C.Signal(int,int);stage=C.Signal(str)
     def __init__(self,parent,action,app=None,release=None,record=None,minimum=0):
         super().__init__(parent);self.action=action;self.app=app;self.release=release;self.record=record;self.minimum=minimum
     def run(self):
         try:
-            if self.action=="check":v=U.check(stopped=self.isInterruptionRequested)
+            if self.action=="check":v=U.check(stopped=self.isInterruptionRequested,stage=self.stage.emit)
             else:v=U.install(self.app,self.release,self.record,minimum=self.minimum,progress=self.progress.emit,stopped=self.isInterruptionRequested)
             self.done.emit(v)
         except Exception as e:self.failed.emit(str(e))
@@ -50,11 +50,11 @@ class UpdateDialog(W.QDialog):
         self.check_btn.setEnabled(self.worker is None)
     def start(self,w):
         if self.worker:return
-        self.worker=w;w.done.connect(self.done);w.failed.connect(self.fail);w.progress.connect(self.progress);w.finished.connect(self.finished)
+        self.worker=w;w.done.connect(self.done);w.failed.connect(self.fail);w.progress.connect(self.progress);w.stage.connect(self.check_stage);w.finished.connect(self.worker_finished)
         self.close_btn.setText(tr("Cancel"));self.refresh();w.start()
     def check(self):
         if self.worker:return
-        self.active=None;self.status.setText(tr("Checking official releases…"));self.start(Worker(self,"check"))
+        self.active=None;self.release=None;self.rows={};self.status.setText(tr("Checking official releases…"));self.start(Worker(self,"check"))
     def update(self,key):
         if self.worker or key not in self.rows:return
         self.active=key;self.bar.show();self.bar.setRange(0,0);self.status.setText(tr("Downloading and verifying selected application…"))
@@ -62,11 +62,14 @@ class UpdateDialog(W.QDialog):
     def done(self,value):
         if self.active is None:self.release,self.rows=value;self.status.setText(tr("Release information verified."))
         else:self.status.setText(tr("Update installed. Open the new version when ready. Previous version retained."))
+    def check_stage(self,message):
+        if self.worker and not self.worker.isInterruptionRequested():self.status.setText(message)
     def fail(self,message):self.status.setText(message)
     def progress(self,n,total):self.bar.setRange(0,1000);self.bar.setValue(n*1000//max(1,total))
-    def finished(self):
+    def worker_finished(self):
         w=self.worker;self.worker=None
         if w:w.deleteLater()
+        if w and w.action=="check" and self.status.text().startswith(("Checking ","Cancelling")):self.status.setText(tr("Release check ended without a result. Check again."))
         self.close_btn.setText(tr("Done"));self.bar.hide();self.refresh()
     def open_app(self,key):
         found=U.selected(key)

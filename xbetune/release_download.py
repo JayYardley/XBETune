@@ -24,11 +24,13 @@ def digest(path):
         for block in iter(lambda:f.read(1024*1024),b""):h.update(block)
     return h.hexdigest()
 
-def python_download(url,path,limit,progress,stopped,opener=None,accept="application/octet-stream"):
+def python_download(url,path,limit,progress,stopped,opener=None,accept="application/octet-stream",deadline=None):
     request=urllib.request.Request(official(url),headers={"User-Agent":"XBETune/portable","Accept":accept,"Cache-Control":"no-cache"})
     open_url=opener or urllib.request.build_opener(Redirect()).open
-    deadline=time.monotonic()+180;count=0
-    with open_url(request,timeout=20) as response,Path(path).open("wb") as out:
+    deadline=deadline if deadline is not None else time.monotonic()+180;count=0
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise ValueError("Download timed out")
+    with open_url(request,timeout=min(20,remaining)) as response,Path(path).open("wb") as out:
         official(response.geturl())
         while True:
             if stopped():raise ValueError("Download cancelled")
@@ -46,13 +48,15 @@ def system_curl():
     p=root/"System32"/"curl.exe"
     return p if p.is_file() else None
 
-def curl_download(url,path,limit,progress,stopped,accept="application/octet-stream"):
+def curl_download(url,path,limit,progress,stopped,accept="application/octet-stream",deadline=None):
     exe=system_curl()
     if not exe:raise ValueError("Windows system HTTPS fallback unavailable")
-    official(url);path=Path(path);deadline=time.monotonic()+180
+    official(url);path=Path(path);deadline=deadline if deadline is not None else time.monotonic()+180
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise ValueError("Download timed out")
     with tempfile.TemporaryFile() as result,tempfile.TemporaryFile() as error:
         args=[str(exe),"-q","--fail","--silent","--show-error","--location","--max-redirs","5",
-              "--proto","=https","--proto-redir","=https","--connect-timeout","15","--max-time","175",
+              "--proto","=https","--proto-redir","=https","--connect-timeout",str(min(15,remaining)),"--max-time",str(min(175,remaining)),
               "--max-filesize",str(limit),"--user-agent","XBETune/portable","--header","Accept: "+accept,
               "--header","Cache-Control: no-cache","--output",str(path),"--write-out","%{url_effective}",url]
         p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=result,stderr=error,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -71,16 +75,21 @@ def curl_download(url,path,limit,progress,stopped,accept="application/octet-stre
         finally:
             if p.poll() is None:p.kill();p.wait()
 
-def download(urls,path,*,limit,verify,progress=lambda *_:None,stopped=lambda:False,opener=None,accept="application/octet-stream",stage=lambda *_:None):
+def download(urls,path,*,limit,verify,progress=lambda *_:None,stopped=lambda:False,opener=None,accept="application/octet-stream",stage=lambda *_:None,deadline=None,attempt_seconds=None):
     path=Path(path);errors=[]
     for url in dict.fromkeys(filter(None,urls)):
         for method in ("Python HTTPS","Windows HTTPS") if opener is None and system_curl() else ("Python HTTPS",):
             if stopped():raise ValueError("Download cancelled")
+            if deadline is not None and time.monotonic()>=deadline:raise ValueError("Download timed out")
+            attempt_deadline=deadline
+            if attempt_seconds is not None:
+                end=time.monotonic()+attempt_seconds
+                attempt_deadline=min(end,deadline) if deadline is not None else end
             path.unlink(missing_ok=True)
             stage(method)
             try:
-                if method=="Python HTTPS":python_download(url,path,limit,progress,stopped,opener,accept)
-                else:curl_download(url,path,limit,progress,stopped,accept)
+                if method=="Python HTTPS":python_download(url,path,limit,progress,stopped,opener,accept,deadline=attempt_deadline)
+                else:curl_download(url,path,limit,progress,stopped,accept,deadline=attempt_deadline)
                 if not verify(path):raise ValueError("Official asset size or SHA-256 mismatch")
                 return
             except Exception as exc:

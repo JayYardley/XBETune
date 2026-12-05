@@ -22,7 +22,14 @@ MAX_CODE=4096
 MAX_STATE=4096
 ENTRY=29
 MODES=("none","basic","advanced")
-LIMITS={"basic":(4096,4096),"advanced":(8192,8192)}
+LIMITS={"basic":(4096,4096),"advanced":(12288,12288)}
+
+def check_budget(mode,code_bytes,state_bytes):
+    max_code,max_state=LIMITS[mode]
+    if not 0<code_bytes<=max_code or not 0<state_bytes<=max_state:
+        raise PatchError(f"Overlay budget: code {code_bytes}/{max_code} bytes, state {state_bytes}/{max_state} bytes")
+    from .xploder_adapter import shared_plan
+    return shared_plan([("overlay-code","code",code_bytes),("overlay-state","data",state_bytes)])
 TOTAL,MINIMUM,FRAME_MS,CPU,FB_EST,FAIL,PREV_LO,PREV_HI=range(32,64,4)
 OBS=64
 HISTORY=80
@@ -370,8 +377,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     for off,rects in label_tables:
         struct.pack_into("<I",result,off,cave+len(result))
         result.extend(b"".join(struct.pack("<4i",*r) for r in rects))
-    max_code,max_state=LIMITS[mode]
-    if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))>max_state:raise PatchError("Overlay budget exceeded")
+    check_budget(mode,len(result),len(initial_state(x,y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default)))
     return bytes(result),instructions
 
 def named_clear(res):
@@ -455,9 +461,7 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
         payload+=alloc_blob(wrapper,slot,state+OBS,ordinal)
         extra=[("alloc-hook",ac,old_alloc,b"\xe8"+_rel32(ac,wrapper)+b"\x90")]
     data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat,observability=observability,live_default=live_default)
-    if len(payload)>LIMITS[mode][0]:raise PatchError("Overlay and allocator wrapper exceed code budget")
-    from .xploder_adapter import shared_plan
-    shared_plan([("overlay-code","code",len(payload)),("overlay-state","data",len(data))])
+    check_budget(mode,len(payload),len(data))
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
     spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots if v is not None],(target,16),(clear,16)]
     spans.extend((a,5) for a,_,_ in group[1:])
@@ -491,8 +495,7 @@ def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbea
         n+=len(alloc_blob(call,allocator[1],call,allocator[2]))
         avoid.extend([(allocator[0],allocator[0]+6),(allocator[1],allocator[1]+4)])
     avoid.extend([(target,target+16),(clear,clear+16)])
-    from .xploder_adapter import shared_plan
-    shared_plan([("overlay-code","code",n),("overlay-state","data",size)])
+    check_budget(mode,n,size)
     return (call,target,clear,slots,allocator),n,size,avoid
 
 

@@ -6,7 +6,7 @@ identity validation; this is not an Authenticode signature.
 """
 from __future__ import annotations
 from pathlib import Path,PurePosixPath
-import hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile,zipfile
+import hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile,zipfile,time,threading,queue
 from contextlib import contextmanager
 from .release_download import download,digest
 
@@ -60,14 +60,14 @@ def asset(release,name):
     d=a.get("digest")
     if d is not None and not re.fullmatch(r"sha256:[a-f0-9]{64}",d):raise ValueError("Unsupported release digest")
     return a
-def get_asset(release,name,path,*,sha=None,progress=lambda *_:None,stopped=lambda:False,opener=None):
+def get_asset(release,name,path,*,sha=None,progress=lambda *_:None,stopped=lambda:False,opener=None,deadline=None,attempt_seconds=None,stage=lambda *_:None):
     a=asset(release,name);size=a["size"];published=a.get("digest")
     if sha is not None and (not SHA.fullmatch(sha) or published and published!="sha256:"+sha):
         raise ValueError("Release checksum mismatch")
     expected=sha or (published[7:] if published else None)
     download([a["browser_download_url"],API+"/releases/assets/"+str(a["id"])],path,limit=size,
              verify=lambda p:p.stat().st_size==size and (expected is None or digest(p)==expected),
-             progress=progress,stopped=stopped,opener=opener)
+             progress=progress,stopped=stopped,opener=opener,deadline=deadline,attempt_seconds=attempt_seconds,stage=stage)
 def validate_index(v,release):
     if (not isinstance(v,dict) or v.get("schema")!="xbetune-app-updates-v1"
         or v.get("tag")!=release.get("tag_name") or not isinstance(v.get("applications"),dict)
@@ -83,11 +83,13 @@ def validate_index(v,release):
             raise ValueError("Update index and official asset differ")
         result[app]=dict(row)
     return result
-def check(*,stopped=lambda:False,opener=None):
+CHECK_TIMEOUT=35
+
+def _check(*,stopped,opener,deadline,stage):
     with tempfile.TemporaryDirectory(prefix="xbetune-update-check-") as tmp:
         p=Path(tmp)/"releases.json"
         download([API+"/releases?per_page=30"],p,limit=8*1024*1024,verify=lambda p:p.stat().st_size>0,
-                 stopped=stopped,opener=opener,accept="application/json")
+                 stopped=stopped,opener=opener,accept="application/json",deadline=deadline,attempt_seconds=8,stage=lambda method:stage("Checking release list ("+method+")…"))
         rows=read_json(p,8*1024*1024)
         if not isinstance(rows,list):raise ValueError("Unexpected release response")
         # GitHub /latest excludes prereleases; only published releases with
@@ -96,9 +98,37 @@ def check(*,stopped=lambda:False,opener=None):
             if stopped():raise ValueError("Update check cancelled")
             if not isinstance(r,dict) or r.get("draft") is not False or not r.get("published_at") or not TAG.fullmatch(str(r.get("tag_name",""))):continue
             if not any(a.get("name")==INDEX for a in r.get("assets",[]) if isinstance(a,dict)):continue
-            get_asset(r,INDEX,p,stopped=stopped,opener=opener)
+            get_asset(r,INDEX,p,stopped=stopped,opener=opener,deadline=deadline,attempt_seconds=8,stage=lambda method:stage("Checking update index ("+method+")…"))
             return r,validate_index(read_json(p),r)
         raise ValueError("No published release with independent application updates yet")
+def check(*,stopped=lambda:False,opener=None,stage=lambda *_:None,timeout=CHECK_TIMEOUT):
+    """Bound the caller even when DNS/proxy resolution ignores socket timeouts.
+    The worker only owns temporary release metadata; it cannot install anything.
+    After cancellation it is detached and cannot publish a late result.
+    """
+    if not 0<timeout<=CHECK_TIMEOUT:raise ValueError("Invalid release check timeout")
+    deadline=time.monotonic()+timeout;cancel=threading.Event();events=queue.Queue(maxsize=32)
+    def publish(kind,value):
+        if cancel.is_set():return
+        try:events.put_nowait((kind,value))
+        except queue.Full:pass
+    def run():
+        try:result=_check(stopped=cancel.is_set,opener=opener,deadline=deadline,stage=lambda v:publish("stage",v))
+        except Exception as exc:publish("error",exc)
+        else:publish("result",result)
+    thread=threading.Thread(target=run,name="xbetune-release-check",daemon=True);thread.start()
+    try:
+        while True:
+            if stopped():raise ValueError("Update check cancelled")
+            remaining=deadline-time.monotonic()
+            if remaining<=0:raise ValueError("Update check timed out. Check your connection or download from the official GitHub releases page.")
+            try:kind,value=events.get(timeout=min(.1,remaining))
+            except queue.Empty:continue
+            if kind=="stage":stage(value)
+            elif kind=="error":raise value
+            elif kind=="result":return value
+    finally:cancel.set()
+
 def safe_member(info,app):
     name=info.filename;p=PurePosixPath(name)
     if (p.is_absolute() or not p.parts or p.parts[0]!=app or "\\" in name or ":" in name

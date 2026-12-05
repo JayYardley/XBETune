@@ -261,3 +261,20 @@ def test_missing_ram_with_clock_emits_no_null_indirect_call():
     ins=list(Cs(CS_ARCH_X86,CS_MODE_32).disasm(code[:n],cave))
     assert sum(i.size for i in ins)==n
     assert not any(i.mnemonic=="call" and i.op_str=="dword ptr [0]" for i in ins)
+
+@pytest.mark.parametrize("live",[0,1,2])
+@pytest.mark.parametrize("heartbeat",[False,True])
+@pytest.mark.parametrize("allocator",[False,True])
+@pytest.mark.parametrize("preserve_fp",[False,True])
+def test_full_advanced_overlay_budget_matrix(live,heartbeat,allocator,preserve_fp):
+    code,n=C.blob(0x11000,0x18000,0x19000,0x1a000,0x1a004,0x1a008,0x20000,16,16,2,
+        mode="advanced",observability=True,live_default=live,heartbeat=heartbeat,observe_alloc=allocator,preserve_fp=preserve_fp)
+    state=C.initial_state(16,16,2,"advanced",heartbeat=heartbeat,observability=True,live_default=live)
+    layout=C.check_budget("advanced",len(code)+(128 if allocator else 0),len(state))
+    assert layout["capacity_bytes"]==32768 and layout["code_bytes"]+layout["data_bytes"]==32768
+    assert len(code)<=layout["code_bytes"] and len(state)<=layout["data_bytes"]
+    assert sum(i.size for i in Cs(CS_ARCH_X86,CS_MODE_32).disasm(code[:n],0x11000))==n
+
+def test_budget_failure_reports_actual_sizes():
+    with pytest.raises(PatchError,match="code 13000/12288 bytes, state 100/12288 bytes"):
+        C.check_budget("advanced",13000,100)

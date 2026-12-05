@@ -46,6 +46,8 @@ def clean(v):
     if not isinstance(v,dict) or v.get("mode") not in C.LIMITS or not R.hashval(v.get("parent_sha256")):return None
     mode=v["mode"];a,b=C.LIMITS[mode]
     if type(v.get("code_bytes"))!=int or not 0<v["code_bytes"]<=a or type(v.get("state_bytes"))!=int or not 0<v["state_bytes"]<=b or type(v.get("clear_calls_per_present"))!=int or v.get("clear_calls_per_present")!=(2 if v.get("heartbeat") is True else 1):return None
+    try:C.check_budget(mode,v["code_bytes"],v["state_bytes"])
+    except PatchError:return None
     if "heartbeat" in v and v["heartbeat"] is not True:return None
     if "startup_mode" in v and (mode!="advanced" or type(v["startup_mode"])!=int or v["startup_mode"] not in (0,1,2)):return None
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
@@ -123,7 +125,9 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         if stopped():raise PatchError("Cancelled")
         progress("Standard workspace unavailable; checking legacy verified padding fallback…")
         try:placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,**({"heartbeat":True} if heartbeat else {}))
-        except C.PaddingUnavailable as exc:raise PatchError("Standard diagnostic storage unavailable: "+str(workspace_failure or exc)) from exc
+        except PatchError as exc:
+            if workspace_failure:raise PatchError("Workspace: "+str(workspace_failure)+"; padding fallback: "+str(exc)) from exc
+            raise
     local_review=None
     if len(placement)==4:
         call,cave,state,clear=placement

@@ -55,3 +55,30 @@ def test_independent_index_checks_all_assets(tmp_path):
     assert U.validate_index(index,release)==rows
     rows[APP]["size"]+=1
     with pytest.raises(ValueError):U.validate_index(index,release)
+
+def test_release_check_has_bounded_wait_and_cancellation(monkeypatch):
+    import threading,time
+    gate=threading.Event();entered=threading.Event()
+    def hung(**kw):
+        entered.set();gate.wait(2);return {"late":True},{}
+    monkeypatch.setattr(U,"_check",hung)
+    try:
+        start=time.monotonic()
+        with pytest.raises(ValueError,match="timed out"):U.check(timeout=.1)
+        assert entered.is_set() and time.monotonic()-start<1
+        with pytest.raises(ValueError,match="cancelled"):U.check(stopped=lambda:True)
+    finally:gate.set()
+
+def test_release_check_reports_stages_and_result(monkeypatch):
+    seen=[]
+    def check(**kw):
+        kw["stage"]("release list");kw["stage"]("index")
+        return {"tag_name":"test"},{"app":{"revision":101}}
+    monkeypatch.setattr(U,"_check",check)
+    assert U.check(stage=seen.append)==({"tag_name":"test"},{"app":{"revision":101}})
+    assert seen==["release list","index"]
+
+def test_release_check_surfaces_error(monkeypatch):
+    def fail(**kw):raise ValueError("HTTP 403: rate limited")
+    monkeypatch.setattr(U,"_check",fail)
+    with pytest.raises(ValueError,match="rate limited"):U.check()
