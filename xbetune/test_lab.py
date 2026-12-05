@@ -271,6 +271,10 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
         manifest["surface_provenance"]=provenance_summary(xbe,res)
         from .static_surface_dependencies import summary as static_surface_summary
         manifest["static_surface_dependencies"]=static_surface_summary(xbe,res)
+        from .viewport_ownership import scan as viewport_scan
+        ownership=viewport_scan(xbe,res)
+        manifest["viewport_ownership"]={"counts":{role:sum(v["target_role"]==role for v in ownership["rows"]) for role in ("surface","backbuffer")},
+                                        "truncated":ownership["truncated"],"runtime_verified":False}
     from .scale_paths import summary as scaling_summary
     if (getattr(res,"xbe",None) is not None and res.xbe.sha256()==xbe.sha256()
             and isinstance(getattr(res,"funcs",None),dict) and callable(getattr(res,"disasm_function",None))):

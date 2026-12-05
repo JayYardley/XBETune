@@ -94,3 +94,50 @@ def test_progressive_720x480_direct_source():
     x.read_va=read
     e=N.candidate(x,r)
     assert e and "720x480" in e.key and not N.preflight(x,r,e)
+
+
+def test_native_memory_recovery_reconstructs_exact_complete_group():
+    from xbetune.memory_recovery import variants
+    x,r=fixture()
+    f=r.findings[0];f.data["fields"]["BackBufferCount"]=2
+    site=next(s for s in f.data["sites"] if s["role"]=="BackBufferCount")
+    site["imm"]=2
+    old=x.read_va;raw=b"\x68"+struct.pack("<I",2);base=site["insn_va"]
+    x.read_va=lambda va,n:raw[va-base:va-base+n] if base<=va and va+n<=base+5 else old(va,n)
+    e=N.candidate(x,r)
+    assert e
+    recovery=variants(x,r,e,validate=False)[0][1]
+    assert not N.preflight(x,r,recovery)
+    assert N.preflight(x,r,replace(recovery,recipes=recovery.recipes[:-1]))
+    assert N.preflight(x,r,replace(recovery,recipes=recovery.recipes[:-1]+(replace(recovery.recipes[-1],new=struct.pack("<I",0)),)))
+
+def test_multiple_primary_viewports_require_positive_target_identity(monkeypatch):
+    from copy import deepcopy
+    from xbetune import viewport_ownership as V
+    x,r=fixture(False)
+    v=deepcopy(r.findings[1]);r.findings.append(v)
+    extra={}
+    for s in v.data["sites"]:
+        s["imm_va"]+=0x400;s["insn_va"]+=0x400
+        extra[s["insn_va"]]=b"\x68"+struct.pack("<I",s["imm"])
+    old=x.read_va
+    def read(va,n):
+        for base,raw in extra.items():
+            if base<=va and va+n<=base+5:return raw[va-base:va-base+n]
+        return old(va,n)
+    x.read_va=read
+    rows=[]
+    for i,f in enumerate(r.findings[1:]):
+        f.data.update(call_va=0x12000+i*5,call_func_va=f.func_va)
+        rows.append(dict(function_va=f.func_va,call_va=f.data["call_va"],target_role="backbuffer",
+                         viewport=(0,0,640,480),explicit_null_depth=True))
+    monkeypatch.setattr(V,"scan",lambda *a:dict(rows=rows,truncated=False,runtime_verified=False))
+    e=N.candidate(x,r)
+    assert e and len(e.recipes)==6 and not N.preflight(x,r,e)
+    rows[1]["target_role"]="surface"
+    e=N.candidate(x,r)
+    assert e and len(e.recipes)==4
+    rows[1]["target_role"]="backbuffer";rows[1]["explicit_null_depth"]=False
+    assert N.candidate(x,r) is None
+    rows.pop()
+    assert N.candidate(x,r) is None

@@ -65,12 +65,20 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     fs=getattr(res,"findings",())
     displays=[f for f in fs if f.category=="resolution_setup" and f.data.get("linked")]
     viewports=[f for f in fs if f.category=="viewport_setup" and f.data.get("linked")]
-    if len(displays)!=1 or len(viewports)!=1:return None
-    d,v=displays[0],viewports[0]
-    if d.data.get("linked")!="Direct3D_CreateDevice" or v.data.get("linked")!="D3DDevice_SetViewport":return None
-    if not _unbranched(d) or not _unbranched(v) or not _related(res,d.func_va,v.func_va):return None
+    if len(displays)!=1 or not 1<=len(viewports)<=32:return None
+    d=displays[0]
+    if d.data.get("linked")!="Direct3D_CreateDevice" or not _unbranched(d):return None
     source=(d.data.get("width"),d.data.get("height"))
-    if source not in SOURCES or (v.data.get("width"),v.data.get("height"))!=source or v.data.get("origin")!=[0,0]:return None
+    if source not in SOURCES:return None
+    if len(viewports)==1:
+        primary=viewports
+    else:
+        from .viewport_ownership import primary_viewports
+        primary=primary_viewports(x,res,viewports,source)
+        if not primary:return None
+    for v in primary:
+        if v.data.get("linked")!="D3DDevice_SetViewport" or not _unbranched(v) or not _related(res,d.func_va,v.func_va):return None
+        if (v.data.get("width"),v.data.get("height"))!=source or v.data.get("origin")!=[0,0]:return None
     # Do not convert a known screen-sized secondary target, inset viewport,
     # mode-dependent alternative or existing compositor in this narrow path.
     if any(f.category in ("screen_framing","mode_dependent_resolution") or
@@ -81,8 +89,18 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     hazards=inventory(res)
     if hazards["truncated"] or any(hazards["counts"][k] for k in ("recorded_commands","scaling")):return None
     fields=_fields(x,d)
-    dp=pair(x,d);vp=pair(x,v)
-    if fields is None or not dp or not vp or overlaps(dp,vp) or overlaps(dp+vp,fields[1]):return None
+    dp=pair(x,d)
+    if fields is None or not dp or overlaps(dp,fields[1]):return None
+    spans=list(dp)+fields[1]
+    for v in primary:
+        vp=pair(x,v)
+        if not vp or overlaps(vp,spans):return None
+        spans.extend(vp)
+    # Never mutate a shared immediate in an independently identified viewport.
+    for v in viewports:
+        if any(v is q for q in primary):continue
+        vp=pair(x,v)
+        if not vp or overlaps(vp,spans):return None
     known=fields[0]
     old=presentation({**known,"width":source[0],"height":source[1]})
     new=presentation({**known,"width":TARGET[0],"height":TARGET[1]})
@@ -93,7 +111,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
                      Allocation("new-mode",new["known_backbuffer_depth_bytes"],1,3)])
     recipes=[]
     group=PREFIX+f"{source[0]}x{source[1]}-to-720p"
-    for label,f in (("Linked backbuffer",d),("Linked viewport",v)):
+    for label,f in [("Linked backbuffer",d)]+[("Linked viewport",v) for v in primary]:
         for role,value,next_value in zip(("width","height"),source,TARGET):
             s=next(s for s in f.data["sites"] if s["role"]==role)
             va=s["imm_va"];before=struct.pack("<I",value)
@@ -104,7 +122,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     for r in recipes:r.depends_on=[i for i in ids if i!=r.id]
     return Experiment(group,"Native-oriented 720p · coordinated display and viewport",
         "Resize linked primary creation and viewport together, preserving original depth, format, samples and timing.",
-        "ready",("Unique linked progressive mode and full origin-zero viewport; exact immediate sites and direct function relationship.",
+        "ready",(f"Unique linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
                  "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
                  (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])),
         ("Native raster, actual output, other resource consumers, aspect and hardware fit are unverified.",
@@ -118,6 +136,9 @@ def preflight(x,res,e):
     if not is_candidate(e):return []
     def ident(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
     expected=candidate(x,res,target=e.target)
-    if expected is None or expected.key!=e.key or sorted(map(ident,e.recipes))!=sorted(map(ident,expected.recipes)):
-        return ["Native mode hypothesis requires its full reconstructed display and viewport group."]
-    return []
+    if expected is not None:
+        if expected.key==e.key and sorted(map(ident,e.recipes))==sorted(map(ident,expected.recipes)):return []
+        if e.key.startswith("research-memory-recovery-"):
+            from .memory_recovery import variants
+            if any(v.key==e.key and sorted(map(ident,v.recipes))==sorted(map(ident,e.recipes)) for _,v in variants(x,res,expected,validate=False)):return []
+    return ["Native mode hypothesis requires its full reconstructed display and viewport group."]

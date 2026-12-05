@@ -626,7 +626,7 @@ class Analyzer:
                                 self.add("viewport_setup", f"Viewport {f.data['width']}x{f.data['height']} set via {sy.base}",
                                          f.va, f.func_va, "probable",
                                          [f"width/height stores at +8/+0xC of the D3DVIEWPORT8 passed to {sy.base} at 0x{a:X}"] + f.evidence[:1],
-                                         {"width": f.data["width"], "height": f.data["height"], "sites": sites, "linked": sy.base,"origin":origin},
+                                         {"width": f.data["width"], "height": f.data["height"], "sites": sites, "linked": sy.base,"origin":origin,"call_va":a,"call_func_va":caller},
                                          patchable=bool(sites))
         if drop:
             res.findings = [f for f in res.findings if f.id not in drop]

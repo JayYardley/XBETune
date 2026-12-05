@@ -275,7 +275,7 @@ def test_source_first_inventory_without_hd_or_compositor():
 
 
 def native_sd_fixture(paired=False):
-    x,r,ins,a=linear_fixture(paired=paired,source=(640,480))
+    x,r,ins,a=linear_fixture(paired=paired,depth_height=480,source=(640,480))
     f=r.findings[0];f.func_va=0x10000
     f.data["linked"]="Direct3D_CreateDevice"
     f.data["fields"]=dict(Flags=0x40,SwapEffect=1,MultiSampleType=0x11,BackBufferCount=1,

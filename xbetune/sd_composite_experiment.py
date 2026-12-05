@@ -152,6 +152,10 @@ def preflight(x,res,e):
     if not native and not matches(PREFIX):return []
     def identity(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
     selected=sorted(identity(r) for r in e.recipes)
-    if e.target!=TARGET or not any(c.key==e.key and sorted(identity(r) for r in c.recipes)==selected for c in candidates(x,res,native=native)):
-        return ["SD-to-HD compositor requires its entire reconstructed coordinated group."]
-    return []
+    if e.target!=TARGET:return ["SD-to-HD compositor requires its entire reconstructed coordinated group."]
+    for c in candidates(x,res,native=native):
+        if c.key==e.key and sorted(map(identity,c.recipes))==selected:return []
+        if native and e.key.startswith("research-memory-recovery-"):
+            from .memory_recovery import variants
+            if any(v.key==e.key and sorted(map(identity,v.recipes))==selected for _,v in variants(x,res,c,validate=False)):return []
+    return ["SD-to-HD compositor requires its entire reconstructed coordinated group."]

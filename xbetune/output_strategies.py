@@ -73,7 +73,7 @@ def inventory(x,res):
     findings=[f for f in getattr(res,"findings",()) if f.category=="resolution_setup" and f.data.get("linked")]
     sizes=sorted({(f.data.get("width"),f.data.get("height")) for f in findings[:LIMIT]
                   if all(type(f.data.get(k))==int and 1<=f.data[k]<=4096 for k in ("width","height"))})
-    sd=[list(s) for s in sizes if s[1]<=576];hd=[list(s) for s in sizes if s[1]>=720]
+    sd=[list(s) for s in sizes if s[1]<=576];hd_sizes=[list(s) for s in sizes if s[1]>=720]
     composite=composite_scan(x,res);scaling=scale_scan(x,res)
     known_sd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"][1]<=576]
     known_hd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"]==[1280,720]]
@@ -110,8 +110,8 @@ def inventory(x,res):
             lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
     return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,
             "quality_policy":policy,"graphics_contracts":contract_inventory(res),
-            "nominal_presentation_budgets":budgets,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
-            "native_hd_conversion_lead":bool(sd or hd),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
+            "nominal_presentation_budgets":budgets,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd_sizes,
+            "native_hd_conversion_lead":bool(sd or hd_sizes),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
             "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],
             "new_compositor_required_if_no_other_route":True,"new_compositor_implemented":False,
             "existing_hd_required":policy["existing_hd_required"],"truncated":truncated,

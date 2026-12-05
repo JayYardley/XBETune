@@ -70,7 +70,7 @@ def _site_recipe(xbe,site,new,label,parent):
     return Recipe(f"memory-recovery:{site['imm_va']:x}:{label}","Reduce identified "+label,site["imm_va"],old,raw,
                   category="memory-recovery",confidence="probable",depends_on=[v.id for v in parent.recipes])
 
-def variants(xbe,res,parent,*,graduated=True):
+def variants(xbe,res,parent,*,graduated=True,validate=True):
     if not parent.ready or not parent.recipes or parent.key.startswith("research-memory-recovery-"):return []
     if parent.target!=(1280,720):return []
     out=[];seen=set()
@@ -129,7 +129,9 @@ def variants(xbe,res,parent,*,graduated=True):
                 estimated_color_savings_bytes=savings,estimated_depth_savings_bytes=depth,
                 warnings=parent.warnings+("Estimated reduction only; runtime memory availability and rendering behavior remain unverified.",),
                 recipes=recipes,touched=tuple(sorted(set(parent.touched)|set(kinds))))
-            if lab.preflight(xbe,res,exp)[0]:continue
+            # Reconstruction callers compare the exact entire plan; they must
+            # not recursively enter lab.preflight again. Normal discovery validates.
+            if validate and lab.preflight(xbe,res,exp)[0]:continue
             seen.add(key);out.append((len(kinds),exp))
             if len(out)>=12:return out
     return out

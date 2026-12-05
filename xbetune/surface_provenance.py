@@ -48,14 +48,14 @@ def flow(x,res,fn,ins,emit,helpers=None,audit=None):
     # arbitrary writes. No claim across functions, loops or aliasing.
     joins=set(getattr(res,"branch_destinations",()))
     joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
-    regs={};slots={};scalars={};sizes={};args=[];last_copy=None;bound=None
+    regs={};slots={};scalars={};sizes={};args=[];last_copy=None;bound=None;viewport_target=None
     gprs={"eax","ebx","ecx","edx","esi","edi"}
     def reset():
-        nonlocal last_copy,bound
+        nonlocal last_copy,bound,viewport_target
         if audit:
             for origin in set(slots.values())|set(regs.values()):
                 if origin[0]=="surface":audit("flow_lost",active,prev or fn,origin=origin[1])
-        regs.clear();slots.clear();scalars.clear();sizes.clear();args.clear();last_copy=None;bound=None
+        regs.clear();slots.clear();scalars.clear();sizes.clear();args.clear();last_copy=None;bound=None;viewport_target=None
     def value(op):
         if op in gprs:return regs.get(op)
         v=parse_imm(op)
@@ -146,13 +146,16 @@ def flow(x,res,fn,ins,emit,helpers=None,audit=None):
                 origin=("backbuffer",va);emit("backbuffer_origins",active,va)
             prior=slots.get(out)
             if audit and prior and prior[0]=="surface":audit("slot_overwrite",active,va,origin=prior[1],slot=out)
-            slots[out]=origin;last_copy=None;bound=None
+            slots[out]=origin;last_copy=None;bound=None;viewport_target=None
         elif name=="D3DDevice_GetBackBuffer2":
             if a.get("BackBuffer")!=("imm",0):reset();continue
-            regs["eax"]=("backbuffer",va);emit("backbuffer_origins",active,va);last_copy=None;bound=None
+            regs["eax"]=("backbuffer",va);emit("backbuffer_origins",active,va);last_copy=None;bound=None;viewport_target=None
         elif name in ("D3DDevice_SetRenderTarget","D3DDevice_SetRenderTargetFast"):
             rt=a.get("pRenderTarget");depth=a.get("pNewZStencil")
-            bound=None
+            bound=None;viewport_target=None
+            # Ordinary binding only. Fast binding has separate contracts.
+            if name=="D3DDevice_SetRenderTarget" and rt and rt[0] in ("surface","backbuffer"):
+                viewport_target=(rt[0],rt[1],va,depth==("imm",0))
             if audit and depth and depth[0]=="surface":audit("depth_binding",active,va,origin=depth[1],color_origin=rt[1] if rt and rt[0]=="surface" else None)
             if rt and rt[0]=="surface":
                 emit("render_target_bindings",active,va,origin=rt[1],depth_origin=depth[1] if depth and depth[0]=="surface" else None)
@@ -172,6 +175,11 @@ def flow(x,res,fn,ins,emit,helpers=None,audit=None):
                     kind="viewport_exceeds_surface" if left+w>dims[0] or top+h>dims[1] else "viewport_dimensions_match" if (left,top,w,h)==(0,0,*dims) else "viewport_other_dimensions"
                     emit(kind,active,va,origin=bound[0],binding_call=bound[1],viewport=(left,top,w,h),surface_dimensions=dims)
                     recognized=True
+            if audit and viewport_target and v is not None and all(slot(x,f"dword ptr [{v+i*4:#x}]") is not None and v+i*4 in local_scalars for i in range(6)):
+                vals=tuple(local_scalars[v+i*4] for i in range(6))
+                if vals[4:]==(0,0x3f800000) and all(0<=n<=4096 for n in vals[:2]) and all(1<=n<=4096 for n in vals[2:4]):
+                    role,origin,binding,null_depth=viewport_target
+                    audit("viewport_target",active,va,origin=origin,binding_call=binding,target_role=role,viewport=vals[:4],explicit_null_depth=null_depth)
             if audit and bound and not recognized:audit("viewport_unknown",active,va,origin=bound[0],binding_call=bound[1])
             last_copy=None
         elif name=="D3DDevice_CopyRects":
