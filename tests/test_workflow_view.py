@@ -68,3 +68,36 @@ def test_old_redacted_inventory_replaced_by_local_scan_details(tmp_path):
     assert "[local path]" not in event_text(row,has_local_inventory=True)
     assert "Original patch preserved." in event_text(row,has_local_inventory=True)
     assert ref in event_text({"event":"workflow_inventory","details":details})
+
+
+def test_wrapped_checklist_never_clips_at_supported_window_sizes(tmp_path):
+    import os,pytest
+    os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets as W,QtCore as C
+    from xbetune.auto_pipeline_ui import AutomaticWindow
+    from xbetune.style import stylesheet
+    app=W.QApplication.instance() or W.QApplication([])
+    w=AutomaticWindow(resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
+    w.setStyleSheet(stylesheet(True))
+    try:
+        w.folder=tmp_path
+        w.session={"current":{"directory":"test-fixture"}}
+        w.clear_actions();w.transfer_controls(True,False);w.result_controls()
+        w.show()
+        for width,height in ((630,500),(800,600),(850,760),(1660,900),(630,500)):
+            w.resize(width,height)
+            for _ in range(4):app.processEvents()
+            panel=w.action_host.findChild(W.QGroupBox,"testingChecklist")
+            note=panel.findChild(W.QLabel,"testingChecklistInstructions")
+            first=panel.findChildren(W.QCheckBox)[0]
+            assert note.width()>0 and note.height()>=note.heightForWidth(note.width())
+            assert first.geometry().top()>note.geometry().bottom()
+            assert panel.rect().contains(first.geometry())
+        # Also exercise larger font metrics (DPI/accessibility).
+        font=note.font();font.setPointSize(font.pointSize()+4);note.setFont(font)
+        for _ in range(4):app.processEvents()
+        assert note.height()>=note.heightForWidth(note.width())
+        assert first.geometry().top()>note.geometry().bottom()
+    finally:
+        w.session=None;w.close();w.deleteLater();app.processEvents()

@@ -9,6 +9,38 @@ from .report_ui import report_root,preview
 from .tool_manager_ui import configured,ToolDialog
 from . import tool_manager as TM
 
+class WrappingNote(W.QLabel):
+    """A wrapped label must reserve its measured height, including on resize.
+
+    Qt's preferred vertical size can be compressed by an aligned group box
+    inside a scroll area. Recompute a real minimum at the actual label width
+    so the following control cannot cover the final lines.
+    """
+    def __init__(self,text="",parent=None):
+        super().__init__(text,parent)
+        self.setWordWrap(True)
+        self.setTextFormat(C.Qt.PlainText)
+        self.setAlignment(C.Qt.AlignLeft|C.Qt.AlignTop)
+        policy=W.QSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
+        policy.setHeightForWidth(True);self.setSizePolicy(policy)
+
+    def sync_wrapped_height(self):
+        if self.width()<80:return
+        needed=max(0,self.heightForWidth(self.width()))
+        if needed and self.minimumHeight()!=needed+2:
+            self.setMinimumHeight(needed+2)
+            self.updateGeometry()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.sync_wrapped_height()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() in (C.QEvent.FontChange,C.QEvent.StyleChange):
+            self.sync_wrapped_height()
+
+
 class PipelineWorker(C.QThread):
     progress=C.Signal(str)
     done=C.Signal(object)
@@ -213,7 +245,7 @@ class AutomaticWindow(W.QMainWindow):
         self.step=W.QLabel();self.step.setStyleSheet("font-size:13px;font-weight:600;color:#8795a8");outer.addWidget(self.step)
         self.game=W.QLabel();self.game.setTextFormat(C.Qt.PlainText);self.game.setWordWrap(True);self.game.setStyleSheet("font-size:14px;font-weight:500");outer.addWidget(self.game)
         scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame);outer.addWidget(scroll,1)
-        body=W.QWidget();scroll.setWidget(body);self.body=W.QVBoxLayout(body);self.body.setContentsMargins(0,0,0,0);self.body.setSpacing(14)
+        body=W.QWidget();scroll.setWidget(body);self.body=W.QVBoxLayout(body);self.body.setContentsMargins(0,0,0,0);self.body.setSpacing(14);self.body.setSizeConstraint(W.QLayout.SetMinimumSize)
         self.title=W.QLabel();self.title.setWordWrap(True);self.title.setStyleSheet("font-size:26px;font-weight:650");self.body.addWidget(self.title)
         self.description=W.QLabel();self.description.setWordWrap(True);self.description.setTextFormat(C.Qt.PlainText);self.description.setStyleSheet("font-size:15px");self.body.addWidget(self.description)
         self.activity_box=W.QGroupBox(tr("Session activity"));activity=W.QVBoxLayout(self.activity_box)
@@ -697,8 +729,10 @@ class AutomaticWindow(W.QMainWindow):
         from .workflow_view import CHECKS
         s=self.session;c=s["current"];key=c["directory"]
         panel=W.QGroupBox(tr("Testing checklist (optional)"));layout=W.QVBoxLayout(panel)
-        note=W.QLabel(tr("Use the same Xbox and video setup. Tick only checks actually performed. Stop at the first problem; unchecked items remain unverified. Menu access alone does not establish working gameplay. Appearance alone does not establish native resolution or FPS."))
-        note.setWordWrap(True);layout.addWidget(note)
+        panel.setObjectName("testingChecklist")
+        layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        note=WrappingNote(tr("Use the same Xbox and video setup. Tick only checks performed; unchecked items remain unverified. Stop at the first problem.")+"\n\n"+tr("Menus alone do not prove gameplay works. Appearance alone does not prove native resolution or FPS."))
+        note.setObjectName("testingChecklistInstructions");layout.addWidget(note)
         selected=set((s.get("ui_checklists") or {}).get(key,[]))
         def change(check,on):
             values=s.setdefault("ui_checklists",{}).setdefault(key,[])
@@ -710,8 +744,10 @@ class AutomaticWindow(W.QMainWindow):
             self.refresh_activity()
         for check,label,detail in CHECKS:
             box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));layout.addWidget(box)
-        panel.setMaximumWidth(560);panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Preferred)
+        panel.setMaximumWidth(560);panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter)
+        # Recalculate after polish/layout has assigned the actual available width.
+        C.QTimer.singleShot(0,note,note.sync_wrapped_height)
 
 
     def choose_overlay_success(self):
