@@ -522,7 +522,7 @@ def resume_development(folder,s):
     if not can_resume_development(s):raise PipelineError("No new development methods are available for this session.")
     s["phase"]="prepare";s["message"]="";s["current"]=None;save(folder,s)
 
-def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False):
+def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False,diagnostic_helper=None):
     """Generate only the next eligible output. Reopen original source on every attempt."""
     if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before generating patches.")
     if s["phase"]!="prepare":raise PipelineError("Report the current test before generating another.")
@@ -567,6 +567,9 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 kb=KnowledgeBase(kb_path)
                 try:analysis=Analyzer(xbe,kb,False,lambda stage,fraction:progress("Memory analysis: "+stage+" "+str(int(fraction*100))+"%"),cancel=stopped).run()
                 finally:kb.close()
+            if stopped():return s,analysis
+            from .native_continuation import prepare_if_needed
+            if prepare_if_needed(folder,s,xbe,analysis,helper=diagnostic_helper,progress=progress,stopped=stopped):return s,analysis
             if stopped():return s,analysis
             memory=M.scan(xbe,analysis,s)
             if stopped():return s,analysis

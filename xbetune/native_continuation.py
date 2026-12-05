@@ -7,11 +7,11 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("loader_entry","scanout_observation","private_live_panel")
+ORDER=("loader_entry","memory_timing_observation","scanout_observation","private_live_panel")
 
 def pending(folder,s):
     if not folder or s.get("phase")!="prepare" or s.get("hardware",{}).get("environment")!="original_xbox" or s.get("hardware",{}).get("bios")!="Cerbios debug":return None
-    if s.get("baseline_overlay_result",{}).get("outcome")!="not_qualified":return None
+    if s.get("baseline_overlay_result",{}).get("outcome")!="not_qualified" and not s.get("headless_diagnostic_prepared"):return None
     if any(h.get("key")!="baseline" for h in s.get("history",[])):return None
     state=s.get("native_continuation") or {}
     if state.get("skipped"):return None
@@ -22,7 +22,9 @@ def pending(folder,s):
     report=read_json(root/"native-overlay-report.json")
     if not report or report.get("source_sha256")!=s.get("source_sha256"):return None
     observed={v.get("patched_sha256") for v in state.get("observations",[])}
-    for kind in ORDER:
+    kinds=ORDER if not s.get("headless_diagnostic_prepared") else ORDER[:2]
+    if any(r.get("kind")=="memory_timing_observation" for r in report.get("controls",[])):kinds=tuple(k for k in kinds if k!="private_live_panel")
+    for kind in kinds:
         for row in report.get("controls",[]):
             if row.get("kind")!=kind or row.get("patched_sha256") in observed:continue
             file=row.get("file","")
@@ -39,7 +41,7 @@ def record(folder,s,result):
     from .auto_pipeline import save
     from .session_log import safe
     evidence=safe(result)
-    if row["kind"]=="private_live_panel":
+    if row["kind"] in ("private_live_panel","memory_timing_observation"):
         evidence["clock_import_present"]=row.get("clock_import_present") is True
         evidence["memory_imports_present"]=row.get("memory_imports_present") is True
     s.setdefault("native_continuation",{}).setdefault("observations",[]).append(evidence)
@@ -56,7 +58,7 @@ def skip(folder,s):
 def baseline_metrics(s):
     """Expose only instrumented, identity-checked observations, never inferred RAM savings."""
     rows=(s.get("native_continuation") or {}).get("observations",[])
-    row=next((v for v in reversed(rows) if v.get("kind")=="private_live_panel" and v.get("private_panel_rendered") is True and v.get("running_disk_identity_verified") is True and v.get("live_hook_and_payload_verified") is True),None)
+    row=next((v for v in reversed(rows) if ((v.get("kind")=="private_live_panel" and v.get("private_panel_rendered") is True) or (v.get("kind")=="memory_timing_observation" and v.get("metrics_sampled") is True)) and v.get("running_disk_identity_verified") is True and v.get("live_hook_and_payload_verified") is True),None)
     if not row:return {}
     out={"scope":"instrumented_original_sample","reclaimed_bytes_verified":False}
     if row.get("clock_import_present") is True:
@@ -66,4 +68,31 @@ def baseline_metrics(s):
         total=row.get("total_ram_mib");free=row.get("free_ram_mib");minimum=row.get("minimum_free_ram_mib")
         if type(total)==int and total==s.get("hardware",{}).get("ram_mb") and type(free)==int and type(minimum)==int and 0<=minimum<=free<=total:
             out.update(free_ram_mib=free,minimum_free_ram_mib=minimum,total_ram_mib=total)
+    if row.get("memory_imports_present") is True and row.get("memory_sample_valid") is True:
+        total,free,minimum=(row.get(k) for k in ("total_physical_pages","available_pages","minimum_available_pages"))
+        if all(type(v)==int for v in (total,free,minimum)) and total//256==s.get("hardware",{}).get("ram_mb") and 0<=minimum<=free<=total:
+            out.update(total_physical_pages=total,available_pages=free,minimum_available_pages=minimum,minimum_available_bytes=minimum*4096,memory_samples=row.get("memory_samples"))
     return out
+
+def prepare_if_needed(folder,s,xbe,analysis,*,helper=None,progress=lambda _:None,stopped=lambda:False):
+    from .auto_pipeline import save
+    from .patch import PatchError
+    from .native_overlay import prepare
+    from .analysis import ScanCancelled
+    from .memory_preparation import first_hd
+    h=s.get("hardware",{})
+    if not first_hd(s) or h.get("environment")!="original_xbox" or h.get("bios")!="Cerbios debug" or s.get("last_native_overlay_diagnostic") or s.get("headless_diagnostic_attempted") or (s.get("native_continuation") or {}).get("skipped"):return False
+    if stopped():return False
+    progress("Preparing original-resolution memory and timing diagnostic (no visible overlay)…")
+    try:
+        result=prepare(xbe.path,folder,helper=helper,progress=progress,stopped=stopped,analysis_cache={"analysis":analysis})
+        s["last_native_overlay_diagnostic"]={"directory":Path(result["folder"]).name,"status":result["status"],"controls":len(result.get("controls",[]))}
+        s["headless_diagnostic_prepared"]=True
+    except ScanCancelled:raise
+    except (PatchError,ValueError,OSError,RuntimeError,KeyError) as exc:
+        if stopped():return False
+        s["headless_diagnostic_blocker"]=str(exc)[:320]
+        append(folder,"headless_diagnostic_unavailable",reason=str(exc))
+    s["headless_diagnostic_attempted"]=True
+    save(folder,s)
+    return bool(pending(folder,s))

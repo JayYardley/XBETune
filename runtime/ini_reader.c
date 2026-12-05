@@ -767,9 +767,8 @@ typedef struct {
 #define XBT_LIVE_PANEL_W 128u
 #define XBT_LIVE_PANEL_H 80u
 #define XBT_LIVE_PANEL_BYTES (XBT_LIVE_PANEL_W*XBT_LIVE_PANEL_H*2u)
-int xbt_native_live_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_query_memory query,xbt_irql irql) {
+static int xbt_native_sample(xbt_native_live_state *v,xbt_native_clock clock,xbt_query_memory query,xbt_irql irql,u32 *pages) {
     u32 i,now=0,dt=0,elapsed=0,update=0;
-    xbt_native_surface s;
     xbt_native_metrics *m;
     if(!v)return 0;
     m=&v->metrics;
@@ -798,14 +797,33 @@ int xbt_native_live_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_que
     }
     if(!update)return 0;
     m->free_mib=0xffffffffu;m->total_mib=0xffffffffu;
+    if(pages)pages[0]=0;
     if(query&&irql&&irql()==0) {
         xbt_mm_stats stats={0,0,0,0,0,0,0,0,0};
         stats.length=sizeof(stats);
         if(query(&stats)==0&&stats.length==sizeof(stats)&&stats.total&&stats.total<=65536u&&stats.available<=stats.total) {
             m->total_mib=stats.total/256u;m->free_mib=stats.available/256u;
             if(m->free_mib<m->min_mib)m->min_mib=m->free_mib;
+            if(pages) {
+                pages[0]=1;pages[1]=stats.total;pages[2]=stats.available;
+                if(!pages[4]||stats.available<pages[3])pages[3]=stats.available;
+                pages[4]++;
+                pages[5]=stats.committed;pages[6]=stats.reserved;pages[7]=stats.cache;
+                pages[8]=stats.pool;pages[9]=stats.stack;pages[10]=stats.image;
+            }
         }
     }
+    return 1;
+}
+int xbt_native_metrics_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_query_memory query,xbt_irql irql) {
+    if(!v||!xbt_native_sample(v,clock,query,irql,(u32 *)((unsigned char *)v+156u)))return 0;
+    v->updates++;return 1;
+}
+int xbt_native_live_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_query_memory query,xbt_irql irql) {
+    xbt_native_surface s;
+    xbt_native_metrics *m;
+    if(!xbt_native_sample(v,clock,query,irql,0))return 0;
+    m=&v->metrics;
     s.pixels=(unsigned char *)v+XBT_LIVE_PANEL_OFFSET;
     s.capacity=XBT_LIVE_PANEL_BYTES;s.width=XBT_LIVE_PANEL_W;s.height=XBT_LIVE_PANEL_H;
     s.pitch=XBT_LIVE_PANEL_W*2u;s.format=XBT_NATIVE_RGB565;s.contract=XBT_NATIVE_LINEAR_OWNED;

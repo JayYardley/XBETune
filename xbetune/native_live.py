@@ -18,8 +18,8 @@ WRAP=256
 def slots(x):
     return tuple(kernel_slot(x,o) for o in (125,181,103))
 
-def payload(cave,state,target,imports):
-    body,entry=compile_payload(cave+WRAP,entry_name="xbt_native_live_tick")
+def payload(cave,state,target,imports,*,metrics_only=False):
+    body,entry=compile_payload(cave+WRAP,entry_name="xbt_native_metrics_tick" if metrics_only else "xbt_native_live_tick")
     c=Code(cave)
     c.emit(b"\x9c\x60\xfc\xf0\xff\x05"+u32(state))
     c.emit(b"\x31\xc0\xba\x01\x00\x00\x00\xf0\x0f\xb1\x15"+u32(state+4))
@@ -33,9 +33,9 @@ def payload(cave,state,target,imports):
     if len(wrapper)>WRAP:raise PatchError("Native live wrapper exceeds reservation")
     return wrapper+bytes(WRAP-len(wrapper))+body
 
-def session(parent,cave,state,calls):
+def session(parent,cave,state,calls,*,metrics_only=False,analysis=None,add_imports=False):
     pair=reservation(parent)
-    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr) or STATE_BYTES>pair[1].raw_size:raise PatchError("Native panel requires a larger empty RW reservation")
+    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr) or (METRICS_BYTES if metrics_only else STATE_BYTES)>pair[1].raw_size:raise PatchError("Native panel requires a larger empty RW reservation")
     if not isinstance(calls,list) or not 1<=len(calls)<=16 or any(type(v)!=int for v in calls) or len(set(calls))!=len(calls):raise PatchError("Invalid native panel hook list")
     target=None;rows=[]
     for call in calls:
@@ -45,14 +45,21 @@ def session(parent,cave,state,calls):
         t=parent.section_of_va(dest)
         if not t or not t.executable or not t.flags&2 or t in pair or (target is not None and target!=dest):raise PatchError("Invalid native panel presentation target")
         target=dest;rows.append((call,old))
-    code=payload(cave,state,target,slots(parent))
+    import_recipes=[];effective=parent
+    if metrics_only and add_imports:
+        effective,import_recipes=telemetry_imports(parent,analysis)
+    code=payload(cave,state,target,slots(effective),metrics_only=metrics_only)
     if len(code)>pair[0].raw_size:raise PatchError("Native panel code exceeds RX reservation")
-    recs=[Recipe("native-live-code","Continuous private overlay panel",cave,bytes(len(code)),code,category="diagnostics")]
+    recs=import_recipes+[Recipe("native-live-code","Continuous private overlay panel",cave,bytes(len(code)),code,category="diagnostics")]
     hooks=[]
     for i,(call,old) in enumerate(rows):
         hook=b"\xe8"+_rel32(call,cave)
         recs.append(Recipe(f"native-live-hook-{i}","Redirect reviewed presentation call",call,old,hook,category="diagnostics"));hooks.append((call,hook))
-    return checked_session(parent,recs),code,hooks
+    result=checked_session(parent,recs)
+    from .xbe import Xbe
+    parsed=Xbe(result.xbe.data)
+    if parsed.kernel_imports!=effective.kernel_imports or parsed.thunk_addr!=parent.thunk_addr:raise PatchError("Telemetry import identity differs")
+    return result,code,hooks
 
 def decode(raw):
     if len(raw)!=STATE_HEADER:raise PatchError("Incomplete native panel metrics")
@@ -63,3 +70,33 @@ def decode(raw):
             "minimum_free_ram_mib":value(12),"last_presentation_interval_ms":value(13),
             "history_ms":[n if n<=999 else None for n in v[15:39]],"private_panel_rendered":v[6]>0,
             "visible_pixels_verified":False,"surface_binding_verified":False}
+
+METRICS_BYTES=STATE_HEADER+44
+TELEMETRY_ORDINALS=(125,181,103)
+
+def telemetry_imports(parent,analysis):
+    """Append only known kernel imports in an isolated, preloaded thunk tail."""
+    from .runtime_structure import extend_imports,thunk_end
+    missing=[o for o in TELEMETRY_ORDINALS if o not in parent.kernel_imports.values()]
+    if not missing:return parent,[]
+    if analysis is None or analysis.xbe.sha256()!=parent.sha256():raise PatchError("Telemetry import extension requires exact completed analysis")
+    start,count=thunk_end(parent);n=4*(len(missing)+1)
+    sec=parent.section_of_va(start)
+    if not sec or not sec.flags&2 or sec.executable or parent.section_of_va(start+n-1)!=sec:
+        raise PatchError("Telemetry thunk tail is not in one preloaded data section")
+    end=sec.vaddr+min(sec.vsize,sec.raw_size)
+    raw=parent.read_va(start,end-start)
+    if not raw or len(raw)<n or any(raw):raise PatchError("No isolated zero-filled kernel thunk tail")
+    if any(start<=va<end for va in analysis.xrefs) or any(start<=va<end for va in analysis.branch_destinations):raise PatchError("Kernel thunk tail has consumers")
+    effective=extend_imports(parent,analysis,TELEMETRY_ORDINALS,reviewed=True)
+    return effective,[Recipe("native-telemetry-imports","Append missing telemetry ordinals; original slots retained",start,bytes(n),effective.read_va(start,n),category="diagnostics")]
+
+def decode_metrics(raw):
+    if len(raw)!=METRICS_BYTES:raise PatchError("Incomplete headless telemetry record")
+    d=decode(raw[:STATE_HEADER]);d.pop("private_panel_rendered",None)
+    valid,total,free,minimum,samples,committed,reserved,cache,pool,stack,image=struct.unpack_from("<11I",raw,STATE_HEADER)
+    d["metrics_sampled"]=d["panel_updates"]>0
+    d["memory_sample_valid"]=bool(valid==1 and samples and 0<total<=65536 and 0<=minimum<=free<=total)
+    if d["memory_sample_valid"]:
+        d.update(total_physical_pages=total,available_pages=free,minimum_available_pages=minimum,memory_samples=samples,committed_pages=committed,reserved_pages=reserved,cache_pages=cache,pool_pages=pool,stack_pages=stack,image_pages=image)
+    return d

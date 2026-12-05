@@ -19,7 +19,7 @@ PATCH_ID="diagnostic-config"
 def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
     """Link trusted repository C source at its actual candidate address."""
     if not 0x10000<=base<0x7fff0000:raise PatchError("Invalid runtime link address")
-    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory","xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay","xbt_load_standard_debug_metrics","xbt_load_standard_debug_mode","xbt_native_overlay","xbt_native_overlay_selftest","xbt_native_yuy2","xbt_native_live_tick"):raise PatchError("Unknown runtime entry")
+    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory","xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay","xbt_load_standard_debug_metrics","xbt_load_standard_debug_mode","xbt_native_overlay","xbt_native_overlay_selftest","xbt_native_yuy2","xbt_native_live_tick","xbt_native_metrics_tick"):raise PatchError("Unknown runtime entry")
     from . import runtime_payload_bundle as B
     # CI builds the trusted relocatable bundle before packaging. Explicit
     # developer source overrides keep the independent native linker path.

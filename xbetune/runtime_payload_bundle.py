@@ -9,7 +9,7 @@ import argparse,hashlib,json,shutil,struct,subprocess,tempfile
 from pathlib import Path
 
 ENTRIES=("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory",
-         "xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay","xbt_load_standard_debug_metrics","xbt_load_standard_debug_mode","xbt_native_overlay","xbt_native_overlay_selftest","xbt_native_yuy2","xbt_native_live_tick")
+         "xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay","xbt_load_standard_debug_metrics","xbt_load_standard_debug_mode","xbt_native_overlay","xbt_native_overlay_selftest","xbt_native_yuy2","xbt_native_live_tick","xbt_native_metrics_tick")
 BASE=0x40000
 ALIGNMENT=256
 MAX_CODE=16384

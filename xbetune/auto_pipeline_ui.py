@@ -184,7 +184,7 @@ class PipelineWorker(C.QThread):
                     self.done.emit(fn(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
                 else:
-                    s,res=P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports)
+                    s,res=P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports,diagnostic_helper=str(settings().value("xploder_path","")))
                     # Original-resolution diagnostics precede HD planning when requested.
                     # Later HD overlay copies remain separately qualified.
                     self.done.emit((s,res))
@@ -414,7 +414,7 @@ class AutomaticWindow(W.QMainWindow):
             if pending(self.folder,s):
                 self.title.setText(tr("Original-resolution diagnostic investigation"))
                 row=pending(self.folder,s)
-                self.description.setText(tr("The visible overlay could not be installed. Run the suggested isolated original-resolution test and read its result with the debugger before HD development.")+"\n"+tr("Next file: ")+row["path"].name+"\n"+tr("First confirm storage-only.xbe boots in the separate test copy. If it does not, continue without diagnostic evidence. None of these tests draw a visible overlay."))
+                self.description.setText(tr("Run the suggested isolated original-resolution diagnostic and read its result with the debugger before HD development. No visible overlay is required.")+"\n"+tr("Next file: ")+row["path"].name+"\n"+tr("First confirm storage-only.xbe boots in the separate test copy. If it does not, continue without diagnostic evidence. None of these tests draw a visible overlay."))
                 self.button("Open next diagnostic test",self.open_native_continuation,True)
                 self.button("Read running diagnostic",self.read_native_continuation)
                 self.button("Continue without diagnostic evidence",self.skip_native_continuation)

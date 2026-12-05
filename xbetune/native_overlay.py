@@ -174,6 +174,21 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                        live_state_bytes=L.STATE_BYTES,clock_import_present=L.slots(parent)[0] is not None,
                        memory_imports_present=all(v is not None for v in L.slots(parent)[1:]))
             except (PatchError,ValueError) as exc:report["native_panel_blocker"]=str(exc)
+        if res is not None:
+            try:
+                calls=[v[0] for v in presentation_group(original,res,multiple=True)]
+                extended=False
+                try:
+                    effective,_=L.telemetry_imports(parent,r)
+                    extended=effective.kernel_imports!=parent.kernel_imports
+                except PatchError as exc:
+                    effective=parent;report["telemetry_import_blocker"]=str(exc)
+                trial,code,hooks=L.session(parent,cave,state,calls,metrics_only=True,analysis=r,add_imports=extended)
+                slots=L.slots(effective)
+                export(trial,code,"native-selftest-metrics.xbe",calls[0],"memory_timing_observation",present_calls=calls,
+                       metrics_state_bytes=L.METRICS_BYTES,added_imports=extended,clock_import_present=slots[0] is not None,
+                       memory_imports_present=all(v is not None for v in slots[1:]))
+            except (PatchError,ValueError) as exc:report["headless_metrics_blocker"]=str(exc)
         report["backend_selection"]=P.select(clear_recognized=clear_recognized)
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
@@ -222,6 +237,11 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         from . import native_scanout as S
         if not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid scanout descriptor")
         session,code,hooks=S.session(parent,cave,state,m.get("av_calls"),m["present_calls"]);hook=None
+    elif kind=="memory_timing_observation":
+        from . import native_live as L
+        if m.get("metrics_state_bytes")!=L.METRICS_BYTES or type(m.get("added_imports"))!=bool or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid headless telemetry descriptor")
+        analysis=Analyzer(parent,learn=False,cancel=stopped).run() if m["added_imports"] else None
+        session,code,hooks=L.session(parent,cave,state,m["present_calls"],metrics_only=True,analysis=analysis,add_imports=m["added_imports"]);hook=None
     elif kind=="private_live_panel":
         from . import native_live as L
         if m.get("live_state_bytes")!=L.STATE_BYTES or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid native panel descriptor")
@@ -247,14 +267,16 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     def verify():
         if stopped():raise DebugError("Cancelled")
         if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-        if kind in ("scanout_observation","private_live_panel") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+        if kind in ("scanout_observation","private_live_panel","memory_timing_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
     verify()
-    n=L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
+    n=L.METRICS_BYTES if kind=="memory_timing_observation" else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
     raw=read(state,n);again=read(state,n)
     if kind=="scanout_observation":
         # Recurring counts can legitimately change. Require AV mode words
         # and the scanout sample's address/flags to remain stable.
         if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
+    elif kind=="memory_timing_observation":
+        if raw[24:28]!=again[24:28] or raw[32:]!=again[32:] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Headless telemetry changing; read again")
     elif kind=="private_live_panel":
         # Published metrics may change between refreshes; accept only a
         # coherent unlocked pair with identical update and memory values.
@@ -267,6 +289,7 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     elif kind=="scanout_observation":
         from . import native_backend_policy as P
         result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)
+    elif kind=="memory_timing_observation":result=L.decode_metrics(again)
     elif kind=="private_live_panel":result=L.decode(again)
     else:result=decode(again)
     result["kind"]=kind;verify()
