@@ -1,0 +1,7 @@
+# Revision 109 — read-only launch evidence
+
+A single executable transferred by XBETune to the user's local Cerbios debug Xbox now has an optional automatic read-only XBDM check when the result is recorded. The monitor must report the expected running path and permit a bounded hash of its backing file. Device namespace matches are reported separately from exact drive-path matches. A confirmed mismatching path or disk hash blocks a success result; failures can still be reported because the title may already have returned to the dashboard. Unsupported, timed-out, oversized, manually transferred or non-debug cases remain explicitly unverified. The local deployment host is retained in the local session only, not in public report metadata. No memory writes or automatic remote launches. This is not proof of a complete in-memory executable hash. Multi-executable launches retain their existing separate verification flow.
+
+Exact prior diagnostic failures are now ordered by observation timestamp rather than random report filename. Reports identifying a different launch path or disk hash are excluded from diagnostic-failure reuse. Existing runtime allocation/probe/recovery systems remain limited by positive structural and hardware evidence; this revision does not claim universal allocation discovery or automatic proof of startup safety.
+
+Physical hardware verification and Windows CI are outstanding.

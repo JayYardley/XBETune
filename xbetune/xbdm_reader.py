@@ -138,6 +138,36 @@ class Monitor:
             data.extend(chunk)
         return bytes(data)
 
+    def hash_running_xbe(self, path, expected_size, *, stopped=lambda:False):
+        """Hash backing file for the currently reported launch path only.
+        Bounded by local candidate size, 32 MiB and a transfer deadline.
+        Does not imply that every in-memory instruction matches disk.
+        """
+        import hashlib
+        path=validated_console_path(path,".xbe")
+        if type(expected_size)!=int or not 1<=expected_size<=32*1024*1024:
+            raise DebugError("Running XBE exceeds verification limit")
+        if self.running_image().casefold()!=path.casefold():
+            raise DebugError("Running title changed before file verification")
+        try:
+            self.sock.sendall(('getfile name="'+path+'"\r\n').encode("ascii"))
+            code,_=self.status()
+            if code!=203:raise DebugError("Running XBE retrieval refused or unsupported")
+            deadline=time.monotonic()+20
+            size=struct.unpack("<I",self._binary_exact(4,deadline))[0]
+            if size!=expected_size:
+                self.close()
+                # No further commands on a stream with an unread payload.
+                raise DebugError("Remote XBE length differs from local candidate")
+            h=hashlib.sha256()
+            while size:
+                if stopped():raise DebugError("Verification stopped")
+                chunk=self._binary_exact(min(size,65536),deadline)
+                h.update(chunk);size-=len(chunk)
+            return h.hexdigest()
+        except (OSError,DebugError):
+            self.close();raise
+
     def read_xbetune_ini(self, path, *, limit=4*1024*1024):
         """RDCP getfile, constrained to one generated INI and bounded bytes."""
         path = validated_console_path(path, ".ini")

@@ -49,6 +49,8 @@ def manifest_report(m,obs,hardware,identity=None):
     report["development_revision"]=DEVELOPMENT_REVISION
     delivery=obs.get("test_delivery")
     if delivery in ("ftp_readback","disc_prepared","manual_unverified"):report["test_delivery"]=delivery
+    from .launch_identity import STATES as launch_states
+    if obs.get("launch_identity") in launch_states:report["launch_identity"]=obs["launch_identity"]
     from .qualification import clean_control
     control=clean_control(m.get("diagnostic_control"))
     if control and report["stage"] in ("diagnostic-overlay-storage-only","diagnostic-overlay-hook-only"):report["diagnostic_control"]=control
@@ -282,6 +284,9 @@ def valid(r):
         if clean_control(r["diagnostic_control"])!=r["diagnostic_control"] or r["stage"] not in ("diagnostic-overlay-storage-only","diagnostic-overlay-hook-only"):return False
     if "development_revision" in r and (type(r["development_revision"])!=int or not 0<r["development_revision"]<10000000):return False
     if "test_delivery" in r and r["test_delivery"] not in ("ftp_readback","disc_prepared","manual_unverified"):return False
+    if "launch_identity" in r:
+        from .launch_identity import STATES as launch_states
+        if r["launch_identity"] not in launch_states:return False
     if "overlay_status" in r:
         from .overlay_status import clean_public
         if clean_public(r["overlay_status"])!=r["overlay_status"]:return False

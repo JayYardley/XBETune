@@ -71,7 +71,12 @@ class PipelineWorker(C.QThread):
                 self.done.emit(prepare(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="deploy":
                 from .xbox_deploy import deploy_current
-                self.done.emit(deploy_current(*args,approved=True,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
+                result=deploy_current(*args,approved=True,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                result["verification_host"]=args[2]
+                self.done.emit(result);return
+            if self.action=="verify_launch":
+                from .launch_identity import check
+                self.done.emit(check(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="launch":
                 self.done.emit(self.tool("xemu"));return
             if self.action=="create":
@@ -787,7 +792,7 @@ class AutomaticWindow(W.QMainWindow):
         elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
+        self.loading("Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
@@ -866,8 +871,17 @@ class AutomaticWindow(W.QMainWindow):
         self.record(outcome,audio=audio,when=stage,signal=signal,symptom=symptom)
     def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown",symptom=None,overlay_visibility="unknown"):
         if self.busy() or not self.session:return
+        kwargs=dict(audio=audio,environment=environment,when=when,signal=signal,symptom=symptom,overlay_visibility=overlay_visibility)
+        s=self.session;c=s.get("current") or {};d=c.get("deployment") or {}
+        host=d.get("verification_host")
+        if s.get("phase")=="test" and s["hardware"].get("bios")=="Cerbios debug" and host and not str(c.get("key","")).startswith("multi:"):
+            self.start_worker("verify_launch",(self.folder,copy.deepcopy(s),host),lambda state:self.record_observation(outcome,kwargs,state))
+            return
+        self.record_observation(outcome,kwargs,"not_checked")
+
+    def record_observation(self,outcome,kwargs,launch_identity):
         try:
-            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal,symptom=symptom,overlay_visibility=overlay_visibility)
+            r=P.report(self.folder,self.session,self.report_dir,outcome,launch_identity=launch_identity,**kwargs)
             self.render()
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
             else:

@@ -94,7 +94,7 @@ def current_manifest(folder,s):
         verify_control(folder,s,p,m)
     return p,m
 
-def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None,overlay_visibility="unknown"):
+def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None,overlay_visibility="unknown",launch_identity="not_checked"):
     if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before recording a result.")
     if outcome not in R.OUTCOMES or outcome in ("no_patch","unknown"):raise PipelineError("Choose a test result")
     phase=s["phase"]
@@ -115,6 +115,11 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test":
         from .qualification import delivery_evidence
         obs["test_delivery"]=delivery_evidence(s["current"],s["hardware"])
+        from .launch_identity import STATES
+        if launch_identity not in STATES:raise PipelineError("Invalid launch evidence")
+        if outcome=="works" and launch_identity in ("different_path","different_disk_bytes"):
+            raise PipelineError("The running Xbox executable does not match this test. Launch the prepared test and try again.")
+        obs["launch_identity"]=launch_identity
     from .gameplay_integrity import clean as clean_symptom
     if symptom is not None:
         if clean_symptom(symptom,outcome) is None:raise PipelineError("Invalid gameplay regression symptom")

@@ -131,6 +131,9 @@ def prepare_control(folder,s,control,x,packer,converter,progress,stopped,report_
         # and same INI bytes only. Manual/unverified delivery never blocks.
         if report_dir is not None:
             prior=[r for r in R.read_reports(report_dir) if r.get("source_sha256")==s["source_sha256"] and r.get("patched_sha256")==x.sha256() and r.get("diagnostic_control")==control and r.get("hardware")==s["hardware"] and (r.get("configuration_identity") or {}).get("ini_sha256")==((cfg or {}).get("sha256")) and r.get("test_delivery") in ("ftp_readback","disc_prepared")]
+            # Report IDs are random, not time ordered. Do not reuse a confirmed
+            # conflicting launch as evidence against this candidate.
+            prior=sorted((r for r in prior if r.get("launch_identity") not in ("different_path","different_disk_bytes")),key=lambda r:r.get("utc",""))
             if prior and prior[-1].get("outcome") in ("black_screen","freeze","crash"):
                 shutil.rmtree(directory);finish(folder,s,"An exact local diagnostic control previously failed; kept the clean patch.");return
         A.atomic(Path(str(out)+".xbetune-lab.json"),m)
