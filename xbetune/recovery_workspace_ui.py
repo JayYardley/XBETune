@@ -106,7 +106,7 @@ class RecoveryDialog(W.QDialog):
         try:
             ws=self.ws;phase=self.view["phase"]
             if phase=="prepare":
-                if self.confirm("Expert diagnostic approval","Confirm unused executable/writable storage and single-owner arena context for the selected recognized diagnostic. Use isolated game copies and backed-up saves."):
+                if self.confirm("Expert diagnostic approval","XBETune prepares verified diagnostic storage automatically, expanding the XBE when needed. Confirm the original-mode diagnostic test on an isolated game copy with backed-up saves. Unknown arena ownership remains a research risk."):
                     self.start(lambda:ws.prepare_arena(reviewed=True),lambda r:self.out.appendPlainText("Arena diagnostic prepared: "+str(ws.arena_root/"arena.xbe")))
             elif phase=="capture":
                 host=address(self.host.text());stage=self.view["stage"]
@@ -134,7 +134,7 @@ class RecoveryDialog(W.QDialog):
                 if not ok:return
                 self.start(lambda:ws.reduce(reviewed=True,trial_divisor=labels[label]),lambda r:self.out.appendPlainText("Isolated reduction exported: "+r["output"]))
             elif phase=="pair":
-                if self.confirm("Expert diagnostic approval","Confirm matching unused code/data storage and single-owner existing statistics buffer in both builds."):
+                if self.confirm("Expert diagnostic approval","XBETune prepares identical verified diagnostic placements, expanding both copies when needed. Existing statistics-buffer ownership remains a research risk. Test both copies at the original resolution."):
                     self.start(lambda:ws.prepare_pair(reviewed=True),lambda r:self.out.appendPlainText("Matching diagnostic pair prepared."))
             elif phase=="compare":
                 mode,ok=W.QInputDialog.getItem(self,"Next action","Choose",["Run / resume guided comparison","Retry smaller reduction from failed comparison","Investigate another arena","Combine independently tested arenas","Export combined 720p from completed session"],0,False)

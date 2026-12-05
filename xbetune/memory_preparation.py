@@ -37,15 +37,23 @@ def scan(x,res,s):
     for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary)):
         try:out[name]=fn(x,res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(name+": "+str(exc)[:160])
-    try:choices=recovery_workspace.ranked_arena_choices(x,res,out["ram_mib"])
+    try:choices=recovery_workspace.ranked_arena_choices(x,res,out["ram_mib"],include_expanded=True)
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         choices=[];errors.append("arena measurement: "+str(exc)[:160])
     out["eligible_arena_count"]=len(choices)
+    out["expanded_arena_count"]=sum(isinstance(c,(tuple,list)) and len(c)==5 and c[3] is None for c in choices)
+    out["memory_scan_revision"]=130
+    from . import frame_analysis,nv2a_dependencies,render_dependencies
+    out["performance_preparation"]={"status":"static_analysis_only","frame_pacing":None,"gpu":None,"render_dependencies":None}
+    for key,fn in (("frame_pacing",frame_analysis.summary),("gpu",nv2a_dependencies.summary),("render_dependencies",render_dependencies.inventory)):
+        try:out["performance_preparation"][key]=fn(res)
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(key+": "+str(exc)[:160])
+    out["performance_preparation"]["note"]="Original-mode timing and GPU dependency analysis. No measured performance improvement or blind timing edits."
     # Current guided capture is supported on real hardware with an XBDM
     # monitor. No new mandatory test if no verifiable probe can be placed.
     if choices:
         if s["hardware"].get("environment")=="original_xbox" and s["hardware"].get("bios")=="Cerbios debug":
-            out.update(status="awaiting_measurement",note="Recognized arena measurement available. Test original-mode memory use before authorizing reduction.")
+            out.update(status="awaiting_measurement",note="Recognized arena measurement available. XBETune can allocate its own RX/RW probe workspace. Test original-mode memory use before authorizing reduction.")
         else:
             out.update(status="measurement_requires_debugger",note="Recognized arena leads, but verified physical memory comparison requires a compatible debug monitor.")
     if errors:out["analysis_limits"]=errors

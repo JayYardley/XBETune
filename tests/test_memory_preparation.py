@@ -14,7 +14,7 @@ def test_memory_stage_follows_overlay_and_precedes_hd(monkeypatch,tmp_path):
     from xbetune import heap_inventory,arena_capacity,allocation_inventory
     for module in (heap_inventory,arena_capacity,allocation_inventory):
         monkeypatch.setattr(module,"summary",lambda *a:{"counts":{}})
-    monkeypatch.setattr(R,"ranked_arena_choices",lambda *a:[("arena_multi","lead",1,2,3)])
+    monkeypatch.setattr(R,"ranked_arena_choices",lambda *a,**kw:[("arena_multi","lead",1,2,3)])
     x=SimpleNamespace(sha256=lambda:s["source_sha256"])
     s["memory_preparation"]=M.scan(x,None,s)
     assert M.awaiting(s) and R.eligible(s)
@@ -31,10 +31,10 @@ def test_no_debugger_or_no_verified_arena_does_not_gate(monkeypatch):
         monkeypatch.setattr(module,"summary",lambda *a:{})
     s=state();s["baseline_overlay_result"]={"visibility":"visible"}
     x=SimpleNamespace(sha256=lambda:s["source_sha256"])
-    monkeypatch.setattr(R,"ranked_arena_choices",lambda *a:[])
+    monkeypatch.setattr(R,"ranked_arena_choices",lambda *a,**kw:[])
     s["memory_preparation"]=M.scan(x,None,s)
     assert not M.awaiting(s) and s["memory_preparation"]["status"]=="no_supported_reduction"
-    monkeypatch.setattr(R,"ranked_arena_choices",lambda *a:[1])
+    monkeypatch.setattr(R,"ranked_arena_choices",lambda *a,**kw:[1])
     s["hardware"]["bios"]="stock"
     s["memory_preparation"]=M.scan(x,None,s)
     assert s["memory_preparation"]["status"]=="measurement_requires_debugger"

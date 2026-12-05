@@ -44,10 +44,15 @@ def source_identity(x,res,descriptor_path):
     for k in ("call","cave","storage"):
         if type(d.get(k))!=int or not 0x10000<=d[k]<0x80000000:raise ValueError("Invalid diagnostic addresses")
     call,cave,storage=(d[k] for k in ("call","cave","storage"))
-    _,_,_,info=arena_multi.layout(x,res,call,cave,storage)
+    parent,analysis=x,res
+    if "expanded_parent_sha256" in d:
+        from . import probe_workspace
+        parent,analysis,code_va,data_va=probe_workspace.load(x,res,p.parent,"arena")
+        if parent.sha256()!=d["expanded_parent_sha256"] or (cave,storage)!=(code_va,data_va):raise ValueError("Expanded arena parent or placement differs")
+    _,_,_,info=arena_multi.layout(parent,analysis,call,cave,storage)
     if any(d.get(k)!=v for k,v in info.items()):raise ValueError("Descriptor does not identify the source arena")
     # Require the exact generated binary, with no unrelated byte changes.
-    generated=checked_session(x,arena_multi.recipes(x,res,call,cave,storage)).xbe
+    generated=checked_session(parent,arena_multi.recipes(parent,analysis,call,cave,storage)).xbe
     actual=Xbe.load(str(p.with_name(name)))
     if generated.sha256()!=actual.sha256() or actual.sha256()!=d.get("patched_sha256"):
         raise ValueError("Instrumented executable differs from the reproducible diagnostic")

@@ -19,7 +19,7 @@ def eligible(s):
             any(v.get("key")=="baseline" and v.get("outcome")=="works" for v in history) and
             any(v.get("key")!="baseline" and v.get("outcome") in ("black_screen","freeze","crash","slow","fmv") for v in history))
 
-def ranked_arena_choices(x,res,ram_mib):
+def ranked_arena_choices(x,res,ram_mib,*,include_expanded=False):
     """Rank only supported resize candidates, without claiming unused capacity.
 
     Before measurements, capacity is merely a theoretical bound. Require the
@@ -42,6 +42,10 @@ def ranked_arena_choices(x,res,ram_mib):
         if upper<H.PAGE:continue
         ranked[pairs[0][0]]=(-upper,-cap,len(pairs),a.call)
     choices=[v for v in arena_multi.suggestions(res,limit=128) if v[2] in ranked]
+    if include_expanded:
+        placed={v[2] for v in choices}
+        for first in ranked:
+            if first not in placed:choices.append(("arena_multi","Recognized arena — allocate diagnostic workspace",first,None,None))
     return sorted(choices,key=lambda v:ranked[v[2]])
 
 MAX_ARENAS=4
@@ -143,17 +147,27 @@ class Workspace:
         self.pair=trial/"pair"/"pair.json"
     def prepare_arena(self,*,reviewed=False):
         if reviewed is not True:raise ValueError("Expert verification of unused storage and single-owner arena required")
-        choices=ranked_arena_choices(self.x,self.res,self.ram)
+        choices=ranked_arena_choices(self.x,self.res,self.ram,include_expanded=True)
         if not choices:raise ValueError("No supported multi-writer arena with available diagnostic storage")
         return self.prepare_at(self.arena_root,choices[0])
     def prepare_at(self,arena,choice):
         _,_,call,cave,storage=choice
+        parent,res=self.x,self.res
+        expanded=cave is None and storage is None
+        if expanded:
+            from . import probe_workspace
+            matches=[(a,p) for a,p in arena_multi.groups(self.x,self.res) if p[0][0]==call]
+            if len(matches)!=1:raise ValueError("Arena writer identity changed")
+            a,pairs=matches[0]
+            n=len(arena_multi.payloads(call,call,a.base,a.cursor,a.end,a.capacity,pairs)[0])
+            parent,res,cave,storage=probe_workspace.create(self.x,self.res,arena,"arena",n,arena_multi.size(len(pairs)))
         addresses=(call,cave,storage)
-        _,_,_,info=arena_multi.layout(self.x,self.res,*addresses)
-        session=checked_session(self.x,arena_multi.recipes(self.x,self.res,*addresses))
+        _,_,_,info=arena_multi.layout(parent,res,*addresses)
+        session=checked_session(parent,arena_multi.recipes(parent,res,*addresses))
         output=arena/"arena.xbe"
         descriptor=arena/"arena.xbe.xbetune-probe.json"
         d=stage_probe.descriptor(self.x,session.xbe,output,*addresses,"arena_multi",pair_info=info)
+        if expanded:d["expanded_parent_sha256"]=parent.sha256()
         made=[]
         try:
             with output.open("xb") as f:made.append(output);f.write(session.xbe.data)
@@ -187,7 +201,7 @@ class Workspace:
             if d!=self.root and d.name!=f"arena-{ids['first_writer']:08x}":raise ValueError("Arena directory identity changed")
             visited.add(ids["first_writer"])
         if len(visited)!=len(dirs):raise ValueError("Duplicate arena investigation")
-        return untested_arena(ranked_arena_choices(self.x,self.res,self.ram),visited)
+        return untested_arena(ranked_arena_choices(self.x,self.res,self.ram,include_expanded=True),visited)
     def next_arena(self,session_path=None,*,reviewed=False):
         if reviewed is not True:raise ValueError("Review the new arena diagnostic before exporting")
         choice=self.next_arena_option(session_path)
