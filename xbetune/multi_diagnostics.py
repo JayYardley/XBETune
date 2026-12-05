@@ -29,12 +29,12 @@ def merge_ini(records):
             raise PatchError("Duplicate or unexpected runtime INI section")
         values=H.read_values(data,key)
         consumer=q[key].get("runtime_consumer")
-        if consumer not in ("standard_debug_stream_v2","standard_debug_overlay_v3","standard_debug_metrics_v4"):
+        if consumer not in ("standard_debug_stream_v2","standard_debug_overlay_v3","standard_debug_metrics_v4","standard_debug_mode_v5"):
             raise PatchError("Unexpected runtime consumer")
         fields={k:str(v) for k,v in values.items()}
-        if consumer in ("standard_debug_overlay_v3","standard_debug_metrics_v4"):
+        if consumer in ("standard_debug_overlay_v3","standard_debug_metrics_v4","standard_debug_mode_v5"):
             flag=q[key].get("overlay_enabled")
-            if flag not in ("0","1"):raise PatchError("Invalid scoped overlay flag")
+            if flag not in (("0","1","2") if consumer=="standard_debug_mode_v5" else ("0","1")):raise PatchError("Invalid scoped overlay flag")
             fields["overlay_enabled"]=flag
         if consumer=="standard_debug_metrics_v4":
             from .overlay_metrics import parse_fields
@@ -52,7 +52,7 @@ def merge_ini(records):
     return raw
 
 def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helper=None,
-            packer="",reviewed=False,progress=lambda t:None,stopped=lambda:False,metric_controls=False):
+            packer="",reviewed=False,progress=lambda t:None,stopped=lambda:False,metric_controls=False,mode_controls=False):
     if reviewed is not True or not A.confirmed_baseline(session) or session.get("phase")!="test":
         raise PatchError("Reviewed diagnostic preparation requires a confirmed clean game test")
     folder=Path(folder).resolve();out=Path(out)
@@ -86,7 +86,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             try:
                 v=S.export_reviewed(src,control,relative_xbe=rel,ini_name=ini_name,mode=mode,
                     heartbeat=heartbeat,ledger=ledger,helper=helper,hardware=hardware,
-                    reviewed=True,progress=progress,stopped=stopped,ini_overlay=metric_controls,metric_controls=metric_controls)
+                    reviewed=True,progress=progress,stopped=stopped,ini_overlay=metric_controls or mode_controls,metric_controls=metric_controls,mode_controls=mode_controls)
             except (PatchError,ValueError) as exc:
                 if stopped():raise PatchError("Cancelled")
                 record["reason"]=str(exc)[:1000];results.append(record);continue
@@ -100,7 +100,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             data=C.verify(control/"combined",{"name":ini_name,"sha256":m["ini_sha256"]})
             records.append((data,m["configuration"]))
             record.update(status="instrumented",ledger=v["ledger"],reason=v.get("ledger_unavailable_reason") or "",
-                          ini_overlay_control=bool(v.get("ini_overlay_control")),metric_controls=bool(v.get("metric_controls")),
+                          ini_overlay_control=bool(v.get("ini_overlay_control")),metric_controls=bool(v.get("metric_controls")),mode_controls=bool(v.get("mode_controls")),
                           controls={stage:e[key] for stage,key in zip(STAGES,KEYS)})
             results.append(record);prepared[rel]=(control,e)
         if not prepared:
@@ -182,4 +182,4 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
     return {"schema":"xbetune-multi-diagnostics-export-v1","output_directory":str(out),
             "instrumented":len(prepared),"retained":len(rows)-len(prepared),"members":results,
             "media":{"ready":sum(r["status"]=="ready" for r in controls),"changed_files_ready":sum(r["status"]=="changed_files_ready" for r in controls),"controls":controls},
-            "ini_overlay_control":any(r.get("ini_overlay_control") for r in results),"metric_controls":any(r.get("metric_controls") for r in results),"guest_verified":False}
+            "ini_overlay_control":any(r.get("ini_overlay_control") for r in results),"metric_controls":any(r.get("metric_controls") for r in results),"mode_controls":any(r.get("mode_controls") for r in results),"guest_verified":False}

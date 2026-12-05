@@ -32,6 +32,7 @@ class IniWindow(W.QWidget):
         for n,name in enumerate(("Original timing","Correct CPU timing","Firmware already compensates")):self.mode.addItem(tr(name),n)
         form.addRow(tr("CPU timing"),self.mode)
         self.overlay_group=W.QGroupBox(tr("Diagnostic overlay — restart game to apply"));overlay_layout=W.QVBoxLayout(self.overlay_group)
+        self.overlay_mode=W.QComboBox();self.overlay_mode.addItems([tr("None"),tr("Basic"),tr("Advanced")]);self.overlay_mode.currentIndexChanged.connect(self.edited);overlay_layout.addWidget(self.overlay_mode);self.overlay_mode.hide()
         self.overlay_controls={}
         for key,label in (("overlay_enabled","Enable overlay"),("show_fps","FPS"),("show_memory","Memory"),("show_frame_time","Frame timing and graph"),("show_framebuffer","Framebuffer estimate"),("show_allocator_failures","Allocator failures"),("show_debugger_status","Debugger connection indicator")):
             field=W.QCheckBox(tr(label));self.overlay_controls[key]=field;overlay_layout.addWidget(field);field.toggled.connect(self.edited)
@@ -75,7 +76,9 @@ class IniWindow(W.QWidget):
             if self.doc.members[self.active]["kind"]=="hardware":
                 self.doc.set_hardware(self.active,self.hardware_values())
                 keys=self.doc.members[self.active].get("overlay_controls",())
-                if keys:self.doc.set_overlay(self.active,{k:int(self.overlay_controls[k].isChecked()) for k in keys})
+                if keys:
+                    if self.doc.members[self.active]["consumer"]=="standard_debug_mode_v5":self.doc.set_overlay(self.active,{"overlay_enabled":self.overlay_mode.currentIndex()})
+                    else:self.doc.set_overlay(self.active,{k:int(self.overlay_controls[k].isChecked()) for k in keys})
             else:self.doc.set_diagnostic(self.active,int(self.enabled.isChecked()))
             self.changed_fields=False;return True
         except ValueError as exc:self.status.setText(str(exc));return False
@@ -93,8 +96,11 @@ class IniWindow(W.QWidget):
             self.stack.setCurrentIndex(0);self.preset.setCurrentIndex(0);self.show_values(self.doc.hardware(name))
             keys=meta.get("overlay_controls",());self.overlay_group.setVisible(bool(keys))
             values=self.doc.overlay_values(name) if keys else {}
+            three=meta["consumer"]=="standard_debug_mode_v5" and bool(keys)
+            self.overlay_mode.setVisible(three)
+            if three:self.overlay_mode.setCurrentIndex(values["overlay_enabled"])
             for key,control in self.overlay_controls.items():
-                control.setVisible(key in keys);control.setChecked(bool(values.get(key,0)))
+                control.setVisible(key in keys and not three);control.setChecked(bool(values.get(key,0)))
             self.note.setText(tr("Runtime hardware consumer: ")+meta["consumer"]+". "+I.binding_status(self.path.parent,name,meta,self.path.name)+". "+tr("These settings only affect patches with a matching installed consumer.")+(" "+tr("Invalid profile: showing stock fallback.") if self.doc.hardware_status(name)=="stock_fallback" and name not in self.doc.pending else ""))
         else:
             self.stack.setCurrentIndex(1);self.enabled.setChecked(str(self.doc.pending.get(name,{}).get("enabled",self.doc.values(name)["enabled"]))=="1")

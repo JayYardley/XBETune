@@ -19,7 +19,7 @@ PATCH_ID="diagnostic-config"
 def compile_payload(base,source=None,entry_name="xbt_load_enabled"):
     """Link trusted repository C source at its actual candidate address."""
     if not 0x10000<=base<0x7fff0000:raise PatchError("Invalid runtime link address")
-    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory","xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay","xbt_load_standard_debug_metrics"):raise PatchError("Unknown runtime entry")
+    if entry_name not in ("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory","xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay","xbt_load_standard_debug_metrics","xbt_load_standard_debug_mode"):raise PatchError("Unknown runtime entry")
     from . import runtime_payload_bundle as B
     # CI builds the trusted relocatable bundle before packaging. Explicit
     # developer source overrides keep the independent native linker path.
@@ -82,10 +82,11 @@ def trampoline(va,target,entry,slots,storage,blob_va,blob_len,path_va,scratch_va
     c.emit(b"\xe9"+_rel32(va+len(c.data),target))
     return c.finish()
 
-def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False,standard_debug=False,workspace_journal=None,ini_overlay=False,metric_controls=False):
+def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=None,extend_kernel=False,data_header=None,data_va=None,timing_va=None,timing_read_va=None,timing_reviewed=False,relocate_headers=False,import_review=None,memory_telemetry=False,standard_debug=False,workspace_journal=None,ini_overlay=False,metric_controls=False,mode_controls=False):
     if not reviewed:raise PatchError("Explicit review of passive initialization and unused code cave required")
     if xbe.build_type not in ("retail","debug"):raise PatchError("Unsupported XBE build type")
     timing_original=None
+    if mode_controls and (not ini_overlay or metric_controls):raise PatchError("Three-mode controls require their own startup ABI")
     if metric_controls and not ini_overlay:raise PatchError("Metric controls require the startup visibility gate")
     if ini_overlay and not standard_debug:raise PatchError("INI overlay gate requires standard startup diagnostics")
     if standard_debug and timing_va is not None:raise PatchError("Passive standard diagnostics and timing correction are separate experiments")
@@ -192,7 +193,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     # Reserve a fixed prefix for the trampoline; link body at actual VA.
     if timing_va is not None and storage<timing_va+4 and timing_va<scratch_va+scratch_bytes:
         raise PatchError("Timing divisor overlaps runtime storage")
-    entry_name="xbt_load_standard_debug_metrics" if metric_controls else "xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream" if standard_debug else "xbt_load_enabled_and_memory" if memory_telemetry else "xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled"
+    entry_name="xbt_load_standard_debug_mode" if mode_controls else "xbt_load_standard_debug_metrics" if metric_controls else "xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream" if standard_debug else "xbt_load_enabled_and_memory" if memory_telemetry else "xbt_load_timing_hz" if timing_va is not None else "xbt_load_enabled"
     body,entry=compile_payload(cave_va+256,source,entry_name)
     stub=trampoline(cave_va,target,entry,info["kernel_slots"],storage,blob_va,len(blob),path_va,scratch_va,timing_va,timing_original,memory_telemetry,scratch_bytes)
     if len(stub)>256:raise PatchError("Runtime trampoline exceeds reserved prefix")
@@ -234,7 +235,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     if memory_telemetry:manifest.update(memory_success_va=storage+12,total_pages_va=storage+16,available_pages_va=storage+20)
     if standard_debug:
         manifest.pop("enabled_va")
-        manifest.update(standard_debug_version=4 if metric_controls else 3 if ini_overlay else 2,diagnostic_budget=budget,ini_bytes_va=storage+4,hardware_values_va=storage+24,ini_crc32_va=storage+40,debug_magic_va=storage+44,
+        manifest.update(standard_debug_version=5 if mode_controls else 4 if metric_controls else 3 if ini_overlay else 2,diagnostic_budget=budget,ini_bytes_va=storage+4,hardware_values_va=storage+24,ini_crc32_va=storage+40,debug_magic_va=storage+44,
                         telemetry_bytes=data_prefix,code_bytes=len(code),code_sha256=hashlib.sha256(code).hexdigest(),hardware_clock_change=False)
         if ini_overlay:manifest["overlay_enabled_va"]=storage+48
         if metric_controls:manifest["overlay_metrics_va"]=storage+52
@@ -246,7 +247,7 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
 
 def export(directory,result,manifest,enabled=1,hardware=None):
     """Separate experimental artifact; original XBE and game are untouched."""
-    if enabled not in (0,1):raise PatchError("Diagnostic enabled must be 0 or 1")
+    if type(enabled)!=int or enabled not in ((0,1,2) if manifest.get("standard_debug_version")==5 else (0,1)):raise PatchError("Invalid diagnostic startup mode")
     if hashlib.sha256(result).hexdigest()!=manifest["patched_sha256"]:raise PatchError("Candidate bytes differ")
     d=manifest["configuration"]
     if R.encode(d) not in result:raise PatchError("Candidate has no matching runtime identity")
@@ -254,12 +255,12 @@ def export(directory,result,manifest,enabled=1,hardware=None):
     folder.mkdir(parents=True,exist_ok=False)
     try:
         exe=folder.joinpath(*d["path"].split("/"));exe.parent.mkdir(parents=True,exist_ok=True);exe.write_bytes(result)
-        if not manifest["diagnostic_only"] or manifest.get("standard_debug_version") in (1,2,3,4):
+        if not manifest["diagnostic_only"] or manifest.get("standard_debug_version") in (1,2,3,4,5):
             from .hardware_config import validate,stock
             values=validate(stock() if hardware is None else hardware)
             from .overlay_metrics import ini_fields
             version=manifest.get("standard_debug_version")
-            ini=("["+d["section"]+"]\n"+"".join(k+"="+str(v)+"\n" for k,v in values.items())+(ini_fields(enabled=enabled) if version==4 else "")+(("overlay_enabled="+str(enabled)+"\nruntime_consumer=standard_debug_overlay_v3\n") if version==3 else "runtime_consumer=standard_debug_metrics_v4\n" if version==4 else "runtime_consumer=standard_debug_stream_v2\n" if manifest.get("standard_debug_version")==2 else "runtime_consumer=standard_debug_read_only\n" if manifest.get("standard_debug_version")==1 else "runtime_consumer=reviewed_timing_hz\n")).encode("ascii")
+            ini=("["+d["section"]+"]\n"+"".join(k+"="+str(v)+"\n" for k,v in values.items())+(ini_fields(enabled=enabled) if version==4 else "")+(("overlay_enabled="+str(enabled)+"\nruntime_consumer=standard_debug_overlay_v3\n") if version==3 else "# Diagnostic Overlay 0 = None, 1 = Basic, 2 = Advanced\noverlay_enabled = "+str(enabled)+"\nruntime_consumer=standard_debug_mode_v5\n" if version==5 else "runtime_consumer=standard_debug_metrics_v4\n" if version==4 else "runtime_consumer=standard_debug_stream_v2\n" if manifest.get("standard_debug_version")==2 else "runtime_consumer=standard_debug_read_only\n" if manifest.get("standard_debug_version")==1 else "runtime_consumer=reviewed_timing_hz\n")).encode("ascii")
         else:
             if hardware is not None:raise PatchError("Diagnostic probe has no hardware consumer")
             ini=("["+d["section"]+"]\nenabled="+str(enabled)+"\n").encode("ascii")

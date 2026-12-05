@@ -22,10 +22,13 @@ class OptionalLedgerUnavailable(PatchError):
 def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
             mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
             width=640,height=480,scale=2,origin_x=16,origin_y=16,
-            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False):
+            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False,mode_controls=False):
+    if mode_controls and (not ini_overlay or metric_controls):raise PatchError("Three-mode controls require separate startup ABI")
     if metric_controls and not ini_overlay:raise PatchError("Metric controls need startup INI support")
     if reviewed is not True:raise PatchError("Explicit initialization, presentation ABI and loader review required")
-    if mode not in C.LIMITS or type(heartbeat)!=bool or type(ledger)!=bool:raise PatchError("Invalid overlay selection")
+    if mode not in (C.MODES if mode_controls else C.LIMITS) or type(heartbeat)!=bool or type(ledger)!=bool:raise PatchError("Invalid overlay selection")
+    requested_mode=mode;live_default=C.MODES.index(mode) if mode_controls else None
+    if mode_controls:mode="advanced"
     src=Path(path)
     if not src.is_file() or src.stat().st_size>256*1024*1024:raise PatchError("Invalid local executable")
     original=src.read_bytes();x=Xbe(original)
@@ -51,15 +54,15 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
     if sum(v==181 for v in x.kernel_imports.values())!=1:raise PatchError("Memory statistics import is ambiguous")
     descriptor=R.encode(info["descriptor"])
-    body,_=J.compile_payload(0x11000+256,entry_name="xbt_load_standard_debug_metrics" if metric_controls else "xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream")
+    body,_=J.compile_payload(0x11000+256,entry_name="xbt_load_standard_debug_mode" if mode_controls else "xbt_load_standard_debug_metrics" if metric_controls else "xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream")
     runtime_code=256+len(body)
     runtime_data=(((56 if metric_controls else 52 if ini_overlay else 48)+len(descriptor)+15)&~15)+J.PATH_CAPACITY+R.STANDARD_STREAM_SCRATCH
     overlay_code=len(C.blob(call,target,clear,*slots,call,origin_x,origin_y,scale,
-                             mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=ini_overlay,gate_va=0x20030 if ini_overlay else None,metrics_va=0x20034 if metric_controls else None)[0])
+                             mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=ini_overlay,gate_va=0x20030 if ini_overlay else None,metrics_va=0x20034 if metric_controls else None,live_default=live_default)[0])
     if allocator:
         from .allocation_probe import blob as alloc_blob
         overlay_code+=len(alloc_blob(call,allocator[1],call,allocator[2]))
-    overlay_data=len(C.initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=ini_overlay))
+    overlay_data=len(C.initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=ini_overlay,live_default=live_default))
     parts=[("runtime-code","code",runtime_code),("overlay-code","code",overlay_code),
            ("runtime-data","data",runtime_data),("overlay-data","data",overlay_data)]
     ledger_identity=None
@@ -83,7 +86,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     def va(name):return locations[name]["va"]
     runtime,m=J.build(expanded,scan(expanded),path=relative_xbe,ini_name=ini_name,
                       call_va=init_call,cave_va=va("runtime-code"),data_va=va("runtime-data"),
-                      standard_debug=True,reviewed=True,workspace_journal=journal,ini_overlay=ini_overlay,metric_controls=metric_controls)
+                      standard_debug=True,reviewed=True,workspace_journal=journal,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls)
     if (m["source_sha256"]!=source_sha256 or m["configuration"]!=info["descriptor"] or
         m["code_bytes"]>runtime_code or m["diagnostic_budget"]["data_bytes"]>runtime_data):
         raise PatchError("Final linked runtime payload or identity differs from placement plan")
@@ -93,7 +96,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     if mode=="advanced" and C.allocator_candidate(rx,rr)!=allocator:
         raise PatchError("Runtime initialization changed the reviewed allocator identity")
     recs=C.recipes(rx,rr,call,va("overlay-code"),va("overlay-data"),clear,origin_x,origin_y,scale,
-                   C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=ini_overlay,gate_va=m.get("overlay_enabled_va"),metrics_va=m.get("overlay_metrics_va"))
+                   C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=ini_overlay,gate_va=m.get("overlay_enabled_va"),metrics_va=m.get("overlay_metrics_va"),live_default=live_default)
     for role in ("code","state"):
         matches=[r for r in recs if r.id.endswith("-"+role)]
         name="overlay-code" if role=="code" else "overlay-data"
@@ -126,6 +129,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
               "heartbeat":heartbeat,"mode":mode,"workspace_journal":journal,
               **({"ini_overlay_control":True,"overlay_gate_va":m["overlay_enabled_va"]} if ini_overlay else {}),
               **({"overlay_metrics_va":m["overlay_metrics_va"]} if metric_controls else {}),
+              **({"live_default":live_default,"requested_mode":requested_mode} if mode_controls else {}),
               **({"ledger_review":ledger_review} if ledger else {}),
               "overlay_review":{"call":call,"cave":va("overlay-code"),"state":va("overlay-data"),
                     "clear":clear,"width":width,"height":height,"mode":mode,"scale":scale,
@@ -156,7 +160,7 @@ def initialization_candidate(x,res):
 
 def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
                     relative_xbe=None,ini_name="xbetune.ini",hardware=None,progress=lambda t:None,
-                    stopped=lambda:False,runner=None,ini_overlay=False,metric_controls=False):
+                    stopped=lambda:False,runner=None,ini_overlay=False,metric_controls=False,mode_controls=False):
     """Separate portable research bundle with source, storage-only,
     runtime-only and combined controls. Never replace an active clean test.
     Each runtime-bearing control has its own manifest and INI."""
@@ -177,7 +181,7 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     def build_selected(with_ledger):
         return compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
             source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=with_ledger,helper=helper,
-            reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls)
+            reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls)
     ledger_note=None
     try:final,m,e,storage,runtime=build_selected(ledger)
     except OptionalLedgerUnavailable as exc:
@@ -195,8 +199,8 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
             file=root/name/Path(*relative_xbe.split("/"));file.parent.mkdir(parents=True);file.write_bytes(raw)
         runtime_m={k:v for k,v in m.items() if k not in ("shared_workspace","combined_overlay","guest_verified")}
         runtime_m["patched_sha256"]=e["runtime_only_sha256"]
-        J.export(root/"runtime-only",runtime,runtime_m,hardware=hardware)
-        J.export(root/"combined",final,m,hardware=hardware)
+        J.export(root/"runtime-only",runtime,runtime_m,hardware=hardware,enabled=e.get("live_default",1))
+        J.export(root/"combined",final,m,hardware=hardware,enabled=e.get("live_default",1))
         for name,expected in (("runtime-only",e["runtime_only_sha256"]),("combined",e["patched_sha256"])):
             manifest,_,_=load(root/name/"runtime-probe.json")
             if manifest["patched_sha256"]!=expected:raise PatchError("Runtime control readback differs")
@@ -207,7 +211,8 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
                    "patched_sha256":e["patched_sha256"],"overlay_review":e["overlay_review"],
                    **({"heartbeat_review":e["overlay_review"],"heartbeat_reviewed":True} if heartbeat else {}),
                    **({"overlay_observability":True,"overlay_gate_va":e["overlay_gate_va"]} if ini_overlay else {}),
-                   **({"overlay_metrics_va":e["overlay_metrics_va"]} if metric_controls else {}),"mode":mode,"runtime_manifest_up":relative_xbe.count("/"),**({"ledger_review":e["ledger_review"]} if ledger else {})}
+                   **({"overlay_metrics_va":e["overlay_metrics_va"]} if metric_controls else {}),
+                   **({"live_default":e["live_default"]} if mode_controls else {}),"mode":e["mode"],"runtime_manifest_up":relative_xbe.count("/"),**({"ledger_review":e["ledger_review"]} if ledger else {})}
             Path(str(exe)+".xbetune-overlay-tool.json").write_text(json.dumps(local,indent=2),encoding="utf-8")
         if ledger:
             from .stage_probe import descriptor
@@ -229,5 +234,5 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
             "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
-            "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,"metric_controls":metric_controls,
+            "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,"metric_controls":metric_controls,"mode_controls":mode_controls,
             "controls":["clean","storage-only","runtime-only","combined"]}

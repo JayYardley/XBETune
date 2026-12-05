@@ -66,7 +66,7 @@ class Document:
                 if all(k in values for k in H.FIELDS):
                     consumer=values.get("runtime_consumer","unknown")
                     controls=()
-                    if consumer in ("standard_debug_overlay_v3","standard_debug_metrics_v4") and "overlay_enabled" in values:
+                    if consumer in ("standard_debug_overlay_v3","standard_debug_metrics_v4","standard_debug_mode_v5") and "overlay_enabled" in values:
                         controls=("overlay_enabled",)
                         if consumer=="standard_debug_metrics_v4" and all(k in values for k in M.KEYS):controls+=M.KEYS
                         elif consumer=="standard_debug_metrics_v4":controls=()
@@ -96,14 +96,16 @@ class Document:
         keys=self.members[name].get("overlay_controls",())
         if not keys:raise ConfigError("No supported overlay controls in this runtime section.")
         raw={**self.values(name),**self.pending.get(name,{})}
+        if self.members[name]["consumer"]=="standard_debug_mode_v5":return {"overlay_enabled":int(raw["overlay_enabled"]) if str(raw["overlay_enabled"]) in ("0","1","2") else 0}
         return {k:int(str(raw[k])=="1") for k in keys}
     def set_overlay(self,name,values):
         keys=self.members[name].get("overlay_controls",())
-        if not keys or set(values)!=set(keys) or any(type(v)!=int or v not in (0,1) for v in values.values()):raise ConfigError("Invalid overlay display settings.")
+        allowed=(0,1,2) if self.members[name]["consumer"]=="standard_debug_mode_v5" else (0,1)
+        if not keys or set(values)!=set(keys) or any(type(v)!=int or v not in allowed for v in values.values()):raise ConfigError("Invalid overlay display settings.")
         self.pending.setdefault(name,{}).update(values)
     def reader_limit(self):
         # A shared INI must obey the smallest installed reader limit.
-        legacy=any(m["kind"]=="diagnostic" or m["consumer"] not in ("not_installed","unknown","standard_debug_stream_v2","standard_debug_overlay_v3","standard_debug_metrics_v4") for m in self.members.values())
+        legacy=any(m["kind"]=="diagnostic" or m["consumer"] not in ("not_installed","unknown","standard_debug_stream_v2","standard_debug_overlay_v3","standard_debug_metrics_v4","standard_debug_mode_v5") for m in self.members.values())
         return CURRENT_READER_BYTES if legacy else MAX_BYTES
     def set_diagnostic(self,name,enabled):
         if self.members[name]["kind"]!="diagnostic" or type(enabled)!=int or enabled not in (0,1):raise ConfigError("Invalid diagnostic setting.")

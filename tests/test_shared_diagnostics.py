@@ -145,3 +145,20 @@ def test_optional_ledger_preflight_fallback_keeps_runtime_overlay(tmp_path,monke
     assert not result["ledger"] and result["ledger_unavailable_reason"]=="No matching release site"
     assert (out/"combined/default.xbe").is_file()
     assert p.read_bytes()==(out/"clean/default.xbe").read_bytes()
+
+
+@pytest.mark.skipif(not BUNDLE.is_file() and (not sys.platform.startswith("linux") or not shutil.which("gcc")),reason="Verified runtime bundle or Linux i386 compiler required")
+@pytest.mark.parametrize("mode,number",[("none",0),("basic",1),("advanced",2)])
+def test_three_mode_bundle(tmp_path,monkeypatch,mode,number):
+    import json
+    from xbetune import diag_overlay_patcher
+    raw=input_fixture();p=tmp_path/"original.xbe";p.write_bytes(raw)
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    monkeypatch.setattr(S,"Analyzer",lambda x,**kw:SimpleNamespace(run=lambda:analysis(x)))
+    monkeypatch.setattr(S,"initialization_candidate",lambda *a:0x11000)
+    monkeypatch.setattr(diag_overlay_patcher,"dimensions",lambda *a:(640,480))
+    out=tmp_path/"controls";r=S.export_reviewed(p,out,relative_xbe="default.xbe",helper=helper,runner=fake,reviewed=True,mode=mode,ini_overlay=True,mode_controls=True)
+    m,_,size=load(out/"combined/runtime-probe.json");assert size==52 and m["standard_debug_version"]==5
+    assert ("overlay_enabled = "+str(number)).encode() in (out/"combined/xbetune.ini").read_bytes()
+    meta=json.loads((out/"combined/default.xbe.xbetune-overlay-tool.json").read_text());assert meta["live_default"]==number and meta["overlay_review"]["mode"]=="advanced"
+    assert r["mode_controls"] and not r["guest_verified"]

@@ -85,3 +85,12 @@ def test_scoped_overlay_edits_preserve_hardware_and_comments():
     assert edited.raw.startswith(b"; retained\n")
     assert d.reader_limit()==I.MAX_BYTES
     with pytest.raises(C.ConfigError):d.set_overlay(names[0],{"show_fps":0})
+
+
+def test_three_mode_startup_ini():
+    from xbetune.runtime_config import descriptor
+    name=descriptor("default.xbe","a"*64,"hardware-profile","xbetune.ini")["section"]
+    raw=("["+name+"]\n"+"".join(f"{k}={v}\n" for k,v in H.stock().items())+"# Diagnostic Overlay 0 = None, 1 = Basic, 2 = Advanced\noverlay_enabled = 2\nruntime_consumer=standard_debug_mode_v5\n").encode()
+    d=I.Document(raw);assert d.overlay_values(name)=={"overlay_enabled":2}
+    d.set_overlay(name,{"overlay_enabled":0});assert b"overlay_enabled = 0" in d.render()
+    with pytest.raises(C.ConfigError):d.set_overlay(name,{"overlay_enabled":3})
