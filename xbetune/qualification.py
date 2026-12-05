@@ -1,9 +1,8 @@
-"""Independent qualification of clean patch, exact workspace and each hook.
+"""Complete overlay first, independent failure isolation when necessary.
 
-The active drawing candidate cannot be transferred or reported while pending.
 Each control is reconstructed from the already verified final overlay, and
-its XBE and INI are separately sealed. No drawing or allocation-hook edits
-are present in a hook-only test. The final drawing test remains experimental.
+its XBE and INI are separately sealed. A candidate released for testing is
+not hardware-qualified. Storage and no-drawing hooks isolate boot failures.
 """
 import copy, tempfile, shutil, json, struct
 from pathlib import Path
@@ -152,6 +151,21 @@ def controls(folder,s,path,meta):
         trial=checked_session(base,[recipe(state,bytes(raw)),recipe(code),recipe(row)])
         yield identity("hook",i),trial.xbe
 
+def promote_pending(folder,s):
+    """Resume old controls-first sessions without repeating working checks."""
+    from . import auto_pipeline as A
+    q=s.get("qualification_return") or {}
+    c=s.get("current") or {};pending=s.get("qualification_overlay")
+    if (not q or q.get("isolation_started") or not pending or not str(c.get("key","")).startswith(("overlay-storage:","overlay-hook:"))):return False
+    if any(r.get("outcome")!="works" and (r.get("diagnostic_control") or {}).get("overlay_sha256")==pending.get("sha256") for r in s.get("qualification_results",[])):return False
+    A.current_manifest(folder,s)
+    A.current_manifest(folder,{**s,"current":pending})
+    s["current"]=s.pop("qualification_overlay")
+    s["qualification_ready"]=pending["sha256"]
+    q["test_policy"]="overlay_first"
+    A.save(folder,s)
+    return True
+
 def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progress=lambda t:None,stopped=lambda:False):
     from . import auto_pipeline as A,overlay_status as S
     if not waiting(s):raise PatchError("Qualify the clean patch before preparing diagnostics")
@@ -169,6 +183,12 @@ def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progre
             finish(folder,s,note);return s,None
     if stopped():return s,None
     path,meta=A.current_manifest(folder,s)
+    # Construct and verify the complete candidate before making it available;
+    # no hardware claim follows from this permission to test.
+    if not q.get("isolation_started"):
+        q["test_policy"]="overlay_first"
+        s["qualification_ready"]=meta["patched_sha256"];A.save(folder,s)
+        return s,None
     try:
         for control,x in controls(folder,s,path,meta):
             if stopped():return s,None
@@ -185,7 +205,7 @@ def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progre
         saved=A.load(folder)
         if not waiting(saved):raise
         s.clear();s.update(saved);finish(folder,s,"Optional diagnostics could not be independently qualified: "+str(exc)[:200]);return s,None
-    s["qualification_ready"]=meta["patched_sha256"];A.save(folder,s)
+    finish(folder,s,"Storage and individual no-drawing hooks worked. The complete overlay still failed; rendering or combined hooks require further investigation.")
     return s,None
 
 def prepare_control(folder,s,control,x,packer,converter,progress,stopped,report_dir=None):
@@ -260,5 +280,5 @@ def record_control(folder,s,report_dir,m,outcome,obs):
     s.setdefault("qualification_results",[]).append({"stage":m["stage"],"sha256":m["patched_sha256"],"diagnostic_control":control,"outcome":outcome,"report_id":r["report_id"]})
     if outcome=="works":
         s["current"]=s.pop("qualification_overlay");s.pop("qualification_ready",None);A.save(folder,s)
-    else:finish(folder,s,"Diagnostic "+control["kind"]+" failed. No drawing test will be offered; keep the working clean patch.")
+    else:finish(folder,s,"Diagnostic "+control["kind"]+" failed. Keep the working clean patch; the failed overlay is not hardware qualified.")
     return r

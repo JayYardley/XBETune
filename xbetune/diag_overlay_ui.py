@@ -107,9 +107,9 @@ class OverlayWindow(W.QWidget):
         if resume and not embedded:
             folder=self.settings.value("last_guided_overlay_folder","",type=str)
             if folder:
-                from .standalone_qualification import current
+                from .standalone_qualification import resume as resume_saved
                 try:
-                    info=current(folder)
+                    info=resume_saved(folder)
                     if info["status"] in ("awaiting_control","overlay_ready"):self.finished_result(info)
                 except (OSError,ValueError,KeyError,TypeError):pass
                 except Exception:pass # stale saved session; explicit Resume shows the error
@@ -168,10 +168,10 @@ class OverlayWindow(W.QWidget):
         if folder:self.start("batch",folder,paths)
     def continue_guided(self):
         if self.worker:return
-        from .standalone_qualification import current
+        from .standalone_qualification import resume
         folder=W.QFileDialog.getExistingDirectory(self,tr("Choose saved overlay test folder"),self.guided_folder or self.settings.value("last_guided_overlay_folder","",type=str))
         if not folder:return
-        try:self.finished_result(current(folder))
+        try:self.finished_result(resume(folder))
         except Exception as exc:self.error(str(exc))
     def open_test_files(self):
         if not self.info:return
@@ -223,7 +223,8 @@ class OverlayWindow(W.QWidget):
             self.setup.hide();self.test_panel.show();self.new_action.setEnabled(True)
             status=info["status"];rows=info["controls"];passed=sum(r["outcome"]=="works" for r in rows)
             self.test_progress.setRange(0,len(rows)+1);self.test_progress.setValue(passed+(status=="overlay_tested"));self.test_progress.setFormat(str(passed+(status=="overlay_tested"))+" / "+str(len(rows)+1)+" tests")
-            self.test_progress.show();self.test_file.setText(info.get("next_file") or "")
+            self.test_progress.setVisible(status=="awaiting_control")
+            self.test_file.setText(info.get("next_file") or "")
             self.test_file.setVisible(bool(info.get("next_file")));self.open_output.show()
             active=status in ("awaiting_control","overlay_ready")
             self.pass_btn.setVisible(active);self.fail_btn.setVisible(active);self.missing_btn.setVisible(status=="overlay_ready")
@@ -232,15 +233,15 @@ class OverlayWindow(W.QWidget):
                 self.test_title.setText(tr("Test ")+str(passed+1)+"/"+str(len(rows)+1)+" — "+tr("Storage compatibility" if passed==0 else "Presentation compatibility"))
                 self.test_note.setText(tr("Run the file shown above on your Xbox using a separate game copy. No overlay should appear yet. Report whether the game works normally."))
             elif status=="overlay_ready":
-                self.test_title.setText(tr("Final test — overlay"))
-                self.test_note.setText(tr("Run this file on your Xbox. Check gameplay and whether the overlay appears."))
+                self.test_title.setText(tr("Overlay ready to test"))
+                self.test_note.setText(tr("Run this complete patched XBE on your Xbox. Check gameplay and whether the overlay appears. If it fails, XBETune will select diagnostic tests automatically."))
             elif status=="overlay_tested":
                 result=info["final_outcome"]
                 self.test_title.setText(tr({"visible":"Overlay visible — test passed","missing":"Game works, overlay missing","failed":"Overlay test failed"}[result]))
-                self.test_note.setText(tr("Your result is saved. Original files are unchanged."))
+                self.test_note.setText(tr("Your result is saved. Original files are unchanged.")+("\n"+tr("Storage and individual hooks worked; the combined drawing candidate still failed.") if info.get("isolation_result") else ""))
             else:
                 self.test_title.setText(tr("Compatibility test failed"))
-                self.test_note.setText(tr("The drawing overlay was not released. Your original game is unchanged. Failed test: ")+str(info.get("failed_control","")))
+                self.test_note.setText(tr("Overlay not hardware qualified. Your original game is unchanged. Failed test: ")+str(info.get("failed_control","")))
             self.status.setText(tr("Result saved") if not active else tr("Ready for Xbox testing"))
             return
         if info.get("schema")=="xbetune-native-overlay-selftest-v1":

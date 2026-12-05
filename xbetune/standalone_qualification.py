@@ -1,8 +1,8 @@
 """Guided, original-resolution, independently qualified overlay export.
 
-No HD plan is generated. The exact storage-only parent and individual
-non-drawing hooks are offered before the drawing candidate. Results are
-user observations, not automatic hardware attestation.
+No HD plan is generated. Offer the complete drawing candidate first.
+Retain exact storage and no-drawing controls for failure isolation.
+Results are user observations, not automatic hardware attestation.
 """
 import json, shutil, tempfile, struct
 from pathlib import Path
@@ -86,7 +86,8 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
         files={suffix:digest(pending/(FINAL+suffix)) for suffix in SUFFIXES}
         manifest={"schema":SCHEMA,"revision":DEVELOPMENT_REVISION,"title":info["title"],"source_sha256":x.sha256(),"mode":mode,"requested_resolution":[w,h],"workspace_bytes":workspace_bytes,"controls":controls,"final_sha256":final["patched_sha256"],"final_files":files,"placement_evidence":meta["placement_evidence"],"status":"awaiting_control","next_file":PARENT_NAME,"active_backbuffer_verified":False}
         if stopped() or D.read_xbe(path).sha256()!=selected.sha256():raise PatchError("Cancelled or source changed")
-        atomic(folder/MANIFEST,manifest)
+        manifest["test_policy"]="overlay_first"
+        publish(folder,manifest)
         return view(folder,manifest)
     except Exception:
         shutil.rmtree(folder,ignore_errors=True);raise
@@ -111,7 +112,7 @@ def verify_file(p,expected):
     if p.is_symlink() or not p.is_file() or p.stat().st_size>256*1024*1024 or digest(p)!=expected:raise PatchError("Test file missing or changed: "+p.name)
 
 def view(folder,m):
-    return {**m,"folder":str(folder),"next_file":m.get("next_file"),"notes":["Use a separate game copy at its normal resolution. Rename only the currently selected test to default.xbe if necessary. Do not change the original.","Storage and individual hook tests must look exactly like the original; no overlay should appear.","After every successful control, select Continue guided overlay test. Stop if any test fails."]}
+    return {**m,"folder":str(folder),"next_file":m.get("next_file"),"notes":["Use a separate game copy at its normal resolution. Rename only the currently selected test to default.xbe if necessary. Do not change the original.","The complete overlay is experimental. Non-drawing controls are retained for failure isolation.","Report the actual result. A boot or file verification is not proof of overlay visibility."]}
 
 def current(folder):
     return view(folder,read(folder))
@@ -130,7 +131,14 @@ def record(folder,outcome):
     if i+1<len(rows):
         m["next_file"]=rows[i+1]["file"]
         atomic(folder/MANIFEST,m);return view(folder,m)
-    # Only publish the active overlay after every exact control has passed.
+    if m.get("initial_overlay_outcome")=="failed":
+        m.update(status="overlay_tested",next_file=None,final_outcome="failed",isolation_result="storage_and_individual_hooks_booted")
+        atomic(folder/MANIFEST,m);return view(folder,m)
+    publish(folder,m)
+    return view(folder,m)
+
+def publish(folder,m):
+    """Publish a separate, statically verified experimental overlay."""
     pending=folder/".pending"
     if pending.is_symlink() or not pending.is_dir():raise PatchError("Missing pending overlay")
     for suffix,h in m["final_files"].items():verify_file(pending/(FINAL+suffix),h)
@@ -149,11 +157,30 @@ def record(folder,outcome):
     return view(folder,m)
 
 
+def resume(folder):
+    """Upgrade an unfinished controls-first session only before a failure."""
+    folder=Path(folder);m=read(folder)
+    if (m["status"]=="awaiting_control" and m.get("test_policy")!="overlay_first"
+        and not m.get("initial_overlay_outcome") and all(r["outcome"]!="failed" for r in m["controls"])):
+        for r in m["controls"]:verify_file(folder/r["file"],r["sha256"])
+        m["test_policy"]="overlay_first"
+        publish(folder,m)
+    return view(folder,m)
+
+
 def record_final(folder,outcome):
     """A user result, not inferred from a successful boot or static bytes."""
     folder=Path(folder);m=read(folder)
-    if m["status"]!="overlay_ready" or outcome not in ("visible","missing","failed") or any(r["outcome"]!="works" for r in m["controls"]):raise PatchError("No final overlay test awaiting a result")
+    first=m.get("test_policy")=="overlay_first"
+    if m["status"]!="overlay_ready" or outcome not in ("visible","missing","failed") or (not first and any(r["outcome"]!="works" for r in m["controls"])):raise PatchError("No final overlay test awaiting a result")
     for suffix,h in m["final_files"].items():verify_file(folder/(FINAL+suffix),h)
+    if first and outcome=="failed":
+        for r in m["controls"]:verify_file(folder/r["file"],r["sha256"])
+        pending=next((r for r in m["controls"] if r["outcome"]!="works"),None)
+        if pending:
+            m.update(status="awaiting_control",initial_overlay_outcome="failed",next_file=pending["file"],visibility_user_reported="unknown")
+            atomic(folder/MANIFEST,m);return view(folder,m)
+        m["isolation_result"]="storage_and_individual_hooks_booted"
     m.update(status="overlay_tested",final_outcome=outcome,next_file=None,
              visibility_user_reported=outcome if outcome in ("visible","missing") else "unknown")
     atomic(folder/MANIFEST,m)

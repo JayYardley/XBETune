@@ -225,6 +225,8 @@ class AutomaticWindow(W.QMainWindow):
         s=P.load(folder)
         if s["phase"]=="test":P.current_manifest(folder,s)
         self.lock_folder(folder);self.folder=Path(folder);self.session=s;self.analysis=None
+        from .qualification import promote_pending
+        promote_pending(folder,s)
         if P.can_resume_development(s):P.resume_development(folder,s)
         settings().setValue("auto_last_session",str(self.folder));self.render()
         if s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
@@ -353,7 +355,7 @@ class AutomaticWindow(W.QMainWindow):
             if c["key"].startswith(("overlay-storage:","overlay-hook:")):
                 storage=c["key"].startswith("overlay-storage:")
                 self.title.setText(tr("Diagnostic storage compatibility test" if storage else "Diagnostic presentation hook test"))
-                self.description.setText(tr("No overlay is expected in this test. Check whether the game starts and plays normally. If it does, choose Something worked to continue."))
+                self.description.setText(tr("Isolating a failed overlay. No overlay is expected in this test. Report whether the game starts and plays normally."))
                 self.result_controls();self.more_test_actions(output=output);self.patch_visual();return
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
@@ -364,7 +366,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Testing overlay — separate diagnostic copy"))
-                self.description.setText(tr("Test this diagnostic copy. Check that the overlay appears, values update and gameplay is correct. XBETune will return to the clean comparison after recording the result locally."))
+                self.description.setText(tr("Test the complete experimental overlay. Check that it appears, values update and gameplay is correct. If the game fails, XBETune will isolate the cause automatically."))
                 self.button("Something didn’t work",self.choose_failure,True)
                 self.button("Something worked",self.choose_overlay_success)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()

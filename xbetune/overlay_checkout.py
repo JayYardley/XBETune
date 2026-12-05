@@ -207,7 +207,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             s["current"]["overlay_status"]["storage_backend"]="shared_workspace" if workspace_journal else "existing_workspace" if existing else "legacy_padding"
             from .sdk_profile import profile,label
             s["current"]["overlay_status"]["sdk_profile"]=label(profile(x))
-        if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
+        if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control if failure isolation is needed; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         # Seal pending status in the same save as the drawing variant.
         if s.get("qualification_return"):s.pop("qualification_ready",None)
@@ -281,5 +281,15 @@ def record(folder,s,report_dir,m,outcome,obs):
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
     if s.get("qualification_return"):
         s.setdefault("qualification_results",[]).append({"stage":STAGE,"sha256":m["patched_sha256"],"parent_sha256":m["testing_overlay"]["parent_sha256"],"outcome":outcome,"visibility":obs.get("overlay_visibility","unknown"),"report_id":r["report_id"]})
-    restore_clean(folder,s)
+    q=s.get("qualification_return")
+    # Missing overlay with otherwise working gameplay is a visibility issue,
+    # not evidence of loader failure. Preserve that observation instead of
+    # making the user prove that an empty workspace can boot.
+    if (q and q.get("test_policy")=="overlay_first" and not q.get("isolation_started")
+        and obs.get("overlay_visibility")!="missing" and outcome in ("black_screen","freeze","crash")):
+        q["isolation_started"]=True
+        s.pop("qualification_ready",None)
+        s["message"]="Complete overlay failed. Automatically isolating storage and presentation hooks."
+        A.save(folder,s)
+    else:restore_clean(folder,s)
     return r
