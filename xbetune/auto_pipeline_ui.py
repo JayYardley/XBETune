@@ -271,8 +271,10 @@ class AutomaticWindow(W.QMainWindow):
             self.title.setText(tr("Your game test is ready"));self.description.setText(tr(c["media_note"])+"\n"+tr("Missing references were skipped. Only eligible patches were applied."))
             self.output.setText(str(output));self.output.show()
             if c.get("disc"):self.button("Launch test in xemu",self.launch_xemu,True)
+            elif c.get("incremental") and s["hardware"].get("environment")=="original_xbox":
+                self.button("Transfer test files to Xbox…",self.deploy_xbox,True)
             else:self.button("Open changed files" if c.get("incremental") else "Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
-            self.result_controls();self.more_test_actions(multi=True,output=output)
+            self.patch_visual();self.result_controls();self.more_test_actions(multi=True,output=output)
             return
         if phase in ("complete","exhausted","blocked") and coverage:
             self.title.setText(tr("Game test results"));self.description.setText(s.get("message",""))
@@ -313,9 +315,10 @@ class AutomaticWindow(W.QMainWindow):
             if can_transfer:
                 self.button("Transfer test files to Xbox…" if c.get("incremental") else "Transfer test game to Xbox…",self.deploy_xbox,True)
                 if c.get("deployment") and c["deployment"].get("patched_sha256")==c["sha256"]:
-                    self.output.setText(str(output)+"\nXbox: "+c["deployment"]["remote_path"]+"\\"+c["deployment"].get("launch_filename","default.xbe"))
+                    self.output.setText(str(output)+"\nXbox: "+c["deployment"]["remote_path"]+"\\"+c["deployment"].get("launch_filename","default.xbe")+(("\nBackup: "+c["deployment"]["backup_remote"]) if c["deployment"].get("replacement") else ""))
             elif c.get("disc"):self.button("Launch test in xemu",self.launch_xemu,True)
             else:self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
+            self.patch_visual()
             self.more_test_actions(output=output)
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
@@ -396,7 +399,9 @@ class AutomaticWindow(W.QMainWindow):
     def deploy_xbox(self):
         if self.busy() or not self.session or self.session["phase"]!="test":return
         from .xbox_deploy_ui import DeployDialog
-        d=DeployDialog(self,incremental=bool(self.session["current"].get("incremental")))
+        c=self.session["current"]
+        linked=str(c.get("key","")).startswith("multi:")
+        d=DeployDialog(self,incremental=bool(c.get("incremental")),linked=linked)
         if not d.exec() or not d.values:return
         args=(self.folder,copy.deepcopy(self.session),*d.values)
         d.values=None
@@ -406,7 +411,7 @@ class AutomaticWindow(W.QMainWindow):
         c=self.session["current"]
         if result["patched_sha256"]!=c["sha256"]:raise P.PipelineError("Deployment does not match current test")
         c["deployment"]=result;P.save(self.folder,self.session);self.render()
-        self.status.setText("All "+str(result["files_verified"])+" test files verified. Launch "+result.get("launch_filename","default.xbe")+" using the Xbox dashboard file manager.")
+        self.status.setText("All "+str(result["files_verified"])+" test files verified. Launch "+result.get("launch_filename","default.xbe")+" using the Xbox dashboard file manager."+(("\nBackup: "+result["backup_remote"]+" · PC: "+result["backup_local"]) if result.get("replacement") else ""))
 
     def measure_order(self):
         if self.busy() or not self.session:return
@@ -494,6 +499,13 @@ class AutomaticWindow(W.QMainWindow):
         note.setWordWrap(True);form.addRow(note)
         self.actions.addWidget(panel)
 
+    def patch_visual(self):
+        from .patch_summary_ui import panel
+        try:
+            widget=panel(self.folder,self.session,self)
+            if widget:self.actions.addWidget(widget)
+        except (OSError,ValueError,KeyError,TypeError):
+            note=W.QLabel("Patch details unavailable for this saved test.");self.actions.addWidget(note)
     def result_controls(self):
         self.button("Works — picture and gameplay look right",lambda:self.record("works"))
         self.button("Report a problem…",self.choose_failure)
@@ -516,6 +528,8 @@ class AutomaticWindow(W.QMainWindow):
         if output is not None:menu.addAction(tr("Open changed files" if c.get("incremental") else "Open test output"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))))
         if multi or (c.get("configuration") or {}).get("runtime_contract")==2:menu.addAction(tr("Save separate hardware INI revision…"),self.edit_hardware_ini)
         menu.addAction(tr("Executable details…"),self.show_executable_scope)
+        if c.get("deployment",{}).get("backup_local"):
+            menu.addAction(tr("Open PC backup folder"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(c["deployment"]["backup_local"])))
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)
         if not c.get("incremental") or not multi:
             menu.addAction(tr("Advanced diagnostic controls…"),lambda:self.show_overlay_dialog(multi))

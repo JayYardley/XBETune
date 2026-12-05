@@ -11,8 +11,8 @@ class DiscoveryWorker(QtCore.QThread):
         except Exception as e:self.failed.emit(str(e))
 
 class DeployDialog(W.QDialog):
-    def __init__(self,parent=None,*,incremental=False):
-        super().__init__(parent);self.incremental=incremental;self.values=None;self.worker=None;self.settings=QtCore.QSettings("xbetune","xbetune");self.setWindowTitle("Transfer test game to Xbox")
+    def __init__(self,parent=None,*,incremental=False,linked=False):
+        super().__init__(parent);self.incremental=incremental;self.linked=linked;self.values=None;self.worker=None;self.settings=QtCore.QSettings("xbetune","xbetune");self.setWindowTitle("Transfer test game to Xbox")
         v=W.QVBoxLayout(self)
         note=W.QLabel("Enable FTP in your Xbox dashboard. Use a trusted local network only: FTP is unencrypted. "+("Choose the existing matching game folder. Only the versioned XBE and static INI are added; the original executable is checked and never replaced. Do not modify the destination during transfer." if incremental else "A fresh test folder is created inside the selected existing destination. Files are read back and checked."));note.setWordWrap(True);v.addWidget(note)
         form=W.QFormLayout()
@@ -28,12 +28,27 @@ class DeployDialog(W.QDialog):
             self.user.setText(str(self.settings.value("deploy_user","xbox")))
             self.drive.setText(str(self.settings.value("deploy_destination", "" if incremental else self.settings.value("deploy_drive","F"))))
         v.addWidget(self.remember)
+        self.browse=W.QPushButton("Browse Xbox folders…");self.browse.clicked.connect(self.browse_folders);v.addWidget(self.browse)
         self.scan=W.QPushButton("Find Xbox on a local network…");self.scan.clicked.connect(self.find_xbox);v.addWidget(self.scan)
         self.allow_unknown=W.QCheckBox("If automatic free-space check is unsupported, I have checked sufficient free space manually.")
         v.addWidget(self.allow_unknown)
+        self.replace=W.QCheckBox("Back up and replace the installed XBE(s) and matching XBETune INI")
+        self.replace.setVisible(incremental)
+        self.replace.setToolTip("Original filenames stay intact. Each transfer saves verified backups on the Xbox and PC. Keep the game closed and do not change the folder during transfer.")
+        v.addWidget(self.replace)
+        self.replace_note=W.QLabel("Replacement mode: close the game first. XBETune verifies the installed game, backs up existing files, stages the new files and attempts rollback on failure. FTP is not atomic.")
+        self.replace_note.setWordWrap(True);self.replace_note.hide();v.addWidget(self.replace_note);self.replace.toggled.connect(self.replace_note.setVisible)
+        if linked:self.replace_note.setText("Linked game: preserve all executable paths. Choose replacement mode or use the manual changed-file output.");self.replace_note.show()
         self.confirm=W.QCheckBox("I own/control this Xbox, have enough free space, and approve adding test files to the selected destination.");v.addWidget(self.confirm)
         self.buttons=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel);v.addWidget(self.buttons)
         self.buttons.accepted.connect(self.submit);self.buttons.rejected.connect(self.reject)
+    def browse_folders(self):
+        if self.worker:return
+        from .remote_folder_ui import FolderDialog
+        try:host=local_address(self.host.text())
+        except ValueError as exc:W.QMessageBox.warning(self,"Xbox address",str(exc));return
+        d=FolderDialog(host,self.user.text(),self.password.text(),self.drive.text(),self)
+        if d.exec() and d.selected:self.drive.setText(d.selected)
     def find_xbox(self):
         if self.worker:return
         adapters={}
@@ -74,11 +89,15 @@ class DeployDialog(W.QDialog):
             if not self.confirm.isChecked():raise ValueError("Confirm the destination and upload first.")
             host=local_address(self.host.text());drive,parts=destination(self.drive.text())
             if self.incremental and not parts:raise ValueError("Enter the existing game folder, not just a drive.")
+            if self.linked and not self.replace.isChecked():raise ValueError("Linked executable paths require the explicitly approved replacement mode.")
+            if self.incremental and self.replace.isChecked():
+                if W.QMessageBox.question(self,"Confirm backed-up replacement","Close the game and confirm exclusive use of this folder. Existing affected files will be backed up, then replaced. Keep the backup until testing is complete. Continue?")!=W.QMessageBox.Yes:return
             if not self.user.text() or not self.password.text():raise ValueError("Enter dashboard FTP credentials.")
             self.settings.setValue("deploy_remember",self.remember.isChecked())
             for key,value in (("deploy_host",host),("deploy_user",self.user.text()),("deploy_destination",self.drive.text().strip())):
                 if self.remember.isChecked():self.settings.setValue(key,value)
                 else:self.settings.remove(key)
             self.values=(host,self.user.text(),self.password.text(),self.drive.text().strip(),self.allow_unknown.isChecked())
+            if self.incremental and self.replace.isChecked():self.values+=(True,)
             self.password.clear();self.accept()
         except ValueError as e:W.QMessageBox.warning(self,"Transfer unavailable",str(e))

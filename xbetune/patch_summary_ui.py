@@ -1,0 +1,83 @@
+"""Compact actual journal/manifest summary; requested output is not measured raster."""
+from collections import Counter
+import json,struct
+from pathlib import Path
+from PySide6 import QtCore as C,QtWidgets as W
+
+MAX=4*1024*1024
+
+def read(p):
+    p=Path(p)
+    if p.is_symlink() or not p.is_file() or p.stat().st_size>MAX:return {}
+    obj=json.loads(p.read_text(encoding="utf-8"))
+    return obj if isinstance(obj,dict) else {}
+
+def value(raw,label):
+    if not isinstance(raw,str):return "—"
+    if raw.startswith("z:"):return "Compressed byte block"
+    if len(raw)==8 and any(v in label.lower() for v in ("width","height","pitch")):
+        try:
+            n=struct.unpack("<I",bytes.fromhex(raw))[0]
+            if 0<n<=16384:return str(n)+" px" if "pitch" not in label.lower() else str(n)+" bytes"
+        except ValueError:pass
+    return "0x"+raw[:32]+("…" if len(raw)>32 else "")
+
+def extract(directory,s):
+    c=s["current"];directory=Path(directory);multi=str(c["key"]).startswith("multi:")
+    groups=[]
+    if multi:
+        bundle=read(directory/"bundle.json")
+        if bundle.get("source_sha256")!=s["source_sha256"]:return []
+        from .multi_game import safe
+        for r in bundle.get("members",[])[:256]:
+            if r.get("status")!="patched":continue
+            p=safe(directory/"patches",r["patch"])
+            groups.append((r["path"],p,r["source_sha256"],r["patched_sha256"],r.get("configuration",{})))
+    else:groups=[(c.get("configuration_path") or "default.xbe",directory/"default.xbe",s["source_sha256"],c["sha256"],{})]
+    out=[]
+    for name,p,src,dst,fallback in groups:
+        meta=read(str(p)+".xbetune-lab.json")
+        if meta and (meta.get("source_sha256")!=src or meta.get("patched_sha256")!=dst):continue
+        j=read(str(p)+".xbetune-patch.json")
+        rows=[]
+        if j.get("source_sha256")==src and j.get("patched_sha256")==dst:
+            for r in j.get("applied",[])[:4096]:
+                if not isinstance(r,dict) or r.get("category")=="section integrity":continue
+                label=str(r.get("description") or r.get("id") or "Binary edit")[:180]
+                va=r.get("va")
+                rows.append((str(r.get("category") or "binary edit"),label,value(r.get("original"),label),value(r.get("new"),label),hex(va) if type(va)==int else "—"))
+        if not rows:
+            for opt in (meta.get("options") or meta.get("patch_ids") or fallback.get("patch_ids") or [])[:256]:
+                rows.append(("Recorded option",str(opt)[:180],"—","—","—"))
+        out.append((name,meta.get("target_resolution") or fallback.get("target_resolution") or [],rows,meta.get("rendering_hypothesis","unclassified")))
+    return out
+
+def plain(label):
+    w=W.QLabel(label);w.setTextFormat(C.Qt.PlainText);w.setWordWrap(True);return w
+
+def panel(folder,s,parent):
+    directory=Path(folder)/s["current"]["directory"];groups=extract(directory,s)
+    if not groups:return None
+    box=W.QGroupBox("What changed in this test");v=W.QVBoxLayout(box)
+    total=sum(len(rows) for _,_,rows,_ in groups)
+    v.addWidget(plain(f"{len(groups)} executable(s) · {total} recorded edits/options · Hardware result not yet verified"))
+    for name,target,rows,h in groups[:4]:
+        v.addWidget(plain(name+(" · requested "+str(target[0])+" × "+str(target[1]) if isinstance(target,list) and len(target)==2 else "")+" · "+h.replace("_"," ")))
+        counts=Counter(r[0] for r in rows)
+        for kind,n in counts.most_common(4):
+            row=W.QHBoxLayout();row.addWidget(plain(kind.replace("-"," ")+": "+str(n)))
+            bar=W.QProgressBar();bar.setRange(0,max(1,len(rows)));bar.setValue(n);bar.setTextVisible(False);bar.setMaximumHeight(8);row.addWidget(bar,1);v.addLayout(row)
+        for _,label,before,after,_ in rows[:3]:
+            v.addWidget(plain(label+"   "+before+" → "+after))
+    if len(groups)>4:v.addWidget(plain("Additional executables in details."))
+    more=W.QPushButton("View recorded patch details…");v.addWidget(more)
+    def details():
+        d=W.QDialog(parent);d.setWindowTitle("Recorded patch changes — unverified hardware result");d.resize(900,500)
+        layout=W.QVBoxLayout(d);tree=W.QTreeWidget();tree.setHeaderLabels(["Executable / change","Category","Before","After","VA"]);tree.setUniformRowHeights(True)
+        for name,target,rows,h in groups:
+            top=W.QTreeWidgetItem([name]);tree.addTopLevelItem(top)
+            for kind,label,before,after,va in rows:top.addChild(W.QTreeWidgetItem([label,kind,before,after,va]))
+            top.setExpanded(True)
+        tree.header().setSectionResizeMode(0,W.QHeaderView.Stretch);layout.addWidget(tree)
+        b=W.QPushButton("Close");b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
+    more.clicked.connect(details);return box

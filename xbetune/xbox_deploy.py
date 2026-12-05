@@ -151,10 +151,13 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
             try:ftp.close()
             except Exception:pass
 
-def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=False,*,approved=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=False,replace_existing=False,*,approved=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
     if s.get("phase")!="test" or s.get("hardware",{}).get("environment")!="original_xbox":raise DeploymentError("No original Xbox test is ready")
     out,meta=A.current_manifest(folder,s)
     A.validate_test_media(folder,s)
+    if replace_existing:
+        from .replacement_deploy import deploy_session
+        return deploy_session(folder,s,out,meta,host,username,password,drive,approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory)
     if s["current"].get("incremental"):
         info=s["current"]["incremental"]
         if info.get("kind")!="single":raise DeploymentError("Linked executables retain original paths; use a separate working installation and copy changed files manually")
