@@ -17,13 +17,14 @@ MAX_EVENT=128*1024
 LOCK=threading.Lock()
 _FAILED=set()
 
-def text(value):
+def text(value,*,redact_paths=True):
     v=str(value)[:4096]
     # Keep identifiers, error explanations and hex addresses, not local paths
     # or endpoint addresses. This is not a general secret-detection engine.
     v=re.sub(r'(?i)(?:https?|ftp)://[^\s"<>]+',"[URL]",v)
-    v=re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\r\n"<>|]+',"[local path]",v)
-    v=re.sub(r'(?<![\w])/(?:[^/\s]+/)+[^\s"<>]+',"[local path]",v)
+    if redact_paths:
+        v=re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\r\n"<>|]+',"[local path]",v)
+        v=re.sub(r'(?<![\w])/(?:[^/\s]+/)+[^\s"<>]+',"[local path]",v)
     v=re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b',"[IP]",v)
     v=re.sub(r'(?i)\b(password|passwd|token|secret|authorization|api[_-]?key)\s*[:=]\s*[^\s,;]+',r'\1=[redacted]',v)
     return v[:1200]
@@ -62,11 +63,21 @@ def state(s):
             "pending_overlay":candidate(s.get("qualification_overlay")),
             "overlay_parent":candidate(s.get("overlay_parent"))}
 
+def local_inventory_lines(values):
+    """Only scan inventory lines may retain literal paths in the local timeline.
+
+    The scope file already records these strings on disk. Do not extend this
+    exception to worker errors, FTP paths, credentials or other event fields.
+    """
+    if not isinstance(values,(list,tuple)):return []
+    return [text(v,redact_paths=False) for v in values[:256] if isinstance(v,str)]
+
 def append(folder,event,**fields):
     if folder is None:return False
     root=Path(folder);key=str(root)
     try:
         row={"utc":datetime.now(timezone.utc).isoformat(),"revision":DEVELOPMENT_REVISION,"event":event,**safe(fields)}
+        if event=="workflow_inventory":row["details"]=local_inventory_lines(fields.get("details"))
         raw=(json.dumps(row,ensure_ascii=True,allow_nan=False,separators=(",",":"))+"\n").encode()
         if len(raw)>MAX_EVENT:raise ValueError("Session event exceeds limit")
         p=root/EVENTS
@@ -164,6 +175,8 @@ def timeline(folder):
 def collect(folder,s,report_dir):
     from . import auto_pipeline as A
     events,issues=timeline(folder)
+    # Local UI can show literal scan references; exports retain path redaction.
+    events=[{**row,"details":safe(row.get("details",[]))} if row.get("event")=="workflow_inventory" else row for row in events]
     reports=A.session_reports(s,report_dir)
     found={r["report_id"] for r in reports}
     missing=[r for r in s.get("reports",[]) if r not in found]

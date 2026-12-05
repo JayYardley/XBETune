@@ -240,6 +240,7 @@ class AutomaticWindow(W.QMainWindow):
                 except Exception as e:self.status.setText(tr("Could not resume saved test: ")+str(e))
     def busy(self):return self.worker is not None or self.investigation is not None
     def clear_actions(self):
+        self._center_actions=False
         # Remove the whole previous page synchronously. deleteLater alone
         # leaves visible orphan widgets until the outer event loop resumes.
         old=self.action_host
@@ -256,7 +257,9 @@ class AutomaticWindow(W.QMainWindow):
             from .style import result_button_style
             b.setStyleSheet(result_button_style(result))
             b.setIcon(self.style().standardIcon(W.QStyle.SP_DialogApplyButton if result else W.QStyle.SP_DialogCancelButton))
-        b.clicked.connect(callback);self.actions.addWidget(b,0,C.Qt.AlignLeft);b.setMaximumWidth(420);return b
+        b.clicked.connect(callback);b.setMaximumWidth(420)
+        if self._center_actions:b.setMinimumWidth(260)
+        self.actions.addWidget(b,0,C.Qt.AlignHCenter if self._center_actions else C.Qt.AlignLeft);return b
     def lock_folder(self,folder):
         lock=C.QLockFile(str(Path(folder)/"session.lock"))
         if not lock.tryLock(0):raise P.PipelineError("This test session is open in another XBETune window.")
@@ -666,22 +669,24 @@ class AutomaticWindow(W.QMainWindow):
         try:
             widget=panel(self.folder,self.session,self,compact=True)
             if widget:
-                widget.setMaximumWidth(420);self.actions.addWidget(widget,0,C.Qt.AlignLeft)
+                widget.setMaximumWidth(420);widget.setMinimumWidth(260);self.actions.addWidget(widget,0,C.Qt.AlignHCenter)
         except (OSError,ValueError,KeyError,TypeError):
-            note=W.QLabel("Patch details unavailable for this saved test.");self.actions.addWidget(note)
+            note=W.QLabel("Patch details unavailable for this saved test.");note.setAlignment(C.Qt.AlignCenter);note.setWordWrap(True);self.actions.addWidget(note)
     def section_heading(self,text):
-        label=W.QLabel(tr(text));label.setStyleSheet("font-size:16px;font-weight:650");label.setWordWrap(True);self.actions.addWidget(label)
+        label=W.QLabel(tr(text));label.setStyleSheet("font-size:16px;font-weight:650");label.setWordWrap(True);label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label)
 
     def transfer_controls(self,automatic,disc):
+        self._center_actions=True
         self.section_heading("Step 1: Send files for testing")
         if automatic:self.button("Auto-transfer patch",self.deploy_xbox,True)
         elif disc:self.button("Launch test in xemu",self.launch_xemu,True)
         if automatic or disc:
-            label=W.QLabel(tr("or"));label.setStyleSheet("color:#8795a8");self.actions.addWidget(label,0,C.Qt.AlignLeft)
+            label=W.QLabel(tr("or"));label.setStyleSheet("color:#8795a8");label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label,0,C.Qt.AlignHCenter)
         self.button("Manually transfer patch" if not disc else "Open test image location",self.open_current_files,not (automatic or disc))
 
     def result_controls(self,boot_only=False,success=None):
-        line=W.QFrame();line.setFrameShape(W.QFrame.HLine);self.actions.addWidget(line)
+        self._center_actions=True
+        line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setMinimumWidth(260);line.setMaximumWidth(560);line.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
         self.section_heading("Step 2: Report findings")
         self.test_checklist()
         self.button("Something didn’t work",self.choose_failure,result=False)
@@ -705,7 +710,8 @@ class AutomaticWindow(W.QMainWindow):
             self.refresh_activity()
         for check,label,detail in CHECKS:
             box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));layout.addWidget(box)
-        self.actions.addWidget(panel)
+        panel.setMaximumWidth(560);panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Preferred)
+        self.actions.addWidget(panel,0,C.Qt.AlignHCenter)
 
 
     def choose_overlay_success(self):
@@ -762,7 +768,7 @@ class AutomaticWindow(W.QMainWindow):
             menu.addAction(tr("Open PC backup folder"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(c["deployment"]["backup_local"])))
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)
         menu.addAction(tr("Advanced diagnostic experiments…"),lambda:self.show_overlay_dialog(multi))
-        button.setMenu(menu);button.setMaximumWidth(300);self.actions.addWidget(button,0,C.Qt.AlignLeft)
+        button.setMenu(menu);button.setMinimumWidth(260);button.setMaximumWidth(420);self.actions.addWidget(button,0,C.Qt.AlignHCenter)
 
     def show_overlay_dialog(self,multi=False):
         dialog=W.QDialog(self);dialog.setWindowTitle(tr("Advanced diagnostic controls"))
@@ -910,7 +916,7 @@ class AutomaticWindow(W.QMainWindow):
 
     def refresh_activity(self,*,snapshot=False):
         from . import session_log as log
-        from .workflow_view import event_text, current_details
+        from .workflow_view import event_text, current_details, inventory_details
         self.activity_box.setVisible(bool(self.session or self.worker))
         if not self.session or not self.folder:
             self.activity.clear();return
@@ -919,18 +925,24 @@ class AutomaticWindow(W.QMainWindow):
             details=current_details(self.folder,self.session,self.title.text(),self.description.text(),self.output.text() if not self.output.isHidden() else "")
             previous=next((r.get("details") for r in reversed(rows) if r.get("event")=="workflow_summary"),None)
             cleaned=log.safe(details)
-            if details and previous!=cleaned and log.append(self.folder,"workflow_summary",details=details):
-                rows,issues=log.timeline(self.folder)
+            changed=bool(details and previous!=cleaned and log.append(self.folder,"workflow_summary",details=details))
+            inventory=inventory_details(self.folder)
+            last_inventory=next((r.get("details") for r in reversed(rows) if r.get("event")=="workflow_inventory"),None)
+            if inventory and last_inventory!=log.local_inventory_lines(inventory):
+                changed=log.append(self.folder,"workflow_inventory",details=inventory) or changed
+            if changed:rows,issues=log.timeline(self.folder)
         blocks=[]
+        has_local_inventory=any(r.get("event")=="workflow_inventory" for r in rows)
         for row in rows:
-            block=event_text(row)
+            block=event_text(row,has_local_inventory=has_local_inventory)
             if block and (not blocks or blocks[-1]!=block):blocks.append(block)
         if issues:blocks.append(tr("Log notice: ")+"; ".join(issues))
         text="\n\n".join(blocks)
         if text!=self.activity.toPlainText():
             scroll=self.activity.verticalScrollBar();at_end=scroll.value()>=scroll.maximum()-4;old=scroll.value()
             self.activity.setPlainText(text)
-            scroll.setValue(scroll.maximum() if at_end or snapshot else min(old,scroll.maximum()))
+            if at_end or snapshot:self.activity.moveCursor(G.QTextCursor.End)
+            else:scroll.setValue(min(old,scroll.maximum()))
         if snapshot and self.session.get("phase")=="test" and self.title.text() not in (tr("Finishing test preparation"),tr("Preparing original-resolution overlay"),tr("Clean patch passed")):
             self.description.setText(tr("Use the steps below to test the current build. Original files are preserved."))
             self.output.hide()

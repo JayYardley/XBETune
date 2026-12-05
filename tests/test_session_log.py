@@ -45,3 +45,16 @@ def test_redacts_common_sensitive_fields(tmp_path):
     L.append(tmp_path,"error",message=r"FTP failed 192.168.1.20 password=hunter2 C:\Users\private\game.xbe",password="never",verification_host="192.168.1.20")
     raw=(tmp_path/L.EVENTS).read_text()
     assert all(v not in raw for v in ("hunter2","private","192.168.1.20","never"))
+
+
+def test_inventory_paths_local_only_and_export_redacted(tmp_path,source):
+    folder,s=A.create(tmp_path/"sessions",source,HW)
+    details=[r"default.xbe — possible launch targets: D:\\levels\\extra.xbe",r"Not found: default.xbe -> C:\\Users\\private\\debug.xbe", "password=secret-value"]
+    assert L.append(folder,"workflow_inventory",details=details)
+    events,_=L.timeline(folder)
+    local=events[-1]["details"]
+    assert local[0]==details[0] and local[1]==details[1]
+    assert "secret-value" not in local[2]
+    exported=L.collect(folder,s,tmp_path/"reports")["timeline"][-1]["details"]
+    assert "[local path]" in exported[0] and "private" not in exported[1]
+    assert "secret-value" not in exported[2]

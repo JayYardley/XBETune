@@ -24,7 +24,7 @@ def test_compact_step_controls_and_checklist(tmp_path,monkeypatch):
     import os,pytest
     os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
     pytest.importorskip("PySide6")
-    from PySide6 import QtWidgets as W
+    from PySide6 import QtWidgets as W,QtCore as C
     from xbetune.auto_pipeline_ui import AutomaticWindow
     from xbetune import auto_pipeline as P
     from tests.synth import build
@@ -40,6 +40,12 @@ def test_compact_step_controls_and_checklist(tmp_path,monkeypatch):
         buttons={b.text():b for b in w.action_host.findChildren(W.QPushButton)}
         assert {"Auto-transfer patch","Manually transfer patch","Something worked","Something didn’t work"}<=set(buttons)
         assert buttons["Auto-transfer patch"].maximumWidth()<=420
+        for name in ("Auto-transfer patch","Manually transfer patch","Something worked","Something didn’t work"):
+            item=w.actions.itemAt(w.actions.indexOf(buttons[name]))
+            assert item.alignment() & C.Qt.AlignHCenter
+        checklist=w.action_host.findChildren(W.QGroupBox)[0]
+        assert checklist.maximumWidth()==560
+        assert w.actions.itemAt(w.actions.indexOf(checklist)).alignment() & C.Qt.AlignHCenter
         labels=[b.text() for b in w.action_host.findChildren(W.QLabel)]
         assert "Step 1: Send files for testing" in labels and "Step 2: Report findings" in labels and "or" in labels
         check=w.action_host.findChildren(W.QCheckBox)[0];check.setChecked(True)
@@ -49,3 +55,16 @@ def test_compact_step_controls_and_checklist(tmp_path,monkeypatch):
         assert w.action_host.findChildren(W.QCheckBox)[0].isChecked()
     finally:
         w.close();w.deleteLater();app.processEvents()
+
+
+def test_old_redacted_inventory_replaced_by_local_scan_details(tmp_path):
+    import json
+    from xbetune.workflow_view import inventory_details
+    ref=r"D:\\levels\\extra.xbe"
+    (tmp_path/"executable-scope.json").write_text(json.dumps({"members":[{"path":"default.xbe","references":[{"text":ref}]}],"missing_targets":[ref],"warning":"Optional files may be absent."}),encoding="utf-8")
+    details=inventory_details(tmp_path)
+    assert ref in "\n".join(details)
+    row={"event":"workflow_summary","details":["default.xbe — possible launch targets: [local path]","Not found: [local path]","Original patch preserved."]}
+    assert "[local path]" not in event_text(row,has_local_inventory=True)
+    assert "Original patch preserved." in event_text(row,has_local_inventory=True)
+    assert ref in event_text({"event":"workflow_inventory","details":details})

@@ -26,7 +26,6 @@ def transfer_location(folder,current):
     return location
 
 def current_details(folder,s,title,description,delivery):
-    from .session_log import read_json
     lines=[title]+[v.strip() for v in description.splitlines() if v.strip()]
     c=s.get("current") or {}
     if delivery:lines.append(delivery)
@@ -35,13 +34,6 @@ def current_details(folder,s,title,description,delivery):
     if s.get("phase") in ("prepare","test","complete","blocked","exhausted"):
         from .online_safety import WARNING
         lines.append(tr(WARNING))
-    info=read_json(Path(folder)/"executable-scope.json")
-    if info:
-        from .game_scope import summary
-        lines.append(tr("Executable inventory"))
-        lines.extend(summary(info))
-        lines.extend(tr("Not found: ")+str(v) for v in info.get("missing_targets",[]))
-        if info.get("warning"):lines.append(info["warning"])
     if c and c.get("directory"):
         from .patch_summary_ui import extract
         try:
@@ -55,12 +47,30 @@ def current_details(folder,s,title,description,delivery):
         except (OSError,ValueError,TypeError,KeyError):pass
     return list(dict.fromkeys(lines))[:256]
 
-def event_text(row):
+def inventory_details(folder):
+    """Keep scan evidence separate from free-form progress and patch summaries."""
+    from .session_log import read_json
+    lines=[]
+    info=read_json(Path(folder)/"executable-scope.json")
+    if info:
+        from .game_scope import summary
+        lines.append(tr("Executable inventory"))
+        lines.extend(summary(info))
+        lines.extend(tr("Not found: ")+str(v) for v in info.get("missing_targets",[]))
+        if info.get("warning"):lines.append(info["warning"])
+    return list(dict.fromkeys(lines))[:256]
+
+def event_text(row,*,has_local_inventory=False):
     event=row.get("event","")
     timestamp=str(row.get("utc",""))[:19].replace("T"," ")
     prefix=timestamp+" UTC  ·  " if timestamp else ""
-    if event=="workflow_summary":
-        return prefix+"\n"+"\n\n".join(str(v) for v in row.get("details",[]))
+    if event in ("workflow_summary","workflow_inventory"):
+        details=[str(v) for v in row.get("details",[])]
+        if event=="workflow_summary" and has_local_inventory:
+            # Old saved summaries cannot recover redacted characters; the
+            # separately displayed inventory comes from the actual scope file.
+            details=[v for v in details if not ("[local path]" in v and ("possible launch targets:" in v or v.startswith(tr("Not found: "))))]
+        return prefix+"\n"+"\n\n".join(details)
     if event=="session_saved":return ""
     if event=="operation_progress":return prefix+str(row.get("message",""))
     if event=="operation_started":return prefix+tr("Started: ")+str(row.get("operation","")).replace("_"," ")
