@@ -438,7 +438,8 @@ def select_next(candidates,s,diagnosis=None):
     from .quality_selection import allowed
     from .prehd_optimization import hd_preferences
     preferred,rejected=hd_preferences(s)
-    pending=[c for c in candidates if c.key not in tried and c.key not in rejected and allowed(c,s)]
+    from .research_patch import weak_automatic_candidate
+    pending=[c for c in candidates if c.key not in tried and c.key not in rejected and allowed(c,s) and not weak_automatic_candidate(c)]
     last=history[-1] if history else None
     if last and last["outcome"] in ("works","no_improvement") and last["stage"] in ("projection","surfaces","display"):
         stages=["display","surfaces","projection"]
@@ -581,6 +582,9 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             if stopped():return s,analysis
             if O.prepare(folder,s,xbe,analysis,media,inventory,packer,progress,stopped):return s,analysis
             if stopped():return s,analysis
+        memory=s.get("memory_preparation") or {}
+        if memory and not memory.get("heap_recovery_verified"):
+            progress("Memory recovery unverified; selecting only supported isolated HD hypotheses, not assuming available RAM.")
         progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
@@ -617,6 +621,12 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         diagnosis=session_diagnosis(s,evidence)
         candidate,phase,message=select_next(candidates,s,diagnosis)
         from .session_log import append,plan,manifest_summary
+        from .research_patch import weak_automatic_candidate
+        for rejected in candidates:
+            if weak_automatic_candidate(rejected):
+                reason="Zero supporting presentation fields and no linked graphics consumer; retain as research lead, not automatic HD test."
+                blocked.append(rejected.title+": "+reason)
+                append(folder,"candidate_rejected",candidate=plan(rejected),reason=reason)
         append(folder,"candidate_selection",diagnosis=diagnosis,available_count=len(candidates),selected=plan(candidate) if candidate else None,phase=phase,reason=message)
         # Do not ask users to test a byte-identical output twice. Failed writer
         # validation is a candidate rejection, not a gameplay observation.

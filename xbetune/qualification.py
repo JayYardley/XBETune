@@ -173,21 +173,22 @@ def promote_pending(folder,s):
     A.save(folder,s)
     return True
 
-def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progress=lambda t:None,stopped=lambda:False):
+def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progress=lambda t:None,stopped=lambda:False,analysis_cache=None):
     from . import auto_pipeline as A,overlay_status as S
     if not waiting(s):raise PatchError("Qualify the clean patch before preparing diagnostics")
     q=s["qualification_return"]
     if not any(h.get("sha256")==q["sha256"] and h.get("report_id")==q["report_id"] and h.get("outcome")=="works" for h in s["history"]):
         raise PatchError("Missing exact successful clean result")
+    analysis=(analysis_cache or {}).get("analysis")
     if not s.get("overlay_parent"):
-        s,_=S.attempt(folder,s,packer,converter,s.get("overlay_preference","none"),s.get("overlay_heartbeat") is True,reviewed=True,helper=helper,progress=progress,stopped=stopped)
+        s,analysis=S.attempt(folder,s,packer,converter,s.get("overlay_preference","none"),s.get("overlay_heartbeat") is True,reviewed=True,helper=helper,progress=progress,stopped=stopped,analysis_cache=analysis_cache)
         if not s.get("overlay_parent"):
             if stopped():return s,None
             status=(s.get("current") or {}).get("overlay_status",{})
             detail=status.get("detail") or status.get("reason","unavailable")
             note="Optional drawing diagnostics unavailable: "+detail+"."
             if status.get("native_diagnostic"):note+=" Independent native tests saved in "+status["native_diagnostic"]["directory"]+"."
-            finish(folder,s,note);return s,None
+            finish(folder,s,note);return s,analysis
     if stopped():return s,None
     path,meta=A.current_manifest(folder,s)
     # Construct and verify the complete candidate before making it available;
@@ -195,7 +196,7 @@ def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progre
     if not q.get("isolation_started"):
         q["test_policy"]="overlay_first"
         s["qualification_ready"]=meta["patched_sha256"];A.save(folder,s)
-        return s,None
+        return s,analysis
     try:
         for control,x in controls(folder,s,path,meta):
             if stopped():return s,None

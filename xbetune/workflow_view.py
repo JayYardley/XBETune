@@ -84,5 +84,11 @@ def event_text(row,*,has_local_inventory=False):
     if event=="checklist_updated":
         label=next((label for key,label,_ in CHECKS if key==row.get("check")),str(row.get("check","")))
         return prefix+tr("Checklist: ")+tr(label)+" — "+tr("checked" if row.get("checked") else "unchecked")
+    if event=="baseline_overlay_finished":
+        result=row.get("result") or {}
+        return prefix+tr("Original overlay outcome: ")+str(result.get("outcome","unknown"))+" — "+str(result.get("note",""))
+    if event=="candidate_rejected":return prefix+tr("Candidate rejected: ")+str(row.get("reason",""))
+    if event=="native_continuation_observed":return prefix+tr("Original-mode diagnostic captured: ")+str((row.get("observation") or {}).get("kind",""))
+    if event=="native_continuation_skipped":return prefix+tr("Original-mode diagnostic skipped; runtime evidence unavailable.")
     if event=="independent_overlay_ready":return prefix+tr("Separate overlay and INI prepared; hardware verification pending.")
     return prefix+event.replace("_"," ").capitalize()

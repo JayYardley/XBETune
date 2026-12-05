@@ -6,6 +6,8 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
+MEMORY_SCAN_REVISION=135
+
 def supported(s):
     h=s.get("hardware",{})
     return (s.get("hardware_confirmed") is True and h.get("ram_mb") in (64,128)
@@ -22,7 +24,7 @@ def due(s):
             and (not requested(s) or bool(s.get("baseline_overlay_result")))
             and (not s.get("memory_preparation") or (
                 not s["memory_preparation"].get("heap_recovery_verified") and not s["memory_preparation"].get("optimization_trials")
-                and s["memory_preparation"].get("memory_scan_revision",0)<130)))
+                and s["memory_preparation"].get("memory_scan_revision",0)<MEMORY_SCAN_REVISION)))
 
 def awaiting(s):
     m=s.get("memory_preparation") or {}
@@ -44,7 +46,7 @@ def scan(x,res,s):
         choices=[];errors.append("arena measurement: "+str(exc)[:160])
     out["eligible_arena_count"]=len(choices)
     out["expanded_arena_count"]=sum(isinstance(c,(tuple,list)) and len(c)==5 and c[3] is None for c in choices)
-    out["memory_scan_revision"]=130
+    out["memory_scan_revision"]=MEMORY_SCAN_REVISION
     from . import frame_analysis,nv2a_dependencies,render_dependencies
     out["performance_preparation"]={"status":"static_analysis_only","frame_pacing":None,"gpu":None,"render_dependencies":None}
     for key,fn in (("frame_pacing",frame_analysis.summary),("gpu",nv2a_dependencies.summary),("render_dependencies",render_dependencies.inventory)):
@@ -59,6 +61,11 @@ def scan(x,res,s):
         else:
             out.update(status="measurement_requires_debugger",note="Recognized arena leads, but verified physical memory comparison requires a compatible debug monitor.")
     if errors:out["analysis_limits"]=errors
+    if out["status"]=="no_supported_reduction" and (errors or (out.get("arena_capacity") or {}).get("truncated")):
+        out.update(status="analysis_incomplete",note="Memory discovery incomplete; no physical RAM recovery established. Unknown allocations are not evidence of zero reclaimable RAM.")
+    out["nominal_color_depth_increase_bytes"]=max(0,(s.get("target",[1280,720])[0]*s.get("target",[1280,720])[1]-640*480)*8)
+    counts=(out.get("allocation_inventory") or {}).get("counts",{})
+    out["unclassified_allocation_count"]=sum(v for k,v in counts.items() if k.endswith("_unclassified"))
     return out
 
 def skip(folder,s):

@@ -4,7 +4,7 @@ from collections import Counter
 from .disasm import split_ops,parse_mem,branch_target
 from .research_patch import _checked_immediate
 
-MAX_INSNS=250000
+MAX_INSNS=4000000
 MAX_LEADS=256
 CLOCKS={126:"performance_counter",127:"performance_frequency",99:"delay_execution"}
 STEPS={struct.pack("<f",1.0/n):n for n in (20,25,30,50,60,120)}

@@ -93,6 +93,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
     def add(kind,score,recipes,evidence,fn=None,dims=None):
         recipes=_safe_recipes(xbe,recipes,kind)
         if not recipes:return
+        recipes=tuple(replace(v,rationale=evidence) for v in recipes)
         key=plan_hash(recipes)
         if key in seen:return
         exp=lab.Experiment("research-"+kind+"-"+key[:16],"Experimental "+kind.replace("-"," "),
@@ -145,7 +146,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
         score=0;kind=""
         if f.category=="resolution_setup":
             fields=f.data.get("fields") or {}
-            score=70+min(len(fields),8)*3+(12 if f.data.get("linked") else 0)
+            score=(70 if f.data.get("linked") else 15 if not fields else 35)+min(len(fields),8)*3+(12 if f.data.get("linked") else 0)
             kind="present-structure" if len(fields)>=2 else "size-structure"
         elif f.category=="viewport_setup":score,kind=78,"viewport"
         elif f.category=="render_target":score,kind=65,"render-surface"
@@ -158,7 +159,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
             try:
                 recipes=_row_pair(xbe,f,row)
                 if not recipes or any(v.va in layout_sites for v in recipes):continue
-                add(kind,score,recipes,f.title,f.func_va,dims)
+                add(kind,score,recipes,(f.title+"; no linked graphics consumer and zero supporting presentation fields" if kind=="size-structure" and not f.data.get("linked") and not f.data.get("fields") else f.title),f.func_va,dims)
                 if kind=="present-structure":
                     lean=[]
                     for other in by_finding[f.id]:
@@ -221,3 +222,10 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
     coordinated=[v for v in output if v[1].touched[0]=="coordinated"]
     chosen=isolated[:max(0,limit-min(len(coordinated),limit//4))]+coordinated[:limit//4]
     return [(score,exp) for score,exp,_,_ in chosen[:limit]]
+
+
+def weak_automatic_candidate(candidate):
+    """Zero-support width/height pairs remain research leads, not automatic HD tests."""
+    if candidate.kind!="generated":return False
+    rows=getattr(candidate.value,"recipes",())
+    return any("no linked graphics consumer and zero supporting presentation fields" in (getattr(v,"rationale","") or "") for v in rows)

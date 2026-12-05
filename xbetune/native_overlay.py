@@ -56,7 +56,7 @@ def payload(cave,state,target):
     if len(wrapper)>WRAPPER_BYTES:raise PatchError("Native self-test wrapper exceeds reservation")
     return wrapper+bytes(WRAPPER_BYTES-len(wrapper))+body
 
-def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False):
+def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,analysis_cache=None):
     from . import native_bootstrap as B
     from .analysis import ScanCancelled
     path=Path(path);root=Path(root)
@@ -117,7 +117,8 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False)
         # no longer suppresses the bootstrap output.
         progress("Discovering display-mode and presentation contracts…")
         try:
-            res=Analyzer(original,learn=False,cancel=stopped,progress=lambda s,f:progress(s)).run()
+            from .session_analysis import reuse_or_scan
+            res=reuse_or_scan(original,analysis_cache,lambda:Analyzer(original,learn=False,cancel=stopped,progress=lambda s,f:progress(s)).run(),progress,stopped)
             r=rebase_analysis(res,original,parent)
             report["surface"]=readiness(res)
         except ScanCancelled:raise

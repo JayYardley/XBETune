@@ -129,6 +129,7 @@ class QueryWorker(QtCore.QThread):
                            "guest_connected_verified":False,"candidate_sha256":hb.candidate_sha256})
 
 class DebuggerTab(W.QWidget):
+    native_observation=C.Signal(object)
     def __init__(self,parent=None):
         super().__init__(parent);self.worker=None;self.snapshot=None;self.probe_path=None
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.pending_checkpoint=None
@@ -323,6 +324,10 @@ class DebuggerTab(W.QWidget):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select native renderer self-test descriptor","","Native renderer (*.xbetune-native.json)")
         if not p:return
+        self.read_native_path(p)
+
+    def read_native_path(self,p):
+        if self.busy() or not p:return
         self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
         self.native_read_btn.setEnabled(False);self.out.setPlainText("Verifying exact running native renderer candidate and reading private raster result…")
         self.worker=QueryWorker(self.host.text(),self,native_read=p)
@@ -433,7 +438,7 @@ class DebuggerTab(W.QWidget):
             elif result.get("kind")=="scanout_observation":message="Recurring scanout observed; PVIDEO activity recorded separately." if result.get("scanout_observed") else "No stable scanout observations yet."
             elif result.get("kind")=="private_live_panel":message="Live private native panel updates observed." if result.get("private_panel_rendered") else "Native panel has not updated."
             else:message="Private native raster self-test passed." if result.get("selftest_passed") else "Private native raster self-test not yet passed."
-            self.out.setPlainText(message+"\nThis does not establish visible game pixels.\n\n"+json.dumps(result,indent=2));return
+            self.out.setPlainText(message+"\nThis does not establish visible game pixels.\n\n"+json.dumps(result,indent=2));self.native_observation.emit(result);return
         if result.get("schema")=="xbetune-overlay-observation-v1":
             messages={"counters_unavailable":"Counters could not be read consistently.","no_hook_execution_observed":"No entry into the installed hook has been observed.","hook_observed_no_drawing":"The hook executed, but no drawing call has been observed. Check the accepted mode and startup guard.","draw_entered_no_return_observed":"Drawing was attempted, but no return has been observed.","clear_return_observed_visibility_unverified":"Clear returned; if no overlay is visible, investigate the active target, viewport, clipping and later rendering."}
             self.out.setPlainText(messages.get(result.get("execution_assessment"),"Counter evidence is inconclusive.")+"\nLive hook/code matched. Counter observations do not prove visible pixels.\n\n"+json.dumps(result,indent=2));return

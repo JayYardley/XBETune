@@ -89,13 +89,14 @@ def target(res,manifest):
     if [w,h]!=manifest.get("target_resolution") or (w,h) not in ((640,480),(720,480),(1280,720)):raise PatchError("Backbuffer and test target differ; keep the clean test")
     return w,h
 
-def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False,start_hidden=False):
+def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False,start_hidden=False,analysis_cache=None):
     if mode=="none" and not start_hidden:return s,None
     if mode not in C.MODES or reviewed is not True or not eligible(s):raise PatchError("Overlay requires a prepared clean test and explicit review")
     folder=Path(folder).resolve();parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
     x=Xbe.load(str(parent))
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
-    res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run()
+    from .session_analysis import reuse_or_scan
+    res=reuse_or_scan(x,analysis_cache,lambda:Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run(),progress,stopped)
     dimension_source="linked_static_request"
     try:
         if meta.get("stage")=="diagnostic-original-parent":
@@ -214,7 +215,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         if s.get("qualification_return"):s.pop("qualification_ready",None)
         A.save(folder,s)
         if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
-    return s,None
+    return s,res
 
 def verify(folder,s,path,m):
     info=clean(m.get("testing_overlay"));p=s.get("overlay_parent")

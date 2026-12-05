@@ -163,7 +163,7 @@ class PipelineWorker(C.QThread):
                     self.done.emit(start_baseline(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="qualified_overlay":
                     from .qualification import prepare
-                    self.done.emit(prepare(*args,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                    self.done.emit(prepare(*args,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis_cache={"analysis":self.analysis}))
                 elif self.action=="overlay_checkout":
                     from .overlay_status import attempt
                     self.done.emit(attempt(*args,reviewed=True,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
@@ -407,6 +407,14 @@ class AutomaticWindow(W.QMainWindow):
             from .qualification import requested
             from . import memory_preparation as M
             overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
+            from .native_continuation import pending
+            if pending(self.folder,s):
+                self.title.setText(tr("Original-resolution diagnostic investigation"))
+                self.description.setText(tr("The visible overlay could not be installed. XBETune prepared independent startup and rendering probes. Run the suggested isolated test on your Xbox and read its result with the debugger before HD development. No resolution changes."))
+                self.button("Open next diagnostic test",self.open_native_continuation,True)
+                self.button("Read running diagnostic",self.read_native_continuation)
+                self.button("Continue without diagnostic evidence",self.skip_native_continuation)
+                return
             if M.awaiting(s):
                 self.step.setText(tr("Stage 3 · Memory recovery" if requested(s) else "Stage 2 · Memory recovery"))
                 self.title.setText(tr("Recover memory and prepare performance before 720p"))
@@ -625,6 +633,34 @@ class AutomaticWindow(W.QMainWindow):
         d=PacingDialog(parent,res,self,combined=True)
         if d.exec() and d.review_result:
             self.start_worker("promote_pacing",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir,d.pair,d.review_result),self.advanced_result)
+
+    def open_native_continuation(self):
+        from .native_continuation import pending
+        row=pending(self.folder,self.session)
+        if not row:return
+        path=row["path"]
+        G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(path.parent)))
+        self.status.setText(tr("Use a separate offline copy of the original game and launch ")+path.name)
+
+    def read_native_continuation(self):
+        if self.busy():return
+        from .native_continuation import pending
+        row=pending(self.folder,self.session)
+        if not row:return
+        self.open_hardware_debugger()
+        self.hardware_debugger.read_native_path(str(row["path"])+".xbetune-native.json")
+
+    def native_continuation_result(self,result):
+        if self.busy() or not self.session:return
+        from .native_continuation import record
+        if record(self.folder,self.session,result):
+            self.render()
+            C.QTimer.singleShot(0,self.advance)
+
+    def skip_native_continuation(self):
+        if self.busy():return
+        from .native_continuation import skip
+        skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
 
     def skip_memory_preparation(self):
         if self.busy() or not self.session:return
@@ -998,7 +1034,7 @@ class AutomaticWindow(W.QMainWindow):
     def start_worker(self,action,args,callback):
         if self.busy():return
         self.loading("Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
-        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
+        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media","qualified_overlay") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
         from .session_log import append
         append(worker.log_folder,"operation_started",operation=action)
@@ -1071,7 +1107,8 @@ class AutomaticWindow(W.QMainWindow):
     def advance(self):
         if self.busy() or not self.session or self.session["phase"]!="prepare":return
         from .memory_preparation import awaiting
-        if awaiting(self.session):return
+        from .native_continuation import pending
+        if awaiting(self.session) or pending(self.folder,self.session):return
         self.session["incremental_output"]=True;P.save(self.folder,self.session)
         args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),configured("xverter"))
         # Reuse analysis only inside this session; worker reopens and checks original hash.
@@ -1080,7 +1117,8 @@ class AutomaticWindow(W.QMainWindow):
         self.session,self.analysis=result;self.render()
         if self.session["phase"]=="prepare":
             from .memory_preparation import awaiting
-            if not awaiting(self.session):C.QTimer.singleShot(0,self.advance)
+            from .native_continuation import pending
+            if not awaiting(self.session) and not pending(self.folder,self.session):C.QTimer.singleShot(0,self.advance)
         else:
             from .qualification import waiting
             if waiting(self.session):C.QTimer.singleShot(0,self.continue_qualification)
@@ -1233,6 +1271,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.hardware_debugger is None:
             from .debugger_ui import DebuggerTab
             self.hardware_debugger=DebuggerTab(self)
+            self.hardware_debugger.native_observation.connect(self.native_continuation_result)
             self.hardware_debugger.setWindowFlag(C.Qt.Window,True)
             self.hardware_debugger.setWindowTitle("XBETune — Xbox debugger")
             self.hardware_debugger.resize(760,650)

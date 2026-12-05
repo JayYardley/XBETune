@@ -71,7 +71,7 @@ def execution_assessment(execution,control=None):
     if returns:return "clear_return_observed_visibility_unverified"
     return "counters_inconclusive"
 
-def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False):
+def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False,analysis_cache=None):
     from . import auto_pipeline as A,overlay_checkout as O
     from .analysis import ScanCancelled
     if mode not in MODES:raise PatchError("Invalid overlay selection")
@@ -83,6 +83,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             A.save(folder,s)
         return s,None
     if reviewed is not True:raise PatchError("Overlay requires explicit approval")
+    analysis_cache={} if analysis_cache is None else analysis_cache
     reason=None;detail=""
     if s.get("overlay_parent") and s.get("current",{}).get("overlay_status",{}).get("status")=="installed_bytes_verified":return s,None
     if stopped():reason="cancelled"
@@ -91,7 +92,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         detail="This executable or test preparation is not eligible for the standard overlay."
     else:
         progress("Preparing selected diagnostic overlay…")
-        try:return O.prepare(folder,s,packer,converter,mode,heartbeat,reviewed=True,helper=helper,progress=progress,stopped=stopped,start_hidden=start_hidden)
+        try:return O.prepare(folder,s,packer,converter,mode,heartbeat,reviewed=True,helper=helper,progress=progress,stopped=stopped,start_hidden=start_hidden,analysis_cache=analysis_cache)
         except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
             reason=reason_code(exc);detail=str(exc)[:320]
             s=A.load(folder)
@@ -108,7 +109,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             from .native_overlay import prepare as native
             from pathlib import Path
             parent,_=A.current_manifest(folder,s)
-            result=native(parent,folder,progress=progress,stopped=stopped,helper=helper)
+            result=native(parent,folder,progress=progress,stopped=stopped,helper=helper,analysis_cache=analysis_cache)
             s["current"]["overlay_status"]["native_diagnostic"]={"directory":Path(result["folder"]).name,"status":result["status"],"controls":len(result.get("controls",[]))}
             s["last_native_overlay_diagnostic"]=dict(s["current"]["overlay_status"]["native_diagnostic"])
         except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
@@ -122,7 +123,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as fallback:
                     s["current"]["overlay_status"]["passive_failure"]=str(fallback)[:320]
         A.save(folder,s)
-    return s,None
+    return s,analysis_cache.get("analysis")
 
 def describe(current,preference="none"):
     st=current.get("overlay_status") or {}
