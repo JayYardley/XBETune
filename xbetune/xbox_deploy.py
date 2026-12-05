@@ -126,6 +126,7 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
         free=free_bytes(ftp,drive);needed=required_bytes(items)
         if free is not None and free<needed:raise DeploymentError("Insufficient reported drive space: need approximately "+str((needed+1048575)//1048576)+" MiB")
         if free is None and allow_unknown_space is not True:raise DeploymentError("Dashboard did not return an unambiguous free-space count. Check available space manually and explicitly allow unknown capacity.")
+        if free is None:progress("Dashboard cannot report free space; proceeding with user-approved transfer.")
         progress("Drive capacity checked" if free is not None else "Drive capacity manually confirmed; automatic measurement unavailable")
         check()
         ensure_library(ftp,drive,parts);ftp.cwd(LIBRARY)
@@ -256,6 +257,7 @@ def deploy_incremental(root,info,host,username,password,path,*,approved=False,al
             needed=required_bytes([((r["path"],),p,n) for r,p,n in pending])
             if free is not None and free<needed:raise DeploymentError("Insufficient reported drive space")
             if free is None and allow_unknown_space is not True:raise DeploymentError("Confirm sufficient space manually")
+            if free is None:progress("Dashboard cannot report free space; proceeding with user-approved transfer.")
         for row,file,size in pending:
             check();name=row["path"]
             if name.casefold() in listing():raise DeploymentError("Remote filename appeared during preparation; refusing overwrite")

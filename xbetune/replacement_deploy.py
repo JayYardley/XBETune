@@ -237,6 +237,7 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
             return {"remote_path":remote,"launch_filename":launch,"patched_sha256":bundle,"files_verified":len(checked),"files_uploaded":0,"replacement":True,"backup_local":str(local),"backup_remote":"No replacement needed"}
         free=free_bytes(ftp,drive);need=required_bytes([(r,p,p.stat().st_size) for r,p,*_ in work])
         if free is None and not allow_unknown_space:raise DeploymentError("Confirm sufficient drive space manually")
+        if free is None:progress("Dashboard cannot report free space; proceeding with user-approved transfer.")
         if free is not None and free<need:raise DeploymentError("Insufficient free space for staged files")
         ensure_library(ftp,drive,parts)
         # MKD must succeed for the unique transaction; never reuse one.
