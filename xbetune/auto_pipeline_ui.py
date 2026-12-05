@@ -332,7 +332,7 @@ class AutomaticWindow(W.QMainWindow):
             overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
             if M.awaiting(s):
                 self.step.setText(tr("Stage 3 · Memory recovery" if requested(s) else "Stage 2 · Memory recovery"))
-                self.title.setText(tr("Recover memory before 720p"))
+                self.title.setText(tr("Recover memory and prepare performance before 720p"))
                 self.description.setText(tr("XBETune found a supported heap observation candidate. Measure how much of that heap the game actually uses at original resolution, then test a bounded reduction before adding 720p. No HD changes yet."))
                 self.button("Measure and recover memory…",self.recover_memory,True)
                 self.button("Continue without heap changes",self.skip_memory_preparation)
@@ -395,12 +395,20 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Game booted normally - Next step" if original_overlay else "Something worked",self.choose_overlay_success,result=True)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
+            if c["key"].startswith("memory-opt:"):
+                self.step.setText(tr("Memory and performance preparation — original resolution"))
+                self.title.setText(tr("Test the memory-saving changes"))
+                self.description.setText(tr("This test reduces recognized graphics-memory costs at the game's original resolution. It contains no 720p or overlay edits. Check menus, video playback, gameplay and transitions before reporting. XBETune will prefer working settings for a matching HD candidate. Actual free RAM and speed are not yet measured."))
+                self.result_controls(boot_only=True);self.more_test_actions(output=output);self.patch_visual();return
             if c["key"].startswith(("hd:","plan:")):
                 self.description.setText(self.description.text()+"\n"+tr("This XBE contains no overlay. Resolution changes are being tested separately."))
                 from .qualification import baseline_needed
                 if baseline_needed(s):self.button("Prepare overlay on original game first",self.start_baseline_overlay,True)
                 result=s.get("baseline_overlay_result")
                 if result:self.description.setText(self.description.text()+"\n"+tr("Original overlay qualification:")+" "+result.get("visibility","unknown")+" — "+result.get("note",""))
+                memory=s.get("memory_preparation") or {}
+                if memory:
+                    self.description.setText(self.description.text()+"\n"+tr("Memory preparation:")+" "+str(memory.get("note",""))+"\n"+str(memory.get("optimization_note") or memory.get("optimization_blocker") or ""))
             self.result_controls();self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))

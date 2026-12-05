@@ -142,6 +142,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test" and m.get("stage")=="testing-overlay-control":
         from .overlay_checkout import record
         return record(folder,s,report_dir,m,outcome,obs)
+    if phase=="test" and m.get("stage")=="original-mode-memory-optimization":
+        from .prehd_optimization import record
+        return record(folder,s,report_dir,m,obs)
     if phase=="test" and m.get("stage")=="storage-expansion-control":
         from .storage_control import record
         return record(folder,s,report_dir,m,outcome,obs)
@@ -412,7 +415,9 @@ def select_next(candidates,s,diagnosis=None):
     if history and history[-1]["outcome"]=="works" and history[-1]["stage"].startswith("mulzoffh-"):
         return None,"complete","The credited HD patch passed your test. Keep the tested copy; further gameplay checks are recommended."
     from .quality_selection import allowed
-    pending=[c for c in candidates if c.key not in tried and allowed(c,s)]
+    from .prehd_optimization import hd_preferences
+    preferred,rejected=hd_preferences(s)
+    pending=[c for c in candidates if c.key not in tried and c.key not in rejected and allowed(c,s)]
     last=history[-1] if history else None
     if last and last["outcome"] in ("works","no_improvement") and last["stage"] in ("projection","surfaces","display"):
         stages=["display","surfaces","projection"]
@@ -440,6 +445,7 @@ def select_next(candidates,s,diagnosis=None):
     isolate_first=bool(parent and diagnosis and diagnosis.get("code") in ISOLATION_HINTS and not diagnosis.get("memory_priority"))
     def priority(c):
         from .memory_preparation import prefer_lean
+        if not last and c.key in preferred:return (6,c.score,0)
         if not last and prefer_lean(s) and c.stage.startswith("research-memory-recovery-") and c.score>=120:
             return (5,c.score,0)
         if c.stage.startswith("research-sd-composite-"):return (0,-10000,c.score)
@@ -546,6 +552,14 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             append(folder,"memory_preparation",result=memory)
             save(folder,s)
             if M.awaiting(s):return s,analysis
+        from . import prehd_optimization as O
+        if M.first_hd(s) and s.get("memory_preparation") and not s["memory_preparation"].get("heap_recovery_verified"):
+            if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
+                from .analysis import Analyzer
+                analysis=Analyzer(xbe,learn=False,cancel=stopped).run()
+            if stopped():return s,analysis
+            if O.prepare(folder,s,xbe,analysis,media,inventory,packer,progress,stopped):return s,analysis
+            if stopped():return s,analysis
         progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))
@@ -554,7 +568,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         candidates=known_candidates(match,s,evidence) if match else []
         known_next,known_phase,_=select_next(candidates,s)
         in_generated=any(h["key"].startswith("plan:") for h in s["history"])
-        if not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
+        preferred,_=O.hd_preferences(s)
+        if preferred or not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
                 from .kb import KnowledgeBase
@@ -566,6 +581,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             candidates,blocked,config=generated_candidates(xbe,analysis,s,evidence)
             if match:progress("Trying independent analysis after known patch options…")
         if stopped():return s,analysis
+        if s.get("memory_preparation"):
+            atomic(folder/"memory-preparation.json",s["memory_preparation"])
         target_record["planning"]=[{"key":c.key,"stage":c.stage,"kind":c.kind,"title":c.title,"score":c.score} for c in candidates[:512]]
         E.save(folder,target_record)
         # After a working display test, retain its changes when recovering a later failure.

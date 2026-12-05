@@ -20,7 +20,9 @@ def due(s):
     from .qualification import requested
     return (s.get("phase")=="prepare" and first_hd(s) and not s.get("qualification_return")
             and (not requested(s) or bool(s.get("baseline_overlay_result")))
-            and not s.get("memory_preparation"))
+            and (not s.get("memory_preparation") or (
+                not s["memory_preparation"].get("heap_recovery_verified") and not s["memory_preparation"].get("optimization_trials")
+                and s["memory_preparation"].get("memory_scan_revision",0)<130)))
 
 def awaiting(s):
     m=s.get("memory_preparation") or {}
@@ -32,7 +34,7 @@ def scan(x,res,s):
     out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
          "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
          "observed_reclaimed_bytes":None,"nominal_color_depth_increase_bytes":(1280*720-640*480)*8,
-         "note":"No verified heap reduction available; retain original capacities."}
+         "note":"No supported heap reduction established; no physical RAM recovered yet."}
     errors=[]
     for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary)):
         try:out[name]=fn(x,res)
