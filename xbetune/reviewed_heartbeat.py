@@ -58,7 +58,7 @@ def memory_context(initial,overlay,ledger):
 class ReviewedHeartbeat:
     def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
                  width, height, mode, console_path, reviewed=False,
-                 origin_x=16, origin_y=16, scale=2, ledger_review=None):
+                 origin_x=16, origin_y=16, scale=2, ledger_review=None, heartbeat=True, observability=False, gate_va=None):
         if reviewed is not True:
             raise DebugError("Explicit review and heartbeat opt-in required")
         if not isinstance(parent,Xbe) or not isinstance(candidate,Xbe):
@@ -66,7 +66,7 @@ class ReviewedHeartbeat:
         self.console_path=validated_console_path(console_path,".xbe")
         # Regenerate all bytes and hook identities from the local clean XBE.
         recs=C.recipes(parent,analysis,call,cave,state,clear,origin_x,origin_y,
-                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=True)
+                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability)
         trial=checked_session(parent,recs)
         self.ledger_state=None
         ledger_recs=[]
@@ -87,22 +87,25 @@ class ReviewedHeartbeat:
             raise DebugError("Candidate differs from reconstructed heartbeat overlay")
         self.candidate_sha256=candidate.sha256()
         self.state=state;self.mode=mode
-        self.mailbox=state+C.heartbeat_offset(origin_x,origin_y,scale,mode)
-        sec=candidate.section_of_va(self.mailbox)
-        if (self.mailbox%4 or sec is None or sec.executable or not sec.writable
-                or not sec.flags&2 or candidate.read_va(self.mailbox,32)!=bytes(32)
-                or self.mailbox+32>sec.vaddr+min(sec.vsize,sec.raw_size)):
-            raise DebugError("Invalid dedicated heartbeat storage")
+        self.mailbox=state+C.heartbeat_offset(origin_x,origin_y,scale,mode) if heartbeat else None
+        self.observation_va=state+C.observation_offset(origin_x,origin_y,scale,mode,heartbeat) if observability else None
+        if self.mailbox is not None:
+            sec=candidate.section_of_va(self.mailbox)
+            if (self.mailbox%4 or sec is None or sec.executable or not sec.writable
+                    or not sec.flags&2 or candidate.read_va(self.mailbox,32)!=bytes(32)
+                    or self.mailbox+32>sec.vaddr+min(sec.vsize,sec.raw_size)):
+                raise DebugError("Invalid dedicated heartbeat storage")
         self.signatures=tuple((r.va,bytes(r.new)) for r in recs+ledger_recs if not r.id.endswith("-state"))
         # The immutable connection label geometry also binds the mailbox to
         # this specific generated state block; do not compare mutable counters.
-        geometry=self.mailbox+32
-        size=16*len(C.heartbeat_rects(origin_x,origin_y,scale))
-        self.signatures+=((geometry,candidate.read_va(geometry,size)),)
+        if self.mailbox is not None:
+            geometry=self.mailbox+32
+            size=16*len(C.heartbeat_rects(origin_x,origin_y,scale))
+            self.signatures+=((geometry,candidate.read_va(geometry,size)),)
         self.last_refresh=None
 
     @classmethod
-    def from_files(cls,parent_path,candidate_path,console_path,*,reviewed=False,cancel=lambda:False):
+    def from_files(cls,parent_path,candidate_path,console_path,*,reviewed=False,cancel=lambda:False,read_only=False):
         from .diag_overlay_patcher import read_xbe,metadata
         from .analysis import Analyzer
         if reviewed is not True:raise DebugError("Explicit heartbeat opt-in required")
@@ -112,9 +115,12 @@ class ReviewedHeartbeat:
             from pathlib import Path
             from .expanded_overlay import load_parent
             parent=load_parent(Path(candidate_path).parent,parent,info.get("source_sha256"))
-        if not info or info.get("heartbeat_reviewed") is not True or info.get("source_sha256")!=parent.sha256():
-            raise DebugError("Select the clean parent and matching reviewed heartbeat export")
-        fields=info.get("heartbeat_review")
+        if not info or info.get("source_sha256")!=parent.sha256():
+            raise DebugError("Select the clean parent and matching reviewed overlay export")
+        heartbeat=info.get("heartbeat_reviewed") is True
+        observability=info.get("overlay_observability") is True
+        if not heartbeat and not (read_only and observability):raise DebugError("This export has no reviewed heartbeat; use read-only overlay inspection")
+        fields=info.get("overlay_review") if observability else info.get("heartbeat_review")
         expected={"call","cave","state","clear","width","height","mode","scale","origin_x","origin_y"}
         if not isinstance(fields,dict) or set(fields)!=expected or fields["mode"] not in C.LIMITS or any(type(fields[k])!=int for k in expected-{"mode"}):
             raise DebugError("Invalid reviewed heartbeat descriptor")
@@ -122,7 +128,7 @@ class ReviewedHeartbeat:
             raise DebugError("Invalid reviewed target")
         analysis=Analyzer(parent,learn=False,cancel=cancel).run()
         if cancel():raise DebugError("Cancelled")
-        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),**fields)
+        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,**fields)
         # Shared diagnostic export includes a separately validated standard
         # runtime manifest. Bind its exact code and immutable descriptor.
         from pathlib import Path
@@ -181,8 +187,14 @@ class ReviewedHeartbeat:
             if raw is not None:
                 runtime=decode_state(raw,standard=True,memory=True,standard_version=self.runtime_version)
                 context=memory_context(runtime.get("kernel_memory_at_initialization"),telemetry,ledger)
+        execution=None
+        if getattr(self,"observation_va",None) is not None:
+            raw=stable(self.observation_va,12)
+            if raw is not None:
+                from .overlay_status import decode_execution
+                execution=decode_execution(raw)
         verify();check_path()
-        return {"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
+        return {"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
                 "guest_connected_verified":False,"full_running_image_hash_verified":False,
                 "overlay_telemetry":telemetry,"surface_ledger":ledger,"runtime":runtime,
                 "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}
@@ -192,6 +204,7 @@ class ReviewedHeartbeat:
         Revalidate exact path, generated hook/code bytes, and writable region
         on every write. No retries on refusal or unexpected responses.
         """
+        if self.mailbox is None:raise DebugError("Read-only overlay has no heartbeat mailbox")
         now=time.monotonic()
         if self.last_refresh is not None and now-self.last_refresh<0.8:
             raise DebugError("Heartbeat refresh rate exceeds bound")
@@ -243,12 +256,18 @@ class ReviewedHeartbeat:
                 if initial_raw==read(self.runtime_state,48):
                     measured=decode_state(initial_raw,standard=True,memory=True,standard_version=self.runtime_version)
                     context=memory_context(measured.get("kernel_memory_at_initialization"),telemetry,ledger)
+            execution=None
+            if getattr(self,"observation_va",None) is not None:
+                raw=read(self.observation_va,12)
+                if raw==read(self.observation_va,12):
+                    from .overlay_status import decode_execution
+                    execution=decode_execution(raw)
             check_path()
         except (OSError,DebugError):
             monitor.close()
             raise
         guest=(observed==struct.pack("<I",sequence) and status==struct.pack("<I",1))
-        return {"candidate_sha256":self.candidate_sha256,"sequence":sequence,
+        return {"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"sequence":sequence,
                 "write_readback_verified":True,"guest_connected_verified":guest,
                 "full_running_image_hash_verified":False,"overlay_telemetry":telemetry,"surface_ledger":ledger,
                 "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}

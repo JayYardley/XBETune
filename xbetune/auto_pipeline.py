@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=83
+DEVELOPMENT_REVISION=84
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -91,7 +91,7 @@ def current_manifest(folder,s):
         verify(folder,s,p,m)
     return p,m
 
-def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None):
+def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None,overlay_visibility="unknown"):
     if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before recording a result.")
     if outcome not in R.OUTCOMES or outcome in ("no_patch","unknown"):raise PipelineError("Choose a test result")
     phase=s["phase"]
@@ -103,6 +103,8 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    if overlay_visibility not in ("visible","missing","unknown"):raise PipelineError("Invalid overlay visibility")
+    obs["overlay_visibility"]=overlay_visibility
     from .gameplay_integrity import clean as clean_symptom
     if symptom is not None:
         if clean_symptom(symptom,outcome) is None:raise PipelineError("Invalid gameplay regression symptom")
@@ -119,6 +121,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
     if phase=="test":
         c=s["current"]
+        from .overlay_status import for_report
+        status=for_report(c,m,obs)
+        if status:r["overlay_status"]=status
         if c.get("configuration"):
             C.verify(Path(folder)/c["directory"],c["configuration"])
             R.bind_configuration(r,c["configuration"],c["configuration_path"])

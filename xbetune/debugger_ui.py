@@ -6,8 +6,8 @@ import json
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read
     def run(self):
         try:
             if self.surface_prepare:
@@ -34,6 +34,13 @@ class QueryWorker(QtCore.QThread):
                 self.run_multi_live();return
             if self.heartbeat:
                 self.run_heartbeat();return
+            if self.overlay_read:
+                from .reviewed_heartbeat import ReviewedHeartbeat
+                parent,candidate,path=self.overlay_read
+                overlay=ReviewedHeartbeat.from_files(parent,candidate,path,reviewed=True,cancel=self.isInterruptionRequested,read_only=True)
+                if self.isInterruptionRequested():return
+                with Monitor(self.host) as m:result=overlay.observe(m)
+                self.success.emit({"schema":"xbetune-overlay-observation-v1",**result});return
             from . import debug_configuration as DC
             if self.configuration:DC.verify_local(*self.configuration)
             scope=self.configuration[1] if self.configuration else None
@@ -124,6 +131,7 @@ class DebuggerTab(W.QWidget):
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         self.runtime_btn=W.QPushButton("Read active INI runtime state…");self.runtime_btn.clicked.connect(self.read_runtime);v.addWidget(self.runtime_btn)
         self.heartbeat_btn=W.QPushButton("Connect reviewed overlay…");self.heartbeat_btn.clicked.connect(self.start_heartbeat);v.addWidget(self.heartbeat_btn)
+        self.overlay_read_btn=W.QPushButton("Check whether overlay is executing (read-only)…");self.overlay_read_btn.clicked.connect(self.read_overlay);v.addWidget(self.overlay_read_btn)
         self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
         row=W.QHBoxLayout()
@@ -171,7 +179,7 @@ class DebuggerTab(W.QWidget):
         w=self.worker;self.worker=None
         if w:w.deleteLater()
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
-        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None
+        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True)
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -285,6 +293,18 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,heartbeat=(parent,candidate,path))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
+    def read_overlay(self):
+        if self.busy():return
+        candidate,_=W.QFileDialog.getOpenFileName(self,"Select instrumented overlay XBE","","Xbox executable (*.xbe)")
+        if not candidate:return
+        parent,_=W.QFileDialog.getOpenFileName(self,"Select its exact clean parent XBE","","Xbox executable (*.xbe)")
+        if not parent:return
+        path,ok=W.QInputDialog.getText(self,"Exact deployed XBE path","Enter the running XBE path reported by Inspect console:")
+        if not ok:return
+        self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
+        self.overlay_read_btn.setEnabled(False);self.out.setPlainText("Reconstructing overlay bytes and checking live hook and counters…")
+        self.worker=QueryWorker(self.host.text(),self,overlay_read=(parent,candidate,path))
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def read_runtime(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select reviewed runtime-probe.json bundle","","Runtime probe (runtime-probe.json)")
@@ -360,6 +380,8 @@ class DebuggerTab(W.QWidget):
             state="CONNECTED" if result.get("guest_connected_verified") else "OFFLINE / awaiting guest acknowledgement"
             if result.get("status")=="stopped":state="STOPPED — guest heartbeat expires locally"
             self.out.setPlainText(state+"\n\n"+json.dumps(result,indent=2));return
+        if result.get("schema")=="xbetune-overlay-observation-v1":
+            self.out.setPlainText("Live hook/code matched. Counter observations do not prove visible pixels.\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-runtime-readback-v1":
             self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-stage-sample-v1":

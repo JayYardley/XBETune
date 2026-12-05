@@ -77,23 +77,26 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     folder=Path(folder).resolve();parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
     x=Xbe.load(str(parent))
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
-    res=Analyzer(x,learn=False,cancel=stopped).run()
+    res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run()
     w,h=target(res,meta)
     overlay_base=x;workspace_journal=None
     try:
-        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,**({"heartbeat":True} if heartbeat else {}))
+        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,**({"heartbeat":True} if heartbeat else {}))
     except C.PaddingUnavailable:
         from .expanded_overlay import prepare as expanded
         progress("Preparing isolated expanded-storage overlay control…")
-        overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=helper,stopped=stopped)
+        overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True)
     local_review=None
-    if heartbeat:
+    if len(placement)==4:
         call,cave,state,clear=placement
         local_review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,
                       "mode":mode,"scale":2,"origin_x":16,"origin_y":16}
     from .xploder_adapter import shared_plan
     shared_plan([("overlay-code","code",budget["code_bytes"]),("overlay-state","data",budget["state_bytes"])])
     trial=checked_session(overlay_base,recs)
+    if local_review:
+        from .overlay_status import verify_payload
+        verify_payload(trial.xbe,recs,local_review,heartbeat=heartbeat,observability=True)
     info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
@@ -120,12 +123,12 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             for suffix,data in ((".xbetune-patch.json",trial.journal()),(".xbetune-lab.json",overlay),(".xbetune-overlay.json",edits)):
                 with Path(str(out)+suffix).open("x",encoding="utf-8") as f:json.dump(data,f,indent=2)
             if local_review:
-                # Local-only reviewed reconstruction descriptor. Do not put
-                # retail addresses into the report or dashboard metadata.
+                # Local-only reconstruction descriptor. No retail addresses in reports.
                 from .diag_overlay_patcher import SCHEMA
                 hb={"schema":SCHEMA,"source_sha256":overlay_base.sha256(),"patched_sha256":trial.xbe.sha256(),
                     **({"expanded_clean_sha256":x.sha256()} if workspace_journal else {}),
-                    "heartbeat_review":local_review,"heartbeat_reviewed":True,"mode":mode}
+                    "overlay_review":local_review,"overlay_observability":True,"overlay_heartbeat":heartbeat,
+                    **({"heartbeat_review":local_review,"heartbeat_reviewed":True} if heartbeat else {}),"mode":mode}
                 with Path(str(out)+".xbetune-overlay-tool.json").open("x",encoding="utf-8") as f:json.dump(hb,f,indent=2)
             if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
         except Exception:
@@ -133,6 +136,9 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         s["overlay_parent"]=copy.deepcopy(s["current"])
         s["current"]={"directory":directory.name,"key":"overlay:"+trial.xbe.sha256(),"sha256":trial.xbe.sha256(),"title":overlay["stage_title"],"author":"XBETune",
             "disc":"","media_pending":bool(media),"media_note":"Separate instrumented copy. The clean patch remains ready for testing."}
+        if local_review:
+            from .overlay_status import installed
+            s["current"]["overlay_status"]=installed(mode,trial.xbe.sha256(),heartbeat)
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)
@@ -177,6 +183,9 @@ def restore_clean(folder,s):
 def record(folder,s,report_dir,m,outcome,obs):
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
     current=s["current"]
+    from .overlay_status import for_report
+    status=for_report(current,m,obs)
+    if status:r["overlay_status"]=status
     if current.get("configuration"):
         PC.verify(Path(folder)/current["directory"],current["configuration"])
         R.bind_configuration(r,current["configuration"],current["configuration_path"])
@@ -185,7 +194,7 @@ def record(folder,s,report_dir,m,outcome,obs):
     if dest.exists():
         if dest.stat().st_size>65536:raise PatchError("Oversized overlay report")
         old=json.loads(dest.read_text(encoding="utf-8"))
-        if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("stage","source_sha256","patched_sha256","hardware","outcome","testing_overlay","configuration_identity")):raise PatchError("Conflicting overlay result")
+        if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("stage","source_sha256","patched_sha256","hardware","outcome","testing_overlay","configuration_identity","overlay_status")):raise PatchError("Conflicting overlay result")
         r=old
     else:R.store(report_dir,r)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])

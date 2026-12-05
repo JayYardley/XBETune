@@ -1,0 +1,120 @@
+"""Explicit overlay preparation, immutable byte checks and bounded public status.
+
+No guessed hook, no claim that executing Clear proves visible output.
+"""
+import struct
+from .patch import PatchError
+
+MODES=("none","basic","advanced")
+REASONS=("none","backbuffer_unresolved","presentation_unresolved","clear_abi_unresolved","imports_unresolved","storage_unavailable","graphics_contract","linked_executable","not_eligible","cancelled","other")
+STATES=("not_requested","not_installed","installed_bytes_verified","recorded_legacy")
+
+def reason_code(exc):
+    msg=str(exc).lower()
+    if "cancel" in msg or "stopped" in msg:return "cancelled"
+    if "backbuffer" in msg or "target differ" in msg:return "backbuffer_unresolved"
+    if "clear" in msg:return "clear_abi_unresolved"
+    if "presentation" in msg:return "presentation_unresolved"
+    if "import" in msg:return "imports_unresolved"
+    if any(v in msg for v in ("padding","storage","workspace","xploder","budget")):return "storage_unavailable"
+    if any(v in msg for v in ("shader","recorded command","graphics contract")):return "graphics_contract"
+    return "other"
+
+def installed(mode,digest,heartbeat=False):
+    return {"requested":mode,"status":"installed_bytes_verified","reason":"none","candidate_sha256":digest,
+            "heartbeat":bool(heartbeat),"runtime_verified":False,"ini_visibility_control":False}
+
+def verify_payload(x,recs,review,*,heartbeat=False,observability=False):
+    """Verify actual file-backed state, code, and direct CALL target."""
+    from . import compact_overlay as C
+    chosen={}
+    for suffix in ("state","code","hook"):
+        items=[r for r in recs if r.id.endswith("-"+suffix) and not (suffix=="hook" and r.id.endswith("-alloc-hook"))]
+        if len(items)!=1:raise PatchError("Incomplete overlay payload: "+suffix)
+        chosen[suffix]=items[0]
+    for r in recs:
+        sec=x.section_of_va(r.va)
+        if not sec or not sec.flags&2 or r.va+len(r.new)>sec.vaddr+min(sec.vsize,sec.raw_size) or x.read_va(r.va,len(r.new))!=r.new:
+            raise PatchError("Overlay bytes are not installed at the recorded location")
+    state,code,hook=(chosen[k] for k in ("state","code","hook"))
+    if (state.va,code.va,hook.va)!=(review["state"],review["cave"],review["call"]):raise PatchError("Overlay placement differs")
+    if len(hook.new)!=5 or hook.new[0]!=0xe8 or hook.va+5+struct.unpack_from("<i",hook.new,1)[0]!=code.va:raise PatchError("Overlay CALL target differs")
+    if not x.section_of_va(code.va).executable or not x.section_of_va(state.va).writable or x.section_of_va(state.va).executable:raise PatchError("Overlay section permissions differ")
+    if observability:
+        offset=C.observation_offset(review["origin_x"],review["origin_y"],review["scale"],review["mode"],heartbeat)
+        if len(state.new)!=offset+12 or state.new[offset:]!=bytes(12):raise PatchError("Overlay observation state differs")
+
+def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False):
+    from . import auto_pipeline as A,overlay_checkout as O
+    from .analysis import ScanCancelled
+    if mode not in MODES:raise PatchError("Invalid overlay selection")
+    if s.get("phase")!="test":return s,None
+    if mode=="none":
+        if not s.get("overlay_parent"):
+            s["current"]["overlay_status"]={"requested":"none","status":"not_requested","reason":"none"}
+            A.save(folder,s)
+        return s,None
+    if reviewed is not True:raise PatchError("Overlay requires explicit approval")
+    reason=None;detail=""
+    if stopped():reason="cancelled"
+    elif not O.eligible(s):
+        reason="linked_executable" if str(s["current"].get("key","")).startswith("multi:") else "not_eligible"
+        detail="This executable or test preparation is not eligible for the standard overlay."
+    else:
+        progress("Preparing selected diagnostic overlay…")
+        try:return O.prepare(folder,s,packer,converter,mode,heartbeat,reviewed=True,helper=helper,progress=progress,stopped=stopped)
+        except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
+            reason=reason_code(exc);detail=str(exc)[:320]
+            s=A.load(folder)
+            if s.get("overlay_parent") and s.get("current",{}).get("overlay_status",{}).get("status")=="installed_bytes_verified":
+                # Media preparation may fail after the verified executable
+                # was committed. Do not mislabel it as clean or absent.
+                return s,None
+    s["current"]["overlay_status"]={"requested":mode,"status":"not_installed","reason":reason,
+                                    "detail":detail,"runtime_verified":False}
+    A.save(folder,s)
+    progress("Overlay not installed: "+reason.replace("_"," "))
+    return s,None
+
+def describe(current,preference="none"):
+    st=current.get("overlay_status") or {}
+    if not st and str(current.get("key","")).startswith("overlay:"):
+        return ["Legacy overlay export recorded; runtime visibility unknown. Reprepare for execution counters."]
+    mode=st.get("requested",preference)
+    if mode=="none":return ["Not requested — clean test."]
+    if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")==current.get("sha256"):
+        return [mode.title()+" requested · code, state and CALL bytes verified in exported XBE.",
+                "Runtime execution and visible pixels: not verified. Standard overlay is not INI-controlled."]
+    if st.get("status")=="not_installed":
+        return [mode.title()+" requested · NOT INSTALLED — clean test.",
+                st.get("detail") or st.get("reason","unknown").replace("_"," ")]
+    return [str(mode).title()+" requested · installation not recorded; do not expect an overlay."]
+
+def clean_public(value):
+    if not isinstance(value,dict):return None
+    mode=value.get("requested");state=value.get("status");reason=value.get("reason");visibility=value.get("visibility")
+    if mode not in MODES or state not in STATES or reason not in REASONS or visibility not in ("unknown","visible","missing"):return None
+    if state=="not_requested" and (mode!="none" or reason!="none" or visibility!="unknown"):return None
+    if state!="not_requested" and mode=="none":return None
+    if state=="not_installed" and (reason=="none" or visibility!="unknown"):return None
+    if state in ("installed_bytes_verified","recorded_legacy") and reason!="none":return None
+    return dict(requested=mode,status=state,reason=reason,visibility=visibility)
+
+def for_report(current,manifest,obs):
+    st=current.get("overlay_status")
+    if not st:
+        info=manifest.get("testing_overlay")
+        if not info:return None
+        st={"requested":info.get("mode"),"status":"recorded_legacy","reason":"none"}
+    if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")!=manifest.get("patched_sha256"):return None
+    visibility=obs.get("overlay_visibility","unknown") if st.get("status") in ("installed_bytes_verified","recorded_legacy") else "unknown"
+    return clean_public({**st,"visibility":visibility})
+
+def decode_execution(raw):
+    if len(raw)!=12:raise ValueError("Invalid overlay counter size")
+    entries,attempts,returns=struct.unpack("<III",raw)
+    # Counters wrap independently; do not fabricate a crash classification
+    # from an inconsistent snapshot or a wrap boundary.
+    return {"hook_entries":entries,"draw_attempts":attempts,"draw_returns":returns,
+            "hook_execution_observed":True if entries or attempts or returns else None,
+            "draw_return_observed":True if returns else None,"visible_pixels_verified":False}

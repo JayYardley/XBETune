@@ -57,7 +57,7 @@ def labels(x,y,s,mode="basic"):
         result+=label_rects("MS",x+2*s,y+(4*STRIP_HEIGHT+1)*s,s)
     return result
 
-def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False):
+def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False,observability=False):
     fixed=labels(x,y,s,mode)
     initial=struct.pack("<8I",0,0,0,0,0,0xffffffff,0xffffffff,len(fixed))
     if mode=="advanced":
@@ -69,7 +69,11 @@ def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False):
         # PC label is the connection indicator. Geometry is outside the
         # numeric rectangle cache and never rewritten by the cache builder.
         initial+=bytes(HEARTBEAT_WORDS*4)+b"".join(struct.pack("<4i",*r) for r in heartbeat_rects(x,y,s))
+    if observability:initial+=bytes(12)
     return initial
+
+def observation_offset(x,y,s,mode,heartbeat=False):
+    return len(initial_state(x,y,s,mode,heartbeat=heartbeat))
 
 def heartbeat_rects(x,y,s):
     return label_rects("PC",x+2*s,y+s,s)
@@ -126,7 +130,7 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode):
     c.emit(b"\x6a\x00\x6a\x00\x50\x68"+u32(flags)+b"\x68"+u32(base+HEARTBEAT_WORDS*4)+b"\x68"+u32(len(heartbeat_rects(x,y,scale))))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False):
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False):
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
     sources=mode_sources(mode);h=header(mode)
     fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[]
@@ -134,6 +138,9 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     def mov(k,n):c.emit(b"\xc7\x05"+addr(k)+u32(n))
     c.emit(b"\x9c\x60\xfc\xb8\x01\x00\x00\x00\x87\x05"+addr(LOCK)+b"\x85\xc0")
     c.jump(b"\x0f\x85","done")
+    if observability:
+        obs=state+observation_offset(x,y,scale,mode,heartbeat)
+        c.emit(b"\xff\x05"+u32(obs))  # acquired entry, modulo 2^32
     # Cache the validated frequency, or stop sampling if unavailable.
     c.emit(b"\xa1"+addr(FREQ)+b"\x83\xf8\xff")
     c.jump(b"\x0f\x84","draw")
@@ -237,9 +244,11 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.emit(b"\xb8"+u32(left)+b"\xab\x89\xd0\xab\xb8"+u32(left+2*scale)+b"\xab\xb8"+u32(bottom)+b"\xab\xff\x05"+addr(COUNT))
             c.label(label)
     c.label("draw")
+    if observability:c.emit(b"\xff\x05"+u32(obs+4))
     # Single colour-only operation, no background fill and no depth/stencil.
     c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
+    if observability:c.emit(b"\xff\x05"+u32(obs+8))
     if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode)
     mov(LOCK,0)
     c.label("done");c.emit(b"\x61\x9d\xe9")
@@ -257,7 +266,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         rects=glyph_rects(digit,0,0,scale)
         result.extend(bytes([len(rects)])+b"".join(bytes(r) for r in rects)+bytes((7-len(rects))*4))
     max_code,max_state=LIMITS[mode]
-    if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat))>max_state:raise PatchError("Overlay budget exceeded")
+    if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat,observability=observability))>max_state:raise PatchError("Overlay budget exceeded")
     return bytes(result),instructions
 
 def named_clear(res):
@@ -335,19 +344,19 @@ def allocator_candidate(x,res):
         except PatchError:continue
     return None
 
-def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False):
+def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False):
     site,old,target,callee,slots=identity(x,res)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat)
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability)
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
         ac,slot,ordinal,old_alloc=allocator;wrapper=cave+len(payload)
         payload+=alloc_blob(wrapper,slot,state+OBS,ordinal)
         extra=[("alloc-hook",ac,old_alloc,b"\xe8"+_rel32(ac,wrapper)+b"\x90")]
-    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat)
+    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat,observability=observability)
     if len(payload)>LIMITS[mode][0]:raise PatchError("Overlay and allocator wrapper exceed code budget")
     from .xploder_adapter import shared_plan
     shared_plan([("overlay-code","code",len(payload)),("overlay-state","data",len(data))])
@@ -366,10 +375,10 @@ class PaddingUnavailable(PatchError):
     """No verified local placement; only this failure permits expansion."""
 
 
-def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False):
+def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False,observability=False):
     call,_,target,clear,slots=identity(x,res)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat))
+    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability))
     avoid=[(call,call+5)]+[(v,v+4) for v in slots]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -381,13 +390,13 @@ def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbea
     return (call,target,clear,slots,allocator),n,size,avoid
 
 
-def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False):
-    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat)
+def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False,observability=False):
+    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat,observability=observability)
     idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             try:
-                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat)
+                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability)
                 return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue
     raise PaddingUnavailable("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")

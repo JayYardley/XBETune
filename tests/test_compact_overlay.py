@@ -16,16 +16,17 @@ def test_compact_size_and_clear_budget():
     with pytest.raises(PatchError):C.blob(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,3)
     with pytest.raises(PatchError):C.blob(0x11000,0x12000,0x13000,0x14000,0x14004,0x14008,0x15000,16,16,2,3)
 
+@pytest.mark.parametrize("observability",[True,False])
 @pytest.mark.parametrize("stats_ok",[True,False])
 @pytest.mark.parametrize("mode",["basic","advanced"])
-def test_execute_cached_overlay(stats_ok,mode):
+def test_execute_cached_overlay(stats_ok,mode,observability):
     u=pytest.importorskip("unicorn")
     from unicorn.x86_const import (UC_X86_REG_EAX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_EBX,UC_X86_REG_ESP,UC_X86_REG_EBP,UC_X86_REG_ESI,UC_X86_REG_EDI,UC_X86_REG_EFLAGS)
     cave,target,clear,thunk,state=0x11000,0x14000,0x15000,0x16000,0x17000
     qpc,qpf,stats=0x1a000,0x1a100,0x1a200
     em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
-    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,mode=mode)
-    initial=C.initial_state(16,16,2,mode)
+    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,mode=mode,observability=observability)
+    initial=C.initial_state(16,16,2,mode,observability=observability)
     assert cave+len(code)<=target and state+len(initial)<=qpc
     em.mem_write(state,initial);em.mem_write(cave,code)
     em.mem_write(thunk,struct.pack("<III",qpc,qpf,stats))
@@ -70,6 +71,9 @@ def test_execute_cached_overlay(stats_ok,mode):
     h=struct.unpack("<8I",bytes(em.mem_read(state,32)))
     assert h[0]==0 and h[5]==4 and h[6]==(8 if stats_ok else 0xffffffff)
     assert drawn[4]!=drawn[0]
+    if observability:
+        offset=C.observation_offset(16,16,2,mode)
+        assert struct.unpack("<III",bytes(em.mem_read(state+offset,12)))==(9,9,9)
 
     if mode=="advanced":
         assert struct.unpack("<II",bytes(em.mem_read(state+32,8)))==((64,8) if stats_ok else (0xffffffff,0xffffffff))

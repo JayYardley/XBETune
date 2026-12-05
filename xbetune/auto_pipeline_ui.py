@@ -90,8 +90,8 @@ class PipelineWorker(C.QThread):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="overlay_checkout":
-                    from .overlay_checkout import prepare
-                    self.done.emit(prepare(*args,reviewed=True,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                    from .overlay_status import attempt
+                    self.done.emit(attempt(*args,reviewed=True,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="storage_control":
                     from .storage_control import prepare
                     self.done.emit(prepare(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
@@ -108,19 +108,10 @@ class PipelineWorker(C.QThread):
                 else:
                     s,res=P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports)
                     mode=s.get("overlay_preference","none")
-                    if mode in ("basic","advanced") and s.get("phase")=="test" and not self.isInterruptionRequested():
-                        from .overlay_checkout import eligible,prepare
-                        if eligible(s):
-                            self.progress.emit("Adding selected overlay before showing test output…")
-                            try:s,_=prepare(args[0],s,args[4],args[5],mode,s.get("overlay_heartbeat") is True,reviewed=True,
-                                helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested)
-                            except (ValueError,RuntimeError,OSError,KeyError) as exc:
-                                s=P.load(args[0])
-                                s["current"]["media_note"]+=" Selected overlay unavailable: "+str(exc)[:240]+". Use the clean test."
-                                P.save(args[0],s)
-                        elif str(s["current"].get("key","")).startswith("multi:"):
-                            s["current"]["media_note"]+=" Selected overlay not installed for this linked-executable test."
-                            P.save(args[0],s)
+                    if s.get("phase")=="test":
+                        from .overlay_status import attempt
+                        s,_=attempt(args[0],s,args[4],args[5],mode,s.get("overlay_heartbeat") is True,reviewed=True,
+                            helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested)
                     self.done.emit((s,res))
         except Exception as e:self.failed.emit(str(e) or type(e).__name__)
 
@@ -274,7 +265,7 @@ class AutomaticWindow(W.QMainWindow):
             elif c.get("incremental") and s["hardware"].get("environment")=="original_xbox":
                 self.button("Transfer test files to Xbox…",self.deploy_xbox,True)
             else:self.button("Open changed files" if c.get("incremental") else "Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
-            self.patch_visual();self.result_controls();self.more_test_actions(multi=True,output=output)
+            self.overlay_status_panel();self.patch_visual();self.result_controls();self.more_test_actions(multi=True,output=output)
             return
         if phase in ("complete","exhausted","blocked") and coverage:
             self.title.setText(tr("Game test results"));self.description.setText(s.get("message",""))
@@ -302,6 +293,7 @@ class AutomaticWindow(W.QMainWindow):
             output=p/(c.get("disc") or ("changes" if c.get("incremental") else c.get("game_folder")) or "default.xbe")
             self.output.setText(str(output))
             self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"]+(("\n"+tr("Experimental hypothesis: this test investigates a possible graphics control. It is not a verified HD patch.")) if c["key"].startswith("plan:") and c["title"].startswith("Experimental ") else ""))
+            self.overlay_status_panel()
             if c.get("media_pending"):
                 self.title.setText(tr("Finishing test preparation"));self.description.setText(tr("The game copy is not ready. Your original game and current patch are preserved. Retry preparation after correcting the problem."))
                 self.output.hide();self.retry_btn.setEnabled(not self.busy());self.retry_btn.show()
@@ -329,7 +321,8 @@ class AutomaticWindow(W.QMainWindow):
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Testing overlay — separate diagnostic copy"))
                 self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames. Advanced: MS and the 24-sample graph measure presentation intervals (graph clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL is null returns at a selected allocator, capped at 999, not all game failures. Dashes indicate unavailable data. CPU usage is not yet measured."))
-                self.button("Overlay works and game behaves normally",lambda:self.record("works"))
+                self.button("Overlay visible and game works",lambda:self.record("works",overlay_visibility="visible"))
+                self.button("Game runs but overlay is missing",lambda:self.record("distorted",overlay_visibility="missing"))
                 self.button("Report a problem…",self.choose_failure)
                 return
             self.result_controls()
@@ -522,6 +515,15 @@ class AutomaticWindow(W.QMainWindow):
         note.setWordWrap(True);form.addRow(note)
         self.actions.addWidget(panel)
 
+    def overlay_status_panel(self):
+        from .overlay_status import describe
+        current=self.session["current"];lines=describe(current,self.session.get("overlay_preference","none"))
+        box=W.QGroupBox(tr("Diagnostic overlay"));layout=W.QVBoxLayout(box)
+        for line in lines:
+            label=W.QLabel(tr(line));label.setTextFormat(C.Qt.PlainText);label.setWordWrap(True);layout.addWidget(label)
+        if current.get("overlay_status",{}).get("status")=="not_installed":
+            button=W.QPushButton(tr("Retry selected overlay"));button.clicked.connect(lambda:self.prepare_overlay(current["overlay_status"]["requested"],self.session.get("overlay_heartbeat") is True));layout.addWidget(button)
+        self.actions.addWidget(box)
     def patch_visual(self):
         from .patch_summary_ui import panel
         try:
@@ -745,11 +747,11 @@ class AutomaticWindow(W.QMainWindow):
             signal,ok=W.QInputDialog.getItem(self,tr("TV video signal"),tr("Did the TV still receive a video signal? Choose unknown if you could not tell."),["unknown","yes","no"],0,False)
             if not ok:return
         self.record(outcome,audio=audio,when=stage,signal=signal,symptom=symptom)
-    def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown",symptom=None):
+    def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown",symptom=None,overlay_visibility="unknown"):
         if self.busy() or not self.session:return
         try:
             was_patch=self.session["phase"]=="test"
-            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal,symptom=symptom)
+            r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal,symptom=symptom,overlay_visibility=overlay_visibility)
             self.render()
             if was_patch and self.session["phase"]!="prepare":self.open_report_draft(r["report_id"])
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)

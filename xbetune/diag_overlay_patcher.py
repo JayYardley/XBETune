@@ -75,14 +75,15 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=Fa
     try:
         w,h=dimensions(x,res)
         scale=2 if h>=480 else 1
-        if heartbeat:
-            placement,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode,heartbeat=True)
-            call,cave,state,clear=placement
-            info["heartbeat_review"]={"call":call,"cave":cave,"state":state,"clear":clear,
-                "width":w,"height":h,"mode":mode,"scale":scale,"origin_x":16,"origin_y":16}
-        else:
-            _,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode)
+        placement,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode,heartbeat=heartbeat,observability=True)
+        call,cave,state,clear=placement
+        info["overlay_review"]={"call":call,"cave":cave,"state":state,"clear":clear,
+            "width":w,"height":h,"mode":mode,"scale":scale,"origin_x":16,"origin_y":16}
+        info.update(overlay_observability=True,overlay_heartbeat=heartbeat)
+        if heartbeat:info["heartbeat_review"]=info["overlay_review"]
         session=checked_session(x,recs)
+        from .overlay_status import verify_payload
+        verify_payload(session.xbe,recs,info["overlay_review"],heartbeat=heartbeat,observability=True)
         info.update(status="ready_for_review",target_resolution=[w,h],**budget)
         return x,session,info
     except PatchError as e:

@@ -270,6 +270,9 @@ def valid(r):
     if any(not isinstance(h.get(k),str) for k in ("environment","encoder","cable","bios","region")):return False
     if not isinstance(r.get("stage"),str) or len(r["stage"])>120:return False
     if not isinstance(r.get("patch_ids"),list) or len(r["patch_ids"])>128 or any(not isinstance(i,str) or len(i)>120 for i in r["patch_ids"]):return False
+    if "overlay_status" in r:
+        from .overlay_status import clean_public
+        if clean_public(r["overlay_status"])!=r["overlay_status"]:return False
     if "configuration_identity" in r:
         from .ini_editor import NAME
         identity=r["configuration_identity"]
