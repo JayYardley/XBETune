@@ -9,7 +9,7 @@ def main():
     from PySide6 import QtWidgets as W
     from xbetune.diag_overlay_ui import OverlayWindow
     app=W.QApplication.instance() or W.QApplication([])
-    window=OverlayWindow();window.show()
+    window=OverlayWindow(resume="--self-test" not in sys.argv and len(sys.argv)!=2);window.show()
     if "--self-test" in sys.argv:
         app.processEvents()
         if window.mode()!="basic" or not window.heartbeat.isEnabled():

@@ -23,17 +23,22 @@ CONTRIBUTORS=(
     ("XboxDev contributors","nxdk","https://github.com/XboxDev/nxdk","For kernel ABI documentation and original guest test builds."),
 )
 
-def credits_panel(parent=None):
+def credits_panel(parent=None,*,compact=False):
     panel=W.QGroupBox(tr("Special thanks"),parent)
     panel.setObjectName("permanentCredits")
     layout=W.QVBoxLayout(panel);layout.setContentsMargins(10,8,10,8);layout.setSpacing(4)
-    for name,tool,url,reason in CONTRIBUTORS:
+    for name,tool,url,reason in (CONTRIBUTORS[:2] if compact else CONTRIBUTORS):
         label=W.QLabel(panel);label.setObjectName("credit_"+name)
         label.setTextFormat(C.Qt.RichText)
-        label.setText(f'<b>{escape(name)}</b> — <a href="{url}">{escape(tool)}</a><br>{escape(tr(reason))}')
+        if compact:
+            reason=" — "+tr("extensive research" if name=="mulzoffh" else "section expansion tool")
+            label.setText(f'<b>{escape(name)}</b> — <a href="{url}">{escape(tool)}</a>{escape(reason)}')
+        else:label.setText(f'<b>{escape(name)}</b> — <a href="{url}">{escape(tool)}</a><br>{escape(tr(reason))}')
         label.setWordWrap(True);label.setOpenExternalLinks(True)
         label.setTextInteractionFlags(C.Qt.TextBrowserInteraction)
         layout.addWidget(label)
+    if compact:
+        others=W.QLabel(" · ".join(f'<a href="{url}">{escape(tool)}</a>' for _,tool,url,_ in CONTRIBUTORS[2:]));others.setWordWrap(True);others.setOpenExternalLinks(True);layout.addWidget(others)
     return panel
 
 class AboutDialog(W.QDialog):
