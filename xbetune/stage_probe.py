@@ -34,6 +34,11 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         if not isinstance(pair_info,dict):raise PatchError("Missing reuse identities")
         d.update({k:pair_info[k] for k in ("scene_configuration","scene_target","scene_apis","scene_presentation_argc","reuse_boundaries")})
         validate(patched,d)
+    if mode=="runtime_scale_trial":
+        from .runtime_scale_trial import validate,KEYS
+        if not isinstance(pair_info,dict):raise PatchError("Missing runtime trial identities")
+        d.update({k:pair_info[k] for k in KEYS})
+        validate(patched,d)
     if mode=="frame_timing":
         from .frame_timing_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing timing identities")
@@ -121,6 +126,10 @@ def validate_descriptor(path):
     mode=d.get("mode")
     if mode in ("persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"):
         from .persistent_scene_probe import validate
+        hook,stub,_=validate(x,d)
+        return d,hook,stub
+    if mode=="runtime_scale_trial":
+        from .runtime_scale_trial import validate
         hook,stub,_=validate(x,d)
         return d,hook,stub
     if mode=="frame_timing":
@@ -213,16 +222,24 @@ def capture(path,monitor):
         verify()
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
                 "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
-    if d["mode"]=="frame_timing":
-        from .frame_timing_probe import validate,capture as capture_timing
+    if d["mode"] in ("frame_timing","runtime_scale_trial"):
+        trial=d["mode"]=="runtime_scale_trial"
+        if trial:
+            from .runtime_scale_trial import validate,capture as capture_timing
+        else:
+            from .frame_timing_probe import validate,capture as capture_timing
         x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
         if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
         _,_,hooks=validate(x,d)
         targets={r[1] for r in (d["timing_present"],d["timing_wait"],*d["timing_boundaries"])}
+        if trial:targets.add(d["trial_scale"][1])
         signatures=[(va,x.read_va(va,16)) for va in sorted(targets)]
         def verify():
             if any(read(va,len(h))!=h for va,h in hooks) or read(d["cave"],len(stub))!=stub:
                 raise DebugError("Timing observer hook differs")
+            if trial:
+                w,p=d["timing_wait"][0],d["timing_present"][0]
+                if read(w+5,p-w-5)!=x.read_va(w+5,p-w-5) or read(p+5,10)!=x.read_va(p+5,10):raise DebugError("Runtime trial arguments differ")
             if any(raw is None or len(raw)!=16 or read(va,16)!=raw for va,raw in signatures):raise DebugError("Timing target differs")
         running=monitor.running_image()
         if running.rsplit("\\",1)[-1].casefold()!=d["output_filename"].casefold():raise DebugError("Running executable differs")

@@ -57,6 +57,7 @@ class AdaptiveGraphicsTab(W.QWidget):
         note=W.QLabel("Internal render-resolution feasibility. Output and surface arguments may be separate, but resource ownership and scaling must be established before changing them. No automatic writes.");note.setWordWrap(True);v.addWidget(note)
         b=W.QPushButton("Inspect internal resolution leads");b.clicked.connect(self.inspect_internal_resolution);v.addWidget(b)
         b=W.QPushButton("Prepare isolated existing-scale experiment…");b.clicked.connect(self.export_scale_experiment);v.addWidget(b)
+        b=W.QPushButton("Prepare reviewed in-game A/B/A scale trial…");b.clicked.connect(self.export_runtime_scale_trial);v.addWidget(b)
         self.internal_details=W.QPlainTextEdit(readOnly=True);v.addWidget(self.internal_details,1)
         tabs.addTab(p,"Internal resolution")
         # Diagnostics
@@ -181,6 +182,20 @@ class AdaptiveGraphicsTab(W.QWidget):
             result=S.export(x,res,factor,path,ram_mb=ram,approved=True)
             self.internal_details.setPlainText(json.dumps(result,indent=2)+"\nTest both builds on the same console, video mode and scene. Compare image, HUD, game speed, audio, measured presentation activity and available physical pages using existing diagnostics. Record a separate result; do not assume a smaller render surface.")
         except Exception as exc:W.QMessageBox.warning(self,"Scale experiment refused",str(exc))
+    def export_runtime_scale_trial(self):
+        try:
+            from . import runtime_scale_trial as T
+            x,res=self.host.xbe,self.host.res
+            if not x or not res:raise ValueError("Scan the working 720p executable first")
+            value,ok=W.QInputDialog.getItem(self,"In-game scale trial","Previously tested fixed API factor",["0.875","0.75"],0,False)
+            if not ok:return
+            factor=float(value);T.identity(x,res,factor)
+            if W.QMessageBox.question(self,"Review runtime scale trial","Confirm the same game and console already passed separate unit-scale and chosen fixed-factor tests, including menu, gameplay and transitions. Review exclusive rendering-thread ownership and storage. This separate experimental copy requests native, reduced and native scale on original calls; it may fail. Use backed-up saves. No new GPU calls or debugger writes. Proceed?")!=W.QMessageBox.Yes:return
+            path,_=W.QFileDialog.getSaveFileName(self,"Save separate runtime scale trial","runtime-scale-test.xbe","Xbox executable (*.xbe)")
+            if not path:return
+            result=T.export(x,res,factor,path,reviewed=True)
+            self.internal_details.setPlainText(json.dumps(result,indent=2)+"\nRepeat the same scene without changing camera or pausing. Read the companion probe descriptor in the debugger after the trial. Factors are requests, not measured raster; timing is CPU elapsed, not GPU busy time.")
+        except Exception as exc:W.QMessageBox.warning(self,"Runtime scale trial refused",str(exc))
     def inspect_internal_resolution(self):
         try:
             if not self.host.xbe or not self.host.res:raise ValueError("Scan the game first")
