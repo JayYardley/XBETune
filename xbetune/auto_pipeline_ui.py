@@ -97,6 +97,9 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action=="baseline_overlay":
+                    from .qualification import start_baseline
+                    self.done.emit(start_baseline(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="qualified_overlay":
                     from .qualification import prepare
                     self.done.emit(prepare(*args,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
@@ -118,8 +121,8 @@ class PipelineWorker(C.QThread):
                 elif self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
                 else:
                     s,res=P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports)
-                    # Always expose the clean candidate first. An opt-in overlay
-                    # becomes a separate follow-up only after its parent passes.
+                    # Original-resolution diagnostics precede HD planning when requested.
+                    # Later HD overlay copies remain separately qualified.
                     self.done.emit((s,res))
         except Exception as e:self.failed.emit(str(e) or type(e).__name__)
 
@@ -228,6 +231,9 @@ class AutomaticWindow(W.QMainWindow):
         else:
             from .qualification import waiting
             if waiting(s):C.QTimer.singleShot(0,self.continue_qualification)
+            else:
+                from .qualification import baseline_needed
+                if baseline_needed(s) and not s.get("executable_scope",{}).get("multi_executable"):C.QTimer.singleShot(0,self.start_baseline_overlay)
     def confirm_session(self):
         from .report_ui import choose_hardware
         h=choose_hardware(self,initial=self.session["hardware"],required=True)
@@ -322,10 +328,11 @@ class AutomaticWindow(W.QMainWindow):
             self.description.setText(tr("Launch the current test on the same setup as the original, then choose what happened. XBETune saves the result locally and prepares the next step.")+"\n"+tr("Experimental patch — not hardware verified."))
             from .qualification import waiting
             if waiting(s):
-                self.output.hide();self.title.setText(tr("Clean patch passed"))
-                self.description.setText(tr("Preparing your separately selected diagnostics. Your working patch is preserved."))
+                original=s.get("qualification_return",{}).get("scope")=="original"
+                self.output.hide();self.title.setText(tr("Preparing original-resolution overlay") if original else tr("Clean patch passed"))
+                self.description.setText(tr("Qualifying the requested overlay before changing graphics. The original game and any prepared HD test are preserved.") if original else tr("Preparing your separately selected diagnostics. Your working patch is preserved."))
                 self.button("Continue diagnostic preparation",self.continue_qualification,True)
-                self.button("Keep clean patch and skip diagnostics",self.skip_qualification)
+                self.button("Skip overlay qualification",self.skip_qualification)
                 return
             if c.get("media_pending"):
                 self.title.setText(tr("Finishing test preparation"));self.description.setText(tr("The game copy is not ready. Your original game and current patch are preserved. Retry preparation after correcting the problem."))
@@ -363,7 +370,11 @@ class AutomaticWindow(W.QMainWindow):
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
             if c["key"].startswith(("hd:","plan:")):
-                self.description.setText(self.description.text()+"\n"+tr("First test: clean patch only. Diagnostics, if selected, follow a successful result."))
+                self.description.setText(self.description.text()+"\n"+tr("This XBE contains no overlay. Resolution changes are being tested separately."))
+                from .qualification import baseline_needed
+                if baseline_needed(s):self.button("Prepare overlay on original game first",self.start_baseline_overlay,True)
+                result=s.get("baseline_overlay_result")
+                if result:self.description.setText(self.description.text()+"\n"+tr("Original overlay qualification:")+" "+result.get("visibility","unknown")+" — "+result.get("note",""))
             self.result_controls();self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
@@ -736,7 +747,9 @@ class AutomaticWindow(W.QMainWindow):
                 self.session["overlay_preference"]=mode;self.session["overlay_heartbeat"]=heartbeat
                 self.session["overlay_remote_when_hidden"]=mode=="none"
                 P.save(self.folder,self.session)
-                self.status.setText(tr("Diagnostic choice saved. Test the clean patch first."))
+                from .qualification import baseline_needed
+                if baseline_needed(self.session):self.start_baseline_overlay()
+                else:self.status.setText(tr("Diagnostic choice saved. Test the clean patch first."))
             else:self.status.setText(tr("Test the clean patch first. Optional diagnostics follow a successful result."))
             return
         if W.QMessageBox.question(self,tr("Optional testing overlay"),tr("Prepare a separate overlay copy? The rendering hook and overhead require hardware testing. The clean patch is preserved; you will return to it after reporting. If the game is unsupported no overlay is installed."))==W.QMessageBox.Yes:
@@ -744,6 +757,11 @@ class AutomaticWindow(W.QMainWindow):
             if mode=="none":session["overlay_remote_when_hidden"]=True
             session["overlay_preference"]=mode;session["overlay_heartbeat"]=heartbeat
             P.save(self.folder,session);self.session=session;self.continue_qualification()
+
+    def start_baseline_overlay(self):
+        from .qualification import baseline_needed
+        if self.busy() or not self.session or not baseline_needed(self.session):return
+        self.start_worker("baseline_overlay",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter")),self.advanced_result)
 
     def continue_qualification(self):
         from .qualification import waiting
@@ -868,6 +886,9 @@ class AutomaticWindow(W.QMainWindow):
     def advanced_result(self,result):
         self.session,self.analysis=result;self.render()
         if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+        else:
+            from .qualification import waiting
+            if waiting(self.session):C.QTimer.singleShot(0,self.continue_qualification)
     def preparation_details(self,message):
         dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Preparation details"));dialog.setText(tr("Complete game preparation could not finish."));dialog.setDetailedText(str(message));dialog.exec()
     def retry_media(self):

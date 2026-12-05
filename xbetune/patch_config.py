@@ -137,4 +137,4 @@ def copy(source, destination, descriptor):
 
 def single_row(path, meta):
     return {"path": path, "source_sha256": meta["source_sha256"], "patched_sha256": meta["patched_sha256"],
-            "status": "patched", "configuration": binding(path, meta)}
+            "status": "unchanged" if meta["source_sha256"]==meta["patched_sha256"] else "patched", "configuration": binding(path, meta)}

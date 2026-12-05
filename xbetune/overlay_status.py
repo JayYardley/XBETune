@@ -145,7 +145,7 @@ def describe(current,preference="none"):
         elif st.get("passive_diagnostic"):lines.append("Separate no-drawing diagnostic prepared automatically. The active gameplay candidate is unchanged.")
         elif st.get("passive_failure"):lines.append("No-drawing diagnostic unavailable: "+st["passive_failure"])
         return lines
-    return [str(mode).title()+" requested · installation not recorded; do not expect an overlay."]
+    return [str(mode).title()+" requested · NOT INSTALLED in this clean candidate. No overlay should appear."]
 
 def clean_public(value):
     if not isinstance(value,dict):return None

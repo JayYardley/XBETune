@@ -49,7 +49,7 @@ def test_control_metadata_is_bounded():
     assert Q.clean_control({**v,"index":17}) is None
 
 from tests.test_auto_pipeline import source,known_fixture,HW
-def test_real_report_queues_only_after_clean_success(tmp_path,source,monkeypatch):
+def test_original_overlay_precedes_resolution_patch(tmp_path,source,monkeypatch):
     from xbetune import auto_pipeline as A
     known_fixture(source,monkeypatch)
     folder,s=A.create(tmp_path/"sessions",source,HW)
@@ -57,10 +57,32 @@ def test_real_report_queues_only_after_clean_success(tmp_path,source,monkeypatch
     A.report(folder,s,reports,"works")
     s["overlay_preference"]="advanced"
     s,_=A.advance(folder,s,reports,str(tmp_path/"kb.json"))
-    assert not Q.waiting(s)
+    assert Q.waiting(s) and s["qualification_return"]["scope"]=="original"
+    parent,m=A.current_manifest(folder,s)
+    assert parent.read_bytes()==source.read_bytes()
+    assert m["stage"]==Q.BASELINE_STAGE and m["target_resolution"]==[]
+    assert len(s["history"])==1 and len(s["reports"])==1
+    Q.finish(folder,s,"test ended without visible overlay")
+    assert s["phase"]=="prepare" and s["baseline_overlay_result"]["visibility"]=="unknown"
+    s,_=A.advance(folder,s,reports,str(tmp_path/"kb.json"))
+    assert not Q.waiting(s) and s["current"]["key"].startswith(("hd:","plan:"))
     clean=s["current"]["sha256"]
     r=A.report(folder,s,reports,"works")
     assert Q.waiting(s) and s["current"]["sha256"]==clean and r["patched_sha256"]==clean
-    assert r["video_displayed"] is True and r["development_revision"]>=108
     Q.finish(folder,s,"test")
-    assert s["phase"]=="prepare" and len(s["history"])==2
+    assert len(s["history"])==2
+
+def test_resume_old_session_preserves_pending_hd(tmp_path,source,monkeypatch):
+    from xbetune import auto_pipeline as A
+    known_fixture(source,monkeypatch)
+    folder,s=A.create(tmp_path/"sessions",source,HW)
+    reports=tmp_path/"reports"
+    A.report(folder,s,reports,"works")
+    s,_=A.advance(folder,s,reports,str(tmp_path/"kb.json"))
+    clean=dict(s["current"])
+    s["overlay_preference"]="advanced";A.save(folder,s)
+    s,_=Q.start_baseline(folder,s)
+    assert Q.waiting(s) and s["qualification_return"]["suspended_current"]==clean
+    Q.finish(folder,s,"diagnostic not qualified")
+    assert s["phase"]=="test" and s["current"]==clean
+    assert not Q.baseline_needed(s) and len(s["history"])==1

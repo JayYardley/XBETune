@@ -20,6 +20,65 @@ def delivery_evidence(current,hardware):
         return "disc_prepared"
     return "manual_unverified"
 
+BASELINE_STAGE="diagnostic-original-parent"
+BASELINE_KEY="overlay-original:"
+
+def requested(s):
+    return s.get("overlay_preference","none")!="none" or s.get("overlay_remote_when_hidden") is True
+
+def baseline_needed(s):
+    from . import auto_pipeline as A
+    if not requested(s) or not A.confirmed_baseline(s) or s.get("qualification_return") or s.get("overlay_parent") or s.get("baseline_overlay_result"):return False
+    if s.get("phase")=="prepare":return True
+    c=s.get("current") or {}
+    return s.get("phase")=="test" and str(c.get("key","")).startswith(("hd:","plan:")) and not c.get("media_pending")
+
+def queue_baseline(folder,s,xbe,media,inventory,*,stopped=lambda:False):
+    """Snapshot the exact confirmed original as a private diagnostic parent.
+    Never count the snapshot as a patch or expose it as an active test.
+    """
+    from . import auto_pipeline as A,patch_config as C
+    from .session_log import append
+    if not baseline_needed(s) or inventory.get("multi_executable"):return False
+    A.checked_source(s,xbe)
+    baseline=next(h for h in s["history"] if h.get("key")=="baseline" and h.get("outcome")=="works" and h.get("sha256")==xbe.sha256())
+    suspended=copy.deepcopy(s.get("current"))
+    if suspended:A.current_manifest(folder,s);A.validate_test_media(folder,s)
+    directory=Path(tempfile.mkdtemp(prefix="test-overlay-original-",dir=folder));out=directory/"default.xbe"
+    try:
+        m={"schema":"xbetune-lab-v1","stage":BASELINE_STAGE,"stage_title":"Confirmed original — diagnostic parent",
+           "source_sha256":xbe.sha256(),"patched_sha256":xbe.sha256(),"target_resolution":[],"quality":"UNVERIFIED",
+           "output_filename":"default.xbe","patch_ids":[],"tests":[],"source_revision":"development-revision-"+str(A.DEVELOPMENT_REVISION)}
+        out.write_bytes(xbe.data)
+        config_path=inventory["members"][0]["path"]
+        cfg=C.write(directory,[C.single_row(config_path,m)],media,hardware=s["hardware"])
+        A.atomic(Path(str(out)+".xbetune-lab.json"),m)
+        c={"directory":directory.name,"key":BASELINE_KEY+xbe.sha256(),"sha256":xbe.sha256(),"title":m["stage_title"],
+           "author":"XBETune","disc":"","media_pending":False,"media_note":"Private byte-identical original parent; not a patch.",
+           "configuration":cfg,"configuration_path":config_path}
+        A.current_manifest(folder,{**s,"current":c})
+        if stopped():raise PatchError("Cancelled")
+        q={"phase":s["phase"],"message":s.get("message",""),"sha256":xbe.sha256(),"report_id":baseline["report_id"],"scope":"original"}
+        if suspended:q["suspended_current"]=suspended
+        s["qualification_return"]=q;s["current"]=c;s["phase"]="test";s.pop("qualification_ready",None)
+        A.save(folder,s)
+        append(folder,"baseline_overlay_queued",parent_sha256=xbe.sha256(),suspended_sha256=suspended.get("sha256") if suspended else None,requested_mode=s.get("overlay_preference","none"))
+        return True
+    except Exception:
+        if (A.load(folder).get("current") or {}).get("directory")!=directory.name:shutil.rmtree(directory,ignore_errors=True)
+        raise
+
+def start_baseline(folder,s,packer="",converter="",*,helper=None,progress=lambda t:None,stopped=lambda:False):
+    """Resume an older pending clean HD test without discarding its output."""
+    from . import auto_pipeline as A
+    from .game_scope import scope
+    if not baseline_needed(s):return s,None
+    with A.source_game(s["source"],packer,converter) as (xbe,media):
+        inv=scope(xbe,media)
+        if inv.get("multi_executable"):return s,None
+        if not queue_baseline(folder,s,xbe,media,inv,stopped=stopped):return s,None
+    return s,None
+
 def queue(s,current,report):
     if not current or not str(current.get("key","")).startswith(("hd:","plan:")) or s.get("qualification_return"):return False
     if s.get("overlay_preference","none")=="none" and s.get("overlay_remote_when_hidden") is not True:return False
@@ -38,9 +97,19 @@ def waiting(s):
 def finish(folder,s,message):
     from . import auto_pipeline as A
     q=s.pop("qualification_return",None)
-    if not q or q.get("phase") not in ("prepare","complete","exhausted","blocked"):raise PatchError("Missing clean result continuation")
+    if not q or q.get("phase") not in ("prepare","complete","exhausted","blocked","test"):raise PatchError("Missing clean result continuation")
+    suspended=q.get("suspended_current")
+    if q["phase"]=="test" and (q.get("scope")!="original" or not suspended):raise PatchError("Missing suspended clean candidate")
+    if suspended:A.current_manifest(folder,{**s,"current":suspended})
+    if q.get("scope")=="original":
+        last=next((r for r in reversed(s.get("qualification_results",[])) if r.get("stage")=="testing-overlay-control" and r.get("parent_sha256")==q["sha256"]),None)
+        s["baseline_overlay_result"]={"source_sha256":q["sha256"],"outcome":last.get("outcome") if last else "not_qualified",
+            "visibility":last.get("visibility","unknown") if last else "unknown","note":message,
+            "requested_mode":s.get("overlay_preference","none")}
+        from .session_log import append
+        append(folder,"baseline_overlay_finished",result=s["baseline_overlay_result"])
     s.pop("qualification_overlay",None);s.pop("overlay_parent",None);s.pop("qualification_ready",None)
-    s["current"]=None;s["phase"]=q["phase"];s["message"]=(q.get("message","")+"\n"+message).strip()
+    s["current"]=suspended if q["phase"]=="test" else None;s["phase"]=q["phase"];s["message"]=(q.get("message","")+"\n"+message).strip()
     s["last_qualification_note"]=message
     A.save(folder,s)
 

@@ -92,6 +92,10 @@ def current_manifest(folder,s):
         from .overlay_checkout import verify
         if m.get("stage")!="testing-overlay-control":raise PipelineError("Invalid overlay test stage")
         verify(folder,s,p,m)
+    if str(c.get("key","")).startswith("overlay-original:"):
+        from .qualification import BASELINE_STAGE,BASELINE_KEY
+        if m.get("stage")!=BASELINE_STAGE or m["patched_sha256"]!=s["source_sha256"] or c["key"]!=BASELINE_KEY+s["source_sha256"] or not confirmed_baseline(s):
+            raise PipelineError("Invalid original diagnostic parent")
     if str(c.get("key","")).startswith(("overlay-storage:","overlay-hook:")):
         from .qualification import verify_control
         verify_control(folder,s,p,m)
@@ -492,6 +496,9 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         if media is not None and inventory["multi_executable"]:
             from .multi_game import prepare
             return prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
+        from .qualification import queue_baseline
+        if queue_baseline(folder,s,xbe,media,inventory,stopped=stopped):
+            return s,analysis
         from . import executable_state as E
         E.inventory(folder,s,inventory["members"])
         target_record=E.open_target(folder,s,inventory["members"][0],xbe.sha256())

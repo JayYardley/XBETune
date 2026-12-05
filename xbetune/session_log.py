@@ -53,7 +53,7 @@ def candidate(current):
     return c
 
 def state(s):
-    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","multi_result","details")),
+    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","last_native_overlay_diagnostic","multi_result","details")),
             "current":candidate(s.get("current")),
             "history_count":len(s.get("history",[])),
             "report_count":len(s.get("reports",[])),
@@ -121,7 +121,10 @@ def inventory(folder):
     root=Path(folder);out=[]
     for p in sorted(root.iterdir(),key=lambda p:p.name):
         if len(out)>=256:break
-        if p.is_symlink() or not p.is_dir() or not p.name.startswith(("test-","diagnostic-")):continue
+        if p.is_symlink() or not p.is_dir() or not p.name.startswith(("test-","diagnostic-","xbetune-native-overlay-")):continue
+        native=read_json(p/"native-overlay-report.json")
+        if native:
+            out.append({"directory":p.name,"native_diagnostic":safe(native)});continue
         bundle=read_json(p/"bundle.json")
         if bundle:
             members=bundle.get("members",[])

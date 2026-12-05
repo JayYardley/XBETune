@@ -32,7 +32,7 @@ def configuration_for(parent_dir,parent_current,parent_meta,overlay_meta):
     if version==2:
         kwargs=dict(hardware_defaults=previous["hardware_defaults"],hardware_overrides=previous.get("hardware_overrides",{}))
     # Keep parent static technique identities plus the separate overlay ID.
-    overlay_meta["patch_ids"]=list(dict.fromkeys([*row["configuration"]["patch_ids"],overlay_meta["stage"]]))
+    overlay_meta["patch_ids"]=list(dict.fromkeys([*(row["configuration"]["patch_ids"] if row["status"]=="patched" else []),overlay_meta["stage"]]))
     if len(overlay_meta["patch_ids"])>128:raise PatchError("Overlay exceeds report patch-ID budget")
     data=PC.render([PC.single_row(path,overlay_meta)],previous["name"] if version in (1,2) else None,**kwargs)
     return {**previous,"sha256":hashlib.sha256(data).hexdigest()},path,data
@@ -40,7 +40,7 @@ def configuration_for(parent_dir,parent_current,parent_meta,overlay_meta):
 def eligible(s):
     c=s.get("current") or {}
     return (s.get("phase")=="test" and A.confirmed_baseline(s) and not s.get("overlay_parent")
-        and not c.get("media_pending") and str(c.get("key","")).startswith(("hd:","plan:")))
+        and not c.get("media_pending") and str(c.get("key","")).startswith(("hd:","plan:","overlay-original:")))
 
 def clean(v):
     if not isinstance(v,dict) or v.get("mode") not in C.LIMITS or not R.hashval(v.get("parent_sha256")):return None
@@ -97,7 +97,13 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
     res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run()
     dimension_source="linked_static_request"
-    try:w,h=target(res,meta)
+    try:
+        if meta.get("stage")=="diagnostic-original-parent":
+            from .diag_overlay_patcher import dimensions
+            w,h=dimensions(x,res)
+            from .ltcg_display import SHA
+            if x.sha256()==SHA:dimension_source="exact_ltcg_request_replay"
+        else:w,h=target(res,meta)
     except LinkedTargetUnavailable:
         from .ltcg_display import SHA,PREFIX,reviewed_request
         if s.get("source_sha256")!=SHA or not str(meta.get("stage","")).startswith(PREFIX):raise
@@ -211,7 +217,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
 
 def verify(folder,s,path,m):
     info=clean(m.get("testing_overlay"));p=s.get("overlay_parent")
-    if not info or not isinstance(p,dict) or not str(p.get("key","")).startswith(("hd:","plan:")) or p.get("sha256")!=info["parent_sha256"] or s["current"]["key"]!="overlay:"+m["patched_sha256"]:raise PatchError("Invalid overlay parent identity")
+    if not info or not isinstance(p,dict) or not str(p.get("key","")).startswith(("hd:","plan:","overlay-original:")) or p.get("sha256")!=info["parent_sha256"] or s["current"]["key"]!="overlay:"+m["patched_sha256"]:raise PatchError("Invalid overlay parent identity")
     parent_s={**s,"current":p};parent,meta=A.current_manifest(folder,parent_s);A.validate_test_media(folder,parent_s)
     if meta.get("stage")==STAGE or meta.get("target_resolution")!=m.get("target_resolution"):raise PatchError("Overlay parent target differs")
     if p.get("configuration"):
@@ -274,6 +280,6 @@ def record(folder,s,report_dir,m,outcome,obs):
     else:R.store(report_dir,r)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
     if s.get("qualification_return"):
-        s.setdefault("qualification_results",[]).append({"stage":STAGE,"sha256":m["patched_sha256"],"parent_sha256":m["testing_overlay"]["parent_sha256"],"outcome":outcome,"report_id":r["report_id"]})
+        s.setdefault("qualification_results",[]).append({"stage":STAGE,"sha256":m["patched_sha256"],"parent_sha256":m["testing_overlay"]["parent_sha256"],"outcome":outcome,"visibility":obs.get("overlay_visibility","unknown"),"report_id":r["report_id"]})
     restore_clean(folder,s)
     return r
