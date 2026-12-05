@@ -1,0 +1,70 @@
+"""Presentation-only helpers for the automatic testing workflow."""
+from pathlib import Path
+from .localization import tr
+
+CHECKS=(
+    ("startup","Boot and opening logos","startup"),
+    ("intro","Intro video and audio sync","intro"),
+    ("menu","Menus, text and navigation","menu"),
+    ("gameplay","Gameplay, camera, HUD and controls","gameplay"),
+    ("stress","Busy scene, effects, speed and smoothness","cinematic_or_stress"),
+    ("fmv","Cinematic playback and return to gameplay","after_fmv"),
+    ("transition","Level transition or checkpoint reload","transition"),
+)
+
+def transfer_location(folder,current):
+    directory=Path(folder)/current["directory"]
+    if current.get("disc"):
+        image=directory/current["disc"]
+        if not image.is_file():raise ValueError("Test image unavailable")
+        return image.parent
+    if current.get("incremental"):location=directory/"changes"
+    elif current.get("game_folder") or str(current.get("key","")).startswith("multi:"):
+        location=directory/(current.get("game_folder") or "game")
+    else:location=directory
+    if not location.is_dir():raise ValueError("Transfer payload unavailable")
+    return location
+
+def current_details(folder,s,title,description,delivery):
+    from .session_log import read_json
+    lines=[title]+[v.strip() for v in description.splitlines() if v.strip()]
+    c=s.get("current") or {}
+    if delivery:lines.append(delivery)
+    if c.get("media_note"):lines.append(tr("Media: ")+str(c["media_note"]))
+    if c.get("author"):lines.append(tr("Patch source: ")+str(c["author"]))
+    info=read_json(Path(folder)/"executable-scope.json")
+    if info:
+        from .game_scope import summary
+        lines.append(tr("Executable inventory"))
+        lines.extend(summary(info))
+        lines.extend(tr("Not found: ")+str(v) for v in info.get("missing_targets",[]))
+        if info.get("warning"):lines.append(info["warning"])
+    if c and c.get("directory"):
+        from .patch_summary_ui import extract
+        try:
+            for name,target,rows,h in extract(Path(folder)/c["directory"],s):
+                lines.append(f"{name} · {len(rows)} recorded edits/options"+(f" · requested {target[0]} × {target[1]}" if len(target)==2 else ""))
+        except (OSError,ValueError,TypeError,KeyError):pass
+        from .overlay_status import describe
+        try:lines.extend(describe(c,s.get("overlay_preference","none")))
+        except (OSError,ValueError,TypeError,KeyError):pass
+    return list(dict.fromkeys(lines))[:256]
+
+def event_text(row):
+    event=row.get("event","")
+    timestamp=str(row.get("utc",""))[:19].replace("T"," ")
+    prefix=timestamp+" UTC  ·  " if timestamp else ""
+    if event=="workflow_summary":
+        return prefix+"\n"+"\n\n".join(str(v) for v in row.get("details",[]))
+    if event=="session_saved":return ""
+    if event=="operation_progress":return prefix+str(row.get("message",""))
+    if event=="operation_started":return prefix+tr("Started: ")+str(row.get("operation","")).replace("_"," ")
+    if event=="operation_finished":return prefix+str(row.get("operation","")).replace("_"," ")+" — "+str(row.get("result",""))+(" · "+str(row["error"]) if row.get("error") else "")
+    if event=="test_observation":
+        obs=row.get("observation") or {}
+        return prefix+tr("Test result: ")+str(obs.get("outcome","unknown"))+" · "+str(row.get("key",""))
+    if event=="memory_preparation":
+        value=row.get("result") or {}
+        return prefix+tr("Memory preparation: ")+str(value.get("note",""))
+    if event=="independent_overlay_ready":return prefix+tr("Separate overlay and INI prepared; hardware verification pending.")
+    return prefix+event.replace("_"," ").capitalize()
