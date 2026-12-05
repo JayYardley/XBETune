@@ -1,0 +1,59 @@
+name: Build visual usage guide PDF
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/XBETune-Usage-Guide.html'
+      - '.github/workflows/usage-guide.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usage-guide-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guide:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install PDF renderer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core poppler-utils
+          python -m pip install 'weasyprint==68.0'
+      - name: Generate and inspect PDF
+        run: |
+          weasyprint docs/XBETune-Usage-Guide.html docs/XBETune-Usage-Guide.pdf
+          pdfinfo docs/XBETune-Usage-Guide.pdf
+          pdftotext docs/XBETune-Usage-Guide.pdf /tmp/xbetune-guide.txt
+          grep -qi 'XBETune' /tmp/xbetune-guide.txt
+          test -s docs/XBETune-Usage-Guide.pdf
+      - uses: actions/upload-artifact@v5
+        with:
+          name: XBETune-Usage-Guide
+          path: |
+            docs/XBETune-Usage-Guide.html
+            docs/XBETune-Usage-Guide.pdf
+          if-no-files-found: error
+      - name: Commit generated PDF only
+        run: |
+          git fetch origin main
+          git switch --detach origin/main
+          git diff --quiet "$GITHUB_SHA" HEAD -- docs/XBETune-Usage-Guide.html .github/workflows/usage-guide.yml || { echo 'Guide source changed; refusing stale PDF'; exit 1; }
+          # Checkout may replace a tracked older PDF, so render again from verified source.
+          weasyprint docs/XBETune-Usage-Guide.html docs/XBETune-Usage-Guide.pdf
+          git add -- docs/XBETune-Usage-Guide.pdf
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'docs: regenerate printable XBETune visual guide'
+          git push origin HEAD:main

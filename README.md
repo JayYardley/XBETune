@@ -21,6 +21,13 @@ These acknowledgements are permanent and must remain visible in the application 
 
 ---
 
+## Visual usage guide
+
+- [Interactive HTML guide](docs/XBETune-Usage-Guide.html) — download the raw HTML and open in a browser.
+- [Printable PDF guide](docs/XBETune-Usage-Guide.pdf) — generated from the same HTML by the documentation workflow.
+
+Both cover the guided testing workflow, not verified hardware compatibility. The schematic screens describe revision 78; the PDF and HTML include the release download and current testing limits.
+
 ## Current development — hardware testing
 
 Use the [current testing checklist](docs/TESTING.md) with a successful Windows debug artifact/prerelease. The package contains its exact CI commit and development revision in BUILD-IDENTITY.json. The historical Beta 11.2 version label is unchanged. Native, adaptive and hybrid experiments are not universal game compatibility; CI is not physical Xbox verification.
