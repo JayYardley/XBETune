@@ -39,7 +39,7 @@ def inspect(path,mode,*,helper=None,heartbeat=False,progress=lambda _:None,stopp
         progress("Checking graphics contract and planned workspace capacity…")
         res=Analyzer(x,learn=False,cancel=stopped,progress=lambda s,f:progress(s)).run()
         w,h=D.dimensions(x,res)
-        _,n,d,_=C.placement_spec(x,res,*C.COMPACT_GEOMETRY,mode="advanced",heartbeat=heartbeat,observability=True,live_default=C.MODES.index(mode),draw_after=Q.DELAY)
+        _,n,d,_=C.placement_spec(x,res,origin_x=C.COMPACT_GEOMETRY[0],origin_y=C.COMPACT_GEOMETRY[1],scale=C.COMPACT_GEOMETRY[2],mode="advanced",heartbeat=heartbeat,observability=True,live_default=C.MODES.index(mode),draw_after=Q.DELAY)
         plan=X.shared_plan([("overlay-code","code",n),("overlay-state","data",d)])
         if existing and (n>pair[0].raw_size or d>pair[1].raw_size):raise PatchError("Existing workspace capacity insufficient")
         if stopped():raise PatchError("Cancelled")

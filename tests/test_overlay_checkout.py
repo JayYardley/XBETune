@@ -14,6 +14,8 @@ def test_overlay_checkout_is_separate(tmp_path,source,monkeypatch):
     monkeypatch.setattr(O,"Analyzer",lambda *a,**k:type("Scan",(),{"run":lambda self:None})())
     monkeypatch.setattr(O,"target",lambda *_:(1280,720))
     def suggest(x,res,**kw):
+        assert (kw['origin_x'],kw['origin_y'],kw['scale'])==O.C.COMPACT_GEOMETRY
+        assert (kw['width'],kw['height'])==(1280,720)
         recs=[Recipe("mock-"+name,"test only",va,x.read_va(va,n),bytes([17])*n) for name,va,n in (("state",0x13a00,16),("code",0x11d00,32),("hook",0x11e00,5))]
         return (),recs,{"code_bytes":32,"state_bytes":16,"clear_calls_per_present":1}
     monkeypatch.setattr(O.C,"suggest",suggest)

@@ -11,13 +11,13 @@ PARENT_NAME="overlay-storage-only.xbe"
 JOURNAL_NAME="overlay-storage-only.xbetune-workspace.json"
 
 def prepare(path,x,res,*,width,height,mode,heartbeat,helper=None,runner=None,stopped=lambda:False,observability=False,live_default=None,draw_after=0,geometry=(16,16,2)):
-    spec,n,size,_=C.placement_spec(x,res,*geometry,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+    spec,n,size,_=C.placement_spec(x,res,origin_x=geometry[0],origin_y=geometry[1],scale=geometry[2],mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
     parts=[("overlay-code","code",n),("overlay-state","data",size)]
     from .diagnostic_workspace import allocate,rebase_analysis
     parent,e,j=allocate(path,x,parts,helper,runner=runner,stopped=stopped)
     raw=bytes(parent.data)
     r=rebase_analysis(res,x,parent)
-    spec2,n2,size2,_=C.placement_spec(parent,r,*geometry,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+    spec2,n2,size2,_=C.placement_spec(parent,r,origin_x=geometry[0],origin_y=geometry[1],scale=geometry[2],mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
     if stopped() or (spec,n,size)!=(spec2,n2,size2):raise PatchError("Expanded overlay identity or size changed")
     loc={v["name"]:v["va"] for v in e["layout"]["components"]}
     cave,state=loc["overlay-code"],loc["overlay-state"]

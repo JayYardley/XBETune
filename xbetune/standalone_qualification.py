@@ -48,7 +48,7 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
     if existing:
         from .diagnostic_workspace import rebase_analysis
         parent=selected
-        placement,recs,budget=C.suggest(parent,rebase_analysis(res,x,parent),*geometry,width=w,height=h,mode="advanced",heartbeat=heartbeat,observability=True,live_default=live,draw_after=DELAY)
+        placement,recs,budget=C.suggest(parent,rebase_analysis(res,x,parent),origin_x=geometry[0],origin_y=geometry[1],scale=geometry[2],width=w,height=h,mode="advanced",heartbeat=heartbeat,observability=True,live_default=live,draw_after=DELAY)
     else:
         parent,journal,placement,recs,budget=expand(path,x,res,width=w,height=h,mode="advanced",heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live,draw_after=DELAY,geometry=geometry)
     workspace_bytes=len(parent.data)-len(x.data)

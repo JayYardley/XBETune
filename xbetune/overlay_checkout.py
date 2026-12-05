@@ -139,7 +139,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if workspace_journal is None:
         if stopped():raise PatchError("Cancelled")
         progress("Reusing the exact empty reserved code/data sections…" if existing else "Standard workspace unavailable; checking legacy verified padding fallback…")
-        try:placement,recs,budget=C.suggest(x,res,*geometry,width=w,height=h,mode=mode,observability=True,live_default=live_default,draw_after=draw_after,**({"heartbeat":True} if heartbeat else {}))
+        try:placement,recs,budget=C.suggest(x,res,origin_x=geometry[0],origin_y=geometry[1],scale=geometry[2],width=w,height=h,mode=mode,observability=True,live_default=live_default,draw_after=draw_after,**({"heartbeat":True} if heartbeat else {}))
         except PatchError as exc:
             if workspace_failure:raise PatchError("Workspace: "+str(workspace_failure)+"; padding fallback: "+str(exc)) from exc
             raise

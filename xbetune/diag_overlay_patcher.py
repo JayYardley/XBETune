@@ -90,7 +90,7 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=Fa
         from .ltcg_display import SHA
         if (previous_workspace[0] if previous_workspace else x).sha256()==SHA:info["notes"].append("Reviewed original LTCG device request; active render-target dimensions remain unmeasured.")
         ox,oy,scale=C.COMPACT_GEOMETRY
-        placement,recs,budget=C.suggest(x,res,ox,oy,scale,width=w,height=h,mode=mode,heartbeat=heartbeat,observability=True)
+        placement,recs,budget=C.suggest(x,res,origin_x=ox,origin_y=oy,scale=scale,width=w,height=h,mode=mode,heartbeat=heartbeat,observability=True)
         call,cave,state,clear=placement
         info["overlay_review"]={"call":call,"cave":cave,"state":state,"clear":clear,
             "width":w,"height":h,"mode":mode,"scale":scale,"origin_x":ox,"origin_y":oy}
