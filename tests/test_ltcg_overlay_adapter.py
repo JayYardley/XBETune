@@ -19,7 +19,7 @@ def test_interrupt_clock_import_fallback():
         section_of_va=lambda va:N(flags=2),read_va=lambda va,n:bytes(n))
     assert C.imports(x)==[0x11000,None,0x11004]
     x.kernel_imports[0x11008]=125
-    with pytest.raises(PatchError):C.imports(x)
+    assert C.imports(x)==[None,None,0x11004]
     x.kernel_imports.update({0x1100c:126,0x11010:127})
     assert C.imports(x)==[0x1100c,0x11010,0x11004]
 

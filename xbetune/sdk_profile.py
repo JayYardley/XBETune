@@ -58,7 +58,9 @@ def profile(x):
             "linked_kernel_library":kernel,"linked_xapi_library":xapi,
             "unique_preloaded_imports":unique,"ambiguous_imports":sorted(o for o,c in counts.items() if c>1),
             "timing":timer,"memory_statistics":181 in unique,"runtime_kernel_build":None,
-            "calling_convention_verified":False}
+            "calling_convention_verified":False,
+            "guest_kernel_resolver":{"address_validator_slot":kernel_slot(x,174),
+                "version_data_slot":kernel_slot(x,324),"runtime_verified":False}}
 def label(p):
     builds=", ".join(str(b) for b in p["graphics_builds"]) or "unknown"
     k=p.get("linked_kernel_library");linked=("Linked kernel "+str(k["build"])+(" (conflicting metadata)" if k["conflict"] else "")+"; ") if k else "Linked kernel unknown; "
