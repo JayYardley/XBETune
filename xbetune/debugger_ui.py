@@ -358,7 +358,14 @@ class DebuggerTab(W.QWidget):
         if result.get("schema")=="xbetune-runtime-readback-v1":
             self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-stage-sample-v1":
-            self.out.setPlainText(json.dumps(result,indent=2))
+            message=""
+            if result.get("mode")=="runtime_scale_trial":
+                from .runtime_scale_trial import assessment
+                decision=assessment(result);status=decision["status"]
+                message={"consistent_measured_benefit":"Consistent measured timing benefit in this trial. Verify image detail and gameplay separately.",
+                         "benefit_not_established":"Reduced scale did not establish a consistent timing benefit. Prefer original scale.",
+                         "incomplete_or_invalid":"Trial incomplete or invalidated; do not infer performance benefit."}[status]+"\n\n"
+            self.out.setPlainText(message+json.dumps(result,indent=2))
             if self.probe_path:
                 from pathlib import Path
                 p=Path(str(self.probe_path).removesuffix(".xbetune-probe.json")+".xbetune-probe-sample.json")

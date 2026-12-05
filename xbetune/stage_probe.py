@@ -38,6 +38,7 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         from .runtime_scale_trial import validate,KEYS
         if not isinstance(pair_info,dict):raise PatchError("Missing runtime trial identities")
         d.update({k:pair_info[k] for k in KEYS})
+        if "trial_response" in pair_info:d["trial_response"]=pair_info["trial_response"]
         validate(patched,d)
     if mode=="frame_timing":
         from .frame_timing_probe import validate
@@ -243,7 +244,14 @@ def capture(path,monitor):
             if any(raw is None or len(raw)!=16 or read(va,16)!=raw for va,raw in signatures):raise DebugError("Timing target differs")
         running=monitor.running_image()
         if running.rsplit("\\",1)[-1].casefold()!=d["output_filename"].casefold():raise DebugError("Running executable differs")
-        verify();result=capture_timing(read,d["storage"]);verify()
+        verify()
+        if trial:
+            from .runtime_scale_trial import descriptor_response,assessment
+            result=capture_timing(read,d["storage"],response=descriptor_response(d))
+            result["assessment"]=assessment(result)
+            result["requested_reduced_factor"]=d["trial_factor"]
+        else:result=capture_timing(read,d["storage"])
+        verify()
         if monitor.running_image()!=running:raise DebugError("Running executable changed during capture")
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],"patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
     if d["mode"]=="visibility_query":

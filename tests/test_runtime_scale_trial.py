@@ -56,3 +56,51 @@ def test_guest_actuator_aba_and_native_fallback():
     assert args[-1]==(1.,1.) and not snap()["trial_sequence_complete"]
     em.mem_write(state,bytes(R.SIZE));invoke(1);invoke(2,struct.pack("<2f",.75,1.))
     assert args[-1]==(.75,1.) and snap()["trial_fault"]
+
+
+@pytest.mark.parametrize("improved",[True,False])
+def test_response_hold_is_bounded_and_empirical(improved):
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as U
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x20000)
+    cave,target,state,sp,stop=0x14000,0x12400,0x18000,0x28000,0x29000
+    code=R.actuator(cave,target,state,.875,response=True);em.mem_write(cave,code);em.mem_write(target,b"\xc2\x08\x00")
+    requested=[]
+    def hook(m,addr,n,_):
+        if addr==target:
+            top=m.reg_read(U.UC_X86_REG_ESP);requested.append(struct.unpack("<2f",bytes(m.mem_read(top+4,8))))
+            m.reg_write(U.UC_X86_REG_EAX,0x12345678)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    def put(off,n):em.mem_write(state+off,struct.pack("<I",n))
+    def invoke(n):
+        put(T.BOUND,1);put(T.ENTRIES,n);put(T.VALID,1);put(T.MATCHED,n-1);put(T.WAITS,n)
+        reduced=R.WINDOW+2<=n<=2*R.WINDOW+1
+        put(T.FRAME,800 if reduced and improved else 1000)
+        put(T.WAIT,600 if reduced and improved else 800)
+        em.mem_write(sp,struct.pack("<I2f",stop,1.,1.));em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.emu_start(cave,stop,count=5000)
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+12 and em.reg_read(U.UC_X86_REG_EAX)==0x12345678
+    def snap():return R.summarize(bytes(em.mem_read(state,R.RESPONSE_SIZE)),response=True)
+    for n in range(1,3*R.WINDOW+2):invoke(n)
+    v=snap()
+    assert v["trial_sequence_complete"] and R.response_decision(v["phases"])==improved
+    assert v["response_decision"]==("bounded_reduced_hold" if improved else "no_benefit")
+    assert requested[-1]==((.875,.875) if improved else (1.,1.))
+    assert R.assessment(v)["status"]==("consistent_measured_benefit" if improved else "benefit_not_established")
+    for n in range(3*R.WINDOW+2,3*R.WINDOW+R.HOLD_LIMIT+2):invoke(n)
+    v=snap()
+    assert v["hold_requests"]==(R.HOLD_LIMIT if improved else 0)
+    assert v["original_request_after_hold"]==improved
+    assert requested[-1]==(1.,1.)
+    assert sum(p==(.875,.875) for p in requested)==R.WINDOW+(R.HOLD_LIMIT if improved else 0)
+
+def test_response_analysis_rejects_unstable_baselines_and_wait_only_changes():
+    def phase(f,w):return {"samples":32,"presentation_ticks":32*f,"original_wait_ticks":32*w}
+    assert R.response_decision([phase(1000,800),phase(800,600),phase(1010,805)])
+    assert not R.response_decision([phase(1000,800),phase(800,600),phase(1500,1000)])
+    assert not R.response_decision([phase(1000,800),phase(1000,600),phase(1000,800)])
+    assert not R.response_decision([phase(1000,800),phase(800,800),phase(1000,800)])
+    assert R.assessment({"mode":R.MODE,"trial_sequence_complete":False})=={"status":"incomplete_or_invalid"}
+    with pytest.raises(PatchError):R.descriptor_response({"trial_response":False})
+    assert R.summarize(bytes(R.RESPONSE_SIZE),response=True)["response_decision"]=="pending"
+    assert R.state_size(False)==144 and R.state_size(True)==156
