@@ -11,6 +11,9 @@ class Worker(Q.QThread):
         super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out;self.helper=helper;self.heartbeat=heartbeat
     def run(self):
         try:
+            if self.action=="guided":
+                from .standalone_qualification import prepare
+                self.done.emit(prepare(self.path,self.out,self.mode,heartbeat=self.heartbeat,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="restore":self.done.emit(D.restore(self.path,self.out));return
             if self.action=="storage":self.done.emit(D.storage_control(self.path,self.out,self.mode,helper=self.helper,stopped=self.isInterruptionRequested));return
             if self.action=="batch":self.done.emit(D.batch_storage(self.path,self.out,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
@@ -53,12 +56,15 @@ class OverlayWindow(W.QWidget):
         self.helper_browse=W.QPushButton(tr("Browse allocator…"));self.helper_browse.clicked.connect(self.browse_helper);helper_row.addWidget(self.helper_browse);layout.addLayout(helper_row)
         self.helper.editingFinished.connect(lambda:self.settings.setValue("xploder_path",self.helper.text().strip()))
         self.storage=W.QPushButton(tr("Prepare 64 KiB storage-only test…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
+        self.guided=W.QPushButton(tr("Prepare guided overlay-only tests…"));self.guided.clicked.connect(self.prepare_guided);layout.addWidget(self.guided)
+        self.guided_continue=W.QPushButton(tr("Continue guided overlay test…"));self.guided_continue.clicked.connect(self.continue_guided);layout.addWidget(self.guided_continue)
+        self.guided_folder=""
         self.batch=W.QPushButton(tr("Batch test XBE expansion…"));self.batch.clicked.connect(self.save_batch);layout.addWidget(self.batch)
         from .credits import credits_panel, about_button
         layout.addWidget(credits_panel(self))
         layout.addWidget(about_button(self,"XBETune Diagnostic Overlay Patcher"))
         self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
-        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse,self.batch)
+        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse,self.batch,self.guided,self.guided_continue)
     def mode(self):return OPTIONS[self.modes.checkedId()][0]
     def browse(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Open Xbox executable"),"","Xbox executable (*.xbe)")
@@ -87,6 +93,31 @@ class OverlayWindow(W.QWidget):
         if W.QMessageBox.question(self,tr("Storage-only test"),tr("Create a 64 KiB workspace (32 KiB code, 32 KiB data) using XboxImageXploder without injecting an overlay? Game behaviour should remain unchanged. This is a loader test, not a performance patch."))!=W.QMessageBox.Yes:return
         out,_=W.QFileDialog.getSaveFileName(self,tr("Save storage-only XBE"),str(p.with_name(p.stem+"-storage.xbe")),"Xbox executable (*.xbe)")
         if out:self.start("storage",out)
+    def prepare_guided(self):
+        if self.worker:return
+        if self.mode()=="none" or not Path(self.path.text().strip()).is_file():
+            self.status.setText(tr("Choose an original XBE and Basic or Advanced."));return
+        folder=W.QFileDialog.getExistingDirectory(self,tr("Choose overlay test output folder"))
+        if folder:self.start("guided",folder)
+
+    def continue_guided(self):
+        if self.worker:return
+        from .standalone_qualification import current,record
+        folder=W.QFileDialog.getExistingDirectory(self,tr("Choose guided overlay test folder"),self.guided_folder)
+        if not folder:return
+        try:
+            data=current(folder)
+            if data["status"]!="awaiting_control":
+                self.finished_result(data);return
+            dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Guided overlay test result"))
+            dialog.setText(tr("Did this exact test start and play normally, with no overlay?")+"\n\n"+data["next_file"])
+            passed=dialog.addButton(tr("Something worked"),W.QMessageBox.AcceptRole)
+            failed=dialog.addButton(tr("Something didn’t work"),W.QMessageBox.DestructiveRole)
+            dialog.addButton(W.QMessageBox.Cancel);dialog.exec()
+            if dialog.clickedButton() not in (passed,failed):return
+            self.finished_result(record(folder,"works" if dialog.clickedButton()==passed else "failed"))
+        except Exception as exc:self.error(str(exc))
+
     def save_batch(self):
         if self.worker:return
         from .xploder_adapter import configured_helper
@@ -102,13 +133,21 @@ class OverlayWindow(W.QWidget):
         if not p:self.status.setText(tr("Choose an XBE first."));return
         for w in self.controls:w.setEnabled(False)
         self.stop.show();self.result.clear();self.status.setText(tr("Checking executable…"))
-        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip(),heartbeat=action=="prepare" and self.mode()!="none" and self.heartbeat.isChecked())
+        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip(),heartbeat=action in ("prepare","guided") and self.mode()!="none" and self.heartbeat.isChecked())
         self.worker.progress.connect(self.status.setText);self.worker.done.connect(self.finished_result);self.worker.failed.connect(self.error);self.worker.finished.connect(self.finished);self.worker.start()
     def cancel(self):
         if self.worker:self.worker.requestInterruption()
     def error(self,msg):self.status.setText(msg);self.result.setPlainText(msg)
     def finished_result(self,info):
         if isinstance(info,str):self.result.setPlainText("Restored exact input revision: "+info);self.status.setText(tr("Restored"));return
+        if info.get("schema")=="xbetune-overlay-qualification-v1":
+            self.guided_folder=info["folder"]
+            status=info["status"]
+            if status=="awaiting_control":message=tr("Test this executable next, then click Continue guided overlay test:")+" "+info["next_file"]
+            elif status=="overlay_ready":message=tr("Overlay-only XBE ready for testing:")+" "+info["next_file"]
+            else:message=tr("Control failed. No drawing overlay exported.")
+            self.status.setText(message)
+            self.result.setPlainText(message+"\n\n"+info["folder"]+"\n\n"+"\n".join(info["notes"])+"\n\n"+json.dumps(info,indent=2));return
         if info.get("status")=="storage_batch":
             self.result.setPlainText(json.dumps(info,indent=2));self.status.setText(tr("Batch complete. See report.json in the output folder; hardware testing remains required."));return
         lines=[info["title"],"Mode: "+info["mode"],"Status: "+info["status"]]
@@ -117,7 +156,7 @@ class OverlayWindow(W.QWidget):
         lines.extend("Blocker: "+s for s in info["blockers"]);lines.extend("Note: "+s for s in info["notes"])
         if info.get("patched_sha256") and info["mode"]!="none" and info["status"]!="storage_control":lines.append("Separate copy saved. Cold boot, check overlay, menus, HUD, FMV, gameplay and transitions. Compare against the same uninstrumented revision. Stop on regression. CPU unavailable; FBEST is estimated framebuffer MiB; FAIL covers selected allocator only.")
         self.result.setPlainText("\n".join(lines)+"\n\n"+json.dumps(info,indent=2))
-        self.status.setText(tr("Unsupported — no overlay installed") if info["status"]=="blocked" else tr("Complete; game behaviour is not verified by this tool."))
+        self.status.setText(tr("Workspace required — choose Prepare guided overlay-only tests.") if info.get("workspace_required") else tr("Unsupported — no overlay installed") if info["status"]=="blocked" else tr("Complete; game behaviour is not verified by this tool."))
     def finished(self):
         w=self.worker;self.worker=None
         if w:w.deleteLater()

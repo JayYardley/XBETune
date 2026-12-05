@@ -95,7 +95,11 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=Fa
         info.update(status="ready_for_review",target_resolution=[w,h],**budget)
         return x,session,info
     except PatchError as e:
-        info["blockers"].append(str(e));info["status"]="blocked";return x,None,info
+        info["blockers"].append(str(e));info["status"]="blocked"
+        if isinstance(e,C.PaddingUnavailable):
+            info["workspace_required"]=True
+            info["notes"].append("Use Prepare guided overlay-only tests to create an exact storage control and no-drawing presentation controls before exporting the active overlay.")
+        return x,None,info
 
 def export(path,out,x,session,info,*,reviewed=False):
     out=Path(out);path=Path(path)
@@ -165,6 +169,13 @@ def restore(path,out):
         if type(off)!=int or not 0<=off<=len(data)-len(new) or len(old)!=len(new) or data[off:off+len(new)]!=new:raise PatchError("Journal no longer matches input")
         data[off:off+len(new)]=old
     if hashlib.sha256(data).hexdigest()!=meta["source_sha256"]:raise PatchError("Restored revision differs")
+    if meta.get("expanded_clean_sha256"):
+        from .expanded_overlay import JOURNAL_NAME
+        from .xploder_adapter import restore as undo
+        ws=p.parent/JOURNAL_NAME
+        if ws.is_symlink() or not ws.is_file() or ws.stat().st_size>256*1024:raise PatchError("Missing exact workspace rollback journal")
+        data=undo(data,json.loads(ws.read_text(encoding="utf-8")))
+        if hashlib.sha256(data).hexdigest()!=meta["expanded_clean_sha256"]:raise PatchError("Original pre-expansion revision differs")
     with out.open("xb") as f:f.write(data)
     return str(out)
 
