@@ -16,9 +16,10 @@ Your KB is normally saved in %USERPROFILE%\.xbetune\xbetune-kb.json and its
 accompanying SQLite file. Keep BOTH when backing up. Never replace original
 commercial game files in place.
 
-The optional XbSymbolDatabase helper is not yet included in this debug build;
-XBETune continues to perform its built-in XBE/disassembly and D3D scans without
-that external helper. Hardware and emulator launch behavior is not verified by CI.
+The portable CI package includes the pinned XbSymbolDatabase scanner and
+XboxImageXploder helper. See TESTING.md for the current checklist and
+BUILD-IDENTITY.json for the exact commit and development revision.
+Hardware and emulator launch behavior is not verified by CI.
 
 Project: https://github.com/JayYardley/XBETune
 

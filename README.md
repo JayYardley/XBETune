@@ -21,9 +21,9 @@ These acknowledgements are permanent and must remain visible in the application 
 
 ---
 
-## Development revision 65 — hardware testing
+## Current development — hardware testing
 
-Use the [revision 65 testing checklist](docs/TESTING-REVISION-65.md) with the matching successful Windows debug artifact/prerelease. Native-oriented candidates, fixed enhanced-detail fallback, guarded diagnostics and memory models are experimental. The historical Beta 11.2 version label is unchanged; identify the exact debug build by commit. CI is not physical Xbox verification.
+Use the [current testing checklist](docs/TESTING.md) with a successful Windows debug artifact/prerelease. The package contains its exact CI commit and development revision in BUILD-IDENTITY.json. The historical Beta 11.2 version label is unchanged. Native, adaptive and hybrid experiments are not universal game compatibility; CI is not physical Xbox verification.
 
 ## Mandatory executable-scope check
 

@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=77
+DEVELOPMENT_REVISION=78
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -180,6 +180,13 @@ def known_candidates(match,s,evidence):
     keys.sort(key=lambda k:(order.index(k) if k in order else len(order)))
     return [Candidate("hd:"+k,"known","known",k,"HD patch by Mulzoffh") for k in keys]
 
+def enhanced_fallback_eligible(native_composites,history):
+    """A missing native candidate must not make smaller real scene rasters unreachable."""
+    return not native_composites or any(
+        h.get("stage","").startswith("research-native-composite-") and
+        h.get("outcome") in ("black_screen","freeze","crash","slow","fmv","no_improvement")
+        for h in history)
+
 def generated_candidates(xbe,res,s,evidence):
     from .beginner_patch import available
     cable=s["hardware"].get("cable")
@@ -211,12 +218,13 @@ def generated_candidates(xbe,res,s,evidence):
                 except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):continue
                 if variant is not None:hypotheses.append((30+int(factor*10),variant))
     from .sd_composite_experiment import native_variants,enhanced_variants
-    try:hypotheses[:0]=[(140,c) for c in native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])]
-    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
-    # Fixed higher-detail siblings, only after an attempted native composite.
-    # Keep all native memory-recovery paths ahead of these alternatives.
-    attempted_native=any(h.get("stage","").startswith("research-native-composite-") and h.get("outcome") in ("black_screen","freeze","crash","slow","fmv","no_improvement") for h in s["history"])
-    if attempted_native:
+    try:native_composites=native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):native_composites=[]
+    hypotheses[:0]=[(140,c) for c in native_composites]
+    # If the full-size compositor is not structurally eligible, independently
+    # check smaller genuine scene rasters. Their own exact preflight remains
+    # mandatory, and quality tiers keep every native candidate ahead of them.
+    if enhanced_fallback_eligible(native_composites,s["history"]):
         try:hypotheses.extend((80-i,c) for i,c in enumerate(enhanced_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])))
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     from .strategy_knowledge import Index,rank_hint
@@ -415,7 +423,7 @@ def set_scaled_fallback(folder,s,enabled):
     if type(enabled)!=bool or s.get("phase") not in ("baseline","blocked","exhausted"):
         raise PipelineError("Change fallback preference before testing or after investigation ends.")
     if enabled and s.get("phase") in ("blocked","exhausted"):
-        if (s.get("multi_summary") or not s.get("hardware_confirmed") or not s.get("history")
+        if (s.get("multi_summary") or not confirmed_baseline(s) or not s.get("history")
             or s["history"][0].get("key")!="baseline" or s["history"][0].get("outcome")!="works"
             or len(s["history"])-1>=MAX_TESTS or any(h.get("outcome")=="works" for h in s["history"][1:])):
             raise PipelineError("No eligible single-XBE fallback continuation remains.")

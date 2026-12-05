@@ -32,6 +32,13 @@ try {
     }
     Copy-Item docs/README-DIAG-OVERLAY.txt dist/diag-overlay-patcher/README.txt
     Compress-Archive -Path dist/diag-overlay-patcher -DestinationPath dist/diag-overlay-patcher-windows-x64.zip -Force
+    Copy-Item docs/README-DEBUG.txt dist/XBETune-Debug/README-DEBUG.txt -Force
+    Copy-Item docs/TESTING.md dist/XBETune-Debug/TESTING.md -Force
+    # Local packages can contain uncommitted edits. Never label them CI builds.
+    $commit = (git rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0 -or !$commit) { $commit = 'unknown' }
+    py -3.11 -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $commit --local
+    if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
     Compress-Archive -Path dist/XBETune-Debug -DestinationPath dist/XBETune-Debug-windows-x64.zip -Force
     Write-Host 'Debug package: dist/XBETune-Debug-windows-x64.zip'
 } finally { Pop-Location }

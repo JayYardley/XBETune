@@ -10,6 +10,7 @@ on:
       - 'README.md'
       - 'AGENTS.md'
       - 'docs/README-DEBUG.txt'
+      - 'docs/TESTING.md'
       - 'docs/README-DIAG-OVERLAY.txt'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
@@ -30,6 +31,7 @@ on:
       - 'README.md'
       - 'AGENTS.md'
       - 'docs/README-DEBUG.txt'
+      - 'docs/TESTING.md'
       - 'docs/README-DIAG-OVERLAY.txt'
       - 'requirements.txt'
       - 'tools/launch_gui.py'
@@ -229,7 +231,9 @@ jobs:
           New-Item -ItemType Directory -Force 'dist/XBETune-Debug/tools' | Out-Null
           Copy-Item $helper 'dist/XBETune-Debug/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DEBUG.txt' 'dist/XBETune-Debug/README-DEBUG.txt' -Force
-          Copy-Item 'docs/TESTING-REVISION-65.md' 'dist/XBETune-Debug/TESTING.md' -Force
+          Copy-Item 'docs/TESTING.md' 'dist/XBETune-Debug/TESTING.md' -Force
+          python -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
           Compress-Archive -Path 'dist/XBETune-Debug' -DestinationPath 'dist/XBETune-Debug-windows-x64.zip' -Force
       - uses: actions/upload-artifact@v5
         with:
@@ -301,6 +305,7 @@ jobs:
           unzip -tq "$INI"
           unzip -tq "$ASSET"
           unzip -tq "$DIAG"
+          unzip -p "$ASSET" XBETune-Debug/BUILD-IDENTITY.json | jq -e --arg sha "$GITHUB_SHA" '.commit == $sha and .development_revision > 0 and .physical_xbox_verified == false'
           (cd "$(dirname "$ASSET")" && sha256sum "$(basename "$ASSET")" "$(basename "$DIAG")" "$(basename "$INI")" > SHA256SUMS.txt)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite."; exit 1
