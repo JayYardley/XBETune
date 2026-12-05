@@ -43,6 +43,9 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         from .surface_lifetime import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing paired surface identity")
         d.update({k:pair_info[k] for k in ("release","surface_target","release_target","output_slot")})
+        if mode=="surface_ledger" and "ledger_boundaries" in pair_info:
+            from .guarded_surface_ledger import validate
+            d["ledger_boundaries"]=pair_info["ledger_boundaries"]
         validate(patched,d)
     if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels"):
         from .direct_scene_probe import validate
@@ -116,6 +119,8 @@ def validate_descriptor(path):
         return d,hook,stub
     if mode in ("surface_lifetime","surface_ledger"):
         from .surface_lifetime import validate
+        if mode=="surface_ledger" and "ledger_boundaries" in d:
+            from .guarded_surface_ledger import validate
         hook,stub,_=validate(x,d)
         return d,hook,stub
     if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels"):
@@ -204,6 +209,24 @@ def capture(path,monitor):
         verify()
         result=capture_lifecycle(read,d["storage"],d["lifecycle_sites"])
         verify()
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
+                "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
+    if d["mode"]=="surface_ledger" and "ledger_boundaries" in d:
+        from .guarded_surface_ledger import validate,capture as capture_guarded
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,hooks=validate(x,d)
+        targets={d["surface_target"],d["release_target"],*[r[1] for r in d["ledger_boundaries"]]}
+        signatures=[(va,x.read_va(va,16)) for va in sorted(targets)]
+        def verify():
+            if any(read(va,len(h))!=h for va,h in hooks) or read(d["cave"],len(stub))!=stub:
+                raise DebugError("Guarded ledger hook differs")
+            if any(raw is None or len(raw)!=16 or read(va,16)!=raw for va,raw in signatures):
+                raise DebugError("Guarded ledger target differs")
+        running=monitor.running_image()
+        if running.rsplit("\\",1)[-1].casefold()!=d["output_filename"].casefold():raise DebugError("Running executable differs")
+        verify();result=capture_guarded(read,d["storage"]);verify()
+        if monitor.running_image()!=running:raise DebugError("Running executable changed during ledger capture")
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
                 "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
     if d["mode"] in ("surface_lifetime","surface_ledger"):

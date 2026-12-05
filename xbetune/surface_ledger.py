@@ -15,7 +15,7 @@ HEADER=40
 SIZE=HEADER+CAPACITY*8
 ACTIVE,FAULT,EVENTS,CREATED,FAILED,RELEASED,LIVE,CURRENT,PEAK,RESERVED=range(0,HEADER,4)
 FORMATS={**COLOR,**DEPTH}
-FAULTS={1:"overlap",2:"identity",4:"capacity",8:"format_or_dimensions",16:"arithmetic_or_saturation"}
+FAULTS={1:"overlap",2:"identity",4:"capacity",8:"format_or_dimensions",16:"arithmetic_or_saturation",32:"device_boundary_invalidated"}
 MAX_BYTES=CAPACITY*4096*4096*4
 
 def blob(cave,target,state,kind,output_slot):
@@ -114,8 +114,15 @@ def clean(v):
         if any(a is not None for a in (live,current,peak)):return None
     elif (created+failed+released>events or released>created or type(live)!=int or live!=created-released or not 0<=live<=CAPACITY
           or type(current)!=int or type(peak)!=int or not 0<=current<=peak<=MAX_BYTES or bool(live)!=bool(current)):return None
-    return {k:v.get(k) for k in ("mode",*keys,"coverage_incomplete","observed_live_resources",
+    out={k:v.get(k) for k in ("mode",*keys,"coverage_incomplete","observed_live_resources",
             "nominal_live_pixel_bytes","nominal_peak_pixel_bytes","actual_gpu_bytes_verified","complete_lifetime_verified")}
+    if any(k in v for k in ("lifecycle_boundary_entries","boundary_invalidated","generation_coverage_verified")):
+        n=v.get("lifecycle_boundary_entries")
+        if (type(n)!=int or not 0<=n<=0xffffffff or v.get("boundary_invalidated") is not bool(fault&32)
+            or v.get("generation_coverage_verified") is not False or (n>1 and not fault&32)):
+            return None
+        out.update(lifecycle_boundary_entries=n,boundary_invalidated=bool(fault&32),generation_coverage_verified=False)
+    return out
 
 def capture(read,state):
     raw=read(state,SIZE)

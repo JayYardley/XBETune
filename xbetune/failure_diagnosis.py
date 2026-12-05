@@ -60,6 +60,9 @@ def classify(report):
     if not lifetime:
         from .surface_ledger import clean as clean_ledger
         lifetime=clean_ledger(probe)
+    if lifetime and lifetime.get("boundary_invalidated"):
+        return result("surface_generation_invalidated","A selected device boundary invalidated resource identity tracking.",
+                      "Restart the exact diagnostic title and capture before the transition; inspect reset and release paths. Stale totals do not establish a leak or free memory.")
     if lifetime and not lifetime["coverage_incomplete"] and lifetime["events"]:
         if lifetime["failed_creations"]:
             return result("paired_surface_error","A selected surface creation returned a failing HRESULT during the paired trace.",

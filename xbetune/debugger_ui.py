@@ -22,9 +22,12 @@ class QueryWorker(QtCore.QThread):
                 elif kind in ("direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels"):
                     from .direct_scene_probe import prepare as prepare_scene
                     result=prepare_scene(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),binding="normalized_pixels" if kind=="direct_scene_normalized_pixels" else "normalized" if kind=="direct_scene_normalized" else "sampler" if kind=="direct_scene_sampler" else "render" if kind=="direct_scene_render" else "pixels" if kind=="direct_scene_pixels" else "draw" if kind=="direct_scene_draw" else "state" if kind=="direct_scene_state" else kind=="direct_scene_binding",stopped=self.isInterruptionRequested)
-                elif kind in ("lifetime","ledger"):
+                elif kind=="ledger":
+                    from .guarded_surface_ledger import prepare as prepare_guarded
+                    result=prepare_guarded(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
+                elif kind=="lifetime":
                     from .surface_lifetime import prepare as prepare_pair
-                    result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested,continuous=kind=="ledger")
+                    result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested)
                 else:result=prepare(path,out,kind,reviewed=True,stopped=self.isInterruptionRequested)
                 self.success.emit({"schema":"xbetune-surface-probe-prepared-v1","output_directory":str(out),"descriptor":result});return
             if self.multi_live:
