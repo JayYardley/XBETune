@@ -29,6 +29,7 @@ def prepare(path,x,res,*,width,height,mode,heartbeat,helper=None,runner=None,sto
     trial=checked_session(parent,recs)
     if len(trial.xbe.data)!=len(raw):raise PatchError("Overlay grew the reserved workspace")
     budget={"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,
+            **({"presentation_hook_count":sum(r.id.endswith("-hook") and not r.id.endswith("-alloc-hook") for r in recs)} if observability else {}),
             "tracked_allocation_sites":int(allocator is not None),
             "framebuffer_estimate_mib":C.framebuffer_estimate(parent,r,width,height) if mode=="advanced" else None}
     return parent,j,(call,cave,state,clear),recs,budget

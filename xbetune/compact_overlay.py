@@ -277,14 +277,9 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     return bytes(result),instructions
 
 def named_clear(res):
-    # Restrict to conventional named, non-LTCG six-argument Clear.
-    candidates=[]
-    for va,f in res.funcs.items():
-        name=(f.name or "").lower().replace("_","").split("@")[0]
-        if name not in ("d3ddeviceclear","idirect3ddevice8clear","d3dclear"):continue
-        try:stack_abi(res,va,24)
-        except (PatchError,ValueError):continue
-        candidates.append(va)
+    # Ordinary Clear or a positively stack-shaped optimized variant only.
+    from .overlay_hooks import clear_candidates
+    candidates=clear_candidates(res)
     if len(candidates)!=1:raise PatchError("Requires one named conventional Clear function with consistent RET 24")
     return candidates[0]
 
@@ -298,17 +293,15 @@ def imports(x):
         slots.append(va)
     return slots
 
-def identity(x,res):
+def identity(x,res,*,multiple=False):
     if res.xbe.sha256()!=x.sha256():raise PatchError("Scan the exact executable first")
     from .graphics_contracts import inventory,drawing_blockers
     blockers=drawing_blockers(inventory(res))
     if blockers:raise PatchError("; ".join(blockers))
-    calls=presentation_calls(res)
-    if len(calls)!=1:raise PatchError("Requires a unique named presentation call")
-    call=calls[0];old,target=direct_target(x,res,call);clear=named_clear(res)
-    name=(res.funcs[target].name or "").lower().replace("_","").split("@")[0]
-    if name not in ("d3ddevicepresent","d3ddeviceswap","idirect3ddevice8present","idirect3ddevice8swap"):raise PatchError("Unsupported presentation adapter")
-    if clear==target or any(call<v<call+5 for v in set(res.xrefs)|set(res.branch_destinations)):raise PatchError("Unsupported presentation hook")
+    from .overlay_hooks import presentation_group
+    group=presentation_group(x,res,multiple=multiple)
+    call,old,target=group[0];clear=named_clear(res)
+    if clear==target:raise PatchError("Unsupported presentation hook")
     return call,old,target,clear,imports(x)
 
 def framebuffer_estimate(x,res,width,height):
@@ -352,7 +345,9 @@ def allocator_candidate(x,res):
     return None
 
 def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None):
-    site,old,target,callee,slots=identity(x,res)
+    site,old,target,callee,slots=identity(x,res,multiple=observability)
+    from .overlay_hooks import presentation_group
+    group=presentation_group(x,res,multiple=observability)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
@@ -369,6 +364,7 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     shared_plan([("overlay-code","code",len(payload)),("overlay-state","data",len(data))])
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
     spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots],(target,16),(clear,16)]
+    spans.extend((a,5) for a,_,_ in group[1:])
     if allocator:spans.extend([(allocator[0],6),(allocator[1],4)])
     if gate_va is not None:
         g=x.section_of_va(gate_va-48)
@@ -379,7 +375,7 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
         if not sec or not sec.flags&2 or va+n>sec.vaddr+min(sec.vsize,sec.raw_size) or (i==2 and sec.executable):raise PatchError("Requires disjoint preloaded code and writable data")
         if any(va<b+m and b<va+n for b,m in spans[:i]):raise PatchError("Overlay spans overlap")
     key=f"compact-overlay-{call:x}" if mode=="basic" else f"advanced-overlay-{call:x}"
-    members=[("state",state,before,data),("code",cave,pad,payload),("hook",call,old,b"\xe8"+_rel32(call,cave))]+extra
+    members=[("state",state,before,data),("code",cave,pad,payload),("hook",call,old,b"\xe8"+_rel32(call,cave))]+[(f"present-{a:x}-hook",a,b,b"\xe8"+_rel32(a,cave)) for a,b,_ in group[1:]]+extra
     return [Recipe(key+"-"+name,"Optional compact FPS and free RAM diagnostics",va,a,b,category="diagnostics",group=key,depends_on=[key+"-"+other for other,*_ in members if other!=name]) for name,va,a,b in members]
 
 class PaddingUnavailable(PatchError):
@@ -387,10 +383,12 @@ class PaddingUnavailable(PatchError):
 
 
 def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False,observability=False):
-    call,_,target,clear,slots=identity(x,res)
+    call,_,target,clear,slots=identity(x,res,multiple=observability)
+    from .overlay_hooks import presentation_group
+    group=presentation_group(x,res,multiple=observability)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
     n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability))
-    avoid=[(call,call+5)]+[(v,v+4) for v in slots]
+    avoid=[(a,a+5) for a,_,_ in group]+[(v,v+4) for v in slots]
     if allocator:
         from .allocation_probe import blob as alloc_blob
         n+=len(alloc_blob(call,allocator[1],call,allocator[2]))
@@ -408,6 +406,7 @@ def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="b
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             try:
                 recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability)
-                return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
+                return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,
+                    **({"presentation_hook_count":sum(r.id.endswith("-hook") and not r.id.endswith("-alloc-hook") for r in recs)} if observability else {}),**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue
     raise PaddingUnavailable("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")

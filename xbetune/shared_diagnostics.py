@@ -224,5 +224,5 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
             "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
-            "ledger_unavailable_reason":ledger_note,
+            "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,
             "controls":["clean","storage-only","runtime-only","combined"]}

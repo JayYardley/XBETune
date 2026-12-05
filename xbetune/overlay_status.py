@@ -28,17 +28,20 @@ def verify_payload(x,recs,review,*,heartbeat=False,observability=False):
     """Verify actual file-backed state, code, and direct CALL target."""
     from . import compact_overlay as C
     chosen={}
-    for suffix in ("state","code","hook"):
-        items=[r for r in recs if r.id.endswith("-"+suffix) and not (suffix=="hook" and r.id.endswith("-alloc-hook"))]
+    for suffix in ("state","code"):
+        items=[r for r in recs if r.id.endswith("-"+suffix)]
         if len(items)!=1:raise PatchError("Incomplete overlay payload: "+suffix)
         chosen[suffix]=items[0]
+    hooks=[r for r in recs if r.id.endswith("-hook") and not r.id.endswith("-alloc-hook")]
+    if not 1<=len(hooks)<=16 or len({r.va for r in hooks})!=len(hooks):raise PatchError("Incomplete or ambiguous overlay hooks")
+    chosen["hook"]=hooks[0]
     for r in recs:
         sec=x.section_of_va(r.va)
         if not sec or not sec.flags&2 or r.va+len(r.new)>sec.vaddr+min(sec.vsize,sec.raw_size) or x.read_va(r.va,len(r.new))!=r.new:
             raise PatchError("Overlay bytes are not installed at the recorded location")
     state,code,hook=(chosen[k] for k in ("state","code","hook"))
     if (state.va,code.va,hook.va)!=(review["state"],review["cave"],review["call"]):raise PatchError("Overlay placement differs")
-    if len(hook.new)!=5 or hook.new[0]!=0xe8 or hook.va+5+struct.unpack_from("<i",hook.new,1)[0]!=code.va:raise PatchError("Overlay CALL target differs")
+    if any(len(r.new)!=5 or r.new[0]!=0xe8 or r.va+5+struct.unpack_from("<i",r.new,1)[0]!=code.va for r in hooks):raise PatchError("Overlay CALL target differs")
     if not x.section_of_va(code.va).executable or not x.section_of_va(state.va).writable or x.section_of_va(state.va).executable:raise PatchError("Overlay section permissions differ")
     if observability:
         offset=C.observation_offset(review["origin_x"],review["origin_y"],review["scale"],review["mode"],heartbeat)

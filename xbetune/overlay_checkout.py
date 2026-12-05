@@ -49,6 +49,9 @@ def clean(v):
     if "heartbeat" in v and v["heartbeat"] is not True:return None
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
     if v.get("heartbeat") is True:result["heartbeat"]=True
+    if "presentation_hook_count" in v:
+        if type(v["presentation_hook_count"])!=int or not 1<=v["presentation_hook_count"]<=16:return None
+        result["presentation_hook_count"]=v["presentation_hook_count"]
     if "workspace_bytes" in v:
         if type(v["workspace_bytes"])!=int or v["workspace_bytes"]!=32768:return None
         result["workspace_bytes"]=32768
@@ -160,17 +163,23 @@ def verify(folder,s,path,m):
         from .expanded_overlay import load_parent
         x=load_parent(path.parent,x,m.get("expanded_parent_sha256"))
     elif "expanded_parent_sha256" in m:raise PatchError("Unexpected expanded overlay parent")
-    tracked=info.get("tracked_allocation_sites",0)
-    if not isinstance(rows,list) or len(rows)!=3+tracked:raise PatchError("Invalid overlay edit count")
+    tracked=info.get("tracked_allocation_sites",0);hooks=info.get("presentation_hook_count",1)
+    if not isinstance(rows,list) or len(rows)!=2+hooks+tracked:raise PatchError("Invalid overlay edit count")
     recs=[]
-    sizes=(info["state_bytes"],info["code_bytes"],5)+((6,) if tracked else ())
-    suffixes=("-state","-code","-hook")+(("-alloc-hook",) if tracked else ())
+    sizes=(info["state_bytes"],info["code_bytes"])+(5,)*hooks+((6,) if tracked else ())
+    suffixes=("-state","-code")+("-hook",)*hooks+(("-alloc-hook",) if tracked else ())
     for row,size,suffix in zip(rows,sizes,suffixes):
         if not isinstance(row,dict) or not isinstance(row.get("id"),str) or not row["id"].endswith(suffix) or type(row.get("va"))!=int:raise PatchError("Invalid overlay edit identity")
         try:a,b=bytes.fromhex(row["expected"]),bytes.fromhex(row["new"])
         except (KeyError,TypeError,ValueError):raise PatchError("Invalid overlay bytes")
         if len(a)!=size or len(b)!=size or x.read_va(row["va"],size)!=a:raise PatchError("Overlay edit extent differs")
         recs.append(Recipe(row["id"],"Verified overlay replay",row["va"],a,b,category="diagnostics"))
+    if "presentation_hook_count" in info:
+        import struct
+        cave=recs[1].va;seen=set()
+        for r in recs[2:2+hooks]:
+            if r.va in seen or r.id.endswith("-alloc-hook") or r.new[:1]!=b"\xe8" or r.va+5+struct.unpack_from("<i",r.new,1)[0]!=cave:raise PatchError("Overlay presentation hook differs")
+            seen.add(r.va)
     if checked_session(x,recs).xbe.sha256()!=m["patched_sha256"]:raise PatchError("Overlay replay differs")
     return info
 

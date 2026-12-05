@@ -66,6 +66,9 @@ class PipelineWorker(C.QThread):
                 except Exception as exc:
                     result["media"]={"status":"blocked","ready":0,"reason":str(exc)}
                 self.done.emit(result);return
+            if self.action=="passive_overlay_probe":
+                from .passive_overlay_probe import prepare
+                self.done.emit(prepare(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="deploy":
                 from .xbox_deploy import deploy_current
                 self.done.emit(deploy_current(*args,approved=True,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
@@ -523,7 +526,17 @@ class AutomaticWindow(W.QMainWindow):
             label=W.QLabel(tr(line));label.setTextFormat(C.Qt.PlainText);label.setWordWrap(True);layout.addWidget(label)
         if current.get("overlay_status",{}).get("status")=="not_installed":
             button=W.QPushButton(tr("Retry selected overlay"));button.clicked.connect(lambda:self.prepare_overlay(current["overlay_status"]["requested"],self.session.get("overlay_heartbeat") is True));layout.addWidget(button)
+            passive=W.QPushButton(tr("Prepare no-drawing diagnostic instead…"));passive.clicked.connect(self.prepare_passive_overlay_probe);layout.addWidget(passive)
         self.actions.addWidget(box)
+    def prepare_passive_overlay_probe(self):
+        if self.busy() or not self.session or self.session["phase"]!="test":return
+        if W.QMessageBox.question(self,tr("Separate startup diagnostic"),tr("Prepare a separate diagnostic XBE to count a selected startup or presentation call without invoking the GPU, changing resolution, or calling new kernel functions? Test only in an isolated copy. The clean test stays active."))!=W.QMessageBox.Yes:return
+        self.start_worker("passive_overlay_probe",(self.folder,copy.deepcopy(self.session)),self.passive_overlay_ready)
+    def passive_overlay_ready(self,result):
+        self.render();out=result["directory"]
+        self.status.setText(tr("Separate no-drawing diagnostic prepared; active patch unchanged."))
+        W.QMessageBox.information(self,tr("Startup diagnostic prepared"),tr("Use the diagnostic default.xbe in an isolated game copy. Start the game, then use the runtime debugger’s Read stage probe option with the matching .xbetune-probe.json. The counter does not establish visual output.")+"\n\n"+result["label"]+"\n"+out)
+        G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(out))
     def patch_visual(self):
         from .patch_summary_ui import panel
         try:
