@@ -24,7 +24,7 @@ def installed(mode,digest,heartbeat=False):
     return {"requested":mode,"status":"installed_bytes_verified","reason":"none","candidate_sha256":digest,
             "heartbeat":bool(heartbeat),"runtime_verified":False,"ini_visibility_control":False}
 
-def verify_payload(x,recs,review,*,heartbeat=False,observability=False):
+def verify_payload(x,recs,review,*,heartbeat=False,observability=False,live_default=None):
     """Verify actual file-backed state, code, and direct CALL target."""
     from . import compact_overlay as C
     chosen={}
@@ -45,7 +45,8 @@ def verify_payload(x,recs,review,*,heartbeat=False,observability=False):
     if not x.section_of_va(code.va).executable or not x.section_of_va(state.va).writable or x.section_of_va(state.va).executable:raise PatchError("Overlay section permissions differ")
     if observability:
         offset=C.observation_offset(review["origin_x"],review["origin_y"],review["scale"],review["mode"],heartbeat)
-        if len(state.new)!=offset+12 or state.new[offset:]!=bytes(12):raise PatchError("Overlay observation state differs")
+        expected=bytes(12)+(struct.pack("<III",0xffffffff,0xffffffff,0) if live_default is not None else b"")
+        if len(state.new)!=offset+len(expected) or state.new[offset:]!=expected:raise PatchError("Overlay observation state differs")
 
 def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False):
     from . import auto_pipeline as A,overlay_checkout as O
@@ -86,8 +87,9 @@ def describe(current,preference="none"):
     mode=st.get("requested",preference)
     if mode=="none":return ["Not requested — clean test."]
     if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")==current.get("sha256"):
+        detail="None / Basic / Advanced can be switched in the connected debugger." if st.get("live_mode_control") else "Standard overlay is not INI-controlled."
         return [mode.title()+" requested · code, state and CALL bytes verified in exported XBE.",
-                "Runtime execution and visible pixels: not verified. Standard overlay is not INI-controlled."]
+                "Runtime execution and visible pixels: not verified. "+detail]
     if st.get("status")=="not_installed":
         return [mode.title()+" requested · NOT INSTALLED — clean test.",
                 st.get("detail") or st.get("reason","unknown").replace("_"," ")]

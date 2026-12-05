@@ -69,7 +69,8 @@ def metric_labels(x,y,s,mode):
         groups.append((4,label_rects("MS",x+2*s,y+(4*STRIP_HEIGHT+1)*s,s)))
     return groups
 
-def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False,observability=False):
+def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False,observability=False,live_default=None):
+    if live_default is not None and (type(live_default)!=int or live_default not in (0,1,2) or mode!="advanced" or not observability):raise PatchError("Live mode requires observable advanced-capacity payload")
     fixed=labels(x,y,s,mode)
     initial=struct.pack("<8I",0,0,0,0,0,0xffffffff,0xffffffff,len(fixed))
     if mode=="advanced":
@@ -82,10 +83,14 @@ def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False,observability
         # numeric rectangle cache and never rewritten by the cache builder.
         initial+=bytes(HEARTBEAT_WORDS*4)+b"".join(struct.pack("<4i",*r) for r in heartbeat_rects(x,y,s))
     if observability:initial+=bytes(12)
+    if live_default is not None:initial+=struct.pack("<III",0xffffffff,0xffffffff,0)
     return initial
 
 def observation_offset(x,y,s,mode,heartbeat=False):
     return len(initial_state(x,y,s,mode,heartbeat=heartbeat))
+
+def live_offset(x,y,s,mode,heartbeat=False):
+    return observation_offset(x,y,s,mode,heartbeat)+12
 
 def heartbeat_rects(x,y,s):
     return label_rects("PC",x+2*s,y+s,s)
@@ -145,8 +150,11 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va=None):
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if metrics_va is not None:c.label("hb_hidden")
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None):
-    if metrics_va is not None and (gate_va is None or metrics_va!=gate_va+4):raise PatchError("Invalid metric control location")
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None):
+    if live_default is not None:
+        if type(live_default)!=int or live_default not in (0,1,2) or mode!="advanced" or not observability or metrics_va is not None:raise PatchError("Invalid live overlay mode contract")
+        live=state+live_offset(x,y,scale,mode,heartbeat);metrics_va=live+8
+    if live_default is None and metrics_va is not None and (gate_va is None or metrics_va!=gate_va+4):raise PatchError("Invalid metric control location")
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
     sources=mode_sources(mode);h=header(mode)
     fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[];label_tables=[]
@@ -157,7 +165,25 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     if observability:
         obs=state+observation_offset(x,y,scale,mode,heartbeat)
         c.emit(b"\xff\x05"+u32(obs))  # acquired entry, modulo 2^32
-    if metrics_va is not None:
+    if live_default is not None:
+        if gate_va is not None:
+            c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02");c.jump(b"\x0f\x85","unlock")
+        # Host owns one aligned command word. Guest snapshots it once per
+        # acquired hook, and owns the accepted mode and derived mask.
+        c.emit(b"\xa1"+u32(live)+b"\x83\xf8\x02");c.jump(b"\x0f\x86","live_valid")
+        c.emit(b"\x83\xf8\xff");c.jump(b"\x0f\x85","live_invalid")
+        if gate_va is None:c.emit(b"\xb8"+u32(live_default))
+        else:c.emit(b"\xa1"+u32(gate_va))
+        c.emit(b"\x83\xf8\x02");c.jump(b"\x0f\x86","live_valid")
+        c.label("live_invalid");c.emit(b"\x31\xc0")
+        c.label("live_valid");c.emit(b"\x3b\x05"+u32(live+4));c.jump(b"\x0f\x84","live_unchanged")
+        c.emit(b"\xa3"+u32(live+4)+b"\x85\xc0");c.jump(b"\x0f\x84","live_none")
+        c.emit(b"\x83\xf8\x01");c.jump(b"\x0f\x84","live_basic")
+        c.emit(b"\xc7\x05"+u32(metrics_va)+u32(63));c.jump(b"\xe9","rebuild")
+        c.label("live_basic");c.emit(b"\xc7\x05"+u32(metrics_va)+u32(35));c.jump(b"\xe9","rebuild")
+        c.label("live_none");c.emit(b"\xc7\x05"+u32(metrics_va)+u32(0));c.jump(b"\xe9","rebuild")
+        c.label("live_unchanged")
+    elif metrics_va is not None:
         # Do not construct the first rectangle cache before the immutable
         # startup mask is published. Passive sampling continues afterward.
         c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02");c.jump(b"\x0f\x85","unlock")
@@ -239,6 +265,8 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         # resides in the injected code table, never in overwritten cache.
         mov(COUNT,0);c.emit(b"\xbf"+u32(state+h)+b"\xfc")
         for i,(bit,rects) in enumerate(metric_labels(x,y,scale,mode)):
+            if live_default is not None and i>=3:
+                c.emit(b"\x83\x3d"+u32(live+4)+b"\x02");c.jump(b"\x0f\x85","label_skip"+str(i))
             if bit:
                 c.emit(b"\xf7\x05"+u32(metrics_va)+u32(bit));c.jump(b"\x0f\x84","label_skip"+str(i))
             c.emit(b"\xbe");label_tables.append((len(c.data),rects));c.emit(bytes(4))
@@ -250,6 +278,8 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         if metrics_va is not None:
             bit=metric_bit(source)
             if bit==0:continue # CPU has no real measurement yet.
+            if live_default is not None and row>=2:
+                c.emit(b"\x83\x3d"+u32(live+4)+b"\x02");c.jump(b"\x0f\x85","metric_skip"+str(row))
             c.emit(b"\xf7\x05"+u32(metrics_va)+u32(bit));c.jump(b"\x0f\x84","metric_skip"+str(row))
         for col,div in enumerate((100,10,1)):
             tag=f"{row}_{col}"
@@ -283,7 +313,9 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.label(label)
         if metrics_va is not None:c.label("graph_skip")
     c.label("draw")
-    if gate_va is not None:
+    if live_default is not None:
+        c.emit(b"\x83\x3d"+u32(live+4)+b"\x00");c.jump(b"\x0f\x84","live_heartbeat")
+    elif gate_va is not None:
         if type(gate_va)!=int or gate_va%4 or not 0x10030<=gate_va<=0x7ffffffc:raise PatchError("Invalid startup visibility gate")
         c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02")
         c.jump(b"\x0f\x85","unlock")
@@ -294,8 +326,9 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if observability:c.emit(b"\xff\x05"+u32(obs+8))
+    if live_default is not None:c.label("live_heartbeat")
     if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va)
-    if gate_va is not None:c.label("unlock")
+    if gate_va is not None or live_default is not None:c.label("unlock")
     mov(LOCK,0)
     c.label("done");c.emit(b"\x61\x9d\xe9")
     c.emit(_rel32(cave+len(c.data)-1,target))
@@ -315,7 +348,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         struct.pack_into("<I",result,off,cave+len(result))
         result.extend(b"".join(struct.pack("<4i",*r) for r in rects))
     max_code,max_state=LIMITS[mode]
-    if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat,observability=observability))>max_state:raise PatchError("Overlay budget exceeded")
+    if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))>max_state:raise PatchError("Overlay budget exceeded")
     return bytes(result),instructions
 
 def named_clear(res):
@@ -386,21 +419,21 @@ def allocator_candidate(x,res):
         except PatchError:continue
     return None
 
-def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None,metrics_va=None):
+def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None):
     site,old,target,callee,slots=identity(x,res,multiple=observability)
     from .overlay_hooks import presentation_group
     group=presentation_group(x,res,multiple=observability)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va)
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va,live_default=live_default)
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
         ac,slot,ordinal,old_alloc=allocator;wrapper=cave+len(payload)
         payload+=alloc_blob(wrapper,slot,state+OBS,ordinal)
         extra=[("alloc-hook",ac,old_alloc,b"\xe8"+_rel32(ac,wrapper)+b"\x90")]
-    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat,observability=observability)
+    data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat,observability=observability,live_default=live_default)
     if len(payload)>LIMITS[mode][0]:raise PatchError("Overlay and allocator wrapper exceed code budget")
     from .xploder_adapter import shared_plan
     shared_plan([("overlay-code","code",len(payload)),("overlay-state","data",len(data))])
@@ -424,12 +457,12 @@ class PaddingUnavailable(PatchError):
     """No verified local placement; only this failure permits expansion."""
 
 
-def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False,observability=False):
+def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False,observability=False,live_default=None):
     call,_,target,clear,slots=identity(x,res,multiple=observability)
     from .overlay_hooks import presentation_group
     group=presentation_group(x,res,multiple=observability)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability))
+    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,live_default=live_default)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))
     avoid=[(a,a+5) for a,_,_ in group]+[(v,v+4) for v in slots]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -441,13 +474,13 @@ def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbea
     return (call,target,clear,slots,allocator),n,size,avoid
 
 
-def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False,observability=False):
-    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat,observability=observability)
+def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False,observability=False,live_default=None):
+    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default)
     idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             try:
-                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability)
+                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default)
                 return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,
                     **({"presentation_hook_count":sum(r.id.endswith("-hook") and not r.id.endswith("-alloc-hook") for r in recs)} if observability else {}),**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue

@@ -82,13 +82,15 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
     res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run()
     w,h=target(res,meta)
+    requested_mode=mode;live_default={"basic":1,"advanced":2}[mode]
+    mode="advanced" # reserve both display modes in the same XBE
     overlay_base=x;workspace_journal=None
     try:
-        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,**({"heartbeat":True} if heartbeat else {}))
+        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,**({"heartbeat":True} if heartbeat else {}))
     except C.PaddingUnavailable:
         from .expanded_overlay import prepare as expanded
         progress("Preparing isolated expanded-storage overlay control…")
-        overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True)
+        overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live_default)
     local_review=None
     if len(placement)==4:
         call,cave,state,clear=placement
@@ -99,7 +101,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     trial=checked_session(overlay_base,recs)
     if local_review:
         from .overlay_status import verify_payload
-        verify_payload(trial.xbe,recs,local_review,heartbeat=heartbeat,observability=True)
+        verify_payload(trial.xbe,recs,local_review,heartbeat=heartbeat,observability=True,live_default=live_default)
     info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
@@ -107,7 +109,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     with A.source_game(s["source"],packer,converter) as (source,media):
         A.checked_source(s,source)
         directory=Path(tempfile.mkdtemp(prefix="test-overlay-",dir=folder));out=directory/"default.xbe"
-        overlay={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":mode.title()+" testing overlay",
+        overlay={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":requested_mode.title()+" testing overlay (live switchable)",
             "source_sha256":s["source_sha256"],"patched_sha256":trial.xbe.sha256(),"target_resolution":meta["target_resolution"],
             "output_filename":"default.xbe","quality":"UNVERIFIED","patch_ids":[],"testing_overlay":info,"tests":[]}
         try:
@@ -130,7 +132,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 from .diag_overlay_patcher import SCHEMA
                 hb={"schema":SCHEMA,"source_sha256":overlay_base.sha256(),"patched_sha256":trial.xbe.sha256(),
                     **({"expanded_clean_sha256":x.sha256()} if workspace_journal else {}),
-                    "overlay_review":local_review,"overlay_observability":True,"overlay_heartbeat":heartbeat,
+                    "overlay_review":local_review,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live_default,
                     **({"heartbeat_review":local_review,"heartbeat_reviewed":True} if heartbeat else {}),"mode":mode}
                 with Path(str(out)+".xbetune-overlay-tool.json").open("x",encoding="utf-8") as f:json.dump(hb,f,indent=2)
             if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
@@ -141,7 +143,8 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             "disc":"","media_pending":bool(media),"media_note":"Separate instrumented copy. The clean patch remains ready for testing."}
         if local_review:
             from .overlay_status import installed
-            s["current"]["overlay_status"]=installed(mode,trial.xbe.sha256(),heartbeat)
+            s["current"]["overlay_status"]=installed(requested_mode,trial.xbe.sha256(),heartbeat)
+            s["current"]["overlay_status"]["live_mode_control"]=True
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)

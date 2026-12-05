@@ -58,7 +58,7 @@ def memory_context(initial,overlay,ledger):
 class ReviewedHeartbeat:
     def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
                  width, height, mode, console_path, reviewed=False,
-                 origin_x=16, origin_y=16, scale=2, ledger_review=None, heartbeat=True, observability=False, gate_va=None, metrics_va=None):
+                 origin_x=16, origin_y=16, scale=2, ledger_review=None, heartbeat=True, observability=False, gate_va=None, metrics_va=None,live_default=None):
         if reviewed is not True:
             raise DebugError("Explicit review and heartbeat opt-in required")
         if not isinstance(parent,Xbe) or not isinstance(candidate,Xbe):
@@ -66,7 +66,7 @@ class ReviewedHeartbeat:
         self.console_path=validated_console_path(console_path,".xbe")
         # Regenerate all bytes and hook identities from the local clean XBE.
         recs=C.recipes(parent,analysis,call,cave,state,clear,origin_x,origin_y,
-                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va)
+                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va,live_default=live_default)
         trial=checked_session(parent,recs)
         self.ledger_state=None
         ledger_recs=[]
@@ -102,6 +102,10 @@ class ReviewedHeartbeat:
             geometry=self.mailbox+32
             size=16*len(C.heartbeat_rects(origin_x,origin_y,scale))
             self.signatures+=((geometry,candidate.read_va(geometry,size)),)
+        self.live_mode_va=state+C.live_offset(origin_x,origin_y,scale,mode,heartbeat) if live_default is not None else None
+        if self.live_mode_va is not None:
+            va=self.live_mode_va;sec=candidate.section_of_va(va)
+            if va%4 or sec is None or sec.executable or not sec.writable or not sec.flags&2 or va+12>sec.vaddr+min(sec.vsize,sec.raw_size) or candidate.read_va(va,12)!=struct.pack("<III",0xffffffff,0xffffffff,0):raise DebugError("Invalid live mode mailbox")
         self.last_refresh=None
 
     @classmethod
@@ -128,7 +132,7 @@ class ReviewedHeartbeat:
             raise DebugError("Invalid reviewed target")
         analysis=Analyzer(parent,learn=False,cancel=cancel).run()
         if cancel():raise DebugError("Cancelled")
-        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,gate_va=info.get("overlay_gate_va"),metrics_va=info.get("overlay_metrics_va"),**fields)
+        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,gate_va=info.get("overlay_gate_va"),metrics_va=info.get("overlay_metrics_va"),live_default=info.get("live_default"),**fields)
         # Shared diagnostic export includes a separately validated standard
         # runtime manifest. Bind its exact code and immutable descriptor.
         from pathlib import Path
@@ -150,6 +154,35 @@ class ReviewedHeartbeat:
             obj.signatures+=tuple(sigs)
         elif info.get("overlay_gate_va") is not None:raise DebugError("INI visibility gate requires matching runtime manifest")
         return obj
+
+    def live_status(self,read):
+        va=getattr(self,"live_mode_va",None)
+        if va is None:return None
+        raw=read(va,12)
+        if raw!=read(va,12):return {"status":"changing"}
+        from .live_overlay import decode
+        return decode(raw)
+
+    def set_overlay_mode(self,monitor,mode):
+        """Only the reconstructed, dedicated command word is writable."""
+        from .live_overlay import encode
+        data=encode(mode);va=getattr(self,"live_mode_va",None)
+        if va is None:raise DebugError("This XBE has no live mode control")
+        def check():
+            if monitor.running_image().casefold()!=self.console_path.casefold():raise DebugError("Running title differs from selected candidate")
+        check();regions=monitor.readable_regions()
+        def read(a,n):return b"".join(monitor.read_probe_bytes(a+i,min(64,n-i),regions) for i in range(0,n,64))
+        for a,expected in self.signatures:
+            if read(a,len(expected))!=expected:raise DebugError("Live overlay code differs")
+        if not any(b<=va and va+12<=b+n and p&0xff==4 and not p&0x100 for b,n,p in regions):raise DebugError("Live overlay mailbox is not writable")
+        check()
+        try:
+            monitor.sock.sendall(f"setmem addr=0x{va:08x} data={data.hex()}\r\n".encode("ascii"))
+            code,_=monitor.status()
+            if code!=200 or read(va,4)!=data:raise DebugError("Live overlay write refused or readback differs")
+            check()
+        except (OSError,DebugError):monitor.close();raise
+        return {"requested_mode":mode,"write_readback_verified":True,"guest_applied":False}
 
     def observe(self,monitor):
         """Read-only use of the reconstructed heartbeat-enabled candidate.
@@ -194,8 +227,9 @@ class ReviewedHeartbeat:
             if raw is not None:
                 from .overlay_status import decode_execution
                 execution=decode_execution(raw)
+        control=self.live_status(read)
         verify();check_path()
-        return {"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
+        return {"overlay_control":control,"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
                 "guest_connected_verified":False,"full_running_image_hash_verified":False,
                 "overlay_telemetry":telemetry,"surface_ledger":ledger,"runtime":runtime,
                 "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}
@@ -263,12 +297,13 @@ class ReviewedHeartbeat:
                 if raw==read(self.observation_va,12):
                     from .overlay_status import decode_execution
                     execution=decode_execution(raw)
+            control=self.live_status(read)
             check_path()
         except (OSError,DebugError):
             monitor.close()
             raise
         guest=(observed==struct.pack("<I",sequence) and status==struct.pack("<I",1))
-        return {"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"sequence":sequence,
+        return {"overlay_control":control,"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"sequence":sequence,
                 "write_readback_verified":True,"guest_connected_verified":guest,
                 "full_running_image_hash_verified":False,"overlay_telemetry":telemetry,"surface_ledger":ledger,
                 "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}

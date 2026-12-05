@@ -193,3 +193,31 @@ def test_metric_geometry_cache(mask):
     groups=C.metric_labels(16,16,2,"basic");expected=[r for bit,rs in groups if not bit or mask&bit for r in rs]
     assert seen[:len(expected)]==expected
     assert len(seen)==len(expected)+sum(len(C.glyph_rects(10,*C.origin(16,16,2,row,col),2)) for row,bit in enumerate((1,2)) if mask&bit for col in range(3))
+
+
+def test_live_mode_switching_without_restart():
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import UC_X86_REG_ESP,UC_X86_REG_EAX,UC_X86_REG_EDX
+    from xbetune.live_overlay import decode
+    cave,target,clear,thunk,state=0x11000,0x14000,0x15000,0x16000,0x17000
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
+    qpc,qpf,stats=0x1a000,0x1a100,0x1a200
+    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,mode="advanced",observability=True,live_default=1)
+    initial=C.initial_state(16,16,2,"advanced",observability=True,live_default=1)
+    em.mem_write(cave,code);em.mem_write(state,initial);em.mem_write(thunk,struct.pack("<III",qpc,qpf,stats));em.mem_write(qpf,b"\xc3");em.mem_write(qpc,b"\xc3");em.mem_write(stats,b"\xc2\x04\x00");em.mem_write(clear,b"\xc2\x18\x00")
+    seen=[]
+    def hook(m,a,n,user):
+        if a==qpf:m.reg_write(UC_X86_REG_EAX,0);m.reg_write(UC_X86_REG_EDX,0)
+        if a==clear:
+            sp=m.reg_read(UC_X86_REG_ESP);count,ptr=struct.unpack("<II",bytes(m.mem_read(sp+4,8)))
+            seen.append(count)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    live=state+C.live_offset(16,16,2,"advanced")
+    counts=[]
+    for command,expected in ((None,1),(2,2),(0,0),(1,1),(2,2)):
+        if command is not None:em.mem_write(live,struct.pack("<I",command))
+        seen.clear();em.reg_write(UC_X86_REG_ESP,0x3f000);em.emu_start(cave,target,count=30000)
+        v=decode(bytes(em.mem_read(live,12)));assert v["applied_mode"]==expected and v["status"]=="applied"
+        assert em.reg_read(UC_X86_REG_ESP)==0x3f000
+        assert bool(seen)==bool(expected);counts.append(seen[0] if seen else 0)
+    assert counts[1]>counts[0]>0 and counts[2]==0 and counts[3]==counts[0]

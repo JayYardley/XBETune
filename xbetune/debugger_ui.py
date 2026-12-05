@@ -2,12 +2,19 @@
 from PySide6 import QtCore,QtWidgets as W
 from .xbdm_reader import Monitor
 import json
+import queue
 
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
     def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.mode_requests=queue.Queue(maxsize=1)
+    def request_overlay_mode(self,mode):
+        if not self.heartbeat or mode not in (0,1,2):return
+        try:self.mode_requests.get_nowait()
+        except queue.Empty:pass
+        try:self.mode_requests.put_nowait(mode)
+        except queue.Full:pass
     def run(self):
         try:
             if self.surface_prepare:
@@ -99,12 +106,15 @@ class QueryWorker(QtCore.QThread):
         import time
         from .reviewed_heartbeat import ReviewedHeartbeat
         parent,candidate,console_path=self.heartbeat
-        hb=ReviewedHeartbeat.from_files(parent,candidate,console_path,reviewed=True,cancel=self.isInterruptionRequested)
+        hb=ReviewedHeartbeat.from_files(parent,candidate,console_path,reviewed=True,cancel=self.isInterruptionRequested,read_only=True)
         deadline=time.monotonic()+1800
         with Monitor(self.host) as m:
             while not self.isInterruptionRequested() and time.monotonic()<deadline:
                 start=time.monotonic()
-                result=hb.refresh(m)
+                try:requested=self.mode_requests.get_nowait()
+                except queue.Empty:requested=None
+                if requested is not None:hb.set_overlay_mode(m,requested)
+                result=hb.refresh(m) if hb.mailbox is not None else hb.observe(m)
                 self.success.emit({"schema":"xbetune-heartbeat-session-v1",**result})
                 while not self.isInterruptionRequested() and time.monotonic()-start<1:
                     self.msleep(50)
@@ -131,6 +141,10 @@ class DebuggerTab(W.QWidget):
         self.probe_btn=W.QPushButton("Read stage probe from running Xbox…");self.probe_btn.clicked.connect(self.read_probe);v.addWidget(self.probe_btn)
         self.runtime_btn=W.QPushButton("Read active INI runtime state…");self.runtime_btn.clicked.connect(self.read_runtime);v.addWidget(self.runtime_btn)
         self.heartbeat_btn=W.QPushButton("Connect reviewed overlay…");self.heartbeat_btn.clicked.connect(self.start_heartbeat);v.addWidget(self.heartbeat_btn)
+        row=W.QHBoxLayout();row.addWidget(W.QLabel("Live overlay"))
+        self.live_mode=W.QComboBox();self.live_mode.addItems(["None","Basic","Advanced"]);self.live_mode.setEnabled(False);row.addWidget(self.live_mode)
+        self.live_apply=W.QPushButton("Apply now");self.live_apply.setEnabled(False);self.live_apply.clicked.connect(self.apply_live_mode);row.addWidget(self.live_apply)
+        self.live_status=W.QLabel("Not connected");row.addWidget(self.live_status,1);v.addLayout(row)
         self.overlay_read_btn=W.QPushButton("Check whether overlay is executing (read-only)…");self.overlay_read_btn.clicked.connect(self.read_overlay);v.addWidget(self.overlay_read_btn)
         self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
@@ -141,6 +155,9 @@ class DebuggerTab(W.QWidget):
         self.checkpoint_btn=W.QPushButton("Record memory checkpoint…");self.checkpoint_btn.clicked.connect(self.record_checkpoint);row.addWidget(self.checkpoint_btn)
         self.reset_checkpoint_btn=W.QPushButton("New memory run");self.reset_checkpoint_btn.clicked.connect(self.reset_checkpoints);row.addWidget(self.reset_checkpoint_btn);v.addLayout(row)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
+    def apply_live_mode(self):
+        if self.worker and self.live_apply.isEnabled():
+            self.worker.request_overlay_mode(self.live_mode.currentIndex());self.live_status.setText("Awaiting game acknowledgement")
     def busy(self):return self.worker is not None
     def select_configuration(self):
         if self.busy():return
@@ -180,6 +197,7 @@ class DebuggerTab(W.QWidget):
         if w:w.deleteLater()
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True)
+        self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected")
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -285,7 +303,7 @@ class DebuggerTab(W.QWidget):
         path,ok=W.QInputDialog.getText(self,"Exact deployed XBE path","Running XBE path reported by Inspect console (include drive or device path):")
         if not ok:return
         if W.QMessageBox.question(self,"Enable connection indicator",
-            "Connect only to your own debug-enabled Xbox running this reviewed candidate. XBETune will revalidate its generated code and write only its dedicated four-byte heartbeat sequence, approximately once per second, for up to 30 minutes or until stopped. The guest turns red after the heartbeat expires. Unsupported monitors remain offline.")!=W.QMessageBox.Yes:return
+            "Connect only to your own debug-enabled Xbox running this reviewed candidate. XBETune will revalidate its generated code and write only the dedicated heartbeat sequence (when installed) and explicitly selected None/Basic/Advanced command word (when supported), for up to 30 minutes or until stopped. The guest turns red after the heartbeat expires. Unsupported monitors remain offline.")!=W.QMessageBox.Yes:return
         self.probe_path=None;self.snapshot=None;self.pending_checkpoint=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
@@ -379,6 +397,11 @@ class DebuggerTab(W.QWidget):
         if result.get("schema")=="xbetune-heartbeat-session-v1":
             state="CONNECTED" if result.get("guest_connected_verified") else "OFFLINE / awaiting guest acknowledgement"
             if result.get("status")=="stopped":state="STOPPED — guest heartbeat expires locally"
+            control=result.get("overlay_control")
+            if control and control.get("status")!="changing":
+                if not self.live_mode.isEnabled() and control.get("applied_mode") in (0,1,2):self.live_mode.setCurrentIndex(control["applied_mode"])
+                self.live_mode.setEnabled(True);self.live_apply.setEnabled(True)
+                self.live_status.setText("Game: "+(["None","Basic","Advanced"][control["applied_mode"]] if control.get("applied_mode") in (0,1,2) else "awaiting hook")+(" · pending" if control.get("status")=="pending" else ""))
             self.out.setPlainText(state+"\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-overlay-observation-v1":
             self.out.setPlainText("Live hook/code matched. Counter observations do not prove visible pixels.\n\n"+json.dumps(result,indent=2));return
