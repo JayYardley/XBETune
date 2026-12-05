@@ -55,6 +55,13 @@ def classify(report):
     if report.get("outcome") in ("works","no_patch","unknown"):
         return result("no_failure_evidence","No failed patched test established.","Continue normal verification.")
     probe=report.get("stage_probe")
+    from .frame_timing_probe import clean as clean_timing
+    timing=clean_timing(probe)
+    if timing and not timing["fault_flags"] and timing["matched_intervals"]:
+        wait=timing["last_original_wait_ticks"];interval=timing["last_presentation_interval_ticks"]
+        if wait*4>=interval*3:
+            return result("original_sync_wait_dominant","The selected original synchronization call occupied at least 75% of the last matched presentation-entry interval.","Investigate graphics queue synchronization, compare matched original and patched scenes; this is CPU elapsed wait, not verified GPU workload.")
+        return result("original_sync_wait_observed","The selected original synchronization call returned inside a measured presentation-entry interval.","Investigate other CPU, graphics and streaming work too. Do not infer frame completion or GPU busy time.")
     from .visibility_query_probe import clean as clean_visibility
     visibility=clean_visibility(probe)
     if visibility and not visibility["fault_flags"] and visibility["successful_returns"]:
@@ -196,8 +203,10 @@ def matched_retest(report,history,parent_report,session):
         from .allocation_order_probe import clean
         sample=clean(report.get("stage_probe"))
         if sample is None or not any(sample["null_counts"]):return None
-    elif mode in ("frame_lifecycle","surface_ledger","visibility_query"):
-        if mode=="visibility_query":
+    elif mode in ("frame_lifecycle","surface_ledger","visibility_query","frame_timing"):
+        if mode=="frame_timing":
+            from .frame_timing_probe import clean
+        elif mode=="visibility_query":
             from .visibility_query_probe import clean
         elif mode=="frame_lifecycle":
             from .frame_lifecycle_probe import clean

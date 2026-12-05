@@ -59,7 +59,7 @@ def recover_parent(original,parent,journal,plan):
 def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None,prefer_visibility=False):
     from . import graphics_retest as GFX
     modes=(*GFX.MODES,"return","counter","allocation","allocation_pressure","allocation_order_trace") if prefer_graphics else ("allocation_order_trace","allocation_pressure","allocation","return","counter",*GFX.MODES)
-    if prefer_visibility:modes=("visibility_query",)+tuple(m for m in modes if m!="visibility_query")
+    if prefer_visibility:modes=("frame_timing","visibility_query")+tuple(m for m in modes if m not in ("frame_timing","visibility_query"))
     if existing is not None:
         mode=existing.get("mode")
         if mode not in modes:raise PatchError("Unsupported saved diagnostic mode")

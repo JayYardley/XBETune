@@ -4,7 +4,7 @@ from .runtime_graphics import checked_session
 from .engine_discovery import PlacementIndex
 from .xploder_adapter import shared_plan
 
-MODES=("frame_lifecycle","surface_ledger","visibility_query")
+MODES=("frame_lifecycle","surface_ledger","visibility_query","frame_timing")
 
 def unchanged(original,parent,spans,occupied):
     for va,n in occupied:
@@ -17,7 +17,15 @@ def unchanged(original,parent,spans,occupied):
 
 def select(original,parent,res,spans,mode,existing=None):
     if mode not in MODES:raise PatchError("Unsupported graphics retest")
-    if mode=="visibility_query":
+    if mode=="frame_timing":
+        from . import frame_timing_probe as P
+        present,wait,rows=P.identity(parent,res);call=present[0]
+        info={"timing_present":present,"timing_wait":wait,"timing_boundaries":rows}
+        n=len(P.payloads(call,call,present,wait,rows)[0]);d=P.SIZE
+        make=lambda c,s:P.recipes(parent,res,c,s,present,wait,rows)
+        occupied=P.occupied(present,wait,rows)
+        name="Original presentation cadence and synchronization wait timing"
+    elif mode=="visibility_query":
         from . import visibility_query_probe as P
         row,rows=P.identity(parent,res);call=row[0]
         info={"visibility_site":row,"visibility_boundaries":rows}
