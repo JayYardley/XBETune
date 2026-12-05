@@ -37,3 +37,21 @@ def test_unsafe_and_cross_app_archive_rejected(tmp_path):
     with zipfile.ZipFile(p,"a") as z:z.writestr(APP+"/../outside.exe",b"bad")
     with pytest.raises(ValueError,match="Unsafe"):U.unpack(p,tmp_path/"out",APP,row)
     assert not (tmp_path/"out/outside.exe").exists()
+
+
+def test_lock_prevents_concurrent_activation(tmp_path):
+    with U.installation_lock(APP,tmp_path):
+        with pytest.raises(ValueError,match="already updating"):
+            with U.installation_lock(APP,tmp_path):pass
+    with U.installation_lock(APP,tmp_path):pass
+
+def test_independent_index_checks_all_assets(tmp_path):
+    tag="v0.6.2-debug.99";assets=[];rows={}
+    for i,app in enumerate(U.APPS,1):
+        name=U.asset_name(app);row={"asset":name,"revision":98+i,"commit":SHA,"size":100+i,"sha256":"a"*64};rows[app]=row
+        assets.append({"name":name,"state":"uploaded","id":i,"size":row["size"],"digest":"sha256:"+row["sha256"],"browser_download_url":U.BASE+tag+"/"+name})
+    release={"tag_name":tag,"assets":assets}
+    index={"schema":"xbetune-app-updates-v1","tag":tag,"applications":rows}
+    assert U.validate_index(index,release)==rows
+    rows[APP]["size"]+=1
+    with pytest.raises(ValueError):U.validate_index(index,release)

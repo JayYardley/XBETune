@@ -7,6 +7,7 @@ identity validation; this is not an Authenticode signature.
 from __future__ import annotations
 from pathlib import Path,PurePosixPath
 import hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile,zipfile
+from contextlib import contextmanager
 from .release_download import download,digest
 
 REPO="JayYardley/XBETune"
@@ -153,7 +154,34 @@ def atomic_json(path,value):
         with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(value,f,indent=2)
         os.replace(n,path)
     finally:Path(n).unlink(missing_ok=True)
+@contextmanager
+def installation_lock(app,root):
+    # Kernel-owned lock releases even if an updater process is killed.
+    if app not in APPS:raise ValueError("Unknown application")
+    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    with (root/(app+".lock")).open("a+b") as lock:
+        if lock.seek(0,2)==0:lock.write(b"0");lock.flush()
+        lock.seek(0)
+        try:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as exc:raise ValueError("Another instance is already updating this tool") from exc
+        try:yield
+        finally:
+            if os.name=="nt":
+                lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1)
+            else:fcntl.flock(lock,fcntl.LOCK_UN)
+
 def install(app,release,record,*,root=None,minimum=0,progress=lambda *_:None,stopped=lambda:False,opener=None):
+    root=Path(root or root_dir()).resolve()
+    with installation_lock(app,root):
+        return _install(app,release,record,root=root,minimum=minimum,progress=progress,stopped=stopped,opener=opener)
+
+def _install(app,release,record,*,root,minimum,progress,stopped,opener):
     if app not in APPS or record["asset"]!=asset_name(app):raise ValueError("Wrong application package")
     root=Path(root or root_dir()).resolve();root.mkdir(parents=True,exist_ok=True)
     prev=selected(app,root)
@@ -169,7 +197,11 @@ def install(app,release,record,*,root=None,minimum=0,progress=lambda *_:None,sto
         # Atomic directory move on the same volume. Leave previous app and
         # user data untouched; failed download/extraction never changes pointer.
         staged.rename(final)
-        atomic_json(pointer(app,root),{"folder":name,"revision":record["revision"],"commit":record["commit"],"executable_sha256":digest(final/(app+".exe"))})
+        try:
+            atomic_json(pointer(app,root),{"folder":name,"revision":record["revision"],"commit":record["commit"],"executable_sha256":digest(final/(app+".exe"))})
+        except OSError:
+            # Only the newly created inactive directory may be removed.
+            shutil.rmtree(final,ignore_errors=True);raise
     return final
 def launch(app,folder,args=()):
     exe=Path(folder)/(app+".exe")
@@ -180,9 +212,31 @@ def launch(app,folder,args=()):
     for k in tuple(env):
         if k.startswith("_PYI_"):env.pop(k,None)
     subprocess.Popen([str(exe),*args],cwd=str(folder),env=env,close_fds=True)
+def remember_portable_tools(folder):
+    # Keep previously downloaded external tools discoverable after moving
+    # into a managed application directory. Never move or delete user data.
+    folder=Path(folder).resolve();tools=folder/"tools"
+    if not tools.is_dir() or root_dir().resolve() in folder.parents:return
+    path=root_dir()/"legacy-tools.json"
+    try:rows=read_json(path,65536)
+    except (OSError,ValueError):rows=[]
+    if not isinstance(rows,list):rows=[]
+    rows=[v for v in rows if isinstance(v,str) and len(v)<1024 and v!=str(tools)]
+    atomic_json(path,[str(tools),*rows[:15]])
+
+def legacy_tools():
+    try:
+        rows=read_json(root_dir()/"legacy-tools.json",65536)
+        if isinstance(rows,list):return tuple(Path(v) for v in rows[:16] if isinstance(v,str) and Path(v).is_absolute() and Path(v).is_dir())
+    except (OSError,ValueError):pass
+    return ()
+
 def redirect(app):
     if not getattr(sys,"frozen",False) or "--no-update-redirect" in sys.argv or any(a.startswith("--") for a in sys.argv[1:]):return False
     current=Path(sys.executable).resolve().parent
     found=selected(app)
     if not found or found[0].resolve()==current or found[1]["development_revision"]<=current_revision(app):return False
+    if app=="XBETune-Debug":
+        try:remember_portable_tools(current)
+        except OSError:pass
     launch(app,found[0],sys.argv[1:]);return True

@@ -31,10 +31,10 @@ def fallback_root():
 def roots():
     # Managed app versions must share a persistent download cache rather
     # than downloading the same external tools for each update.
-    from .app_updates import root_dir
+    from .app_updates import root_dir,legacy_tools
     portable=portable_root();fallback=fallback_root()
-    if root_dir().resolve() in portable.resolve().parents:return (fallback,portable)
-    return tuple(dict.fromkeys((portable,fallback)))
+    preferred=(fallback,portable) if root_dir().resolve() in portable.resolve().parents else (portable,fallback)
+    return tuple(dict.fromkeys((*preferred,*legacy_tools())))
 
 def install_root():
     errors=[]

@@ -49,3 +49,19 @@ def test_archive_traversal_refused(tmp_path):
         z.writestr("../escape.exe", b"bad")
     with pytest.raises(ValueError, match="Unsafe"):
         P.verify(path)
+
+
+def test_split_packages_and_release_index(tmp_path):
+    from xbetune import app_updates as U
+    import json
+    populate(tmp_path)
+    identity={"schema":"xbetune-build-identity-v1","development_revision":98,"commit":"a"*40,"build_origin":"ci_checkout"}
+    (tmp_path/"XBETune-Debug/BUILD-IDENTITY.json").write_text(json.dumps(identity))
+    paths=P.split_package(tmp_path)
+    assert len(paths)==3
+    for app,path in zip(U.APPS,paths):
+        with zipfile.ZipFile(path) as z:
+            assert all(name.startswith(app+"/") for name in z.namelist())
+            assert json.loads(z.read(app+"/BUILD-IDENTITY.json"))["application"]==app
+    idx=P.release_index(tmp_path,"v0.6.2-debug.123","a"*40)
+    assert set(json.loads(idx.read_text())["applications"])==set(U.APPS)

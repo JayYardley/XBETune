@@ -94,6 +94,8 @@ def show_updates(parent,app,central=False):
         # QWidget.close() returns false when unsaved INI or active debugger
         # prevents closure. Never bypass the application's own close policy.
         if parent.close():
-            try:U.launch(app,d.restart)
+            try:
+                if app=="XBETune-Debug":U.remember_portable_tools(Path(sys.executable).parent)
+                U.launch(app,d.restart)
             except (ValueError,OSError) as e:
                 parent.show();W.QMessageBox.warning(parent,tr("Could not restart"),str(e))

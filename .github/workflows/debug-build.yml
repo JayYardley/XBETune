@@ -23,6 +23,7 @@ on:
       - 'docs/THIRD-PARTY-NOTICES.md'
       - 'scripts/build-debug.ps1'
       - 'scripts/package_portable.py'
+      - 'scripts/verify_app_packages.py'
       - '.github/workflows/debug-build.yml'
   pull_request:
     paths:
@@ -45,6 +46,7 @@ on:
       - 'docs/THIRD-PARTY-NOTICES.md'
       - 'scripts/build-debug.ps1'
       - 'scripts/package_portable.py'
+      - 'scripts/verify_app_packages.py'
       - '.github/workflows/debug-build.yml'
   workflow_dispatch:
     inputs:
@@ -239,10 +241,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
           python scripts/package_portable.py --split dist
           if ($LASTEXITCODE -ne 0) { throw 'Separate portable ZIPs failed validation' }
+      - name: Verify independent app update staging and startup
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python scripts/verify_app_packages.py --dist dist
       - uses: actions/upload-artifact@v5
         with:
-          name: XBETune-Windows-packages
-          path: dist/*-windows-x64.zip
+          name: XBETune-Debug-windows-x64
+          path: dist/XBETune-Debug-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v5
+        with:
+          name: diag-overlay-patcher-windows-x64
+          path: dist/diag-overlay-patcher-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-ini-editor-windows-x64
+          path: dist/xbetune-ini-editor-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -273,7 +292,15 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          name: XBETune-Windows-packages
+          name: XBETune-Debug-windows-x64
+          path: ${{ runner.temp }}/xbetune-release
+      - uses: actions/download-artifact@v5
+        with:
+          name: diag-overlay-patcher-windows-x64
+          path: ${{ runner.temp }}/xbetune-release
+      - uses: actions/download-artifact@v5
+        with:
+          name: xbetune-ini-editor-windows-x64
           path: ${{ runner.temp }}/xbetune-release
       - name: Publish prerelease
         shell: bash
