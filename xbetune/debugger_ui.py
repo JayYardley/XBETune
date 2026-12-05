@@ -129,7 +129,7 @@ class QueryWorker(QtCore.QThread):
                            "guest_connected_verified":False,"candidate_sha256":hb.candidate_sha256})
 
 class DebuggerTab(W.QWidget):
-    native_observation=C.Signal(object)
+    native_observation=QtCore.Signal(object)
     def __init__(self,parent=None):
         super().__init__(parent);self.worker=None;self.snapshot=None;self.probe_path=None
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.pending_checkpoint=None

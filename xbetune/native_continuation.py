@@ -38,8 +38,12 @@ def record(folder,s,result):
     if not row or result.get("schema")!="xbetune-native-overlay-observation-v1" or result.get("kind")!=row["kind"] or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True:return False
     from .auto_pipeline import save
     from .session_log import safe
-    s.setdefault("native_continuation",{}).setdefault("observations",[]).append(safe(result))
-    append(folder,"native_continuation_observed",observation=result)
+    evidence=safe(result)
+    if row["kind"]=="private_live_panel":
+        evidence["clock_import_present"]=row.get("clock_import_present") is True
+        evidence["memory_imports_present"]=row.get("memory_imports_present") is True
+    s.setdefault("native_continuation",{}).setdefault("observations",[]).append(evidence)
+    append(folder,"native_continuation_observed",observation=evidence)
     save(folder,s)
     return True
 
@@ -48,3 +52,18 @@ def skip(folder,s):
     s.setdefault("native_continuation",{})["skipped"]=True
     append(folder,"native_continuation_skipped")
     save(folder,s)
+
+def baseline_metrics(s):
+    """Expose only instrumented, identity-checked observations, never inferred RAM savings."""
+    rows=(s.get("native_continuation") or {}).get("observations",[])
+    row=next((v for v in reversed(rows) if v.get("kind")=="private_live_panel" and v.get("private_panel_rendered") is True and v.get("running_disk_identity_verified") is True and v.get("live_hook_and_payload_verified") is True),None)
+    if not row:return {}
+    out={"scope":"instrumented_original_sample","reclaimed_bytes_verified":False}
+    if row.get("clock_import_present") is True:
+        v=row.get("presentation_calls_per_second")
+        if type(v)==int and 0<v<=999:out["presentation_calls_per_second"]=v
+    if row.get("memory_imports_present") is True:
+        total=row.get("total_ram_mib");free=row.get("free_ram_mib");minimum=row.get("minimum_free_ram_mib")
+        if type(total)==int and total==s.get("hardware",{}).get("ram_mb") and type(free)==int and type(minimum)==int and 0<=minimum<=free<=total:
+            out.update(free_ram_mib=free,minimum_free_ram_mib=minimum,total_ram_mib=total)
+    return out

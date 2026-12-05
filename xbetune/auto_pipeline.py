@@ -446,7 +446,7 @@ def select_next(candidates,s,diagnosis=None):
         pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
         if not pending:
             if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
-            pending=[c for c in candidates if c.key not in tried and c.stage.startswith("research-") and allowed(c,s)]
+            pending=[c for c in candidates if c.key not in tried and c.key not in rejected and c.stage.startswith("research-") and allowed(c,s) and not weak_automatic_candidate(c)]
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
     if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
@@ -527,6 +527,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
     if not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):raise PipelineError("Confirm target Xbox details before generating patches.")
     if s["phase"]!="prepare":raise PipelineError("Report the current test before generating another.")
     folder=Path(folder)
+    from .native_continuation import pending
+    if pending(folder,s):return s,analysis
     with source_game(s["source"],packer,converter) as (xbe,media):
         checked_source(s,xbe)
         progress("Checking all game executables and possible launch relationships…")

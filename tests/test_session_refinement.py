@@ -34,3 +34,14 @@ def test_native_capture_is_scoped(tmp_path,monkeypatch):
     assert N.record(tmp_path,s,result)
     assert N.pending(tmp_path,s) is None
     assert len(s["native_continuation"]["observations"])==1
+
+def test_private_metrics_require_supported_imports():
+    row={"kind":"private_live_panel","private_panel_rendered":True,"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,"presentation_calls_per_second":30,"free_ram_mib":10,"minimum_free_ram_mib":7,"total_ram_mib":64}
+    s={"hardware":{"ram_mb":64},"native_continuation":{"observations":[row]}}
+    assert "free_ram_mib" not in N.baseline_metrics(s)
+    row.update(clock_import_present=True,memory_imports_present=True)
+    metrics=N.baseline_metrics(s)
+    assert metrics["free_ram_mib"]==10 and metrics["presentation_calls_per_second"]==30
+    assert metrics["reclaimed_bytes_verified"] is False
+    row["minimum_free_ram_mib"]=11
+    assert "free_ram_mib" not in N.baseline_metrics(s)

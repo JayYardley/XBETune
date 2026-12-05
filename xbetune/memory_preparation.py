@@ -61,11 +61,15 @@ def scan(x,res,s):
         else:
             out.update(status="measurement_requires_debugger",note="Recognized arena leads, but verified physical memory comparison requires a compatible debug monitor.")
     if errors:out["analysis_limits"]=errors
-    if out["status"]=="no_supported_reduction" and (errors or (out.get("arena_capacity") or {}).get("truncated")):
+    if out["status"]=="no_supported_reduction" and (any(e.startswith(("heap_inventory:","arena_capacity:","allocation_inventory:","arena measurement:")) for e in errors) or (out.get("arena_capacity") or {}).get("truncated")):
         out.update(status="analysis_incomplete",note="Memory discovery incomplete; no physical RAM recovery established. Unknown allocations are not evidence of zero reclaimable RAM.")
     out["nominal_color_depth_increase_bytes"]=max(0,(s.get("target",[1280,720])[0]*s.get("target",[1280,720])[1]-640*480)*8)
     counts=(out.get("allocation_inventory") or {}).get("counts",{})
     out["unclassified_allocation_count"]=sum(v for k,v in counts.items() if k.endswith("_unclassified"))
+    from .native_continuation import baseline_metrics
+    metrics=baseline_metrics(s)
+    if metrics:out["instrumented_original_metrics"]=metrics
+    # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 
 def skip(folder,s):

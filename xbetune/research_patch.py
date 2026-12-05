@@ -93,7 +93,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
     def add(kind,score,recipes,evidence,fn=None,dims=None):
         recipes=_safe_recipes(xbe,recipes,kind)
         if not recipes:return
-        recipes=tuple(replace(v,rationale=evidence) for v in recipes)
+        recipes=tuple(replace(v,rationale=(v.rationale+"; "+evidence if v.rationale and v.rationale!=evidence else evidence)) for v in recipes)
         key=plan_hash(recipes)
         if key in seen:return
         exp=lab.Experiment("research-"+kind+"-"+key[:16],"Experimental "+kind.replace("-"," "),

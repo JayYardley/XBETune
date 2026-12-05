@@ -410,7 +410,8 @@ class AutomaticWindow(W.QMainWindow):
             from .native_continuation import pending
             if pending(self.folder,s):
                 self.title.setText(tr("Original-resolution diagnostic investigation"))
-                self.description.setText(tr("The visible overlay could not be installed. XBETune prepared independent startup and rendering probes. Run the suggested isolated test on your Xbox and read its result with the debugger before HD development. No resolution changes."))
+                row=pending(self.folder,s)
+                self.description.setText(tr("The visible overlay could not be installed. Run the suggested isolated original-resolution test and read its result with the debugger before HD development.")+"\n"+tr("Next file: ")+row["path"].name+"\n"+tr("First confirm storage-only.xbe boots in the separate test copy. If it does not, continue without diagnostic evidence. None of these tests draw a visible overlay."))
                 self.button("Open next diagnostic test",self.open_native_continuation,True)
                 self.button("Read running diagnostic",self.read_native_continuation)
                 self.button("Continue without diagnostic evidence",self.skip_native_continuation)
@@ -648,6 +649,10 @@ class AutomaticWindow(W.QMainWindow):
         row=pending(self.folder,self.session)
         if not row:return
         self.open_hardware_debugger()
+        if not self.hardware_debugger.host.text().strip():
+            host,ok=W.QInputDialog.getText(self,tr("Xbox debugger"),tr("Enter the local Xbox IPv4 address"))
+            if not ok or not host.strip():return
+            self.hardware_debugger.host.setText(host.strip())
         self.hardware_debugger.read_native_path(str(row["path"])+".xbetune-native.json")
 
     def native_continuation_result(self,result):
