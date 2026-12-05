@@ -24,6 +24,7 @@ on:
       - 'scripts/build-debug.ps1'
       - 'scripts/package_portable.py'
       - 'scripts/verify_app_packages.py'
+      - 'scripts/ci_test_shard.py'
       - '.github/workflows/debug-build.yml'
   pull_request:
     paths:
@@ -47,6 +48,7 @@ on:
       - 'scripts/build-debug.ps1'
       - 'scripts/package_portable.py'
       - 'scripts/verify_app_packages.py'
+      - 'scripts/ci_test_shard.py'
       - '.github/workflows/debug-build.yml'
   workflow_dispatch:
     inputs:
@@ -122,14 +124,83 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m compileall -q xbetune tests tools
-          python -m pytest -q
+          python -m pytest -q --durations=15
       - name: Validate CLI
         run: |
           python -m xbetune --help
           python -m xbetune kb --verify
 
+  windows-helpers:
+    name: Compile pinned Windows helpers
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build pinned XboxImageXploder
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xploder'
+          ./scripts/build-xploder.ps1 -OutputDirectory $folder
+      - name: Build pinned XbSymbolDatabase helper
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xbsym'
+          ./scripts/build-xbsym.ps1 -OutputDirectory $folder
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows-native-helpers
+          path: ${{ runner.temp }}/xbetune-helpers/
+          if-no-files-found: error
+          retention-days: 2
+
+  windows-tests:
+    needs: [runtime-payload, windows-helpers]
+    name: Windows tests (shard ${{ matrix.shard }}/2)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: runtime-payload-bundle
+          path: xbetune
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows-native-helpers
+          path: ${{ runner.temp }}/xbetune-helpers
+      - name: Install and verify shared pinned helpers
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'xbetune-helpers'
+          $xp = Join-Path $root 'xbetune-xploder/XboxImageXploder.exe'
+          $sym = Join-Path $root 'xbetune-xbsym/xbsym.exe'
+          foreach ($item in @(@($xp, (Join-Path $root 'xbetune-xploder/NOTICE.txt')), @($sym, (Join-Path $root 'xbetune-xbsym/XbSymbolDatabase-NOTICE.txt')))) {
+            if (!(Test-Path $item[0]) -or !(Test-Path $item[1])) { throw 'Missing shared helper or notice' }
+            $hash = (Get-FileHash $item[0] -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ((Get-Content $item[1] -Raw) -notmatch ("SHA256: " + $hash)) { throw 'Shared helper digest mismatch' }
+          }
+          New-Item -ItemType Directory -Force 'xbetune/bin' | Out-Null
+          Copy-Item $sym 'xbetune/bin/xbsym.exe' -Force
+          "XBETUNE_TEST_XPLODER=$xp" >> $env:GITHUB_ENV
+      - name: Windows tests (headless Qt)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          XBETUNE_CI_SHARD: ${{ matrix.shard }}
+          XBETUNE_CI_SHARDS: 2
+        run: python -m pytest -q -p scripts.ci_test_shard --durations=15
+
   debug-windows:
-    needs: runtime-payload
+    needs: [runtime-payload, windows-helpers]
     name: Windows x64 portable debug package
     runs-on: windows-2022
     timeout-minutes: 35
@@ -150,22 +221,24 @@ jobs:
           # native access violations on hosted runners. Windows still runs
           # all structural, bundle, allocator and GUI tests.
           python -m pip install -r requirements.txt pyinstaller
-      - name: Build pinned XboxImageXploder
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows-native-helpers
+          path: ${{ runner.temp }}/xbetune-helpers
+      - name: Install and verify shared pinned helpers
         shell: pwsh
         run: |
-          $folder = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
-          ./scripts/build-xploder.ps1 -OutputDirectory $folder
-          "XBETUNE_TEST_XPLODER=$(Join-Path $folder 'XboxImageXploder.exe')" >> $env:GITHUB_ENV
-      - name: Build required pinned XbSymbolDatabase helper
-        shell: pwsh
-        run: |
-          $folder = Join-Path $env:RUNNER_TEMP 'xbetune-xbsym'
-          ./scripts/build-xbsym.ps1 -OutputDirectory $folder
-          Copy-Item "$folder/xbsym.exe" 'xbetune/bin/xbsym.exe' -Force
-      - name: Windows tests (headless Qt)
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q
+          $root = Join-Path $env:RUNNER_TEMP 'xbetune-helpers'
+          $xp = Join-Path $root 'xbetune-xploder/XboxImageXploder.exe'
+          $sym = Join-Path $root 'xbetune-xbsym/xbsym.exe'
+          foreach ($item in @(@($xp, (Join-Path $root 'xbetune-xploder/NOTICE.txt')), @($sym, (Join-Path $root 'xbetune-xbsym/XbSymbolDatabase-NOTICE.txt')))) {
+            if (!(Test-Path $item[0]) -or !(Test-Path $item[1])) { throw 'Missing shared helper or notice' }
+            $hash = (Get-FileHash $item[0] -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ((Get-Content $item[1] -Raw) -notmatch ("SHA256: " + $hash)) { throw 'Shared helper digest mismatch' }
+          }
+          New-Item -ItemType Directory -Force 'xbetune/bin' | Out-Null
+          Copy-Item $sym 'xbetune/bin/xbsym.exe' -Force
+          "XBETUNE_TEST_XPLODER=$xp" >> $env:GITHUB_ENV
       - name: Build portable GUI
         shell: pwsh
         run: |
@@ -177,7 +250,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force 'dist/XBETune-Debug/tools' | Out-Null
-          Copy-Item (Join-Path $env:RUNNER_TEMP 'xbetune-xbsym') 'dist/XBETune-Debug/tools/XbSymbolDatabase' -Recurse -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xbsym') 'dist/XBETune-Debug/tools/XbSymbolDatabase' -Recurse -Force
           Copy-Item 'docs/THIRD-PARTY-NOTICES.md' 'dist/XBETune-Debug/THIRD-PARTY-NOTICES.md'
       - name: Smoke-test the packaged Qt window
         shell: pwsh
@@ -210,11 +283,11 @@ jobs:
           $p = Start-Process -FilePath 'dist/diag-overlay-patcher/diag-overlay-patcher.exe' -ArgumentList '--self-test' -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'Standalone startup timeout' }
           if ($p.ExitCode -ne 0) { throw 'Standalone startup failed' }
-          $helper = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
+          $helper = Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xploder'
           New-Item -ItemType Directory -Force 'dist/diag-overlay-patcher/tools' | Out-Null
           Copy-Item $helper 'dist/diag-overlay-patcher/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DIAG-OVERLAY.txt' 'dist/diag-overlay-patcher/README.txt'
-          Copy-Item (Join-Path $env:RUNNER_TEMP 'xbetune-xbsym') 'dist/diag-overlay-patcher/tools/XbSymbolDatabase' -Recurse -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xbsym') 'dist/diag-overlay-patcher/tools/XbSymbolDatabase' -Recurse -Force
           Copy-Item 'docs/THIRD-PARTY-NOTICES.md' 'dist/diag-overlay-patcher/THIRD-PARTY-NOTICES.md'
       - name: Build and smoke-test standalone INI editor
         shell: pwsh
@@ -232,7 +305,7 @@ jobs:
       - name: Package portable debug build
         shell: pwsh
         run: |
-          $helper = Join-Path $env:RUNNER_TEMP 'xbetune-xploder'
+          $helper = Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xploder'
           New-Item -ItemType Directory -Force 'dist/XBETune-Debug/tools' | Out-Null
           Copy-Item $helper 'dist/XBETune-Debug/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DEBUG.txt' 'dist/XBETune-Debug/README-DEBUG.txt' -Force
@@ -250,24 +323,27 @@ jobs:
         with:
           name: XBETune-Debug-windows-x64
           path: dist/XBETune-Debug-windows-x64.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: diag-overlay-patcher-windows-x64
           path: dist/diag-overlay-patcher-windows-x64.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: xbetune-ini-editor-windows-x64
           path: dist/xbetune-ini-editor-windows-x64.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   prerelease:
     name: Publish verified Windows debug prerelease
-    needs: [test, debug-windows]
+    needs: [test, windows-tests, debug-windows]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
