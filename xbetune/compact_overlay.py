@@ -284,6 +284,9 @@ def imports(x):
 
 def identity(x,res):
     if res.xbe.sha256()!=x.sha256():raise PatchError("Scan the exact executable first")
+    from .graphics_contracts import inventory,drawing_blockers
+    blockers=drawing_blockers(inventory(res))
+    if blockers:raise PatchError("; ".join(blockers))
     calls=presentation_calls(res)
     if len(calls)!=1:raise PatchError("Requires a unique named presentation call")
     call=calls[0];old,target=direct_target(x,res,call);clear=named_clear(res)
@@ -346,8 +349,10 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
         extra=[("alloc-hook",ac,old_alloc,b"\xe8"+_rel32(ac,wrapper)+b"\x90")]
     data=initial_state(origin_x,origin_y,scale,mode,fb_est=framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,heartbeat=heartbeat)
     if len(payload)>LIMITS[mode][0]:raise PatchError("Overlay and allocator wrapper exceed code budget")
+    from .xploder_adapter import shared_plan
+    shared_plan([("overlay-code","code",len(payload)),("overlay-state","data",len(data))])
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
-    spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots]]
+    spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots],(target,16),(clear,16)]
     if allocator:spans.extend([(allocator[0],6),(allocator[1],4)])
     for i,(va,n) in enumerate(spans):
         sec=x.section_of_va(va)

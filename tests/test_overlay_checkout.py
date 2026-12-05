@@ -21,10 +21,16 @@ def test_overlay_checkout_is_separate(tmp_path,source,monkeypatch):
     s,_=O.prepare(folder,s,mode="advanced",reviewed=True)
     p,m=A.current_manifest(folder,s)
     assert m["testing_overlay"]["mode"]=="advanced" and s["overlay_parent"]==parent
+    from xbetune import patch_config as C
+    cfg=s["current"]["configuration"]
+    assert cfg["name"]==parent["configuration"]["name"] and cfg["sha256"]!=parent["configuration"]["sha256"]
+    assert cfg["hardware_defaults"]==parent["configuration"]["hardware_defaults"]
+    C.verify(p.parent,cfg,[C.single_row(s["current"]["configuration_path"],m)])
     assert source.read_bytes()==original
     s=A.load(folder);r=A.report(folder,s,reports,"slow")
     assert s["current"]==parent and s["history"]==history and not s.get("overlay_parent")
     assert r["stage"]==O.STAGE and r["testing_overlay"]["mode"]=="advanced"
+    assert r["configuration_identity"]["ini_sha256"]==cfg["sha256"]
     assert len(report_triage.build(R.read_reports(reports))["overlay_controls"])==1
     assert A.current_manifest(folder,s)[0].read_bytes()==full
     s,_=O.prepare(folder,s,mode="basic",reviewed=True)
@@ -39,3 +45,25 @@ def test_heartbeat_checkout_reporting_contract():
     assert O.clean({**base,"clear_calls_per_present":1}) is None
     assert O.clean({k:v for k,v in base.items() if k!="heartbeat"}) is None
     assert O.clean({**base,"heartbeat":False}) is None
+
+
+def test_overlay_configuration_preserves_hardware_override(tmp_path):
+    from xbetune import patch_config as C
+    from xbetune.hardware_config import section_for,stock
+    src="a"*64;parent="b"*64;child="c"*64;path="default.xbe"
+    m=dict(source_sha256=src,patched_sha256=parent,stage="native",patch_ids=["mode","viewport"],target_resolution=[1280,720])
+    row=C.single_row(path,m)
+    key=section_for(path,src,"xbetune.ini")
+    default=stock();override={key:{**default,"ram_mb":128}}
+    import hashlib
+    raw=C.render([row],"xbetune.ini",hardware_defaults=default,hardware_overrides=override)
+    d=dict(name="xbetune.ini",sha256=hashlib.sha256(raw).hexdigest(),runtime_contract=2,hardware_defaults=default,hardware_overrides=override)
+    (tmp_path/d["name"]).write_bytes(raw)
+    overlay=dict(source_sha256=src,patched_sha256=child,stage=O.STAGE,patch_ids=[],target_resolution=[1280,720])
+    cfg,rel,data=O.configuration_for(tmp_path,dict(configuration=d,configuration_path=path),m,overlay)
+    assert rel==path and cfg["hardware_overrides"]==override
+    assert overlay["patch_ids"]==["mode","viewport",O.STAGE]
+    assert cfg["sha256"]==hashlib.sha256(data).hexdigest()!=d["sha256"]
+    assert (tmp_path/d["name"]).read_bytes()==raw
+    (tmp_path/d["name"]).write_bytes(raw+b"# tampered")
+    with pytest.raises(C.ConfigError):O.configuration_for(tmp_path,dict(configuration=d,configuration_path=path),m,overlay)

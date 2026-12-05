@@ -14,6 +14,29 @@ from .xbe import Xbe
 
 STAGE="testing-overlay-control"
 
+from . import patch_config as PC
+
+def configuration_for(parent_dir,parent_current,parent_meta,overlay_meta):
+    """Derive a separately sealed static config; preserve declared hardware.
+
+    A runtime-enabled configuration must not be silently rewritten by an
+    overlay control. Only canonical static parent configurations qualify.
+    """
+    previous=parent_current.get("configuration")
+    path=parent_current.get("configuration_path")
+    if previous is None:return None,None,None
+    row=PC.single_row(path,parent_meta)
+    PC.verify(parent_dir,previous,[row])
+    version=previous.get("runtime_contract")
+    kwargs={}
+    if version==2:
+        kwargs=dict(hardware_defaults=previous["hardware_defaults"],hardware_overrides=previous.get("hardware_overrides",{}))
+    # Keep parent static technique identities plus the separate overlay ID.
+    overlay_meta["patch_ids"]=list(dict.fromkeys([*row["configuration"]["patch_ids"],STAGE]))
+    if len(overlay_meta["patch_ids"])>128:raise PatchError("Overlay exceeds report patch-ID budget")
+    data=PC.render([PC.single_row(path,overlay_meta)],previous["name"] if version in (1,2) else None,**kwargs)
+    return {**previous,"sha256":hashlib.sha256(data).hexdigest()},path,data
+
 def eligible(s):
     c=s.get("current") or {}
     return (s.get("phase")=="test" and A.confirmed_baseline(s) and not s.get("overlay_parent")
@@ -61,6 +84,8 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     else:
         _,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode)
         local_review=None
+    from .xploder_adapter import shared_plan
+    shared_plan([("overlay-code","code",budget["code_bytes"]),("overlay-state","data",budget["state_bytes"])])
     trial=checked_session(x,recs)
     info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
@@ -73,6 +98,11 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             "source_sha256":s["source_sha256"],"patched_sha256":trial.xbe.sha256(),"target_resolution":meta["target_resolution"],
             "output_filename":"default.xbe","quality":"UNVERIFIED","patch_ids":[],"testing_overlay":info,"tests":[]}
         try:
+            configuration,config_path,config_data=configuration_for(parent.parent,s["current"],meta,overlay)
+            if configuration:
+                if PC.choose_name(media)!=configuration["name"]:raise PatchError("Original game configuration filename changed")
+                with (directory/configuration["name"]).open("xb") as f:f.write(config_data)
+                PC.verify(directory,configuration,[PC.single_row(config_path,overlay)])
             with out.open("xb") as f:f.write(trial.xbe.data)
             for suffix,data in ((".xbetune-patch.json",trial.journal()),(".xbetune-lab.json",overlay),(".xbetune-overlay.json",edits)):
                 with Path(str(out)+suffix).open("x",encoding="utf-8") as f:json.dump(data,f,indent=2)
@@ -89,6 +119,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         s["overlay_parent"]=copy.deepcopy(s["current"])
         s["current"]={"directory":directory.name,"key":"overlay:"+trial.xbe.sha256(),"sha256":trial.xbe.sha256(),"title":overlay["stage_title"],"author":"XBETune",
             "disc":"","media_pending":bool(media),"media_note":"Separate instrumented copy. The clean patch remains ready for testing."}
+        if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)
         if media:A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
     return s,None
@@ -98,6 +129,9 @@ def verify(folder,s,path,m):
     if not info or not isinstance(p,dict) or not str(p.get("key","")).startswith(("hd:","plan:")) or p.get("sha256")!=info["parent_sha256"] or s["current"]["key"]!="overlay:"+m["patched_sha256"]:raise PatchError("Invalid overlay parent identity")
     parent_s={**s,"current":p};parent,meta=A.current_manifest(folder,parent_s);A.validate_test_media(folder,parent_s)
     if meta.get("stage")==STAGE or meta.get("target_resolution")!=m.get("target_resolution"):raise PatchError("Overlay parent target differs")
+    if p.get("configuration"):
+        expected,config_path,_=configuration_for(parent.parent,p,meta,dict(m))
+        if s["current"].get("configuration")!=expected or s["current"].get("configuration_path")!=config_path:raise PatchError("Overlay configuration differs from clean parent")
     desc=Path(str(path)+".xbetune-overlay.json")
     if desc.is_symlink() or desc.stat().st_size>131072:raise PatchError("Invalid overlay descriptor")
     rows=json.loads(desc.read_text(encoding="utf-8"));x=Xbe.load(str(parent))
@@ -123,12 +157,16 @@ def restore_clean(folder,s):
 
 def record(folder,s,report_dir,m,outcome,obs):
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
-    r["report_id"]=R.sha256((s["id"]+":overlay:"+m["patched_sha256"]).encode()).hexdigest()[:32]
+    current=s["current"]
+    if current.get("configuration"):
+        PC.verify(Path(folder)/current["directory"],current["configuration"])
+        R.bind_configuration(r,current["configuration"],current["configuration_path"])
+    r["report_id"]=R.sha256((s["id"]+":overlay:"+m["patched_sha256"]+(":"+current["configuration"]["sha256"] if current.get("configuration") else "")).encode()).hexdigest()[:32]
     dest=Path(report_dir)/(r["report_id"]+".json")
     if dest.exists():
         if dest.stat().st_size>65536:raise PatchError("Oversized overlay report")
         old=json.loads(dest.read_text(encoding="utf-8"))
-        if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("stage","source_sha256","patched_sha256","hardware","outcome","testing_overlay")):raise PatchError("Conflicting overlay result")
+        if not R.valid(old) or any(old.get(k)!=r.get(k) for k in ("stage","source_sha256","patched_sha256","hardware","outcome","testing_overlay","configuration_identity")):raise PatchError("Conflicting overlay result")
         r=old
     else:R.store(report_dir,r)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
