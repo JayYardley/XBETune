@@ -67,7 +67,14 @@ def clear_candidates(res):
             # Explicit register-specific signatures are not compatible with
             # this adapter. Six actual consecutive stack pushes plus RET 24
             # are a narrow experimental lead, not hardware proof.
+            from .optimized_abi import signature,infer
+            declared=signature(name)
+            if declared and (declared["register_parameters"] or declared["stack_bytes"]!=24):continue
             if re.search(r"__(?:LTCG).*?(?:eax|ebx|ecx|edx|esi|edi|ebp|xmm|st)[0-9]",name,re.I):continue
+            # A proven live-in contradicts the existing six-stack adapter.
+            if hasattr(res,"xbe"):
+                evidence=infer(res,va)
+                if evidence.get("register_live_ins") or evidence.get("status")=="conflict":continue
             if not six_stack_pushes(res,va):continue
         candidates.append(va)
     return candidates

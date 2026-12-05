@@ -10,6 +10,9 @@ class FTP:
     def set_pasv(self,*a):pass
     def sendcmd(self,cmd):return "200 1000000000 bytes free"
     def cwd(self,name):
+        if name=="XBETune Library" and name not in self.directories:
+            import ftplib
+            raise ftplib.error_perm("550 missing")
         self.location=name if name.startswith("/") else self.location+"/"+name
     def pwd(self):return self.location
     def mkd(self,name):
@@ -34,7 +37,7 @@ def run(game,ftp,**kw):
 
 def test_transfer_readback_and_xbe_last(game):
     ftp=FTP();r=run(game,ftp)
-    assert r["files_verified"]==2 and r["remote_path"].startswith("F:\\xbetune-test-")
+    assert r["files_verified"]==2 and r["remote_path"].startswith("F:\\XBETune Library\\xbetune-test-")
     assert [v for k,v in ftp.commands if k=="upload"]==["assets/level.dat","default.xbe"]
     assert "password" not in r and "host" not in r
     assert run(game,FTP())["remote_path"]!=r["remote_path"]
@@ -105,4 +108,4 @@ def test_custom_destination_and_incremental_transfer(tmp_path):
 def test_full_copy_custom_parent(game):
     ftp=FTP()
     r=D.deploy(game,"192.168.1.20","xbox","xbox",r"F:\test",digest(game/"default.xbe"),approved=True,ftp_factory=lambda:ftp)
-    assert r["remote_path"].startswith("F:\\test\\xbetune-test-")
+    assert r["remote_path"].startswith("F:\\test\\XBETune Library\\xbetune-test-")

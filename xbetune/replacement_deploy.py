@@ -9,7 +9,7 @@ import ftplib,hashlib,json
 from pathlib import Path
 from uuid import uuid4
 from . import auto_pipeline as A
-from .xbox_deploy import DeploymentError,local_address,destination,component,enter_destination,free_bytes,required_bytes
+from .xbox_deploy import DeploymentError,local_address,destination,component,enter_destination,free_bytes,required_bytes,ensure_library,LIBRARY
 from .patch_config import hash_value
 
 MAX_XBE=256*1024*1024
@@ -86,6 +86,8 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
     known=known_receipts(root,scope)
     token="xtb-"+uuid4().hex[:16];component(token)
     local=root/token;seen=set();checked=[]
+    txn=LIBRARY+"/"+token
+    remote_txn=remote+"\\"+LIBRARY+"\\"+token
     if not 1<=len(rows)<=256:raise DeploymentError("Unsupported replacement file count")
     for r in rows:
         rel=relpath(r["path"]);key="/".join(rel).casefold();file=Path(r["file"]);sha=hash_value(r["sha256"]);src=r.get("source_sha256")
@@ -97,11 +99,11 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
         limit=MAX_XBE if is_xbe else MAX_INI
         if file.is_symlink() or not file.is_file() or file.stat().st_size>limit or A.digest(file)!=sha:raise DeploymentError("Local test file identity changed")
         # Conservative total path bound, including the backup and staging paths.
-        if len(remote)+len(token)+len("/".join(rel))+12>240:raise DeploymentError("FATX path too long for a safe backup")
+        if len(remote_txn)+len("/".join(rel))+12>240:raise DeploymentError("FATX path too long for a safe backup")
         checked.append((rel,file,sha,src,limit))
     if launch.casefold() not in seen or not launch.lower().endswith(".xbe"):raise DeploymentError("Launch executable is absent")
     root.mkdir(parents=True,exist_ok=True);local.mkdir()
-    receipt={"schema":"xbetune-replacement-v1","scope":scope,"source_sha256":source,"bundle_sha256":bundle,"remote_path":remote,"backup_remote":remote+"\\"+token,"status":"preparing","files":[]}
+    receipt={"schema":"xbetune-replacement-v1","scope":scope,"source_sha256":source,"bundle_sha256":bundle,"remote_path":remote,"backup_remote":remote_txn,"status":"preparing","files":[]}
     def save():A.atomic(local/"receipt.json",receipt)
     save()
     ftp=None;base=None;mutations=[];remote_created=False
@@ -165,11 +167,12 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
         free=free_bytes(ftp,drive);need=required_bytes([(r,p,p.stat().st_size) for r,p,*_ in work])
         if free is None and not allow_unknown_space:raise DeploymentError("Confirm sufficient drive space manually")
         if free is not None and free<need:raise DeploymentError("Insufficient free space for staged files")
-        if token.casefold() in listing(ftp):raise DeploymentError("Backup directory collision")
-        ftp.mkd(token);made.add(token);remote_created=True
+        ensure_library(ftp,drive,parts)
+        # MKD must succeed for the unique transaction; never reuse one.
+        ftp.mkd(txn);made.update((LIBRARY,txn));remote_created=True
         for rel,file,sha,old,oldname,limit in work:
-            mkdirs((token,"new",*rel[:-1]));mkdirs((token,"old",*rel[:-1]));mkdirs((token,"failed",*rel[:-1]))
-            name="/".join((token,"new",*rel))
+            mkdirs((LIBRARY,token,"new",*rel[:-1]));mkdirs((LIBRARY,token,"old",*rel[:-1]));mkdirs((LIBRARY,token,"failed",*rel[:-1]))
+            name="/".join((LIBRARY,token,"new",*rel))
             progress("Staging test file: "+"/".join(rel));put(name,file,sha,file.stat().st_size)
         receipt["status"]="staged";save()
         # Revalidate every affected file immediately before moving it. Move
@@ -181,8 +184,8 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
                 if found is not None:raise DeploymentError("Destination appeared during preparation")
             else:
                 if found is None or read(oldname,limit)[0]!=old:raise DeploymentError("Installed file changed during preparation")
-            held="/".join((token,"old",*rel));stage="/".join((token,"new",*rel))
-            state={"name":name,"oldname":oldname,"held":held,"stage":stage,"failed":"/".join((token,"failed",*rel)),"old":old,"new":sha,"limit":limit,"moved":False,"installed":False}
+            held="/".join((LIBRARY,token,"old",*rel));stage="/".join((LIBRARY,token,"new",*rel))
+            state={"name":name,"oldname":oldname,"held":held,"stage":stage,"failed":"/".join((LIBRARY,token,"failed",*rel)),"old":old,"new":sha,"limit":limit,"moved":False,"installed":False}
             mutations.append(state);receipt["status"]="committing";save()
             if old is not None:
                 # Set intent before command: a dropped reply is ambiguous.
@@ -197,7 +200,7 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
             found=actual(rel)
             if found is None or read("/".join((*rel[:-1],component(found))),limit)[0]!=sha:raise DeploymentError("Final installed file identity differs")
         receipt["status"]="complete";save()
-        return {"remote_path":remote,"launch_filename":launch,"patched_sha256":bundle,"files_verified":len(checked),"files_uploaded":len(work),"replacement":True,"backup_local":str(local),"backup_remote":remote+"\\"+token+"\\old"}
+        return {"remote_path":remote,"launch_filename":launch,"patched_sha256":bundle,"files_verified":len(checked),"files_uploaded":len(work),"replacement":True,"backup_local":str(local),"backup_remote":remote_txn+"\\old"}
     except Exception as exc:
         restored=True
         if mutations:
@@ -218,7 +221,7 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
         receipt["status"]="rolled_back" if mutations and restored else "recovery_required" if mutations else "not_installed"
         save()
         detail=str(exc) if isinstance(exc,DeploymentError) else type(exc).__name__
-        raise DeploymentError(detail+(". Previous files restored." if mutations and restored else ". Do not launch: manual recovery may be required." if mutations else ". No installed files were intentionally replaced.")+" PC backup: "+str(local)+(" · Xbox transaction: "+remote+"\\"+token if remote_created else "")) from None
+        raise DeploymentError(detail+(". Previous files restored." if mutations and restored else ". Do not launch: manual recovery may be required." if mutations else ". No installed files were intentionally replaced.")+" PC backup: "+str(local)+(" · Xbox transaction: "+remote_txn if remote_created else "")) from None
     finally:
         if ftp is not None:
             try:ftp.close()

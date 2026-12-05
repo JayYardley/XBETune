@@ -14,7 +14,11 @@ class FTP:
     def set_pasv(self,*a):pass
     def close(self):pass
     def sendcmd(self,*a):return "200 1000000000 bytes free"
-    def cwd(self,p):self.loc=p if p.startswith("/") else self.loc+"/"+p
+    def cwd(self,p):
+        if p=="XBETune Library" and p not in self.dirs:
+            import ftplib
+            raise ftplib.error_perm("550 missing")
+        self.loc=p if p.startswith("/") else self.loc+"/"+p
     def pwd(self):return self.loc
     def nlst(self):return sorted({p.split("/")[0] for p in self.files}|{p.split("/")[0] for p in self.dirs})
     def mkd(self,n):
@@ -44,6 +48,8 @@ def test_verified_backup_and_successive_tests(tmp_path):
     result=run(tmp_path,ftp,b"second")
     assert (Path(result["backup_local"])/"old/default.xbe").read_bytes()==b"test"
     assert ftp.files["default.xbe"]==b"second"
+    assert result["backup_remote"].startswith("F:\\Game\\XBETune Library\\xtb-")
+    assert {v.split("/")[0] for v in ftp.dirs}=={"XBETune Library"}
 
 def test_wrong_source_and_fatx_refused(tmp_path):
     ftp=FTP();ftp.files["default.xbe"]=b"wrong"

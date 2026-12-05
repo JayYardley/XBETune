@@ -110,6 +110,8 @@ class Xbe:
         _, self.thunk_addr = self._decode(raw_thunk, THUNK_KEYS, lambda v: self.va_to_off(v) is not None, prefer=self.build_type)
         self.cert = self._parse_cert()
         self.libs = self._parse_libs()
+        self.kernel_library = self._parse_library_record(u32(0x168), "XBOXKRNL")
+        self.xapi_library = self._parse_library_record(u32(0x16c), "XAPI")
         self.kernel_imports: dict[int, int] = self._parse_thunks()  # slot_va -> ordinal
 
     # ---- helpers ----
@@ -137,6 +139,16 @@ class Xbe:
         name = bytes(d[off + 0xC: off + 0x5C]).decode("utf-16le", "replace").split("\0")[0]
         media, region, ratings, disk, version = struct.unpack_from("<5I", d, off + 0x9C)
         return Certificate(title_id, name, region, ratings, disk, version, media)
+
+    def _parse_library_record(self,va,prefix):
+        # Dedicated header pointers are independent of the library array.
+        if not va or va<self.base or va+16>self.base+self.size_of_headers:return None
+        raw=self.read_va(va,16)
+        if raw is None or len(raw)!=16:return None
+        name,major,minor,build,flags=struct.unpack("<8s4H",raw)
+        name=name.split(b"\0",1)[0].decode("ascii","replace")
+        if not name.upper().startswith(prefix) or not build:return None
+        return LibVersion(name,major,minor,build,flags)
 
     def _parse_libs(self) -> list[LibVersion]:
         out = []
@@ -230,6 +242,8 @@ class Xbe:
             "sections": [{"name": s.name, "va": s.vaddr, "vsize": s.vsize, "raw": s.raw_addr,
                           "rawsize": s.raw_size, "flags": s.flags} for s in self.sections],
             "libs": [l.label for l in self.libs],
+            "kernel_library":self.kernel_library.label if self.kernel_library else None,
+            "xapi_library":self.xapi_library.label if self.xapi_library else None,
         }
 
     @classmethod

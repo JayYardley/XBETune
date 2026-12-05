@@ -1266,6 +1266,8 @@ class Analyzer:
             stage("symbol_analysis_checkpoint",self.apply_symbols)
             from .ltcg_display import discover as discover_ltcg
             stage("ltcg_display_reconstruction",lambda:discover_ltcg(self))
+            from .optimized_abi import inventory as abi_inventory
+            stage("optimized_abi_evidence",lambda:self.res.stats.update(optimized_abi=abi_inventory(self.res)))
             self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
             stage("widescreen_dataflow",self.find_widescreen_dataflow)

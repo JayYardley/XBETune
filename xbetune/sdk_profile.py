@@ -30,15 +30,27 @@ def profile(x):
     libs.sort(key=lambda l:(l["name"],l["build"],l["qfe"] or 0))
     d3d=[l for l in libs if l["name"].startswith("D3D")]
     api=[l for l in libs if l["name"].startswith("XAPI")]
+    def linked(field,prefix):
+        v=getattr(x,field,None)
+        candidates=[l for l in libs if l["name"].startswith(prefix)]
+        if v is not None:
+            row={"name":v.name,"major":v.major,"minor":v.minor,"build":v.build,"qfe":v.qfe,"debug":v.debug_build}
+            conflicting=any(l["build"]!=v.build or l["major"]!=v.major or l["minor"]!=v.minor for l in candidates)
+            return {**row,"source":"header_pointer","conflict":conflicting}
+        if len(candidates)==1:return {**candidates[0],"source":"library_table","conflict":False}
+        return None
+    kernel=linked("kernel_library","XBOXKRNL");xapi=linked("xapi_library","XAPI")
     counts=Counter(x.kernel_imports.values())
     unique=[o for o in sorted(counts) if counts[o]==1 and kernel_slot(x,o) is not None]
     mode="mixed" if any("LTCG" in l["name"] for l in d3d) and any("LTCG" not in l["name"] for l in d3d) else "ltcg" if any("LTCG" in l["name"] for l in d3d) else "conventional" if d3d else "unknown"
     timer="performance_counter" if 126 in unique and 127 in unique else "interrupt_time" if 125 in unique else "unavailable"
     return {"schema":"xbetune-sdk-profile-v1","libraries":libs,"graphics_builds":sorted({l["build"] for l in d3d}),
-            "xapi_builds":sorted({l["build"] for l in api}),"graphics_abi_family":mode,
+            "xapi_builds":sorted({l["build"] for l in api}|({xapi["build"]} if xapi else set())),"graphics_abi_family":mode,
+            "linked_kernel_library":kernel,"linked_xapi_library":xapi,
             "unique_preloaded_imports":unique,"ambiguous_imports":sorted(o for o,c in counts.items() if c>1),
             "timing":timer,"memory_statistics":181 in unique,"runtime_kernel_build":None,
             "calling_convention_verified":False}
 def label(p):
     builds=", ".join(str(b) for b in p["graphics_builds"]) or "unknown"
-    return "Graphics SDK "+builds+" ("+p["graphics_abi_family"]+"); timing: "+p["timing"].replace("_"," ")+", memory statistics: "+("available" if p["memory_statistics"] else "unavailable")
+    k=p.get("linked_kernel_library");linked=("Linked kernel "+str(k["build"])+(" (conflicting metadata)" if k["conflict"] else "")+"; ") if k else "Linked kernel unknown; "
+    return linked+"Graphics SDK "+builds+" ("+p["graphics_abi_family"]+"); timing: "+p["timing"].replace("_"," ")+", memory statistics: "+("available" if p["memory_statistics"] else "unavailable")

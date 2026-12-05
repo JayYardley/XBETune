@@ -316,23 +316,21 @@ class AutomaticWindow(W.QMainWindow):
             elif c.get("disc"):self.button("Launch test in xemu",self.launch_xemu,True)
             else:self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             self.patch_visual()
-            self.more_test_actions(output=output)
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
                 self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
-                self.button("Matches the original game",lambda:self.record("works"),True)
-                self.button("Report a problem…",self.choose_failure)
+                self.button("Something didn’t work",self.choose_failure,True)
+                self.button("Something worked",lambda:self.record("works"))
+                self.more_test_actions(output=output)
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Testing overlay — separate diagnostic copy"))
                 self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames. Advanced: MS and the 24-sample graph measure presentation intervals (graph clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL is null returns at a selected allocator, capped at 999, not all game failures. Dashes indicate unavailable data. CPU usage is not yet measured."))
-                self.button("Overlay visible and game works",lambda:self.record("works",overlay_visibility="visible"))
-                if c.get("overlay_status",{}).get("requested")=="none":
-                    self.button("Game runs with overlay intentionally hidden",lambda:self.record("works"))
-                else:self.button("Game runs but overlay is missing",lambda:self.record("distorted",overlay_visibility="missing"))
-                self.button("Report a problem…",self.choose_failure)
+                self.button("Something didn’t work",self.choose_failure,True)
+                self.button("Something worked",self.choose_overlay_success)
+                self.more_test_actions(output=output)
                 return
-            self.result_controls()
+            self.result_controls();self.more_test_actions(output=output)
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
             self.description.setText(s.get("message",""))
@@ -558,15 +556,23 @@ class AutomaticWindow(W.QMainWindow):
         except (OSError,ValueError,KeyError,TypeError):
             note=W.QLabel("Patch details unavailable for this saved test.");self.actions.addWidget(note)
     def result_controls(self):
-        self.button("Works — picture and gameplay look right",lambda:self.record("works"))
-        self.button("Report a problem…",self.choose_failure)
+        self.button("Something didn’t work",self.choose_failure,True)
+        self.button("Something worked",lambda:self.record("works"))
+
+    def choose_overlay_success(self):
+        hidden=self.session["current"].get("overlay_status",{}).get("requested")=="none"
+        choices=[("Game works; overlay visible","visible"),("Game works; overlay intentionally hidden","unknown") if hidden else ("Game works; overlay missing","missing")]
+        label,ok=W.QInputDialog.getItem(self,tr("Something worked"),tr("What worked?"),[tr(v[0]) for v in choices],0,False)
+        if ok:
+            value=next(v[1] for v in choices if tr(v[0])==label)
+            self.record("distorted" if value=="missing" else "works",overlay_visibility=value)
 
     def choose_failure(self):
         choices=[("Black screen","black_screen","unknown"),("Black screen, but audio plays","black_screen","yes"),
                  ("Freezes or crashes","freeze","unknown"),("Picture is wrong / overlay missing","distorted","unknown"),
                  ("Game runs, but no visible improvement","no_improvement","unknown"),("Runs poorly","slow","unknown"),
                  ("Menus or cinematics broken","fmv","unknown"),("Specific gameplay or graphics problem…","specific","unknown")]
-        label,ok=W.QInputDialog.getItem(self,tr("Report a problem"),tr("What happened?"),[tr(v[0]) for v in choices],0,False)
+        label,ok=W.QInputDialog.getItem(self,tr("Something didn’t work"),tr("What happened?"),[tr(v[0]) for v in choices],0,False)
         if not ok:return
         _,outcome,audio=next(v for v in choices if tr(v[0])==label)
         if outcome=="specific":self.record_integrity_failure()

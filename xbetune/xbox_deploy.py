@@ -15,6 +15,24 @@ from .game_coverage import _safe_tree
 
 class DeploymentError(ValueError):pass
 
+LIBRARY="XBETune Library"
+
+def ensure_library(ftp,drive,parts):
+    """Create/reuse exactly one shared directory; verify FTP CWD before use."""
+    base=ftp.pwd()
+    try:
+        ftp.cwd(LIBRARY)
+    except (ftplib.error_perm,ftplib.error_temp):
+        ftp.cwd(base)
+        try:ftp.mkd(LIBRARY)
+        except (ftplib.error_perm,ftplib.error_temp):pass # concurrent creator; verify below
+        ftp.cwd(LIBRARY)
+    suffix="/"+"/".join((*parts,LIBRARY))
+    if ftp.pwd().rstrip("/").casefold() not in (("/"+drive+suffix).casefold(),("/"+drive+":"+suffix).casefold()):raise DeploymentError("Could not verify XBETune Library directory")
+    ftp.cwd(base)
+    if ftp.pwd().rstrip("/").casefold()!=base.rstrip("/").casefold():raise DeploymentError("Could not return to selected game folder")
+    return LIBRARY
+
 def local_address(host):
     try:ip=ipaddress.IPv4Address(host.strip())
     except ValueError as e:raise DeploymentError("Enter the Xbox's local IPv4 address") from e
@@ -91,6 +109,8 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
     # New root directly under selected drive; MKD must succeed. Do not use
     # CWD fallback for existing directories. Use a high-entropy unique name.
     remote="xbetune-test-"+uuid4().hex[:24]
+    library_parts=(*parts,LIBRARY,remote)
+    if any(len(drive+":\\"+"\\".join((*library_parts,*rel)))>240 for rel,_,_ in items):raise DeploymentError("FATX path too long inside XBETune Library")
     created=False;ftp=None;count=0
     def check():
         if stopped():raise DeploymentError("Transfer cancelled")
@@ -108,11 +128,12 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
         if free is None and allow_unknown_space is not True:raise DeploymentError("Dashboard did not return an unambiguous free-space count. Check available space manually and explicitly allow unknown capacity.")
         progress("Drive capacity checked" if free is not None else "Drive capacity manually confirmed; automatic measurement unavailable")
         check()
+        ensure_library(ftp,drive,parts);ftp.cwd(LIBRARY)
         ftp.mkd(remote);created=True
         ftp.cwd(remote)
         base=ftp.pwd()
         # Common Xbox dashboards expose /F or /F:. Refuse unknown aliases.
-        suffix="/"+"/".join((*parts,remote))
+        suffix="/"+"/".join(library_parts)
         if base.rstrip("/").lower() not in (("/"+drive+suffix).lower(),("/"+drive+":"+suffix).lower()):
             raise DeploymentError("FTP server did not enter the expected isolated directory")
         for subdir in dirs:
@@ -138,11 +159,11 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
             ftp.retrbinary("RETR "+name,downloaded,blocksize=65536)
             if received!=size or verify.hexdigest()!=local_hash:raise DeploymentError("Remote file read-back mismatch: "+name)
             count+=1
-        return {"remote_path":drive+":\\"+"\\".join((*parts,remote)),"files_verified":count,"patched_sha256":expected_sha256,"launch_filename":"default.xbe"}
+        return {"remote_path":drive+":\\"+"\\".join(library_parts),"files_verified":count,"patched_sha256":expected_sha256,"launch_filename":"default.xbe"}
     except Exception as exc:
         # Never remove remotely, even if we created the folder. A partial
         # transfer can be cleaned up by the console owner; retry gets new root.
-        where=" Partial folder: "+drive+":\\"+"\\".join((*parts,remote))+". Do not launch it." if created else ""
+        where=" Partial folder: "+drive+":\\"+"\\".join(library_parts)+". Do not launch it." if created else ""
         if isinstance(exc,DeploymentError):raise DeploymentError(str(exc)+where) from None
         # FTP server responses could echo credentials. Do not propagate them.
         raise DeploymentError("FTP connection or transfer failed ("+type(exc).__name__+")."+where) from None

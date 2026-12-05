@@ -66,8 +66,20 @@ class Monitor:
                 out[command]=["Unavailable: "+str(e)]
                 # A framing/timeout error may desynchronize the stream; stop.
                 break
+        if "modules" in out and not any(s.startswith("Unavailable:") for s in out["modules"]):
+            try:
+                # Separate connection: unsupported kernel reads cannot break ordinary title telemetry.
+                with Monitor(self.host,self.port,self.timeout) as m:out["runtime_kernel_version"]=m.kernel_version()
+            except (ValueError,OSError):out["runtime_kernel_version"]=None
         return out
 
+    def kernel_version(self):
+        from .kernel_version import module_range,resolve
+        base,size=module_range(self.query("modules"));regions=self.readable_regions()
+        def read(rva,n):
+            if not 0<=rva<=size-n:raise DebugError("Kernel module bounds")
+            return self._read_mapped(base+rva,n,regions,upper=base+size,lower=base)
+        return resolve(read,size)
 
     def read_probe_bytes(self,va,length,regions):
         """Only bounded title-space reads after explicit mapped-region validation.
@@ -75,7 +87,10 @@ class Monitor:
         getmem uses RDCP multiline hexadecimal replies. Unsupported monitors,
         inaccessible pages, invalid replies or short reads fail closed.
         """
-        if type(va)!=int or type(length)!=int or not 0x10000<=va<0x80000000 or not 1<=length<=64 or va+length>0x80000000:
+        return self._read_mapped(va,length,regions,lower=0x10000,upper=0x80000000)
+
+    def _read_mapped(self,va,length,regions,*,lower,upper):
+        if type(va)!=int or type(length)!=int or not lower<=va<upper or not 1<=length<=64 or va+length>upper:
             raise DebugError("Invalid bounded title memory read")
         if not any(base<=va and va+length<=base+size and protect&0xff in (2,4,8,0x20,0x40,0x80) and not protect&0x100 for base,size,protect in regions):
             raise DebugError("Probe address is not in a confirmed readable mapping")
