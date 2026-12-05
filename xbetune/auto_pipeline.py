@@ -89,6 +89,9 @@ def current_manifest(folder,s):
         from .overlay_checkout import verify
         if m.get("stage")!="testing-overlay-control":raise PipelineError("Invalid overlay test stage")
         verify(folder,s,p,m)
+    if str(c.get("key","")).startswith("overlay-storage:"):
+        from .qualification import verify_storage
+        verify_storage(folder,s,p,m)
     return p,m
 
 def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None,overlay_visibility="unknown"):
@@ -105,6 +108,11 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
     if overlay_visibility not in ("visible","missing","unknown"):raise PipelineError("Invalid overlay visibility")
     obs["overlay_visibility"]=overlay_visibility
+    if outcome=="black_screen":obs["video_displayed"]=False
+    elif outcome=="works":obs.update(boots=True,video_displayed=True)
+    if phase=="test":
+        from .qualification import delivery_evidence
+        obs["test_delivery"]=delivery_evidence(s["current"],s["hardware"])
     from .gameplay_integrity import clean as clean_symptom
     if symptom is not None:
         if clean_symptom(symptom,outcome) is None:raise PipelineError("Invalid gameplay regression symptom")
@@ -112,6 +120,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test" and m.get("stage")=="multi-executable-test":
         from .multi_game import record
         return record(folder,s,outcome,obs)
+    if phase=="test" and m.get("stage")=="diagnostic-overlay-storage-only":
+        from .qualification import record_storage
+        return record_storage(folder,s,report_dir,m,outcome,obs)
     if phase=="test" and m.get("stage")=="testing-overlay-control":
         from .overlay_checkout import record
         return record(folder,s,report_dir,m,outcome,obs)
@@ -147,7 +158,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         from .executable_state import note_single
         note_single(folder,s,m,r)
     s["history"].append({"key":key,"outcome":outcome,"stage":m.get("stage",""),"sha256":m["patched_sha256"],"report_id":r["report_id"],"directory":s["current"]["directory"] if phase=="test" else "",**({"configuration_identity":r["configuration_identity"]} if r.get("configuration_identity") else {})})
-    s["reports"].append(r["report_id"]);s["current"]=None
+    s["reports"].append(r["report_id"]);previous_current=s["current"];s["current"]=None
     from .failure_diagnosis import classify
     s["last_diagnosis"]=classify(r)
     if phase=="test" and m.get("stage") in ("allocation-order-720p","allocation-order-recovery-720p"):
@@ -162,6 +173,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     elif phase=="baseline" and outcome!="works":
         s["phase"]="blocked";s["message"]="The original game did not work. Fix the original game or test setup before testing patches."
     else:s["phase"]="prepare"
+    if phase=="test" and outcome=="works":
+        from .qualification import queue
+        queue(s,previous_current,r)
     save(folder,s);return r
 
 @dataclass

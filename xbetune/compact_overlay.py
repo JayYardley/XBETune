@@ -343,7 +343,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         if metrics_va is not None:c.label("graph_skip")
     c.label("draw")
     if live_default is not None:
-        c.emit(b"\x83\x3d"+u32(live+4)+b"\x00");c.jump(b"\x0f\x84","live_heartbeat")
+        c.emit(b"\x83\x3d"+u32(live+4)+b"\x00");c.jump(b"\x0f\x84","unlock")
     elif gate_va is not None:
         if type(gate_va)!=int or gate_va%4 or not 0x10030<=gate_va<=0x7ffffffc:raise PatchError("Invalid startup visibility gate")
         c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02")

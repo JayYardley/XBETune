@@ -1,0 +1,7 @@
+# Revision 107 — clean qualification, diagnostic storage controls, release naming
+
+The beta 11.2 hardware report combined ten resolution edits and an advanced overlay, so a startup black screen could not identify the failing subsystem. Default automatic single-XBE testing now exposes the clean patch first. Successful clean outcomes can queue the selected diagnostic follow-up without adding duplicate HD history. Expanded overlay storage is tested as an exact empty-workspace control before the drawing variant. Failure preserves the clean result. None mode suppresses both metric and heartbeat drawing. Reports distinguish verified FTP readback, prepared emulator disc and unverified manual delivery, not actual guest launch. Release titles include the app development revision; historical tag and updater compatibility retained.
+
+Settings are grouped in test setup, tooling, updates, expert and existing preferences. New English strings use the existing localization fallback; translation catalogs still need new entries.
+
+Remaining work: actual launched XBE attestation, automatic isolated presentation-hook and startup probe qualification (including linked executable games), safe deferred rendering in active modes, universally measured render-target allocations, automatic evidence-backed memory mitigation, persistent cross-session diagnostic failure learning. Existing static planners and recovery paths are not proof of runtime success. Physical Xbox and emulator validation required; CI status must be checked separately.

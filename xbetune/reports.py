@@ -45,6 +45,10 @@ def manifest_report(m,obs,hardware,identity=None):
             "video_displayed":obs.get("video_displayed") if type(obs.get("video_displayed")) is bool else None,
             "hud_ok":obs.get("hud_ok") if type(obs.get("hud_ok")) is bool else None,
             "perspective_ok":obs.get("perspective_ok") if type(obs.get("perspective_ok")) is bool else None}
+    from .revision import DEVELOPMENT_REVISION
+    report["development_revision"]=DEVELOPMENT_REVISION
+    delivery=obs.get("test_delivery")
+    if delivery in ("ftp_readback","disc_prepared","manual_unverified"):report["test_delivery"]=delivery
     from .quality_selection import report_fields
     report.update(report_fields(m))
     from .gameplay_integrity import clean as clean_symptom
@@ -270,6 +274,8 @@ def valid(r):
     if any(not isinstance(h.get(k),str) for k in ("environment","encoder","cable","bios","region")):return False
     if not isinstance(r.get("stage"),str) or len(r["stage"])>120:return False
     if not isinstance(r.get("patch_ids"),list) or len(r["patch_ids"])>128 or any(not isinstance(i,str) or len(i)>120 for i in r["patch_ids"]):return False
+    if "development_revision" in r and (type(r["development_revision"])!=int or not 0<r["development_revision"]<10000000):return False
+    if "test_delivery" in r and r["test_delivery"] not in ("ftp_readback","disc_prepared","manual_unverified"):return False
     if "overlay_status" in r:
         from .overlay_status import clean_public
         if clean_public(r["overlay_status"])!=r["overlay_status"]:return False

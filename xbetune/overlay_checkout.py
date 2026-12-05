@@ -148,7 +148,10 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         directory=Path(tempfile.mkdtemp(prefix="test-overlay-",dir=folder));out=directory/"default.xbe"
         overlay={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":requested_mode.title()+" testing overlay (live switchable)",
             "source_sha256":s["source_sha256"],"patched_sha256":trial.xbe.sha256(),"target_resolution":meta["target_resolution"],
-            "output_filename":"default.xbe","quality":"UNVERIFIED","patch_ids":[],"testing_overlay":info,"tests":[]}
+            "output_filename":"default.xbe","quality":"UNVERIFIED","patch_ids":[],"testing_overlay":info,"tests":[],
+            "patch_groups":[*meta.get("patch_groups",[]),{"category":"diagnostics"}],
+            "options":[*meta.get("options",[])[:13],"overlay-"+requested_mode,*(["heartbeat"] if heartbeat else [])],
+            "plan_sha256":R.plan_hash(recs)}
         try:
             configuration,config_path,config_data=configuration_for(parent.parent,s["current"],meta,overlay)
             if configuration:
@@ -231,7 +234,12 @@ def restore_clean(folder,s):
     parent=s.get("overlay_parent")
     if not parent or not str((s.get("current") or {}).get("key","")).startswith("overlay:"):raise PatchError("No pending overlay copy")
     parent_s={**s,"current":parent};A.current_manifest(folder,parent_s);A.validate_test_media(folder,parent_s)
-    s["current"]=s.pop("overlay_parent");A.save(folder,s);return s
+    s["current"]=s.pop("overlay_parent")
+    if s.get("qualification_return"):
+        from .qualification import finish
+        finish(folder,s,"Separate diagnostic test finished. The clean patch result is preserved.")
+    else:A.save(folder,s)
+    return s
 
 def record(folder,s,report_dir,m,outcome,obs):
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
@@ -251,5 +259,7 @@ def record(folder,s,report_dir,m,outcome,obs):
         r=old
     else:R.store(report_dir,r)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
+    if s.get("qualification_return"):
+        s.setdefault("qualification_results",[]).append({"stage":STAGE,"sha256":m["patched_sha256"],"parent_sha256":m["testing_overlay"]["parent_sha256"],"outcome":outcome,"report_id":r["report_id"]})
     restore_clean(folder,s)
     return r

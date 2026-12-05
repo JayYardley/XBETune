@@ -273,6 +273,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - name: Choose prerelease tag
         shell: bash
         env:
@@ -280,6 +281,9 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
+          REVISION="$(python3 -c 'from xbetune.revision import DEVELOPMENT_REVISION; print(DEVELOPMENT_REVISION)')"
+          [[ "$REVISION" =~ ^[1-9][0-9]*$ ]]
+          echo "RELEASE_REVISION=$REVISION" >> "$GITHUB_ENV"
           if [[ "$COMMIT_MESSAGE" == 'Release XBETune Beta 11.2 hotfix' || "$USER_TAG" == 'v0.6.2-beta.11.2' ]]; then
             echo 'RELEASE_TAG=v0.6.2-beta.11.2' >> "$GITHUB_ENV"
             exit 0
@@ -289,7 +293,6 @@ jobs:
             echo 'Use a tag like v0.6.2-debug.1'; exit 1
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           name: XBETune-Debug-windows-x64
@@ -322,12 +325,12 @@ jobs:
             test -s docs/BETA-11.2.md
             gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune Beta 11.2 — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
+              --title "XBETune Beta 11.2 — Revision $RELEASE_REVISION — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi
           gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "XBETune $RELEASE_TAG" \
+            --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" \
             --notes "Windows x64 portable debug build. Three independent portable application ZIPs with in-app update support and a verified release index. Download only the tools you need. Credits: Mulzoffh, Grimdoomer, XbSymbolDatabase/Cxbx-Reloaded, xemu, xdvdfs, xverter, nxdk; see bundled THIRD-PARTY-NOTICES.md. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
             --prerelease

@@ -92,6 +92,9 @@ class PipelineWorker(C.QThread):
                 if self.action in ("recovery","refine_recovery"):
                     from .recovery_workspace import promote
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                elif self.action=="qualified_overlay":
+                    from .qualification import prepare
+                    self.done.emit(prepare(*args,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="overlay_checkout":
                     from .overlay_status import attempt
                     self.done.emit(attempt(*args,reviewed=True,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
@@ -110,11 +113,8 @@ class PipelineWorker(C.QThread):
                 elif self.action=="media":self.done.emit((P.retry_media(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested),self.analysis))
                 else:
                     s,res=P.advance(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,analysis=self.analysis,sync_reports=self.sync_reports)
-                    mode=s.get("overlay_preference","none")
-                    if s.get("phase")=="test":
-                        from .overlay_status import attempt
-                        s,_=attempt(args[0],s,args[4],args[5],mode,s.get("overlay_heartbeat") is True,reviewed=True,
-                            helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                    # Always expose the clean candidate first. An opt-in overlay
+                    # becomes a separate follow-up only after its parent passes.
                     self.done.emit((s,res))
         except Exception as e:self.failed.emit(str(e) or type(e).__name__)
 
@@ -140,14 +140,20 @@ class AutomaticWindow(W.QMainWindow):
         shell=W.QWidget();self.setCentralWidget(shell);outer=W.QVBoxLayout(shell);outer.setContentsMargins(32,24,32,24);outer.setSpacing(18)
         top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand);top.addStretch()
         self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
-        menu=W.QMenu(self.settings_btn);menu.addAction(tr("Test hardware…"),self.configure_hardware)
+        menu=W.QMenu(self.settings_btn)
+        menu.addAction(tr("Test target specs/definitions"),self.configure_hardware)
+        menu.addAction(tr("Current patch output directory"),self.choose_storage)
+        menu.addAction(tr("Resume saved test…"),self.pick_session)
+        menu.addSeparator()
         from .xemu_firmware_ui import configure_firmware
-        menu.addAction(tr("xemu testing setup…"),lambda:configure_firmware(self))
-        menu.addAction(tr("Real Xbox runtime debugger…"),self.open_hardware_debugger)
+        menu.addAction(tr("Xemu config"),lambda:configure_firmware(self))
+        menu.addAction(tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
+        menu.addAction(tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
+        menu.addSeparator()
         from .app_updates_ui import show_updates
-        menu.addAction(tr("Application updates…"),lambda:show_updates(self,"XBETune-Debug",central=True))
-        menu.addAction(tr("Testing tools…"),lambda:ToolDialog(self).exec());menu.addAction(tr("Test output folder…"),self.choose_storage)
-        menu.addAction(tr("Resume saved test…"),self.pick_session);menu.addAction(tr("Advanced research tools…"),self.open_advanced)
+        menu.addAction(tr("Update now"),lambda:show_updates(self,"XBETune-Debug",central=True))
+        menu.addSeparator()
+        menu.addAction(tr("Expert mode"),self.open_advanced)
         menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
         sync_option=menu.addAction(tr("Use public community test results"));sync_option.setCheckable(True);sync_option.setChecked(settings().value("auto_sync_reports",True,type=bool));sync_option.toggled.connect(lambda on:settings().setValue("auto_sync_reports",bool(on)))
         # Legacy opt-in no longer interrupts gameplay testing. Sharing is manual only.
@@ -211,6 +217,7 @@ class AutomaticWindow(W.QMainWindow):
         if P.can_resume_development(s):P.resume_development(folder,s)
         settings().setValue("auto_last_session",str(self.folder));self.render()
         if s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
+        elif s.get("qualification_return") and s["phase"]=="test" and not s.get("qualification_overlay") and (s.get("current") or {}).get("sha256")==s["qualification_return"].get("sha256"):C.QTimer.singleShot(0,self.continue_qualification)
     def confirm_session(self):
         from .report_ui import choose_hardware
         h=choose_hardware(self,initial=self.session["hardware"],required=True)
@@ -308,6 +315,13 @@ class AutomaticWindow(W.QMainWindow):
                 self.status.setText(tr("No result can be recorded until the complete test is ready."))
                 if s.get("overlay_parent"):self.button("Return to no-overlay test",self.restore_no_overlay)
                 return
+            from .qualification import waiting
+            if waiting(s):
+                self.title.setText(tr("Clean patch passed"))
+                self.description.setText(tr("Preparing your separately selected diagnostics. Your working patch is preserved."))
+                self.button("Continue diagnostic preparation",self.continue_qualification,True)
+                self.button("Keep clean patch and skip diagnostics",self.skip_qualification)
+                return
             # Full test guidance and media notes live under More test options.
             can_transfer=(c.get("incremental") or c.get("game_folder")=="game") and s["hardware"].get("environment")=="original_xbox"
             if can_transfer:
@@ -317,6 +331,10 @@ class AutomaticWindow(W.QMainWindow):
             elif c.get("disc"):self.button("Launch test in xemu",self.launch_xemu,True)
             else:self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             self.button("Open current patched files…",self.open_current_files)
+            if c["key"].startswith("overlay-storage:"):
+                self.title.setText(tr("Diagnostic storage compatibility test"))
+                self.description.setText(tr("This is the working patch with empty diagnostic storage only. No overlay hooks or drawing have been added. Check startup and gameplay again."))
+                self.result_controls();self.more_test_actions(output=output);return
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
                 self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
@@ -331,6 +349,8 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Something worked",self.choose_overlay_success)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
+            if c["key"].startswith(("hd:","plan:")):
+                self.description.setText(self.description.text()+"\n"+tr("First test: clean patch only. Diagnostics, if selected, follow a successful result."))
             self.result_controls();self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
@@ -517,7 +537,7 @@ class AutomaticWindow(W.QMainWindow):
             fallback.setChecked(s.get("allow_scaled_output") is True)
             fallback.toggled.connect(lambda on:P.set_scaled_fallback(self.folder,s,bool(on)))
             form.addRow("",fallback)
-        note=W.QLabel(tr("An overlay is optional. If supported, it is added before showing the test; the clean comparison remains available."))
+        note=W.QLabel(tr("An overlay is optional. XBETune first tests the clean patch, then separately tests diagnostic storage and overlay if supported."))
         note.setWordWrap(True);form.addRow(note)
         self.actions.addWidget(panel)
 
@@ -696,16 +716,33 @@ class AutomaticWindow(W.QMainWindow):
 
     def prepare_overlay(self,mode,heartbeat=False):
         if self.busy() or not self.session:return
+        from .qualification import waiting
+        if not waiting(self.session):
+            self.status.setText(tr("Test the clean patch first. Optional diagnostics follow a successful result."));return
         if W.QMessageBox.question(self,tr("Optional testing overlay"),tr("Prepare a separate overlay copy? The rendering hook and overhead require hardware testing. The clean patch is preserved; you will return to it after reporting. If the game is unsupported no overlay is installed."))==W.QMessageBox.Yes:
             session=copy.deepcopy(self.session)
             if mode=="none":session["overlay_remote_when_hidden"]=True
-            self.start_worker("overlay_checkout",(self.folder,session,configured("xdvdfs"),configured("xverter"),mode,heartbeat),self.advanced_result)
+            session["overlay_preference"]=mode;session["overlay_heartbeat"]=heartbeat
+            P.save(self.folder,session);self.session=session;self.continue_qualification()
+
+    def continue_qualification(self):
+        from .qualification import waiting
+        if self.busy() or not self.session or not waiting(self.session):return
+        self.start_worker("qualified_overlay",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter")),self.advanced_result)
+
+    def skip_qualification(self):
+        if self.busy() or not self.session:return
+        from .qualification import finish
+        finish(self.folder,self.session,"Optional diagnostics skipped. The clean result is preserved.")
+        self.render()
+        if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
 
     def restore_no_overlay(self):
         if self.busy() or not self.session:return
         try:
             from .overlay_checkout import restore_clean
             restore_clean(self.folder,self.session);self.render()
+            if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
         except Exception as e:self.error(str(e))
 
     def show_executable_scope(self):
@@ -738,7 +775,7 @@ class AutomaticWindow(W.QMainWindow):
         elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout") else "Opening original game")
+        self.loading("Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
@@ -789,6 +826,7 @@ class AutomaticWindow(W.QMainWindow):
         self.start_worker("advance",args,self.advanced_result)
     def advanced_result(self,result):
         self.session,self.analysis=result;self.render()
+        if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
     def preparation_details(self,message):
         dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Preparation details"));dialog.setText(tr("Complete game preparation could not finish."));dialog.setDetailedText(str(message));dialog.exec()
     def retry_media(self):
@@ -820,6 +858,9 @@ class AutomaticWindow(W.QMainWindow):
             r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal,symptom=symptom,overlay_visibility=overlay_visibility)
             self.render()
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+            else:
+                from .qualification import waiting
+                if waiting(self.session):C.QTimer.singleShot(0,self.continue_qualification)
         except Exception as e:
             try:self.session=P.load(self.folder)
             except Exception:pass
