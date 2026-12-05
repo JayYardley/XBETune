@@ -93,8 +93,11 @@ def prepare(folder,s,packer="",converter="",report_dir=None,*,helper=None,progre
         s,_=S.attempt(folder,s,packer,converter,s.get("overlay_preference","none"),s.get("overlay_heartbeat") is True,reviewed=True,helper=helper,progress=progress,stopped=stopped)
         if not s.get("overlay_parent"):
             if stopped():return s,None
-            detail=(s.get("current") or {}).get("overlay_status",{}).get("reason","unavailable")
-            finish(folder,s,"Optional diagnostics unavailable: "+detail+".");return s,None
+            status=(s.get("current") or {}).get("overlay_status",{})
+            detail=status.get("detail") or status.get("reason","unavailable")
+            note="Optional drawing diagnostics unavailable: "+detail+"."
+            if status.get("native_diagnostic"):note+=" Independent native tests saved in "+status["native_diagnostic"]["directory"]+"."
+            finish(folder,s,note);return s,None
     if stopped():return s,None
     path,meta=A.current_manifest(folder,s)
     try:

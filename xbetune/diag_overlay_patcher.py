@@ -236,8 +236,8 @@ def cli(argv=None):
     p.add_argument("--heartbeat",action="store_true",help="Opt-in reviewed red/green PC connection indicator")
     a=p.parse_args(argv)
     if a.heartbeat and (a.storage_control or a.restore or a.mode=="none"):p.error("--heartbeat requires a Basic or Advanced overlay")
-    if a.xploder:
-        if not a.storage_control or not a.out or a.restore:p.error("--xploder requires --storage-control and --out")
+    if a.xploder and a.storage_control:
+        if not a.out or a.restore:p.error("--storage-control requires --out")
         from .xploder_adapter import export as external
         print(json.dumps(external(a.xbe,a.out,a.xploder,a.section_kind,a.section_bytes),indent=2));return 0
     if a.storage_control:
@@ -246,7 +246,18 @@ def cli(argv=None):
     if a.restore:
         if not a.out:p.error("--restore requires --out")
         print(restore(a.xbe,a.out));return 0
-    x,s,info=prepare(a.xbe,a.mode,heartbeat=a.heartbeat)
-    if a.out and info["status"]!="blocked":info=export(a.xbe,a.out,x,s,info,reviewed=a.reviewed)
+    if a.mode!="none":
+        from . import overlay_workflow as F
+        if a.out:
+            if not a.reviewed:p.error("Overlay qualification requires --reviewed")
+            root=Path(a.out)
+            # Preserve existing command syntax: a requested .xbe name
+            # selects its parent output folder, not an unqualified XBE.
+            if root.suffix.lower()==".xbe":root=root.parent
+            info=F.create(a.xbe,root,a.mode,helper=a.xploder,heartbeat=a.heartbeat)
+        else:info=F.inspect(a.xbe,a.mode,helper=a.xploder,heartbeat=a.heartbeat)
+    else:
+        x,s,info=prepare(a.xbe,a.mode,heartbeat=a.heartbeat)
+        if a.out:info=export(a.xbe,a.out,x,s,info,reviewed=a.reviewed)
     print(json.dumps(info,indent=2));return 2 if info["status"]=="blocked" else 0
 if __name__=="__main__":raise SystemExit(cli())

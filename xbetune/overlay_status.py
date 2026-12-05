@@ -105,12 +105,22 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     progress("Overlay not installed: "+reason.replace("_"," "))
     if reason in ("backbuffer_unresolved","presentation_unresolved","clear_abi_unresolved","imports_unresolved","storage_unavailable","graphics_contract") and O.eligible(s) and not stopped():
         try:
-            from .passive_overlay_probe import prepare as passive
-            result=passive(folder,s,progress=progress,stopped=stopped,helper=helper)
+            from .native_overlay import prepare as native
             from pathlib import Path
-            s["current"]["overlay_status"]["passive_diagnostic"]={**result,"directory":Path(result["directory"]).name}
+            parent,_=A.current_manifest(folder,s)
+            result=native(parent,folder,progress=progress,stopped=stopped,helper=helper)
+            s["current"]["overlay_status"]["native_diagnostic"]={"directory":Path(result["folder"]).name,"status":result["status"],"controls":len(result.get("controls",[]))}
+            s["last_native_overlay_diagnostic"]=dict(s["current"]["overlay_status"]["native_diagnostic"])
         except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
-            s["current"]["overlay_status"]["passive_failure"]=str(exc)[:320]
+            s["current"]["overlay_status"]["native_failure"]=str(exc)[:320]
+            if not stopped():
+                try:
+                    from .passive_overlay_probe import prepare as passive
+                    from pathlib import Path
+                    result=passive(folder,s,progress=progress,stopped=stopped,helper=helper)
+                    s["current"]["overlay_status"]["passive_diagnostic"]={**result,"directory":Path(result["directory"]).name}
+                except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as fallback:
+                    s["current"]["overlay_status"]["passive_failure"]=str(fallback)[:320]
         A.save(folder,s)
     return s,None
 
@@ -131,7 +141,8 @@ def describe(current,preference="none"):
     if st.get("status")=="not_installed":
         lines=[mode.title()+" requested · NOT INSTALLED — clean test.",
                 st.get("detail") or st.get("reason","unknown").replace("_"," ")]
-        if st.get("passive_diagnostic"):lines.append("Separate no-drawing diagnostic prepared automatically. The active gameplay candidate is unchanged.")
+        if st.get("native_diagnostic"):lines.append("Independent native diagnostics prepared (no visible overlay): "+st["native_diagnostic"]["directory"])
+        elif st.get("passive_diagnostic"):lines.append("Separate no-drawing diagnostic prepared automatically. The active gameplay candidate is unchanged.")
         elif st.get("passive_failure"):lines.append("No-drawing diagnostic unavailable: "+st["passive_failure"])
         return lines
     return [str(mode).title()+" requested · installation not recorded; do not expect an overlay."]

@@ -11,6 +11,12 @@ class Worker(Q.QThread):
         super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out;self.helper=helper;self.heartbeat=heartbeat
     def run(self):
         try:
+            if self.action in ("inspect","automatic"):
+                from . import overlay_workflow as F
+                args=dict(helper=self.helper,heartbeat=self.heartbeat,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                result=F.inspect(self.path,self.mode,**args) if self.action=="inspect" else F.create(self.path,self.out,self.mode,**args)
+                if not self.isInterruptionRequested():self.done.emit(result)
+                return
             if self.action=="native":
                 from .native_overlay import prepare
                 self.done.emit(prepare(self.path,self.out,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
@@ -40,7 +46,7 @@ class OverlayWindow(W.QWidget):
         group=W.QGroupBox(tr("Testing overlay"));g=W.QVBoxLayout(group);self.modes=W.QButtonGroup(group)
         for i,(mode,label,detail) in enumerate(OPTIONS):
             radio=W.QRadioButton(tr(label));radio.setToolTip(tr(detail));g.addWidget(radio);self.modes.addButton(radio,i)
-            if mode=="none":radio.setChecked(True)
+            if mode=="basic":radio.setChecked(True)
         self.heartbeat=W.QCheckBox(tr("Show red/green PC debugger connection"))
         self.heartbeat.setToolTip(tr("Optional reviewed overlay. Requires a compatible local XBDM monitor; remains red until the guest receives a fresh XBETune heartbeat."))
         self.heartbeat.setEnabled(False);g.addWidget(self.heartbeat)
@@ -48,8 +54,8 @@ class OverlayWindow(W.QWidget):
         layout.addWidget(group)
         self.result=W.QPlainTextEdit();self.result.setReadOnly(True);layout.addWidget(self.result,1)
         self.status=W.QLabel(tr("Ready — original never overwritten."));self.status.setWordWrap(True);layout.addWidget(self.status)
-        actions=W.QHBoxLayout();self.inspect=W.QPushButton(tr("Check compatibility"));self.patch=W.QPushButton(tr("Save separate XBE…"));self.remove=W.QPushButton(tr("Remove own overlay…"))
-        self.inspect.clicked.connect(lambda:self.start("prepare"))
+        actions=W.QHBoxLayout();self.inspect=W.QPushButton(tr("Check compatibility"));self.patch=W.QPushButton(tr("Create overlay test…"));self.remove=W.QPushButton(tr("Remove own overlay…"))
+        self.inspect.clicked.connect(lambda:self.start("inspect"))
         self.patch.clicked.connect(lambda:self.save_copy(False));self.remove.clicked.connect(lambda:self.save_copy(True))
         for v in (self.inspect,self.patch,self.remove):actions.addWidget(v)
         layout.addLayout(actions)
@@ -58,12 +64,15 @@ class OverlayWindow(W.QWidget):
         helper_row=W.QHBoxLayout();helper_row.addWidget(self.helper)
         self.helper_browse=W.QPushButton(tr("Browse allocator…"));self.helper_browse.clicked.connect(self.browse_helper);helper_row.addWidget(self.helper_browse);layout.addLayout(helper_row)
         self.helper.editingFinished.connect(lambda:self.settings.setValue("xploder_path",self.helper.text().strip()))
-        self.storage=W.QPushButton(tr("Prepare 64 KiB storage-only test…"));self.storage.clicked.connect(self.save_storage);layout.addWidget(self.storage)
-        self.guided=W.QPushButton(tr("Prepare guided overlay-only tests…"));self.guided.clicked.connect(self.prepare_guided);layout.addWidget(self.guided)
+        self.storage=W.QPushButton(tr("Prepare 64 KiB storage-only test…"));self.storage.clicked.connect(self.save_storage)
+        self.guided=W.QPushButton(tr("Prepare guided overlay-only tests…"));self.guided.clicked.connect(self.prepare_guided)
         self.guided_continue=W.QPushButton(tr("Continue guided overlay test…"));self.guided_continue.clicked.connect(self.continue_guided);layout.addWidget(self.guided_continue)
-        self.guided_folder=""
-        self.native=W.QPushButton(tr("Prepare native renderer qualification…"));self.native.clicked.connect(self.prepare_native);layout.addWidget(self.native)
-        self.batch=W.QPushButton(tr("Batch test XBE expansion…"));self.batch.clicked.connect(self.save_batch);layout.addWidget(self.batch)
+        self.guided_folder=self.settings.value("last_guided_overlay_folder","",type=str)
+        self.native=W.QPushButton(tr("Prepare native renderer qualification…"));self.native.clicked.connect(self.prepare_native)
+        self.batch=W.QPushButton(tr("Batch test XBE expansion…"));self.batch.clicked.connect(self.save_batch)
+        self.expert=W.QCheckBox(tr("Show expert diagnostic options"));layout.addWidget(self.expert)
+        for w in (self.storage,self.guided,self.native,self.batch):
+            layout.addWidget(w);w.hide();self.expert.toggled.connect(w.setVisible)
         from .credits import credits_panel, about_button
         layout.addWidget(credits_panel(self))
         layout.addWidget(about_button(self,"XBETune Diagnostic Overlay Patcher"))
@@ -81,6 +90,10 @@ class OverlayWindow(W.QWidget):
         p=Path(self.path.text().strip())
         if not p.is_file():self.status.setText(tr("Choose an XBE first."));return
         mode=self.mode()
+        if not restore and mode!="none":
+            root=W.QFileDialog.getExistingDirectory(self,tr("Choose overlay test output folder"),str(p.parent))
+            if root:self.start("automatic",root)
+            return
         out,_=W.QFileDialog.getSaveFileName(self,tr("Save separate XBE"),str(p.with_name(p.stem+"-"+("restored" if restore else mode)+".xbe")),"Xbox executable (*.xbe)")
         if not out:return
         if not restore and mode!="none" and W.QMessageBox.question(self,tr("Experimental overlay"),tr("Create a separate experimental overlay? Rendering safety and overhead require hardware testing. Unsupported files will not be patched."))!=W.QMessageBox.Yes:return
@@ -114,12 +127,27 @@ class OverlayWindow(W.QWidget):
     def continue_guided(self):
         if self.worker:return
         from .standalone_qualification import current,record
-        folder=W.QFileDialog.getExistingDirectory(self,tr("Choose guided overlay test folder"),self.guided_folder)
+        folder=self.guided_folder
+        if not folder or not (Path(folder)/"overlay-test-session.json").is_file():
+            folder=W.QFileDialog.getExistingDirectory(self,tr("Choose guided overlay test folder"),folder)
         if not folder:return
         try:
             data=current(folder)
+            if data["status"]=="overlay_ready":
+                from .standalone_qualification import record_final
+                dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Final overlay result"))
+                dialog.setText(tr("What happened when you tested overlay-only.xbe?"))
+                choices={dialog.addButton(tr("Overlay visible; game works"),W.QMessageBox.AcceptRole):"visible",
+                         dialog.addButton(tr("Game works, overlay missing"),W.QMessageBox.ActionRole):"missing",
+                         dialog.addButton(tr("Game failed"),W.QMessageBox.DestructiveRole):"failed"}
+                dialog.addButton(W.QMessageBox.Cancel);dialog.exec()
+                if dialog.clickedButton() in choices:self.finished_result(record_final(folder,choices[dialog.clickedButton()]))
+                return
             if data["status"]!="awaiting_control":
-                self.finished_result(data);return
+                self.guided_folder=""
+                folder=W.QFileDialog.getExistingDirectory(self,tr("Resume another overlay test folder"),folder)
+                if folder:self.finished_result(current(folder))
+                return
             dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Guided overlay test result"))
             dialog.setText(tr("Did this exact test start and play normally, with no overlay?")+"\n\n"+data["next_file"])
             passed=dialog.addButton(tr("Something worked"),W.QMessageBox.AcceptRole)
@@ -144,7 +172,7 @@ class OverlayWindow(W.QWidget):
         if not p:self.status.setText(tr("Choose an XBE first."));return
         for w in self.controls:w.setEnabled(False)
         self.stop.show();self.result.clear();self.status.setText(tr("Checking executable…"))
-        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip(),heartbeat=action in ("prepare","guided") and self.mode()!="none" and self.heartbeat.isChecked())
+        self.worker=Worker(action,p,self.mode(),out,self,self.helper.text().strip(),heartbeat=action in ("prepare","guided","inspect","automatic") and self.mode()!="none" and self.heartbeat.isChecked())
         self.worker.progress.connect(self.status.setText);self.worker.done.connect(self.finished_result);self.worker.failed.connect(self.error);self.worker.finished.connect(self.finished);self.worker.start()
     def cancel(self):
         if self.worker:self.worker.requestInterruption()
@@ -156,21 +184,26 @@ class OverlayWindow(W.QWidget):
             self.result.setPlainText(info["folder"]+"\n\n"+json.dumps(info,indent=2));return
         if info.get("schema")=="xbetune-overlay-qualification-v1":
             self.guided_folder=info["folder"]
+            self.settings.setValue("last_guided_overlay_folder",self.guided_folder)
             status=info["status"]
             if status=="awaiting_control":message=tr("Test this executable next, then click Continue guided overlay test:")+" "+info["next_file"]
             elif status=="overlay_ready":message=tr("Overlay-only XBE ready for testing:")+" "+info["next_file"]
+            elif status=="overlay_tested":message=tr("Final overlay test recorded:")+" "+info["final_outcome"]
             else:message=tr("Control failed. No drawing overlay exported.")
             self.status.setText(message)
             self.result.setPlainText(message+"\n\n"+info["folder"]+"\n\n"+"\n".join(info["notes"])+"\n\n"+json.dumps(info,indent=2));return
         if info.get("status")=="storage_batch":
             self.result.setPlainText(json.dumps(info,indent=2));self.status.setText(tr("Batch complete. See report.json in the output folder; hardware testing remains required."));return
         lines=[info["title"],"Mode: "+info["mode"],"Status: "+info["status"]]
-        if "code_bytes" in info:lines.append(f"Code: {info['code_bytes']} bytes; state: {info['state_bytes']} bytes")
+        if "code_bytes" in info:lines.append(f"Code: {info['code_bytes']} bytes; state: {info.get('state_bytes',0)} bytes")
+        if info.get("workspace_bytes"):lines.append(f"Planned workspace: {info['workspace_bytes']} bytes (allocation and hardware tests not yet verified)")
         if info.get("heartbeat_review"):lines.append("Connection indicator: PC (red offline / green connected). Keep the clean parent and sidecar for the Xbox debugger.")
         lines.extend("Blocker: "+s for s in info["blockers"]);lines.extend("Note: "+s for s in info["notes"])
         if info.get("patched_sha256") and info["mode"]!="none" and info["status"]!="storage_control":lines.append("Separate copy saved. Cold boot, check overlay, menus, HUD, FMV, gameplay and transitions. Compare against the same uninstrumented revision. Stop on regression. CPU unavailable; FBEST is estimated framebuffer MiB; FAIL covers selected allocator only.")
         self.result.setPlainText("\n".join(lines)+"\n\n"+json.dumps(info,indent=2))
-        self.status.setText(tr("Workspace required — choose Prepare guided overlay-only tests.") if info.get("workspace_required") else tr("Unsupported — no overlay installed") if info["status"]=="blocked" else tr("Complete; game behaviour is not verified by this tool."))
+        if info["status"] in ("qualification_required","qualification_available"):
+            self.status.setText(tr("Ready to prepare automatic overlay tests."));return
+        self.status.setText(tr("Workspace required — create overlay test.") if info.get("workspace_required") else tr("Unsupported — no overlay installed") if info["status"]=="blocked" else tr("Complete; game behaviour is not verified by this tool."))
     def finished(self):
         w=self.worker;self.worker=None
         if w:w.deleteLater()

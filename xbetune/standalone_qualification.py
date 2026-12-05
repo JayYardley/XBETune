@@ -98,7 +98,7 @@ def read(folder):
     folder=Path(folder);p=folder/MANIFEST
     if p.is_symlink() or not p.is_file() or p.stat().st_size>65536:raise PatchError("Choose an existing guided overlay test folder")
     m=json.loads(p.read_text(encoding="utf-8"));rows=m.get("controls")
-    if m.get("schema")!=SCHEMA or not isinstance(rows,list) or not 2<=len(rows)<=17 or m.get("status") not in ("awaiting_control","control_failed","overlay_ready") or not valid_hash(m.get("source_sha256")) or not valid_hash(m.get("final_sha256")):raise PatchError("Invalid guided overlay session")
+    if m.get("schema")!=SCHEMA or not isinstance(rows,list) or not 2<=len(rows)<=17 or m.get("status") not in ("awaiting_control","control_failed","overlay_ready","overlay_tested") or not valid_hash(m.get("source_sha256")) or not valid_hash(m.get("final_sha256")):raise PatchError("Invalid guided overlay session")
     for i,r in enumerate(rows):
         name=PARENT_NAME if i==0 else f"hook-only-{i:02d}.xbe"
         kind="storage" if i==0 else "presentation_hook_no_drawing"
@@ -146,4 +146,15 @@ def record(folder,outcome):
     except Exception:
         for p in made:p.unlink(missing_ok=True)
         raise
+    return view(folder,m)
+
+
+def record_final(folder,outcome):
+    """A user result, not inferred from a successful boot or static bytes."""
+    folder=Path(folder);m=read(folder)
+    if m["status"]!="overlay_ready" or outcome not in ("visible","missing","failed") or any(r["outcome"]!="works" for r in m["controls"]):raise PatchError("No final overlay test awaiting a result")
+    for suffix,h in m["final_files"].items():verify_file(folder/(FINAL+suffix),h)
+    m.update(status="overlay_tested",final_outcome=outcome,next_file=None,
+             visibility_user_reported=outcome if outcome in ("visible","missing") else "unknown")
+    atomic(folder/MANIFEST,m)
     return view(folder,m)
