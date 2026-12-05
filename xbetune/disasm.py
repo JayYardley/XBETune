@@ -1,12 +1,13 @@
 """Thin capstone wrapper using disasm_lite + regex operand parsing (much faster than detail mode)."""
 from __future__ import annotations
 import re
+import threading
 try:
     import capstone
 except ImportError:
     capstone = None  # structural tooling and KB work without the disassembler
 
-_MD = None
+_MD = threading.local()
 REG_FAMILY = {}
 for fam, names in {
     "a": "eax ax al ah", "c": "ecx cx cl ch", "d": "edx dx dl dh", "b": "ebx bx bl bh",
@@ -22,11 +23,10 @@ _MEM = re.compile(r"\[([^\]]*)\]")
 def md():
     if capstone is None:
         raise ImportError("Disassembly requires capstone; install requirements.txt")
-    global _MD
-    if _MD is None:
-        _MD = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-        _MD.skipdata = True
-    return _MD
+    if not hasattr(_MD,'engine'):
+        _MD.engine = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        _MD.engine.skipdata = True
+    return _MD.engine
 
 
 def disasm(code: bytes, va: int):

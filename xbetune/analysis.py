@@ -471,8 +471,8 @@ class Analyzer:
         for fva, stores in self.func_stores.items():
             by_base = defaultdict(list)
             for addr, size, base, disp, imm, i, sp_, ep_ in stores:
-                by_base[base].append((disp, imm, addr, size, i, sp_, ep_))
-            for base, lst in by_base.items():
+                by_base[(base,ep_ if base=='esp' else None)].append((disp+sp_ if base=='esp' else disp, imm, addr, size, i, sp_, ep_))
+            for (base,_epoch), lst in by_base.items():
                 # several stores may target the same field in different branches (e.g. one pair per video mode):
                 # keep them all, in code order, and pair each width with its *nearest* height / field stores
                 at = defaultdict(list)
@@ -510,7 +510,7 @@ class Analyzer:
                         conf = "probable" if support >= 3 else "speculative"
                         f = self.add("resolution_setup", title, waddr, fva, conf, ev,
                                      {"width": w, "height": h, "fields": fields, "sites": sites, "base": str(base),
-                                      "struct": {"base": str(base), "disp": d, "sp": wsp, "ep": wep}}, patchable=bool(sites))
+                                      "struct": {"base": str(base), "disp": d-wsp if base=="esp" else d, "sp": wsp, "ep": wep}}, patchable=bool(sites))
                         covered |= {waddr, haddr}
                         for s_ in sites:
                             covered.add(s_["insn_va"])
@@ -1261,7 +1261,10 @@ class Analyzer:
         self.progress("findings", 0.66)
         def graphics():
             self.find_libs(); self.find_resolution(); self.find_projection()
-            stage("symbol_analysis_checkpoint",self.apply_symbols); self.find_floats(); self.find_kernel()
+            stage("symbol_analysis_checkpoint",self.apply_symbols)
+            from .ltcg_display import discover as discover_ltcg
+            stage("ltcg_display_reconstruction",lambda:discover_ltcg(self))
+            self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
             stage("widescreen_dataflow",self.find_widescreen_dataflow)
             self.find_media_dependencies()

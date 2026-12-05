@@ -109,7 +109,7 @@ def untested_arena(choices,visited):
     return next((c for c in choices if c[2] not in visited),None)
 
 class Workspace:
-    def __init__(self,folder,s,packer="",converter=""):
+    def __init__(self,folder,s,packer="",converter="",*,analysis=None,progress=lambda text:None,stopped=lambda:False):
         if not eligible(s):raise ValueError("Requires a failed automatic HD test with a working original and confirmed compatible hardware")
         self.root=Path(folder).resolve()/"memory-recovery"
         self.ram=s["hardware"]["ram_mb"]
@@ -120,7 +120,13 @@ class Workspace:
             if not p.exists():
                 with p.open("xb") as f:f.write(x.data)
         self.x=Xbe.load(str(p));A.checked_source(s,self.x)
-        self.res=Analyzer(self.x,symbols=False).run()
+        if stopped():raise ValueError("Memory investigation cancelled")
+        if analysis is not None and getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()==self.x.sha256():
+            self.res=analysis
+            progress("Reusing exact original executable analysis")
+        else:
+            self.res=Analyzer(self.x,symbols=False,learn=False,cancel=stopped,progress=lambda stage,fraction:progress(f"Memory analysis: {stage} ({int(fraction*100)}%)")).run()
+        if stopped():raise ValueError("Memory investigation cancelled")
         self.combined=self.root/"combined-720p.xbe"
         self.set_arena(active_arena(self.root,self.x.sha256()))
         self.set_trial(active_trial(self.root,self.x.sha256()))

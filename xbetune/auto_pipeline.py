@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=80
+DEVELOPMENT_REVISION=81
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -200,6 +200,9 @@ def generated_candidates(xbe,res,s,evidence):
     candidates=[c for c,_ in ready]+lean
     from .research_patch import discover
     hypotheses=discover(xbe,res,target,ram_mb=config['ram'])
+    from .ltcg_display import exact_experiment
+    coordinated=exact_experiment(xbe,target)
+    if coordinated is not None:hypotheses.insert(0,(125,coordinated))
     from .native_mode_candidate import candidate as native_candidate
     from .patch import PatchError
     try:native=native_candidate(xbe,res,target=target,ram_mb=config["ram"])
@@ -390,6 +393,8 @@ def select_next(candidates,s,diagnosis=None):
     def priority(c):
         if c.stage.startswith("research-sd-composite-"):return (0,-10000,c.score)
         if c.stage.startswith(("research-native-mode-","research-native-composite-")) and (not last or last["outcome"]=="no_improvement"):return (1 if not last else 4,0,c.score)
+        if c.stage.startswith("research-ltcg-display-"):
+            return (4 if not last or last["outcome"]=="no_improvement" else 3,c.score,0)
         if c.stage.startswith("research-coordinated-"):
             return (4,c.score,0) if last and last["outcome"]=="no_improvement" else (-2,c.score,0)
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):

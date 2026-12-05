@@ -136,7 +136,7 @@ class AutomaticWindow(W.QMainWindow):
     def __init__(self,kb_path=None,*,resume=True,root=None,report_dir=None):
         super().__init__();initialize()
         self.kb_path=kb_path or default_kb_path();self.root=Path(root) if root else storage();self.report_dir=Path(report_dir) if report_dir else report_root()
-        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.lock=None;self.profile=default_profile()
+        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.hardware_debugger=None;self.lock=None;self.profile=default_profile()
         raw=settings().value("auto_hardware","")
         if raw:
             try:self.profile.update(json.loads(raw))
@@ -458,7 +458,7 @@ class AutomaticWindow(W.QMainWindow):
     def recover_memory(self):
         if self.busy() or not self.session:return
         from .recovery_workspace_ui import RecoveryDialog
-        d=RecoveryDialog(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self)
+        d=RecoveryDialog(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self,analysis=self.analysis)
         d.exec()
         root=Path(self.folder)/"memory-recovery"
         if (root/"combined-720p.xbe").is_file() and W.QMessageBox.question(self,tr("Prepare combined test"),tr("Prepare the approved combined experiment as the next regular test? The original game is unchanged."))==W.QMessageBox.Yes:
@@ -768,11 +768,13 @@ class AutomaticWindow(W.QMainWindow):
         self.advanced=MainWindow(self.kb_path);self.advanced.setAttribute(C.Qt.WA_DeleteOnClose)
         self.advanced.destroyed.connect(self.return_from_advanced);self.advanced.show();self.hide()
     def open_hardware_debugger(self):
-        if self.busy():return
-        self.open_advanced()
-        if self.advanced is not None:
-            self.advanced.workbench.pages.setCurrentWidget(self.advanced.workbench.debugger)
-            self.advanced.tabs.setCurrentWidget(self.advanced.workbench)
+        if self.hardware_debugger is None:
+            from .debugger_ui import DebuggerTab
+            self.hardware_debugger=DebuggerTab(self)
+            self.hardware_debugger.setWindowFlag(C.Qt.Window,True)
+            self.hardware_debugger.setWindowTitle("XBETune — Xbox debugger")
+            self.hardware_debugger.resize(760,650)
+        self.hardware_debugger.show();self.hardware_debugger.raise_();self.hardware_debugger.activateWindow()
     def return_from_advanced(self,*_):
         self.advanced=None;self.show()
     def error(self,message):

@@ -56,7 +56,7 @@ def recover_parent(original,parent,journal,plan):
     if not any(original.read_va(va,len(raw))!=raw for va,raw in spans):raise PatchError("No changed parent instructions")
     return spans
 
-def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None,prefer_visibility=False):
+def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None,prefer_visibility=False,stopped=lambda:False,progress=lambda text:None):
     from . import graphics_retest as GFX
     modes=(*GFX.MODES,"return","counter","allocation","allocation_pressure","allocation_order_trace") if prefer_graphics else ("allocation_order_trace","allocation_pressure","allocation","return","counter",*GFX.MODES)
     if prefer_visibility:modes=("frame_timing","visibility_query")+tuple(m for m in modes if m not in ("frame_timing","visibility_query"))
@@ -65,6 +65,8 @@ def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None
         if mode not in modes:raise PatchError("Unsupported saved diagnostic mode")
         modes=(mode,)
     for mode in modes:
+        if stopped():raise ValueError("Diagnostic investigation cancelled")
+        progress("Checking diagnostic placement: "+mode)
         if mode in GFX.MODES:
             try:return GFX.select(original,parent,res,spans,mode,existing)
             except (PatchError,ValueError,AttributeError,KeyError,TypeError):continue
@@ -74,6 +76,7 @@ def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None
                 options=O.suggestions(res,track_release=True,track_pressure=True)+O.suggestions(res,track_release=True)+O.suggestions(res,track_release=False,track_pressure=True)+O.suggestions(res,track_release=False)
             else:options=O.suggestions(res,track_release="release" in existing,track_pressure="stats_slot" in existing)
             for call,cave,storage,recipes,info,occupied in options:
+                if stopped():raise ValueError("Diagnostic investigation cancelled")
                 if existing is not None and any(existing.get(k)!=v for k,v in {"call":call,"cave":cave,"storage":storage,**info}.items()):continue
                 try:
                     if any(not parent.section_of_va(va) or not parent.section_of_va(va).flags&2 or original.read_va(va,n)!=parent.read_va(va,n) or any(va<b+len(raw) and b<va+n for b,raw in spans) for va,n in occupied):continue
@@ -88,6 +91,7 @@ def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None
             suggestions=G.suggest_stage_probes(res,return_status=mode=="return")
             make=stage_probe.return_recipes if mode=="return" else G.counter_recipes
         for stage,name,call,cave,storage in suggestions:
+            if stopped():raise ValueError("Diagnostic investigation cancelled")
             if existing is not None and (call,cave,storage)!=tuple(existing.get(k) for k in ("call","cave","storage")):continue
             try:
                 recipes=make(parent,res,call,cave,storage)
@@ -107,7 +111,7 @@ def select_probe(original,parent,res,spans,prefer_graphics=False,*,existing=None
     raise PatchError("No supported non-overlapping diagnostic placement")
 
 class Retest:
-    def __init__(self,folder,s,packer="",converter=""):
+    def __init__(self,folder,s,packer="",converter="",*,progress=lambda text:None,stopped=lambda:False):
         if not eligible(s):raise PatchError("No eligible failed generated test")
         self.folder=Path(folder);self.s=s;self.packer=packer;self.converter=converter
         h=s["history"][-1];directory=h.get("directory","")
@@ -125,9 +129,10 @@ class Retest:
             if existing.get("source_sha256")!=self.parent.sha256():raise PatchError("Saved diagnostic parent changed")
         with A.source_game(s["source"],packer,converter) as (x,_):
             A.checked_source(s,x);self.spans=recover_parent(x,self.parent,j,h["key"][5:])
-            res=Analyzer(self.parent,learn=False).run()
+            if stopped():raise ValueError("Diagnostic investigation cancelled")
+            res=Analyzer(self.parent,learn=False,cancel=stopped,progress=lambda stage,fraction:progress(f"Failed-patch analysis: {stage} ({int(fraction*100)}%)")).run()
             prefer=s.get("last_diagnosis",{}).get("code") in ("audio_without_picture","graphics_call_error","graphics_call_returned","rendering_symptom","paired_surface_error","surface_generation_invalidated") or h.get("outcome") in ("distorted","hud","no_improvement")
-            self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer,existing=existing,prefer_visibility=h.get("outcome")=="slow")
+            self.mode,self.stage,self.name,self.addresses,self.trial=select_probe(x,self.parent,res,self.spans,prefer,existing=existing,prefer_visibility=h.get("outcome")=="slow",stopped=stopped,progress=progress)
         if existing is not None and existing.get("patched_sha256")!=self.trial.xbe.sha256():raise PatchError("Saved diagnostic could not be reproduced")
         self.d=stage_probe.descriptor(self.parent,self.trial.xbe,self.out,*self.addresses[:3],self.mode,pair_info=self.addresses[3] if len(self.addresses)==4 else None)
         self.meta={"schema":"xbetune-lab-v1","stage":"diagnostic-retest","source_sha256":s["source_sha256"],

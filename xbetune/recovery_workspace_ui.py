@@ -5,15 +5,15 @@ from .xbdm_reader import Monitor,address
 from .guided_heap_ui import GuidedDialog
 
 class Worker(QtCore.QThread):
-    done=QtCore.Signal(object);failed=QtCore.Signal(str)
-    def __init__(self,action,parent=None):
-        super().__init__(parent);self.action=action
+    done=QtCore.Signal(object);failed=QtCore.Signal(str);progress=QtCore.Signal(str)
+    def __init__(self,action,parent=None,cancellable=False):
+        super().__init__(parent);self.action=action;self.cancellable=cancellable
     def run(self):
-        try:self.done.emit(self.action())
+        try:self.done.emit(self.action(self.progress.emit,self.isInterruptionRequested) if self.cancellable else self.action())
         except Exception as e:self.failed.emit(str(e))
 
 class RecoveryDialog(W.QDialog):
-    def __init__(self,folder,session,packer="",converter="",parent=None):
+    def __init__(self,folder,session,packer="",converter="",parent=None,*,analysis=None):
         super().__init__(parent);self.ws=None;self.worker=None;self.handler=None
         self.setWindowTitle("XBETune — Memory recovery investigation");self.resize(720,490)
         v=W.QVBoxLayout(self)
@@ -24,12 +24,17 @@ class RecoveryDialog(W.QDialog):
         self.out=W.QPlainTextEdit(readOnly=True);v.addWidget(self.out,1)
         self.next=W.QPushButton("Continue");self.next.clicked.connect(self.next_step);v.addWidget(self.next)
         self.close_btn=W.QPushButton("Close — progress is saved");self.close_btn.clicked.connect(self.reject);v.addWidget(self.close_btn)
-        self.start(lambda:R.Workspace(folder,session,packer,converter),self.loaded)
+        def load(progress,stopped):
+            ws=R.Workspace(folder,session,packer,converter,analysis=analysis,progress=progress,stopped=stopped)
+            if stopped():raise ValueError("Memory investigation cancelled")
+            ws.reset_partial();return ws
+        self.start(load,self.loaded,cancellable=True)
     def busy(self):return self.worker is not None
-    def start(self,fn,handler):
+    def start(self,fn,handler,cancellable=False):
         if self.busy():return
-        self.handler=handler;self.next.setEnabled(False);self.close_btn.setEnabled(False)
-        self.worker=Worker(fn,self);self.worker.done.connect(self.completed);self.worker.failed.connect(self.error)
+        self.handler=handler;self.next.setEnabled(False);self.close_btn.setEnabled(cancellable)
+        self.close_btn.setText("Cancel preparation" if cancellable else "Working — progress is saved")
+        self.worker=Worker(fn,self,cancellable=cancellable);self.worker.progress.connect(self.heading.setText);self.worker.done.connect(self.completed);self.worker.failed.connect(self.error)
         self.worker.finished.connect(self.ready);self.worker.start()
     @QtCore.Slot(object)
     def completed(self,result):
@@ -39,12 +44,10 @@ class RecoveryDialog(W.QDialog):
     def error(self,message):self.out.appendPlainText("Refused: "+message)
     @QtCore.Slot()
     def ready(self):
-        w=self.worker;self.worker=None;w.deleteLater();self.close_btn.setEnabled(True)
+        w=self.worker;self.worker=None;w.deleteLater();self.close_btn.setEnabled(True);self.close_btn.setText("Close — progress is saved")
         self.refresh()
     def loaded(self,ws):
         self.ws=ws
-        # A partial arena run cannot be assumed uninterrupted after reopening.
-        ws.reset_partial()
     def refresh(self):
         if self.busy():return
         self.next.setEnabled(self.ws is not None)
@@ -156,6 +159,9 @@ class RecoveryDialog(W.QDialog):
         self.refresh()
     def reject(self):
         if not self.busy():super().reject()
+        elif self.worker.cancellable:
+            self.worker.requestInterruption();self.close_btn.setEnabled(False);self.heading.setText("Cancellation requested…")
     def closeEvent(self,event):
-        if self.busy():event.ignore()
+        if self.busy():
+            self.reject();event.ignore()
         else:super().closeEvent(event)

@@ -22,7 +22,7 @@ class RetestDialog(W.QDialog):
         self.prepare=W.QPushButton("Prepare diagnostic test");self.prepare.clicked.connect(self.prepare_test);v.addWidget(self.prepare)
         self.open=W.QPushButton("Open diagnostic output");self.open.clicked.connect(self.open_output);v.addWidget(self.open)
         self.transfer=W.QPushButton("Transfer diagnostic game to Xbox…");self.transfer.clicked.connect(self.transfer_game);v.addWidget(self.transfer)
-        self.cancel=W.QPushButton("Cancel transfer");self.cancel.clicked.connect(self.cancel_transfer);self.cancel.hide();v.addWidget(self.cancel)
+        self.cancel=W.QPushButton("Cancel current operation");self.cancel.clicked.connect(self.cancel_transfer);self.cancel.hide();v.addWidget(self.cancel)
         self.host=W.QLineEdit();self.host.setPlaceholderText("Xbox debug monitor IPv4 address");v.addWidget(self.host)
         self.capture=W.QPushButton("Read running diagnostic");self.capture.clicked.connect(self.capture_now);v.addWidget(self.capture)
         self.outcome=W.QComboBox();self.outcome.addItems(["black_screen","freeze","crash","distorted","slow","fmv","hud","no_improvement","works"]);v.addWidget(self.outcome)
@@ -31,7 +31,7 @@ class RetestDialog(W.QDialog):
         if reservation:
             from .reservation_retest import OrderingRetest
             self.start(lambda:OrderingRetest(folder,s,packer,converter,report_dir),self.loaded)
-        else:self.start(lambda:D.Retest(folder,s,packer,converter),self.loaded)
+        else:self.start(lambda progress,stopped:D.Retest(folder,s,packer,converter,progress=progress,stopped=stopped),self.loaded,transfer=True)
     def refresh(self):
         busy=self.worker is not None
         self.prepare.setEnabled(not busy and self.retest is not None)
@@ -89,7 +89,7 @@ class RetestDialog(W.QDialog):
 
     def cancel_transfer(self):
         if self.worker and self.worker.transfer:
-            self.worker.requestInterruption();self.cancel.setEnabled(False);self.status.setText("Cancelling transfer…")
+            self.worker.requestInterruption();self.cancel.setEnabled(False);self.status.setText("Cancellation requested; finishing the current safe step…")
 
     def transferred(self,result):
         self.status.setText(f"Verified {result['files_verified']} files. On the Xbox, launch "+result["remote_path"]+"\\default.xbe, reproduce the problem and read the diagnostic.")
@@ -127,6 +127,9 @@ class RetestDialog(W.QDialog):
         except Exception as e:self.failed(str(e))
     def reject(self):
         if not self.worker:super().reject()
+        elif self.worker.transfer:self.cancel_transfer()
     def closeEvent(self,event):
-        if self.worker:event.ignore()
+        if self.worker:
+            if self.worker.transfer:self.cancel_transfer()
+            event.ignore()
         else:super().closeEvent(event)

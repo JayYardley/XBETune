@@ -209,6 +209,8 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     problems.extend(sd_composite_preflight(xbe,res,experiment))
     from .native_mode_candidate import preflight as native_preflight
     problems.extend(native_preflight(xbe,res,experiment))
+    from .ltcg_display import preflight as ltcg_preflight
+    problems.extend(ltcg_preflight(xbe,experiment))
     from .display_compatibility import assess
     for issue in assess(xbe,res,experiment):
         (problems if issue.level=="block" else warnings).append(issue.message)

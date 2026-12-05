@@ -1,0 +1,23 @@
+from types import SimpleNamespace
+from xbetune import ltcg_display as L
+
+class Fake:
+    def __init__(self):
+        self.sha=L.SHA
+        self.data={0x117215:L.u32(640),0x11721d:L.u32(480),
+            0x119e17:bytes.fromhex("a160452400"),0x119e1c:bytes.fromhex("8b0d64452400"),
+            0x17658:L.u32(480),0x17673:L.u32(640),0xaac31:L.u32(640),0xaac3b:L.u32(480),
+            0x117231:bytes.fromhex("896c2450896c2454"),0x119e84:bytes.fromhex("896c2450896c2454")}
+    def sha256(self):return self.sha
+    def section_of_va(self,va):return SimpleNamespace(executable=True,flags=6,vaddr=0,vsize=0x200000,raw_size=0x200000)
+    def read_va(self,va,n):return self.data.get(va)
+
+def test_complete_group_and_wrong_revision():
+    x=Fake();e=L.exact_experiment(x,L.TARGET)
+    assert len(e.recipes)==10 and not L.preflight(x,e)
+    e.recipes=e.recipes[:-1]
+    assert L.preflight(x,e)
+    x.data[0x117215]=b"bad!"
+    assert L.exact_experiment(x,L.TARGET) is None
+    x=Fake();x.sha="0"*64
+    assert L.exact_experiment(x,L.TARGET) is None
