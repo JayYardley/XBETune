@@ -17,13 +17,28 @@ class Tool:
 
 TOOLS={
  "xemu":Tool("xemu","0.8.139","https://github.com/xemu-project/xemu/releases/download/v0.8.139/xemu-0.8.139-windows-x86_64.zip",11420991,"fbb14dd7ea08120ca9ec99c955758786645af16a5058250553b3b7d7592e8701",("xemu.exe",),"xemu_path","https://api.github.com/repos/xemu-project/xemu/releases/assets/663870246"),
- "xdvdfs":Tool("xdvdfs","0.8.3","https://github.com/antangelo/xdvdfs/releases/download/v0.8.3/xdvdfs-windows-1cc850bf1b3487fad7ec7c9eed01d83e8fc75ba4.zip",1582072,None,("xdvdfs.exe","xdvdfs-cli.exe"),"xiso_packer","https://api.github.com/repos/antangelo/xdvdfs/releases/assets/206066543"),
+ "xdvdfs":Tool("xdvdfs","0.8.3","https://github.com/antangelo/xdvdfs/releases/download/v0.8.3/xdvdfs-windows-1cc850bf1b3487fad7ec7c9eed01d83e8fc75ba4.zip",1582072,"008b1b3a63f1ecb00d1ed51ab154053fd0f7c41c68e973455bbe77ab989a7cc5",("xdvdfs.exe","xdvdfs-cli.exe"),"xiso_packer","https://api.github.com/repos/antangelo/xdvdfs/releases/assets/206066543"),
  "xverter":Tool("xverter","1.5.0","https://github.com/blank-query/xverter/releases/download/v1.5.0/xverter.exe",18328115,"4c265ae57a473a6f70b2166b18ed02a60f49da1036c73453cb35b1abc23bccdd",("xverter.exe",),"xverter_path","https://api.github.com/repos/blank-query/xverter/releases/assets/585876781",True),
 }
 def supported():return platform.system()=="Windows" and platform.machine().lower() in ("amd64","x86_64")
-def install_root():
+def portable_root():
     base=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else Path(__file__).resolve().parent.parent
     return base/"tools"
+
+def fallback_root():
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()/".xbetune")/"XBETune"/"tools"
+
+def roots():return tuple(dict.fromkeys((portable_root(),fallback_root())))
+
+def install_root():
+    errors=[]
+    for root in roots():
+        try:
+            root.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryFile(dir=root):pass
+            return root
+        except OSError as exc:errors.append(str(exc))
+    raise ValueError("No writable tools folder: "+"; ".join(errors))
 
 def file_sha(path):
     h=hashlib.sha256()
@@ -32,7 +47,13 @@ def file_sha(path):
     return h.hexdigest()
 
 def installed(key,root=None):
-    tool=TOOLS[key];root=Path(root or install_root())
+    tool=TOOLS[key]
+    if root is None:
+        for candidate in roots():
+            result=installed(key,candidate)
+            if result:return result
+        return ""
+    root=Path(root)
     for folder in sorted(root.glob(tool.name+"-"+tool.version+"-*")):
         try:
             meta=json.loads((folder/"xbetune-tool.json").read_text(encoding="utf-8"))
@@ -48,11 +69,12 @@ def installed(key,root=None):
 def archive_name(tool):
     return tool.name+"-"+tool.version+(".exe" if tool.raw else ".zip")
 
-def unpack(archive,dest,tool):
+def unpack(archive,dest,tool,stopped=lambda:False):
     seen=set();total=0;found=[]
     with zipfile.ZipFile(archive) as z:
         if len(z.infolist())>2048:raise ValueError("Unexpected archive file count")
         for info in z.infolist():
+            if stopped():raise ValueError("Tool extraction cancelled")
             p=PurePosixPath(info.filename.replace("\\","/"))
             if p.is_absolute() or not p.parts or any(q in ("..",".") or ":" in q or q.rstrip(" .")!=q or re.fullmatch(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?",q,re.I) for q in p.parts):raise ValueError("Unsafe archive path")
             key=str(p).casefold()
@@ -64,55 +86,58 @@ def unpack(archive,dest,tool):
             out=dest.joinpath(*p.parts)
             if info.is_dir():out.mkdir(parents=True,exist_ok=True);continue
             out.parent.mkdir(parents=True,exist_ok=True)
-            with z.open(info) as src,out.open("xb") as target:shutil.copyfileobj(src,target)
+            with z.open(info) as src,out.open("xb") as target:
+                while True:
+                    if stopped():raise ValueError("Tool extraction cancelled")
+                    data=src.read(256*1024)
+                    if not data:break
+                    target.write(data)
             if out.name.lower() in tool.executables:found.append(out)
     if not found:raise ValueError("Archive did not contain the expected executable")
     found.sort(key=lambda p:(tool.executables.index(p.name.lower()),len(p.parts),str(p)))
     with found[0].open("rb") as f:
         if f.read(2)!=b"MZ":raise ValueError("Expected Windows executable")
     return found[0]
-def install(key,progress=lambda *_:None,root=None,opener=None,stopped=lambda:False):
+def verified_archive(path,tool):
+    return path.is_file() and path.stat().st_size==tool.size and (not tool.sha256 or file_sha(path)==tool.sha256)
+
+def install(key,progress=lambda *_:None,root=None,opener=None,stopped=lambda:False,local_archive=None,stage=lambda *_:None):
     if not supported():raise ValueError("Automatic tool installation supports Windows x64.")
-    tool=TOOLS[key];root=Path(root or install_root()).resolve()
-    try:root.mkdir(parents=True,exist_ok=True)
-    except OSError as exc:raise ValueError("Tools folder is not writable. Extract XBETune into a writable folder: "+str(root)) from exc
+    tool=TOOLS[key]
     existing=installed(key,root)
-    if existing:return existing
+    if existing and local_archive is None:
+        stage("Reusing verified installation");progress(tool.size,tool.size);return existing
+    root=Path(root or install_root()).resolve()
+    try:root.mkdir(parents=True,exist_ok=True)
+    except OSError as exc:raise ValueError("Tools folder is not writable: "+str(root)) from exc
     downloads=root/"downloads";downloads.mkdir(exist_ok=True)
     archive=downloads/archive_name(tool)
-    def verified(path):
-        return path.is_file() and path.stat().st_size==tool.size and (not tool.sha256 or file_sha(path)==tool.sha256)
-    if archive.exists() and not verified(archive):archive.unlink()
-    if not archive.exists():
-        errors=[]
-        for url in filter(None,[tool.url,tool.asset_api,tool.url]):
-            if stopped():raise ValueError("Tool download cancelled")
-            fd,name=tempfile.mkstemp(prefix=archive.name+".",suffix=".part",dir=downloads)
-            os.close(fd);part=Path(name)
-            try:
-                headers={"User-Agent":"XBETune portable tool manager","Accept":"application/octet-stream","Cache-Control":"no-cache"}
-                if url==tool.asset_api and opener is None:url+="?download="+str(time.time_ns())
-                request=urllib.request.Request(url,headers=headers)
-                count=0;deadline=time.monotonic()+180
-                with (opener or urllib.request.urlopen)(request,timeout=25) as response,part.open("wb") as f:
-                    target=urllib.parse.urlparse(response.geturl())
-                    if target.scheme!="https" or not (target.hostname in ("github.com","api.github.com") or (target.hostname or "").endswith(".githubusercontent.com")):raise ValueError("Unexpected release download host")
-                    while True:
-                        if stopped():raise ValueError("Tool download cancelled")
-                        if time.monotonic()>deadline:raise ValueError("Download timed out")
-                        data=response.read(256*1024)
-                        if not data:break
-                        count+=len(data)
-                        if count>tool.size:raise ValueError("Download exceeds official asset size")
-                        f.write(data);progress(count,tool.size)
-                if not verified(part):raise ValueError("Downloaded size or published SHA-256 does not match")
-                os.replace(part,archive);break
-            except Exception as exc:
-                errors.append(str(exc))
-                if stopped():raise
-            finally:part.unlink(missing_ok=True)
-        else:raise ValueError("Could not download "+tool.name+" from its official release: "+"; ".join(errors))
+    if archive.exists() and not verified_archive(archive,tool):archive.unlink()
+    if local_archive is not None or not archive.exists():
+        fd,name=tempfile.mkstemp(prefix=archive.name+".",suffix=".part",dir=downloads)
+        os.close(fd);part=Path(name)
+        try:
+            if local_archive is not None:
+                local=Path(local_archive)
+                if not verified_archive(local,tool):raise ValueError("Selected file does not match the pinned official release (size or SHA-256).")
+                stage("Importing verified official archive")
+                if stopped():raise ValueError("Tool installation cancelled")
+                shutil.copyfile(local,part)
+            else:
+                from .release_download import download
+                api=tool.asset_api
+                if api and opener is None:api+="?download="+str(time.time_ns())
+                stage("Downloading "+tool.name)
+                try:
+                    download([tool.url,api],part,limit=tool.size,verify=lambda p:verified_archive(p,tool),
+                             progress=progress,stopped=stopped,opener=opener,stage=stage)
+                except ValueError as exc:
+                    raise ValueError("Could not download "+tool.name+": "+str(exc)) from exc
+            if stopped() or not verified_archive(part,tool):raise ValueError("Installation cancelled or archive identity changed")
+            os.replace(part,archive)
+        finally:part.unlink(missing_ok=True)
     if stopped():raise ValueError("Tool installation cancelled")
+    stage("Extracting and verifying "+tool.name)
     final=Path(tempfile.mkdtemp(prefix=tool.name+"-"+tool.version+"-",dir=root))
     try:
         actual=file_sha(archive)
@@ -120,12 +145,16 @@ def install(key,progress=lambda *_:None,root=None,opener=None,stopped=lambda:Fal
             exe=final/tool.executables[0];shutil.copyfile(archive,exe)
             with exe.open("rb") as f:
                 if f.read(2)!=b"MZ":raise ValueError("Expected Windows executable")
-        else:exe=unpack(archive,final,tool)
-        (final/"xbetune-tool.json").write_text(json.dumps({"source":tool.url,"version":tool.version,"sha256":actual,"published_checksum_verified":bool(tool.sha256),"executable":exe.relative_to(final).as_posix(),"executable_sha256":file_sha(exe)},indent=2),encoding="utf-8")
+        else:exe=unpack(archive,final,tool,stopped)
+        if stopped():raise ValueError("Tool installation cancelled")
+        if not verified_archive(archive,tool):raise ValueError("Archive changed during installation")
+        meta={"source":tool.url,"version":tool.version,"sha256":actual,
+              "published_checksum_verified":bool(tool.sha256),"executable":exe.relative_to(final).as_posix(),"executable_sha256":file_sha(exe)}
+        (final/"xbetune-tool.json").write_text(json.dumps(meta,indent=2),encoding="utf-8")
+        progress(tool.size,tool.size);stage("Installed "+tool.name)
         return str(exe)
     except Exception:
-        shutil.rmtree(final,ignore_errors=True)
-        archive.unlink(missing_ok=True);raise
+        shutil.rmtree(final,ignore_errors=True);raise
 
-def ensure(key,progress=lambda *_:None,stopped=lambda:False,root=None):
-    return installed(key,root) or install(key,progress,root=root,stopped=stopped)
+def ensure(key,progress=lambda *_:None,stopped=lambda:False,root=None,stage=lambda *_:None):
+    return install(key,progress,root=root,stopped=stopped,stage=stage)

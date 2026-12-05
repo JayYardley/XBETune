@@ -40,7 +40,13 @@ def check_disk(path):
 
 
 def cached(root=None):
-    root = Path(root or root_dir())
+    if root is None:
+        from .tool_manager import roots
+        for candidate in roots():
+            found=cached(candidate/"xemu-hdd-1.0")
+            if found:return found
+        return ""
+    root = Path(root)
     try:
         disk = root / NAME
         meta = json.loads((root / "source.json").read_text(encoding="utf-8"))
@@ -66,14 +72,26 @@ def open_official(url, opener):
 
 
 def ensure(root=None, progress=lambda *_: None, stopped=lambda: False, opener=None):
-    root = Path(root or root_dir())
     existing = cached(root)
+    root = Path(root or root_dir())
     if existing:
         return existing
-    opener = opener or urllib.request.urlopen
     root.mkdir(parents=True, exist_ok=True)
-    with open_official(METADATA, opener) as response:
-        raw = response.read(1024*1024 + 1)
+    from .release_download import download
+    if opener is not None:
+        with open_official(METADATA, opener) as response:raw=response.read(1024*1024+1)
+    else:
+        with tempfile.TemporaryDirectory(prefix=".hdd-meta-",dir=root) as tmp:
+            mp=Path(tmp)/"release.json"
+            try:
+                download([METADATA],mp,limit=1024*1024,verify=lambda p:p.stat().st_size>0,stopped=stopped,accept="application/json")
+                raw=mp.read_bytes()
+            except ValueError:
+                if stopped():raise
+                # This immutable older release has no published digest.
+                # Pinned official URL/size, archive structure and QCOW2 checks
+                # remain mandatory even when release metadata is unavailable.
+                raw=json.dumps({"tag_name":VERSION,"assets":[{"name":ASSET,"size":68552,"digest":None,"browser_download_url":SOURCE,"id":27398865}]}).encode()
     if len(raw) > 1024*1024:
         raise ValueError("Unexpected HDD release metadata size")
     release = json.loads(raw)
@@ -89,23 +107,12 @@ def ensure(root=None, progress=lambda *_: None, stopped=lambda: False, opener=No
     with tempfile.TemporaryDirectory(prefix=".hdd-", dir=root) as temp:
         work = Path(temp)
         archive = work / ASSET
-        count = 0
-        deadline = time.monotonic() + 180
-        with open_official(SOURCE, opener) as response, archive.open("wb") as out:
-            while True:
-                if stopped() or time.monotonic() > deadline:
-                    raise ValueError("HDD download cancelled or timed out")
-                block = response.read(256*1024)
-                if not block:
-                    break
-                count += len(block)
-                if count > size:
-                    raise ValueError("HDD archive exceeds published size")
-                out.write(block)
-                progress(count, size)
-        actual = sha(archive)
-        if count != size or (published and published != "sha256:" + actual):
-            raise ValueError("Official HDD download size or digest mismatch")
+        api="https://api.github.com/repos/xemu-project/xemu-hdd-image/releases/assets/27398865"
+        if opener is None:api+="?download="+str(time.time_ns())
+        download([SOURCE,api],archive,limit=size,
+                 verify=lambda p:p.stat().st_size==size and (not published or published=="sha256:"+sha(p)),
+                 progress=progress,stopped=stopped,opener=opener)
+        actual=sha(archive)
         disk = work / NAME
         with zipfile.ZipFile(archive) as z:
             entries = z.infolist()

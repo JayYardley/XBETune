@@ -43,6 +43,23 @@ def _self_test() -> None:
 
 def main() -> None:
     freeze_support()
+    if "--verify-tool-downloads" in sys.argv:
+        from xbetune import tool_manager as tm,xemu_hdd
+        import json
+        from pathlib import Path
+        i=sys.argv.index("--verify-tool-downloads");root=Path(sys.argv[i+1]);root.mkdir(parents=True,exist_ok=True)
+        result={}
+        try:
+            for key in tm.TOOLS:
+                p=tm.ensure(key,root=root)
+                if tm.ensure(key,root=root)!=p:raise RuntimeError("Tool cache was not reused: "+key)
+                result[key]=p
+            result["hdd"]=xemu_hdd.ensure(root/"xemu-hdd-1.0")
+            if xemu_hdd.cached(root/"xemu-hdd-1.0")!=result["hdd"]:raise RuntimeError("HDD cache was not reused")
+        except Exception as exc:
+            result["error"]=str(exc);raise
+        finally:(root/"verification.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+        return
     if "--self-test" in sys.argv:
         _self_test()
         return

@@ -164,11 +164,6 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
-      - name: Verify live official tool downloads and reuse
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_tools
-        shell: pwsh
-        run: |
-          python -c "from pathlib import Path; import tempfile; from xbetune import tool_manager as t; root=Path(tempfile.mkdtemp()); print(root); [(print(k, t.install(k,root=root)), print(t.ensure(k,root=root))) for k in t.TOOLS]"
       - name: Build portable GUI
         shell: pwsh
         run: |
@@ -193,6 +188,14 @@ jobs:
             throw 'Packaged GUI did not exit its 90-second smoke-test deadline'
           }
           if ($p.ExitCode -ne 0) { throw "Packaged GUI failed startup: exit code $($p.ExitCode)" }
+      - name: Verify real tool and public HDD downloads from packaged executable
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "xbetune-tool-verification"
+          $p = Start-Process -FilePath "dist/XBETune-Debug/XBETune-Debug.exe" -ArgumentList "--verify-tool-downloads", "`"$root`"" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "Packaged download verification timed out" }
+          if (Test-Path "$root/verification.json") { Get-Content "$root/verification.json" }
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$root/verification.json")) { throw "Packaged download verification failed" }
       - name: Build and smoke-test standalone diagnostic overlay patcher
         shell: pwsh
         env:

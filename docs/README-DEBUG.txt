@@ -22,6 +22,10 @@ The portable CI package includes the pinned XbSymbolDatabase scanner and
 XboxImageXploder helper. See TESTING.md for the current checklist and
 BUILD-IDENTITY.json for the exact commit and development revision.
 Hardware and emulator launch behavior is not verified by CI.
+Testing tools: use Download and install all missing tools in Settings. Verified downloads
+are stored in tools beside the app, or in the per-user local tools folder if needed.
+Use Import official download if HTTPS is unavailable. The packaged executable's
+real download and cache-reuse test is required in CI. Private firmware is never downloaded.
 
 Project: https://github.com/JayYardley/XBETune
 

@@ -64,3 +64,50 @@ def test_raw_converter_download(tmp_path,monkeypatch):
     path=Path(tm.install("xverter",root=tmp_path,opener=lambda *a,**kw:Response(data)))
     assert path.name=="xverter.exe" and path.read_bytes()==data
     assert tm.installed("xverter",tmp_path)==str(path)
+
+
+def test_local_archive_import_and_cancel(tmp_path,monkeypatch):
+    from xbetune import tool_manager as tm
+    from dataclasses import replace
+    import hashlib
+    p=tmp_path/"local.zip"
+    with zipfile.ZipFile(p,"w") as z:z.writestr("xemu.exe",b"MZ fixture")
+    raw=p.read_bytes();monkeypatch.setattr(tm,"supported",lambda:True)
+    monkeypatch.setitem(tm.TOOLS,"xemu",replace(tm.TOOLS["xemu"],size=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
+    root=tmp_path/"tools"
+    with pytest.raises(ValueError,match="cancel"):
+        tm.install("xemu",root=root,local_archive=p,stopped=lambda:True)
+    assert not tm.installed("xemu",root)
+    result=tm.install("xemu",root=root,local_archive=p)
+    assert Path(result).read_bytes()==b"MZ fixture" and p.read_bytes()==raw
+    p.write_bytes(b"corrupt")
+    with pytest.raises(ValueError,match="pinned official"):tm.install("xemu",root=root,local_archive=p)
+    assert tm.installed("xemu",root)==result
+
+def test_readonly_portable_root_falls_back(tmp_path,monkeypatch):
+    from xbetune import tool_manager as tm
+    blocked=tmp_path/"blocked";blocked.write_text("not a directory")
+    other=tmp_path/"local"
+    monkeypatch.setattr(tm,"roots",lambda:(blocked,other))
+    assert tm.install_root()==other
+
+def test_official_download_refuses_untrusted_redirect(tmp_path):
+    import io
+    from xbetune.release_download import download
+    class Response(io.BytesIO):
+        def geturl(self):return "https://evil.example/asset"
+    out=tmp_path/"asset"
+    with pytest.raises(ValueError,match="Unexpected release download host"):
+        download(["https://github.com/test"],out,limit=100,verify=lambda p:True,opener=lambda *a,**k:Response(b"data"))
+    assert not out.exists()
+
+def test_windows_https_fallback(tmp_path,monkeypatch):
+    from xbetune import release_download as d
+    path=tmp_path/"asset"
+    monkeypatch.setattr(d,"system_curl",lambda:Path("fixture"))
+    def fail(*a,**k):raise OSError("certificate or proxy unavailable")
+    monkeypatch.setattr(d,"python_download",fail)
+    def fallback(url,p,*a,**k):p.write_bytes(b"asset")
+    monkeypatch.setattr(d,"curl_download",fallback)
+    d.download(["https://github.com/test"],path,limit=10,verify=lambda p:p.read_bytes()==b"asset")
+    assert path.read_bytes()==b"asset"
