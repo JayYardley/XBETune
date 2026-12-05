@@ -38,20 +38,82 @@ def listing(ftp):
         names[name.casefold()]=name
     return names
 
-def known_receipts(root,scope):
-    """Only exact earlier successful transactions in this session extend identity."""
-    known={}
-    if not root.exists():return known
-    for p in root.glob("xtb-*/receipt.json"):
-        if p.is_symlink() or p.parent.is_symlink() or p.stat().st_size>4*1024*1024:continue
+def history_location(folder):
+    """Keep durable receipts outside individual automatic-test sessions."""
+    sessions=Path(folder).parent
+    persistent=(sessions.parent/"deployment-history" if sessions.name.casefold()=="automatic-tests"
+                else sessions/".deployment-history")
+    return sessions,persistent
+
+def receipt_rows(v,source):
+    """Validate a completed transaction before trusting any member digest.
+    Exact source plus relative member path is the identity; IP is transport.
+    """
+    if (not isinstance(v,dict) or v.get("schema")!="xbetune-replacement-v1" or
+        v.get("status")!="complete" or v.get("source_sha256")!=source):
+        return None
+    hash_value(v["bundle_sha256"])
+    rows=v["files"]
+    if not isinstance(rows,list) or not 1<=len(rows)<=256:return None
+    seen=set();result={}
+    for row in rows:
+        name="/".join(relpath(row["path"])).casefold()
+        if name in seen:return None
+        seen.add(name)
+        src=row.get("source_sha256")
+        if not name.endswith(".xbe"):
+            if src is not None or not name.endswith(".ini"):return None
+            continue
+        if row.get("action") not in ("keep","replace"):return None
+        original=hash_value(src);before=hash_value(row["before_sha256"]);after=hash_value(row["after_sha256"])
+        if (row["action"]=="keep")!=(before==after):return None
+        result.setdefault((name,original),set()).add(after)
+    return result if result else None
+
+def save_history(history,source,receipt,token):
+    if history is None:return
+    history=Path(history)
+    if not re_token(token) or receipt_rows(receipt,source) is None:raise DeploymentError("Invalid completed deployment receipt")
+    dest=history/source
+    if history.is_symlink() or dest.is_symlink():raise DeploymentError("Linked deployment history")
+    dest.mkdir(parents=True,exist_ok=True)
+    p=dest/(token+".json")
+    if p.is_symlink():raise DeploymentError("Linked deployment receipt")
+    A.atomic(p,receipt)
+
+def re_token(token):
+    import re
+    return isinstance(token,str) and re.fullmatch(r"xtb-[a-f0-9]{16}",token) is not None
+
+def known_receipts(root,source,*,sessions=None,history=None,stopped=lambda:False):
+    """Recognize exact hashes from complete receipts across sessions and IPs.
+    Import legacy receipts lazily; no global mutable index or credentials.
+    """
+    source=hash_value(source);root=Path(root);known={}
+    candidates=[(p,p.parent.name) for p in root.glob("xtb-*/receipt.json")]
+    if sessions is not None and Path(sessions).is_dir() and not Path(sessions).is_symlink():
+        for session in Path(sessions).iterdir():
+            if stopped():raise DeploymentError("Transfer cancelled")
+            if session.is_symlink() or not session.is_dir():continue
+            backups=session/"deployment-backups"
+            if backups==root or backups.is_symlink():continue
+            candidates.extend((p,p.parent.name) for p in backups.glob("xtb-*/receipt.json"))
+    if history is not None:
+        directory=Path(history)/source
+        if not Path(history).is_symlink() and not directory.is_symlink():
+            candidates.extend((p,p.stem) for p in directory.glob("xtb-*.json"))
+    for p,token in candidates:
+        if stopped():raise DeploymentError("Transfer cancelled")
         try:
+            if not re_token(token) or p.is_symlink() or p.parent.is_symlink() or p.stat().st_size>4*1024*1024:continue
             v=json.loads(p.read_text(encoding="utf-8"))
-            if v.get("scope")!=scope or v.get("status")!="complete":continue
-            for row in v["files"]:
-                if row.get("source_sha256"):
-                    k=(row["path"].casefold(),hash_value(row["source_sha256"]))
-                    known.setdefault(k,set()).add(hash_value(row["after_sha256"]))
-        except (OSError,ValueError,KeyError,TypeError):continue
+            rows=receipt_rows(v,source)
+            if rows is None:continue
+            for k,values in rows.items():known.setdefault(k,set()).update(values)
+            if p.name=="receipt.json":
+                try:save_history(history,source,v,token)
+                except (OSError,ValueError):pass # legacy receipt remains usable
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):continue
     return known
 
 def deploy_session(folder,s,out,meta,host,user,password,path,**kw):
@@ -74,16 +136,18 @@ def deploy_session(folder,s,out,meta,host,user,password,path,**kw):
     from .incremental_output import static_config
     static_config(directory,cfg)
     rows.insert(0,{"path":cfg["name"],"file":directory/cfg["name"],"sha256":cfg["sha256"],"source_sha256":None})
-    return replace(rows,Path(folder)/"deployment-backups",s["source_sha256"],c["sha256"],launch,host,user,password,path,**kw)
+    sessions,history=history_location(folder)
+    return replace(rows,Path(folder)/"deployment-backups",s["source_sha256"],c["sha256"],launch,host,user,password,path,sessions=sessions,history=history,**kw)
 
-def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=False,allow_unknown_space=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=False,allow_unknown_space=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP,sessions=None,history=None):
     if approved is not True:raise DeploymentError("Explicit replacement approval required")
     host=credentials(host,user,password);drive,parts=destination(path)
     if not parts:raise DeploymentError("Select an existing game folder, not a drive")
     root=Path(root);source=hash_value(source);bundle=hash_value(bundle)
     remote=drive+":\\"+"\\".join(parts);scope=hashed((host+"|"+remote.casefold()+"|"+source).encode())
     if root.is_symlink():raise DeploymentError("Linked backup folder")
-    known=known_receipts(root,scope)
+    progress("Checking deployment history from previous testing sessions…")
+    known=known_receipts(root,source,sessions=sessions,history=history,stopped=stopped)
     token="xtb-"+uuid4().hex[:16];component(token)
     local=root/token;seen=set();checked=[]
     txn=LIBRARY+"/"+token
@@ -105,6 +169,11 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
     root.mkdir(parents=True,exist_ok=True);local.mkdir()
     receipt={"schema":"xbetune-replacement-v1","scope":scope,"source_sha256":source,"bundle_sha256":bundle,"remote_path":remote,"backup_remote":remote_txn,"status":"preparing","files":[]}
     def save():A.atomic(local/"receipt.json",receipt)
+    def complete():
+        receipt["status"]="complete";save()
+        try:save_history(history,source,receipt,token)
+        except (OSError,ValueError):
+            progress("Installed files verified; durable history could not be saved. Local transaction receipt retained.")
     save()
     ftp=None;base=None;mutations=[];remote_created=False
     def check():
@@ -155,14 +224,16 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
                 progress("Backing up installed file: "+name)
                 with backup.open("xb") as f:old,size=read(oldname,limit,file=f)
                 if A.digest(backup)!=old:raise DeploymentError("Local backup verification failed")
-                if src is not None and old not in ({src}|known.get((name.casefold(),src),set())):
-                    raise DeploymentError("Installed XBE checksum differs from original or a verified prior deployment: "+name)
+                if src is not None:
+                    if old not in ({src,sha}|known.get((name.casefold(),src),set())):
+                        raise DeploymentError("Installed XBE checksum differs from the original or any recognized prior deployment: "+name+". Installed SHA-256: "+old+"; original SHA-256: "+src+". Choose the matching game or restore its original executable")
+                    if old!=src:progress("Recognized existing test executable: "+name)
             elif src is not None:raise DeploymentError("Installed executable missing: "+name)
             row={"path":name,"source_sha256":src,"before_sha256":old,"after_sha256":sha,"old_name":oldname,"action":"keep" if old==sha else "replace" if old else "add"}
             receipt["files"].append(row);save()
             if old!=sha:work.append((rel,file,sha,old,oldname,limit))
         if not work:
-            receipt["status"]="complete";save()
+            complete()
             return {"remote_path":remote,"launch_filename":launch,"patched_sha256":bundle,"files_verified":len(checked),"files_uploaded":0,"replacement":True,"backup_local":str(local),"backup_remote":"No replacement needed"}
         free=free_bytes(ftp,drive);need=required_bytes([(r,p,p.stat().st_size) for r,p,*_ in work])
         if free is None and not allow_unknown_space:raise DeploymentError("Confirm sufficient drive space manually")
@@ -199,7 +270,7 @@ def replace(rows,root,source,bundle,launch,host,user,password,path,*,approved=Fa
             check()
             found=actual(rel)
             if found is None or read("/".join((*rel[:-1],component(found))),limit)[0]!=sha:raise DeploymentError("Final installed file identity differs")
-        receipt["status"]="complete";save()
+        complete()
         return {"remote_path":remote,"launch_filename":launch,"patched_sha256":bundle,"files_verified":len(checked),"files_uploaded":len(work),"replacement":True,"backup_local":str(local),"backup_remote":remote_txn+"\\old"}
     except Exception as exc:
         restored=True

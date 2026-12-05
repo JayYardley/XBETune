@@ -182,12 +182,15 @@ def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=Fal
     if s["current"].get("incremental"):
         info=s["current"]["incremental"]
         if info.get("kind")!="single":raise DeploymentError("Linked executables retain original paths; use a separate working installation and copy changed files manually")
-        return deploy_incremental(out.parent/info["directory"],info,host,username,password,drive,approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory)
+        from .replacement_deploy import history_location,known_receipts
+        sessions,history=history_location(folder)
+        known=known_receipts(Path(folder)/"deployment-backups",s["source_sha256"],sessions=sessions,history=history,stopped=stopped)
+        return deploy_incremental(out.parent/info["directory"],info,host,username,password,drive,approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory,known=known)
     if s["current"].get("game_folder")!="game":raise DeploymentError("Prepare the complete game folder before FTP deployment")
     return deploy(out.parent/"game",host,username,password,drive,s["current"]["sha256"],approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory)
 
 
-def deploy_incremental(root,info,host,username,password,path,*,approved=False,allow_unknown_space=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def deploy_incremental(root,info,host,username,password,path,*,approved=False,allow_unknown_space=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP,known=None):
     """Add a sealed, unique pair to the already installed matching game."""
     from .incremental_output import verify_tree,pair_names
     from .patch_config import hash_value
@@ -233,9 +236,11 @@ def deploy_incremental(root,info,host,username,password,path,*,approved=False,al
         enter_destination(ftp,drive,parts)
         names=listing()
         if src.casefold() not in names:raise DeploymentError("Original executable not found in selected game folder: "+src)
-        progress("Checking installed original XBE identity…")
-        if remote_hash(component(names[src.casefold()]),256*1024*1024)[0]!=original:
+        progress("Checking installed XBE against original and prior verified deployments…")
+        installed=remote_hash(component(names[src.casefold()]),256*1024*1024)[0]
+        if installed not in ({original,expected}|(known or {}).get((src.casefold(),original),set())):
             raise DeploymentError("Installed original XBE checksum differs; choose the matching game folder")
+        if installed!=original:progress("Recognized installed test executable; original filename will not be changed")
         pending=[]
         for row,(_,file,size) in zip(rows,items):
             name=component(row["path"])
@@ -263,8 +268,8 @@ def deploy_incremental(root,info,host,username,password,path,*,approved=False,al
             if sent!=size or h.hexdigest()!=row["sha256"] or remote_hash(name,size)!=(row["sha256"],size):
                 raise DeploymentError("Uploaded file readback differs: "+name)
             verified+=1;uploaded_count+=1
-        if remote_hash(component(names[src.casefold()]),256*1024*1024)[0]!=original:
-            raise DeploymentError("Installed original changed during transfer")
+        if remote_hash(component(names[src.casefold()]),256*1024*1024)[0]!=installed:
+            raise DeploymentError("Installed executable changed during transfer")
         return {"remote_path":drive+":\\"+"\\".join(parts),"launch_filename":info["launch"],
                 "files_verified":verified,"files_uploaded":uploaded_count,"patched_sha256":expected,"incremental":True}
     except Exception as exc:

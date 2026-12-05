@@ -36,7 +36,7 @@ class DeployDialog(W.QDialog):
         self.replace.setVisible(incremental)
         self.replace.setToolTip("Original filenames stay intact. Each transfer saves verified backups on the Xbox and PC. Keep the game closed and do not change the folder during transfer.")
         v.addWidget(self.replace)
-        self.replace_note=W.QLabel("Replacement mode: close the game first. XBETune verifies the installed game, backs up existing files, stages the new files and attempts rollback on failure. FTP is not atomic.")
+        self.replace_note=W.QLabel("Replacement mode: close the game first. XBETune recognizes the original and verified previous test files, even across sessions. It backs up existing files, stages the new files and attempts rollback on failure. FTP is not atomic.")
         self.replace_note.setWordWrap(True);self.replace_note.hide();v.addWidget(self.replace_note);self.replace.toggled.connect(self.replace_note.setVisible)
         if linked:self.replace_note.setText("Linked game: preserve all executable paths. Choose replacement mode or use the manual changed-file output.");self.replace_note.show()
         self.confirm=W.QCheckBox("I own/control this Xbox, have enough free space, and approve adding test files to the selected destination.");v.addWidget(self.confirm)
