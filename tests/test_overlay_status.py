@@ -24,3 +24,12 @@ def test_public_status_never_exposes_error_or_addresses():
     assert S.clean_public({**v,"visibility":"visible"}) is None
     assert S.decode_execution(struct.pack("<III",3,2,1))["draw_return_observed"] is True
     assert S.decode_execution(bytes(12))["hook_execution_observed"] is None
+
+
+def test_hidden_live_overlay_status_is_not_clean():
+    from xbetune import overlay_status as S
+    value=dict(requested="none",status="installed_bytes_verified",reason="none",visibility="unknown",live_mode_control=True)
+    assert S.clean_public(value)==value
+    assert S.clean_public({k:v for k,v in value.items() if k!="live_mode_control"}) is None
+    current={"sha256":"a"*64,"overlay_status":{**value,"candidate_sha256":"a"*64}}
+    assert "Starts hidden" in S.describe(current)[0]

@@ -47,8 +47,10 @@ def clean(v):
     mode=v["mode"];a,b=C.LIMITS[mode]
     if type(v.get("code_bytes"))!=int or not 0<v["code_bytes"]<=a or type(v.get("state_bytes"))!=int or not 0<v["state_bytes"]<=b or type(v.get("clear_calls_per_present"))!=int or v.get("clear_calls_per_present")!=(2 if v.get("heartbeat") is True else 1):return None
     if "heartbeat" in v and v["heartbeat"] is not True:return None
+    if "startup_mode" in v and (mode!="advanced" or type(v["startup_mode"])!=int or v["startup_mode"] not in (0,1,2)):return None
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
     if v.get("heartbeat") is True:result["heartbeat"]=True
+    if "startup_mode" in v:result["startup_mode"]=v["startup_mode"]
     if "presentation_hook_count" in v:
         if type(v["presentation_hook_count"])!=int or not 1<=v["presentation_hook_count"]<=16:return None
         result["presentation_hook_count"]=v["presentation_hook_count"]
@@ -74,15 +76,15 @@ def target(res,manifest):
     if [w,h]!=manifest.get("target_resolution") or (w,h) not in ((640,480),(720,480),(1280,720)):raise PatchError("Backbuffer and test target differ; keep the clean test")
     return w,h
 
-def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False):
-    if mode=="none":return s,None
-    if mode not in C.LIMITS or reviewed is not True or not eligible(s):raise PatchError("Overlay requires a prepared clean test and explicit review")
+def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False,start_hidden=False):
+    if mode=="none" and not start_hidden:return s,None
+    if mode not in C.MODES or reviewed is not True or not eligible(s):raise PatchError("Overlay requires a prepared clean test and explicit review")
     folder=Path(folder).resolve();parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
     x=Xbe.load(str(parent))
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
     res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,fraction:progress("Overlay analysis: "+stage+" "+str(int(fraction*100))+"%")).run()
     w,h=target(res,meta)
-    requested_mode=mode;live_default={"basic":1,"advanced":2}[mode]
+    requested_mode=mode;live_default=C.MODES.index(mode)
     mode="advanced" # reserve both display modes in the same XBE
     overlay_base=x;workspace_journal=None
     try:
@@ -102,7 +104,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if local_review:
         from .overlay_status import verify_payload
         verify_payload(trial.xbe,recs,local_review,heartbeat=heartbeat,observability=True,live_default=live_default)
-    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
+    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"startup_mode":live_default} if local_review else {}),**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
     edits=[{"va":r.va,"expected":r.expected.hex(),"new":r.new.hex(),"id":r.id} for r in recs]

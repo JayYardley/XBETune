@@ -53,7 +53,8 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     from .analysis import ScanCancelled
     if mode not in MODES:raise PatchError("Invalid overlay selection")
     if s.get("phase")!="test":return s,None
-    if mode=="none":
+    start_hidden=mode=="none" and s.get("overlay_remote_when_hidden") is True
+    if mode=="none" and not start_hidden:
         if not s.get("overlay_parent"):
             s["current"]["overlay_status"]={"requested":"none","status":"not_requested","reason":"none"}
             A.save(folder,s)
@@ -66,7 +67,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         detail="This executable or test preparation is not eligible for the standard overlay."
     else:
         progress("Preparing selected diagnostic overlay…")
-        try:return O.prepare(folder,s,packer,converter,mode,heartbeat,reviewed=True,helper=helper,progress=progress,stopped=stopped)
+        try:return O.prepare(folder,s,packer,converter,mode,heartbeat,reviewed=True,helper=helper,progress=progress,stopped=stopped,start_hidden=start_hidden)
         except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
             reason=reason_code(exc);detail=str(exc)[:320]
             s=A.load(folder)
@@ -75,7 +76,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 # was committed. Do not mislabel it as clean or absent.
                 return s,None
     s["current"]["overlay_status"]={"requested":mode,"status":"not_installed","reason":reason,
-                                    "detail":detail,"runtime_verified":False}
+                                    "detail":detail,"runtime_verified":False,**({"live_mode_control":True} if start_hidden else {})}
     A.save(folder,s)
     progress("Overlay not installed: "+reason.replace("_"," "))
     return s,None
@@ -85,10 +86,10 @@ def describe(current,preference="none"):
     if not st and str(current.get("key","")).startswith("overlay:"):
         return ["Legacy overlay export recorded; runtime visibility unknown. Reprepare for execution counters."]
     mode=st.get("requested",preference)
-    if mode=="none":return ["Not requested — clean test."]
+    if mode=="none" and not st.get("live_mode_control"):return ["Not requested — clean test."]
     if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")==current.get("sha256"):
         detail="None / Basic / Advanced can be switched in the connected debugger." if st.get("live_mode_control") else "Standard overlay is not INI-controlled."
-        return [mode.title()+" requested · code, state and CALL bytes verified in exported XBE.",
+        return [("Starts hidden" if mode=="none" else mode.title()+" requested")+" · code, state and CALL bytes verified in exported XBE.",
                 "Runtime execution and visible pixels: not verified. "+detail]
     if st.get("status")=="not_installed":
         return [mode.title()+" requested · NOT INSTALLED — clean test.",
@@ -100,10 +101,13 @@ def clean_public(value):
     mode=value.get("requested");state=value.get("status");reason=value.get("reason");visibility=value.get("visibility")
     if mode not in MODES or state not in STATES or reason not in REASONS or visibility not in ("unknown","visible","missing"):return None
     if state=="not_requested" and (mode!="none" or reason!="none" or visibility!="unknown"):return None
-    if state!="not_requested" and mode=="none":return None
+    live=value.get("live_mode_control") is True
+    if "live_mode_control" in value and not live:return None
+    if state!="not_requested" and mode=="none" and not live:return None
+    if state=="not_requested" and live:return None
     if state=="not_installed" and (reason=="none" or visibility!="unknown"):return None
     if state in ("installed_bytes_verified","recorded_legacy") and reason!="none":return None
-    return dict(requested=mode,status=state,reason=reason,visibility=visibility)
+    return dict(requested=mode,status=state,reason=reason,visibility=visibility,**({"live_mode_control":True} if live else {}))
 
 def for_report(current,manifest,obs):
     st=current.get("overlay_status")

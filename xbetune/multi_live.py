@@ -125,7 +125,7 @@ class Session:
         if probe.is_symlink() or row.get("ledger") and not probe.is_file():raise DebugError("Missing or linked ledger probe")
         return mp,hb,probe
 
-    def tick(self,monitor):
+    def tick(self,monitor,mode_request=None):
         self.check_local()
         path=monitor.running_image();key=path.casefold()
         changed=key!=self.last_path;self.last_path=key
@@ -148,6 +148,10 @@ class Session:
                 raise DebugError("Running executable or deployed INI differs")
             if monitor.running_image().casefold()!=key:raise DebugError("Executable switched during observation")
         verify_remote()
+        if mode_request is not None:
+            relative,digest,mode=mode_request
+            if self.heartbeat and hb and getattr(hb,"live_mode_va",None) is not None and relative==row["path"] and digest==row["controls"]["combined"]:
+                hb.set_overlay_mode(monitor,mode)
         if hb:
             live=hb.refresh(monitor) if self.heartbeat and hb.mailbox is not None else hb.observe(monitor)
         else:
@@ -174,7 +178,7 @@ class Session:
                 "individual_compatibility":"unverified","switched":changed,
                 "guest_connected_verified":bool(live.get("guest_connected_verified")),
                 "surface_ledger":clean_ledger(live.get("surface_ledger")),
-                "overlay_telemetry":live.get("overlay_telemetry"),"overlay_execution":live.get("overlay_execution"),"kernel_memory_context":live.get("kernel_memory_context"),
+                "overlay_telemetry":live.get("overlay_telemetry"),"overlay_execution":live.get("overlay_execution"),"overlay_control":live.get("overlay_control") if self.heartbeat else None,"kernel_memory_context":live.get("kernel_memory_context"),
                 "runtime":live.get("runtime")}
         target=self.run_dir/row["target_id"];target.mkdir(exist_ok=True)
         if target.is_symlink():raise DebugError("Linked observation target")

@@ -9,8 +9,9 @@ class QueryWorker(QtCore.QThread):
     failure=QtCore.Signal(str)
     def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None):
         super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.mode_requests=queue.Queue(maxsize=1)
-    def request_overlay_mode(self,mode):
-        if not self.heartbeat or mode not in (0,1,2):return
+    def request_overlay_mode(self,mode,identity=None):
+        if mode not in (0,1,2) or not (self.heartbeat or self.multi_live and self.multi_live[2] and identity):return
+        if self.multi_live:mode=(*identity,mode)
         try:self.mode_requests.get_nowait()
         except queue.Empty:pass
         try:self.mode_requests.put_nowait(mode)
@@ -88,7 +89,9 @@ class QueryWorker(QtCore.QThread):
             while not self.isInterruptionRequested() and time.monotonic()<deadline:
                 start=time.monotonic()
                 try:
-                    with Monitor(self.host) as m:result=session.tick(m)
+                    try:requested=self.mode_requests.get_nowait()
+                    except queue.Empty:requested=None
+                    with Monitor(self.host) as m:result=session.tick(m,mode_request=requested)
                 except (OSError,DebugError) as exc:
                     # A title switch may interrupt an in-flight read. Only
                     # resume automatically when a fresh monitor confirms
@@ -127,7 +130,7 @@ class DebuggerTab(W.QWidget):
         self.memory_profile=None;self.memory_path=None;self.memory_host=None;self.pending_checkpoint=None
         self.configuration_path=None
         v=W.QVBoxLayout(self)
-        info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. Normal diagnostics are read-only. The optional reviewed overlay heartbeat writes only its dedicated sequence word. No general memory writes, execution control or arbitrary commands. Stage probes and arena sampling allow bounded reads of validated code and known static slots only.")
+        info=W.QLabel("Read-only XBDM connection to your own debug-enabled original Xbox (TCP 731). Retail consoles without a compatible monitor are unsupported. Normal diagnostics are read-only. Reviewed live overlay control writes only the dedicated heartbeat or mode command word. No general memory writes, execution control or arbitrary commands. Stage probes and arena sampling allow bounded reads of validated code and known static slots only.")
         info.setWordWrap(True);v.addWidget(info)
         row=W.QHBoxLayout();self.host=W.QLineEdit();self.host.setPlaceholderText("Local Xbox IPv4 address");row.addWidget(self.host)
         self.connect_btn=W.QPushButton("Inspect console");self.connect_btn.clicked.connect(self.inspect);row.addWidget(self.connect_btn);v.addLayout(row)
@@ -144,7 +147,7 @@ class DebuggerTab(W.QWidget):
         row=W.QHBoxLayout();row.addWidget(W.QLabel("Live overlay"))
         self.live_mode=W.QComboBox();self.live_mode.addItems(["None","Basic","Advanced"]);self.live_mode.setEnabled(False);row.addWidget(self.live_mode)
         self.live_apply=W.QPushButton("Apply now");self.live_apply.setEnabled(False);self.live_apply.clicked.connect(self.apply_live_mode);row.addWidget(self.live_apply)
-        self.live_status=W.QLabel("Not connected");row.addWidget(self.live_status,1);v.addLayout(row)
+        self.live_status=W.QLabel("Not connected");self.live_identity=None;row.addWidget(self.live_status,1);v.addLayout(row)
         self.overlay_read_btn=W.QPushButton("Check whether overlay is executing (read-only)…");self.overlay_read_btn.clicked.connect(self.read_overlay);v.addWidget(self.overlay_read_btn)
         self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
@@ -157,7 +160,7 @@ class DebuggerTab(W.QWidget):
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
     def apply_live_mode(self):
         if self.worker and self.live_apply.isEnabled():
-            self.worker.request_overlay_mode(self.live_mode.currentIndex());self.live_status.setText("Awaiting game acknowledgement")
+            self.worker.request_overlay_mode(self.live_mode.currentIndex(),self.live_identity);self.live_status.setText("Awaiting game acknowledgement")
     def busy(self):return self.worker is not None
     def select_configuration(self):
         if self.busy():return
@@ -197,7 +200,7 @@ class DebuggerTab(W.QWidget):
         if w:w.deleteLater()
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True)
-        self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected")
+        self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected");self.live_identity=None
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -284,7 +287,7 @@ class DebuggerTab(W.QWidget):
         root,ok=W.QInputDialog.getText(self,"Deployed combined game","Enter exact console game root (for example D:\\\\ or E:\\\\Games\\\\Game):")
         if not ok:return
         choice=W.QMessageBox.question(self,"Follow game diagnostics",
-            "Connect to your own debug-enabled Xbox running the selected combined game. Verify the reported running path, local probe code and remote INI for each observed executable. Save local per-executable snapshots for up to 30 minutes. Enable reviewed red/green heartbeat writes as well? Yes enables only verified dedicated mailbox writes; No keeps this session read-only.",
+            "Connect to your own debug-enabled Xbox running the selected combined game. Verify the reported running path, local probe code and remote INI for each observed executable. Save local per-executable snapshots for up to 30 minutes. Enable reviewed live overlay control and red/green heartbeat writes? Yes permits only verified dedicated mailbox writes; No keeps this session read-only.",
             W.QMessageBox.Yes|W.QMessageBox.No|W.QMessageBox.Cancel,W.QMessageBox.No)
         if choice==W.QMessageBox.Cancel:return
         self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
@@ -391,6 +394,12 @@ class DebuggerTab(W.QWidget):
             return
         self.snapshot=result
         if result.get("schema")=="xbetune-multi-live-v1":
+            control=result.get("overlay_control");identity=(result.get("relative_xbe"),result.get("patched_sha256"))
+            if control and control.get("status")!="changing" and result.get("status")=="observed":
+                if identity!=self.live_identity and control.get("applied_mode") in (0,1,2):self.live_mode.setCurrentIndex(control["applied_mode"])
+                self.live_identity=identity;self.live_mode.setEnabled(True);self.live_apply.setEnabled(True)
+                self.live_status.setText(str(identity[0])+" · "+(["None","Basic","Advanced"][control["applied_mode"]] if control.get("applied_mode") in (0,1,2) else "awaiting hook")+(" · pending" if control.get("status")=="pending" else ""))
+            else:self.live_identity=None;self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("No live mode available")
             self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-surface-probe-prepared-v1":
             self.out.setPlainText("Separate copy prepared. Run the matching executable on your test Xbox and use Read stage probe from running Xbox to select its local .xbetune-probe.json.\n\n"+json.dumps(result,indent=2));return

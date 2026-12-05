@@ -325,7 +325,9 @@ class AutomaticWindow(W.QMainWindow):
                 self.title.setText(tr("Testing overlay — separate diagnostic copy"))
                 self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames. Advanced: MS and the 24-sample graph measure presentation intervals (graph clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL is null returns at a selected allocator, capped at 999, not all game failures. Dashes indicate unavailable data. CPU usage is not yet measured."))
                 self.button("Overlay visible and game works",lambda:self.record("works",overlay_visibility="visible"))
-                self.button("Game runs but overlay is missing",lambda:self.record("distorted",overlay_visibility="missing"))
+                if c.get("overlay_status",{}).get("requested")=="none":
+                    self.button("Game runs with overlay intentionally hidden",lambda:self.record("works"))
+                else:self.button("Game runs but overlay is missing",lambda:self.record("distorted",overlay_visibility="missing"))
                 self.button("Report a problem…",self.choose_failure)
                 return
             self.result_controls()
@@ -503,12 +505,14 @@ class AutomaticWindow(W.QMainWindow):
             mode.addItem(tr(label),key);mode.setItemData(mode.count()-1,tr(detail),C.Qt.ItemDataRole.ToolTipRole)
         mode.setCurrentIndex(max(0,mode.findData(s.get("overlay_preference","none"))))
         heartbeat=W.QCheckBox(tr("PC debugger red/green indicator"))
-        heartbeat.setChecked(s.get("overlay_heartbeat") is True);heartbeat.setEnabled(mode.currentData()!="none")
+        heartbeat.setChecked(s.get("overlay_heartbeat") is True)
+        hidden=W.QCheckBox(tr("Allow remote overlay control while starting hidden"));hidden.setChecked(s.get("overlay_remote_when_hidden") is True)
+        hidden.setVisible(mode.currentData()=="none");heartbeat.setEnabled(mode.currentData()!="none" or hidden.isChecked())
         def changed(*_):
-            key=mode.currentData();heartbeat.setEnabled(key!="none")
-            s["overlay_preference"]=key;s["overlay_heartbeat"]=key!="none" and heartbeat.isChecked();P.save(self.folder,s)
-        mode.currentIndexChanged.connect(changed);heartbeat.toggled.connect(changed)
-        form.addRow(tr("Overlay"),mode);form.addRow("",heartbeat)
+            key=mode.currentData();hidden.setVisible(key=="none");active=key!="none" or hidden.isChecked();heartbeat.setEnabled(active)
+            s["overlay_preference"]=key;s["overlay_remote_when_hidden"]=hidden.isChecked();s["overlay_heartbeat"]=active and heartbeat.isChecked();P.save(self.folder,s)
+        mode.currentIndexChanged.connect(changed);heartbeat.toggled.connect(changed);hidden.toggled.connect(changed)
+        form.addRow(tr("Overlay"),mode);form.addRow("",hidden);form.addRow("",heartbeat)
         if s["phase"]=="baseline":
             fallback=W.QCheckBox(tr("Allow lower-detail scaling only as last resort"))
             fallback.setChecked(s.get("allow_scaled_output") is True)
@@ -576,7 +580,7 @@ class AutomaticWindow(W.QMainWindow):
         dialog=W.QDialog(self);dialog.setWindowTitle(tr("Advanced diagnostic controls"))
         layout=W.QVBoxLayout(dialog)
         from .overlay_choices import OPTIONS
-        mode=W.QComboBox();mode.addItem(tr(OPTIONS[1][1]),"basic");mode.addItem(tr(OPTIONS[2][1]),"advanced")
+        mode=W.QComboBox();mode.addItem(tr("None (start hidden, remotely enable)"),"none");mode.addItem(tr(OPTIONS[1][1]),"basic");mode.addItem(tr(OPTIONS[2][1]),"advanced");mode.setCurrentIndex(1)
         heartbeat=W.QCheckBox(tr("Show red/green PC debugger connection"))
         ledger=W.QCheckBox(tr("Include continuous graphics-resource memory tracking"))
         layout.addWidget(mode);layout.addWidget(heartbeat);layout.addWidget(ledger)
@@ -595,7 +599,7 @@ class AutomaticWindow(W.QMainWindow):
             radio=W.QRadioButton(tr(label));self.overlay_group.addButton(radio,i);layout.addWidget(radio)
             radio.setToolTip(tr(detail))
             if mode=="none":radio.setChecked(True)
-        hint=W.QLabel(tr("No overlay is the clean test. Basic and Advanced make separate experimental copies; unsupported games keep the clean test unchanged."))
+        hint=W.QLabel(tr("None can be a clean test or an explicitly prepared hidden live overlay. Unsupported games keep the clean test unchanged."))
         hint.setWordWrap(True);layout.addWidget(hint)
         heartbeat=W.QCheckBox(tr("Show red/green PC debugger connection"));heartbeat.setEnabled(False);layout.addWidget(heartbeat)
         button=W.QPushButton(tr("Prepare selected overlay copy…"));button.setEnabled(False)
@@ -605,15 +609,15 @@ class AutomaticWindow(W.QMainWindow):
         button.clicked.connect(lambda:self.prepare_overlay(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked()))
         layout.addWidget(button);button.setVisible(not multi)
         ledger=W.QCheckBox(tr("Include continuous graphics-resource memory tracking"));ledger.setEnabled(False);layout.addWidget(ledger)
-        shared=W.QPushButton(tr("Prepare shared INI + overlay diagnostic controls…"));shared.setEnabled(False)
+        shared=W.QPushButton(tr("Prepare shared INI + overlay diagnostic controls…"));shared.setEnabled(True)
         def change_shared(i,on):
-            if on:shared.setEnabled(i!=0);ledger.setEnabled(i!=0)
+            if on:shared.setEnabled(True);ledger.setEnabled(True)
         self.overlay_group.idToggled.connect(change_shared)
         shared.clicked.connect(lambda:self.prepare_shared_diagnostics(OPTIONS[self.overlay_group.checkedId()][0],heartbeat.isChecked(),ledger.isChecked()))
         layout.addWidget(shared);self.actions.addWidget(panel)
 
     def prepare_shared_diagnostics(self,mode,heartbeat=False,ledger=False):
-        if self.busy() or not self.session or mode=="none":return
+        if self.busy() or not self.session:return
         from uuid import uuid4
         if W.QMessageBox.question(self,tr("Separate diagnostic controls"),
             tr("Create four separate executable controls (clean, storage only, INI diagnostics, combined overlay) using a shared 32 KiB reservation? XBETune requires a unique conventional initialization and presentation path. Complete game folders or verified discs will be prepared when the original game is available. This can require space for four copies. This is a reviewed experiment, not a verified HD patch. Your active clean test remains unchanged."))!=W.QMessageBox.Yes:return
@@ -649,9 +653,11 @@ class AutomaticWindow(W.QMainWindow):
         G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(out)))
 
     def prepare_overlay(self,mode,heartbeat=False):
-        if self.busy() or not self.session or mode=="none":return
+        if self.busy() or not self.session:return
         if W.QMessageBox.question(self,tr("Optional testing overlay"),tr("Prepare a separate overlay copy? The rendering hook and overhead require hardware testing. The clean patch is preserved; you will return to it after reporting. If the game is unsupported no overlay is installed."))==W.QMessageBox.Yes:
-            self.start_worker("overlay_checkout",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),mode,heartbeat),self.advanced_result)
+            session=copy.deepcopy(self.session)
+            if mode=="none":session["overlay_remote_when_hidden"]=True
+            self.start_worker("overlay_checkout",(self.folder,session,configured("xdvdfs"),configured("xverter"),mode,heartbeat),self.advanced_result)
 
     def restore_no_overlay(self):
         if self.busy() or not self.session:return
