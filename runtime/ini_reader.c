@@ -389,12 +389,12 @@ int xbt_load_standard_debug(const xbt_kernel_memory *k,const unsigned char *blob
 #define XBT_STREAM_SCRATCH (MAX_LINE+XBT_STREAM_CHUNK)
 typedef struct {
     u32 seen,active,found,bad;
-    u32 values[5];
+    u32 values[11];
 } xbt_stream_profile;
 
 static int xbt_stream_line(xbt_stream_profile *p,const char *line,u32 n,const char *section,u32 key_count) {
-    static const char *const keys[5]={"cpu_hz","ram_mb","gpu_hz","timing_mode","overlay_enabled"};
-    static const u32 limits[5]={2000000000u,256u,1000000000u,2u,1u};
+    static const char *const keys[11]={"cpu_hz","ram_mb","gpu_hz","timing_mode","overlay_enabled","show_fps","show_memory","show_frame_time","show_framebuffer","show_allocator_failures","show_debugger_status"};
+    static const u32 limits[11]={2000000000u,256u,1000000000u,2u,1u,1u,1u,1u,1u,1u,1u};
     u32 a=0,b=n,k,e,i,v;
     while(a<b && space(line[a]))a++;
     while(b>a && space(line[b-1]))b--;
@@ -410,7 +410,7 @@ static int xbt_stream_line(xbt_stream_profile *p,const char *line,u32 n,const ch
     while(k<b && line[k]!='=')k++;
     if(k==b)return 0;
     e=k;while(e>a && space(line[e-1]))e--;
-    for(i=0;i<key_count;i++)if(eq(line+a,e-a,keys[i],length(keys[i],16)))break;
+    for(i=0;i<key_count;i++)if(eq(line+a,e-a,keys[i],length(keys[i],32)))break;
     if(i==key_count)return 1;
     if(p->found&(1u<<i))return 0;
     k++;while(k<b && space(line[k]))k++;
@@ -430,15 +430,16 @@ static int xbt_stream_line(xbt_stream_profile *p,const char *line,u32 n,const ch
 
 static int xbt_stream_hardware(const xbt_kernel *k,const unsigned char *blob,u32 blob_len,
                               char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,
-                              xbt_hardware *out,u32 *bytes_read,u32 *crc_out,u32 *overlay_enabled) {
+                              xbt_hardware *out,u32 *bytes_read,u32 *crc_out,u32 *overlay_enabled,u32 *metrics) {
     xbt_string name;xbt_object obj;xbt_io io;xbt_large pos;
-    xbt_stream_profile p={0,0,0,0,{0,0,0,0,0}};
+    xbt_stream_profile p={0,0,0,0,{0}};
     void *handle=0;
     u32 count=0,crc=0xffffffffu,n,status,ok=0,line_len=0,previous_cr=0,calls=0;
     char *chunk;
     const char *section;
     *bytes_read=0;*crc_out=0;xbt_stock_hardware(out);
     if(overlay_enabled)*overlay_enabled=0;
+    if(metrics)*metrics=0;
     if(!k || !k->image || !k->open || !k->read || !k->close || !k->irql ||
        !path || !scratch || scratch_capacity!=XBT_STREAM_SCRATCH ||
        path_capacity<2 || path_capacity>2049 || k->irql()!=0)return 0;
@@ -472,7 +473,7 @@ static int xbt_stream_hardware(const xbt_kernel *k,const unsigned char *blob,u32
             if(previous_cr && ch!='\n'){p.bad=1;continue;}
             previous_cr=(ch=='\r');
             if(ch=='\n'){
-                if(!xbt_stream_line(&p,scratch,line_len,section,overlay_enabled?5u:4u))p.bad=1;
+                if(!xbt_stream_line(&p,scratch,line_len,section,metrics?11u:overlay_enabled?5u:4u))p.bad=1;
                 line_len=0;
             }else if(!ch || (ch<32 && ch!='\t' && ch!='\r') || ch>126 || line_len>=MAX_LINE){
                 p.bad=1;
@@ -483,8 +484,8 @@ static int xbt_stream_hardware(const xbt_kernel *k,const unsigned char *blob,u32
     status=k->close(handle);
     if(!ok || status!=0)return 0;
     *bytes_read=count;*crc_out=crc^0xffffffffu;
-    if(previous_cr || p.bad || (line_len && !xbt_stream_line(&p,scratch,line_len,section,overlay_enabled?5u:4u)) ||
-       p.seen!=1 || p.found!=(overlay_enabled?31u:15u))return 0;
+    if(previous_cr || p.bad || (line_len && !xbt_stream_line(&p,scratch,line_len,section,metrics?11u:overlay_enabled?5u:4u)) ||
+       p.seen!=1 || p.found!=(metrics?2047u:overlay_enabled?31u:15u))return 0;
     if((p.values[0] && p.values[0]<100000000u) ||
        (p.values[1] && p.values[1]!=64 && p.values[1]!=128 && p.values[1]!=256) ||
        (p.values[2] && p.values[2]<100000000u) ||
@@ -494,6 +495,7 @@ static int xbt_stream_hardware(const xbt_kernel *k,const unsigned char *blob,u32
     out->gpu_hz=p.values[2]?p.values[2]:XBT_STOCK_GPU_HZ;
     out->timing_mode=p.values[3];
     if(overlay_enabled)*overlay_enabled=p.values[4];
+    if(metrics){u32 i;for(i=0;i<6;i++)*metrics|=p.values[5+i]<<i;}
     return 1;
 }
 
@@ -502,7 +504,7 @@ int xbt_load_standard_debug_stream(const xbt_kernel_memory *k,const unsigned cha
     xbt_hardware v;xbt_memory m;u32 count,crc;
     int ok;
     if(!k || !out)return 0;
-    ok=xbt_stream_hardware(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v,&count,&crc,0);
+    ok=xbt_stream_hardware(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v,&count,&crc,0,0);
     out[0]=count;
     out[2]=(u32)xbt_memory_budget(k->query,k->core.irql,v.ram_mb,0,&m);
     out[3]=m.total_pages;out[4]=m.available_pages;
@@ -519,12 +521,30 @@ int xbt_load_standard_debug_overlay(const xbt_kernel_memory *k,const unsigned ch
     xbt_hardware v;xbt_memory m;u32 count,crc,enabled=0;
     int ok;
     if(!k || !out)return 0;
-    ok=xbt_stream_hardware(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v,&count,&crc,&enabled);
+    ok=xbt_stream_hardware(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v,&count,&crc,&enabled,0);
     out[0]=count;
     out[2]=(u32)xbt_memory_budget(k->query,k->core.irql,v.ram_mb,0,&m);
     out[3]=m.total_pages;out[4]=m.available_pages;
     out[5]=v.cpu_hz;out[6]=v.ram_mb;out[7]=v.gpu_hz;out[8]=v.timing_mode;
     out[9]=crc;out[10]=0x33444258u;
     out[11]=(ok && enabled==1u)?1u:0u;
+    return ok;
+}
+
+/* V4 extends the immutable startup configuration by a six-bit metric mask.
+ * No INI reads or allocations occur on the presentation path. */
+int xbt_load_standard_debug_metrics(const xbt_kernel_memory *k,const unsigned char *blob,u32 blob_len,
+                                    char *path,u32 path_capacity,char *scratch,u32 scratch_capacity,u32 *out) {
+    xbt_hardware v;xbt_memory m;u32 count,crc,enabled=0,metrics=0;
+    int ok;
+    if(!k || !out)return 0;
+    ok=xbt_stream_hardware(&k->core,blob,blob_len,path,path_capacity,scratch,scratch_capacity,&v,&count,&crc,&enabled,&metrics);
+    out[0]=count;
+    out[2]=(u32)xbt_memory_budget(k->query,k->core.irql,v.ram_mb,0,&m);
+    out[3]=m.total_pages;out[4]=m.available_pages;
+    out[5]=v.cpu_hz;out[6]=v.ram_mb;out[7]=v.gpu_hz;out[8]=v.timing_mode;
+    out[9]=crc;out[10]=0x34444258u;
+    out[11]=(ok && enabled==1u)?1u:0u;
+    out[12]=ok?metrics:0u;
     return ok;
 }

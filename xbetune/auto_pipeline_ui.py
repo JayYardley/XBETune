@@ -54,7 +54,7 @@ class PipelineWorker(C.QThread):
                     from .patch_config import choose_name
                     with P.source_game(session["source"],packer,converter) as (original,media):
                         P.checked_source(session,original);ini_name=choose_name(media)
-                result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,ledger=ledger,ini_overlay=True,
+                result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,ledger=ledger,ini_overlay=True,metric_controls=True,
                     helper=str(settings().value("xploder_path","")),
                     relative_xbe=current.get("configuration_path") or "default.xbe",
                     ini_name=ini_name,hardware=scoped_values(current.get("configuration"),current.get("configuration_path") or "default.xbe",meta["source_sha256"],session["hardware"]),reviewed=True,
@@ -636,6 +636,8 @@ class AutomaticWindow(W.QMainWindow):
                 message+="\n"+member["path"]+": "+member["status"]+" "+member.get("reason","")
         if result.get("ini_overlay_control"):
             message+="\n\n"+tr("Combined XBE reads overlay_enabled=1 or 0 in its own runtime section at startup. Edit the deployed INI, then restart the title. Missing/invalid settings hide the overlay.")
+        if result.get("metric_controls"):
+            message+="\n\n"+tr("Individual show_fps, show_memory, show_frame_time, show_framebuffer, show_allocator_failures and show_debugger_status settings are available in the generated INI. Restart the title after editing.")
         if result.get("ledger_unavailable_reason"):
             message+="\n\n"+tr("Optional surface ledger not installed: ")+result["ledger_unavailable_reason"]
         for row in media.get("controls",[]):

@@ -58,7 +58,7 @@ def memory_context(initial,overlay,ledger):
 class ReviewedHeartbeat:
     def __init__(self, parent, candidate, analysis, *, call, cave, state, clear,
                  width, height, mode, console_path, reviewed=False,
-                 origin_x=16, origin_y=16, scale=2, ledger_review=None, heartbeat=True, observability=False, gate_va=None):
+                 origin_x=16, origin_y=16, scale=2, ledger_review=None, heartbeat=True, observability=False, gate_va=None, metrics_va=None):
         if reviewed is not True:
             raise DebugError("Explicit review and heartbeat opt-in required")
         if not isinstance(parent,Xbe) or not isinstance(candidate,Xbe):
@@ -66,7 +66,7 @@ class ReviewedHeartbeat:
         self.console_path=validated_console_path(console_path,".xbe")
         # Regenerate all bytes and hook identities from the local clean XBE.
         recs=C.recipes(parent,analysis,call,cave,state,clear,origin_x,origin_y,
-                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,gate_va=gate_va)
+                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va)
         trial=checked_session(parent,recs)
         self.ledger_state=None
         ledger_recs=[]
@@ -128,7 +128,7 @@ class ReviewedHeartbeat:
             raise DebugError("Invalid reviewed target")
         analysis=Analyzer(parent,learn=False,cancel=cancel).run()
         if cancel():raise DebugError("Cancelled")
-        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,gate_va=info.get("overlay_gate_va"),**fields)
+        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,gate_va=info.get("overlay_gate_va"),metrics_va=info.get("overlay_metrics_va"),**fields)
         # Shared diagnostic export includes a separately validated standard
         # runtime manifest. Bind its exact code and immutable descriptor.
         from pathlib import Path
@@ -143,7 +143,7 @@ class ReviewedHeartbeat:
         if manifest.exists():
             from .runtime_readback import load
             m,sigs,n=load(manifest)
-            if (m["patched_sha256"]!=obj.candidate_sha256 or n not in (48,52) or m.get("overlay_enabled_va")!=info.get("overlay_gate_va") or
+            if (m["patched_sha256"]!=obj.candidate_sha256 or n not in (48,52,56) or m.get("overlay_enabled_va")!=info.get("overlay_gate_va") or m.get("overlay_metrics_va")!=info.get("overlay_metrics_va") or
                 root.joinpath(*m["configuration"]["path"].split("/")).resolve()!=path.resolve()):
                 raise DebugError("Shared runtime manifest differs from heartbeat candidate")
             obj.runtime_state=m["state_va"];obj.runtime_version=m.get("standard_debug_version",1);obj.runtime_size=n

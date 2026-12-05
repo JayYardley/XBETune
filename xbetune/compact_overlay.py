@@ -57,6 +57,18 @@ def labels(x,y,s,mode="basic"):
         result+=label_rects("MS",x+2*s,y+(4*STRIP_HEIGHT+1)*s,s)
     return result
 
+def metric_bit(source):
+    return {FPS:1,FREE:2,TOTAL:2,MINIMUM:2,FRAME_MS:4,FB_EST:8,FAIL:16}.get(source,0)
+
+def metric_labels(x,y,s,mode):
+    groups=[(0,label_rects("XBETUNE",x+2*s,y+9*s,s)),(1,label_rects("FPS",x+34*s,y+s,s)),(2,label_rects("FREE",x+65*s,y+s,s))]
+    if mode=="advanced":
+        for i,pair in enumerate(((("RAM",2),("MIN",2)),(("MS",4),("CPU",0)),(("FBEST",8),("FAIL",16))),1):
+            for col,(label,bit) in enumerate(pair):
+                if bit:groups.append((bit,label_rects(label,x+(34+31*col)*s,y+(i*STRIP_HEIGHT+1)*s,s)))
+        groups.append((4,label_rects("MS",x+2*s,y+(4*STRIP_HEIGHT+1)*s,s)))
+    return groups
+
 def initial_state(x,y,s,mode="basic",*,fb_est=None,heartbeat=False,observability=False):
     fixed=labels(x,y,s,mode)
     initial=struct.pack("<8I",0,0,0,0,0,0xffffffff,0xffffffff,len(fixed))
@@ -81,7 +93,7 @@ def heartbeat_rects(x,y,s):
 def heartbeat_offset(x,y,s,mode):
     return len(initial_state(x,y,s,mode))
 
-def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode):
+def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va=None):
     """Observe one dedicated sequence word with guest-clock expiry.
 
     The producer may only write HB_SEQ. The other words are guest-owned.
@@ -123,17 +135,21 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode):
     c.emit(b"\xa1"+a(HB_SEQ)+b"\xa3"+a(HB_SEEN))
     setword(HB_CLOCK,0);setword(HB_STATUS,0)
     c.label("hb_color")
+    if metrics_va is not None:
+        c.emit(b"\xf7\x05"+u32(metrics_va)+u32(32));c.jump(b"\x0f\x84","hb_hidden")
     c.emit(b"\xb8"+u32(HEARTBEAT_OFFLINE)+b"\x83\x3d"+a(HB_STATUS)+b"\x01")
     c.jump(b"\x0f\x85","hb_draw")
     c.emit(b"\xb8"+u32(HEARTBEAT_CONNECTED))
     c.label("hb_draw")
     c.emit(b"\x6a\x00\x6a\x00\x50\x68"+u32(flags)+b"\x68"+u32(base+HEARTBEAT_WORDS*4)+b"\x68"+u32(len(heartbeat_rects(x,y,scale))))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
+    if metrics_va is not None:c.label("hb_hidden")
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None):
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None):
+    if metrics_va is not None and (gate_va is None or metrics_va!=gate_va+4):raise PatchError("Invalid metric control location")
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
     sources=mode_sources(mode);h=header(mode)
-    fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[]
+    fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[];label_tables=[]
     def addr(k):return u32(state+k)
     def mov(k,n):c.emit(b"\xc7\x05"+addr(k)+u32(n))
     c.emit(b"\x9c\x60\xfc\xb8\x01\x00\x00\x00\x87\x05"+addr(LOCK)+b"\x85\xc0")
@@ -141,6 +157,10 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     if observability:
         obs=state+observation_offset(x,y,scale,mode,heartbeat)
         c.emit(b"\xff\x05"+u32(obs))  # acquired entry, modulo 2^32
+    if metrics_va is not None:
+        # Do not construct the first rectangle cache before the immutable
+        # startup mask is published. Passive sampling continues afterward.
+        c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02");c.jump(b"\x0f\x85","unlock")
     # Cache the validated frequency, or stop sampling if unavailable.
     c.emit(b"\xa1"+addr(FREQ)+b"\x83\xf8\xff")
     c.jump(b"\x0f\x84","draw")
@@ -211,11 +231,26 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         c.emit(b"\xb8"+u32(999))
         c.label("failure_value");c.emit(b"\xa3"+addr(FAIL))
         c.label("failure_ready")
-    mov(COUNT,fixed)
-    c.emit(b"\xbf"+u32(state+h+fixed*16)+b"\xfc")
+    if metrics_va is None:
+        mov(COUNT,fixed)
+        c.emit(b"\xbf"+u32(state+h+fixed*16)+b"\xfc")
+    else:
+        # Rebuild one compact rectangle list; each immutable label group
+        # resides in the injected code table, never in overwritten cache.
+        mov(COUNT,0);c.emit(b"\xbf"+u32(state+h)+b"\xfc")
+        for i,(bit,rects) in enumerate(metric_labels(x,y,scale,mode)):
+            if bit:
+                c.emit(b"\xf7\x05"+u32(metrics_va)+u32(bit));c.jump(b"\x0f\x84","label_skip"+str(i))
+            c.emit(b"\xbe");label_tables.append((len(c.data),rects));c.emit(bytes(4))
+            c.emit(b"\xb9"+u32(len(rects)*4)+b"\xf3\xa5\x81\x05"+addr(COUNT)+u32(len(rects)))
+            if bit:c.label("label_skip"+str(i))
     # All digits share one compact table. Per-digit origins are loaded
     # after division; EBX and EDX survive the local append helper.
     for row,source in enumerate(sources):
+        if metrics_va is not None:
+            bit=metric_bit(source)
+            if bit==0:continue # CPU has no real measurement yet.
+            c.emit(b"\xf7\x05"+u32(metrics_va)+u32(bit));c.jump(b"\x0f\x84","metric_skip"+str(row))
         for col,div in enumerate((100,10,1)):
             tag=f"{row}_{col}"
             c.emit(b"\xa1"+addr(source)+b"\x83\xf8\xff")
@@ -228,7 +263,10 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.emit(b"\x6b\xc0"+bytes([ENTRY])+b"\x05");tables.append(len(c.data));c.emit(bytes(4))
             ox,oy=origin(x,y,scale,row,col)
             c.emit(b"\x89\xc6\xbb"+u32(ox)+b"\xba"+u32(oy));c.jump(b"\xe8","append")
+        if metrics_va is not None:c.label("metric_skip"+str(row))
     if mode=="advanced":
+        if metrics_va is not None:
+            c.emit(b"\xf7\x05"+u32(metrics_va)+u32(4));c.jump(b"\x0f\x84","graph_skip")
         # Last 24 presentation intervals, refreshed with numeric geometry.
         # Graph scale: 4 ms/pixel, clipped at 100 ms. Missing samples blank.
         bottom=y+(4*STRIP_HEIGHT+25)*scale
@@ -243,6 +281,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             left=x+(24+3*i)*scale
             c.emit(b"\xb8"+u32(left)+b"\xab\x89\xd0\xab\xb8"+u32(left+2*scale)+b"\xab\xb8"+u32(bottom)+b"\xab\xff\x05"+addr(COUNT))
             c.label(label)
+        if metrics_va is not None:c.label("graph_skip")
     c.label("draw")
     if gate_va is not None:
         if type(gate_va)!=int or gate_va%4 or not 0x10030<=gate_va<=0x7ffffffc:raise PatchError("Invalid startup visibility gate")
@@ -255,7 +294,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if observability:c.emit(b"\xff\x05"+u32(obs+8))
-    if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode)
+    if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va)
     if gate_va is not None:c.label("unlock")
     mov(LOCK,0)
     c.label("done");c.emit(b"\x61\x9d\xe9")
@@ -272,6 +311,9 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     for digit in range(11):
         rects=glyph_rects(digit,0,0,scale)
         result.extend(bytes([len(rects)])+b"".join(bytes(r) for r in rects)+bytes((7-len(rects))*4))
+    for off,rects in label_tables:
+        struct.pack_into("<I",result,off,cave+len(result))
+        result.extend(b"".join(struct.pack("<4i",*r) for r in rects))
     max_code,max_state=LIMITS[mode]
     if len(result)>max_code or len(initial_state(x,y,scale,mode,heartbeat=heartbeat,observability=observability))>max_state:raise PatchError("Overlay budget exceeded")
     return bytes(result),instructions
@@ -344,14 +386,14 @@ def allocator_candidate(x,res):
         except PatchError:continue
     return None
 
-def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None):
+def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None,metrics_va=None):
     site,old,target,callee,slots=identity(x,res,multiple=observability)
     from .overlay_hooks import presentation_group
     group=presentation_group(x,res,multiple=observability)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va)
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va)
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -367,9 +409,9 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     spans.extend((a,5) for a,_,_ in group[1:])
     if allocator:spans.extend([(allocator[0],6),(allocator[1],4)])
     if gate_va is not None:
-        g=x.section_of_va(gate_va-48)
-        if not g or g.executable or not g.writable or x.section_of_va(gate_va)!=g or x.read_va(gate_va-48,52)!=bytes(52):raise PatchError("Startup gate storage differs")
-        spans.append((gate_va-48,52))
+        g=x.section_of_va(gate_va-48);n=56 if metrics_va is not None else 52
+        if not g or g.executable or not g.writable or x.section_of_va(gate_va)!=g or x.read_va(gate_va-48,n)!=bytes(n):raise PatchError("Startup gate storage differs")
+        spans.append((gate_va-48,n))
     for i,(va,n) in enumerate(spans):
         sec=x.section_of_va(va)
         if not sec or not sec.flags&2 or va+n>sec.vaddr+min(sec.vsize,sec.raw_size) or (i==2 and sec.executable):raise PatchError("Requires disjoint preloaded code and writable data")

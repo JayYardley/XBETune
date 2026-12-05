@@ -40,7 +40,7 @@ def load(path):
     source=P.hash_value(m["source_sha256"])
     patched=P.hash_value(m["patched_sha256"])
     version=m.get("standard_debug_version",0)
-    scratch_bytes=R.STANDARD_STREAM_SCRATCH if version in (2,3) else SCRATCH
+    scratch_bytes=R.STANDARD_STREAM_SCRATCH if version in (2,3,4) else SCRATCH
     if d["source_sha256"]!=source or m.get("scratch_bytes")!=scratch_bytes:
         raise DebugError("Runtime manifest identity differs")
     xfile=p.parent
@@ -53,7 +53,7 @@ def load(path):
     if x.sha256()!=patched:raise DebugError("Exported XBE checksum differs")
     state,call,code,target=(m[k] for k in ("state_va","call_va","code_va","original_call_target"))
     timing="timing_va" in m
-    standard=version in (1,2,3)
+    standard=version in (1,2,3,4)
     if "standard_debug_version" in m and not standard:raise DebugError("Unsupported standard debug ABI")
     memory="memory_success_va" in m
     if standard and (timing or not memory):raise DebugError("Invalid standard diagnostic capabilities")
@@ -62,8 +62,9 @@ def load(path):
         raise DebugError("Runtime probe kind differs")
     if state%4 or m.get("load_success_va")!=state+8 or m.get("ini_bytes_va" if standard else "timing_value_va" if timing else "enabled_va")!=state+4:
         raise DebugError("Runtime state layout differs")
-    prefix=52 if version==3 else 48 if standard else 24 if memory else 12
-    if version==3 and m.get("overlay_enabled_va")!=state+48:raise DebugError("Invalid overlay gate layout")
+    prefix=56 if version==4 else 52 if version==3 else 48 if standard else 24 if memory else 12
+    if version in (3,4) and m.get("overlay_enabled_va")!=state+48:raise DebugError("Invalid overlay gate layout")
+    if version==4 and m.get("overlay_metrics_va")!=state+52:raise DebugError("Invalid overlay metric layout")
     if standard and (m.get("telemetry_bytes")!=prefix or any(m.get(k)!=state+v for k,v in (("hardware_values_va",24),("ini_crc32_va",40),("debug_magic_va",44)))):
         raise DebugError("Standard diagnostic layout differs")
     if memory and any(m.get(k)!=state+v for k,v in (("memory_success_va",12),("total_pages_va",16),("available_pages_va",20))):
@@ -115,7 +116,7 @@ def load(path):
 
 
 def decode_state(raw,timing=False,memory=False,divisor=None,standard=False,standard_version=1):
-    expected=52 if standard and standard_version==3 else 48 if standard else 24 if memory else 12
+    expected=56 if standard and standard_version==4 else 52 if standard and standard_version==3 else 48 if standard else 24 if memory else 12
     if len(raw)!=expected:raise DebugError("Short runtime state")
     state,value,success,*extra=struct.unpack("<"+"I"*(expected//4),raw)
     if state not in (0,1,2) or success not in (0,1):raise DebugError("Unrecognized runtime state")
@@ -126,13 +127,18 @@ def decode_state(raw,timing=False,memory=False,divisor=None,standard=False,stand
     if state!=2:return out
     if standard:
         ok,total,available,cpu,ram,gpu,mode,crc,magic=extra[:9]
-        capacity=R.STANDARD_STREAM_MAX_BYTES if standard_version in (2,3) else R.CURRENT_READER_BYTES
-        expected_magic={1:0x31444258,2:0x32444258,3:0x33444258}.get(standard_version)
-        if standard_version==3:
+        capacity=R.STANDARD_STREAM_MAX_BYTES if standard_version in (2,3,4) else R.CURRENT_READER_BYTES
+        expected_magic={1:0x31444258,2:0x32444258,3:0x33444258,4:0x34444258}.get(standard_version)
+        if standard_version in (3,4):
             enabled=extra[9]
             if enabled not in (0,1) or (enabled and not success):raise DebugError("Invalid overlay visibility state")
             out["diagnostic_enabled"]=bool(enabled)
             out["overlay_enabled_at_startup"]=bool(enabled)
+        if standard_version==4:
+            from .overlay_metrics import decode_mask
+            mask=extra[10]
+            if mask>63 or (mask and not success):raise DebugError("Invalid runtime metric mask")
+            out["overlay_metrics_at_startup"]=decode_mask(mask)
         if magic!=expected_magic or not 0<=value<=capacity or (not value and (crc or success)):
             raise DebugError("Invalid standard diagnostic state")
         profile=H.validate(dict(cpu_hz=cpu,ram_mb=ram,gpu_hz=gpu,timing_mode=mode))
@@ -162,7 +168,7 @@ def decode_state(raw,timing=False,memory=False,divisor=None,standard=False,stand
 
 def capture(path,monitor):
     m,signatures,size=load(path)
-    d=m["configuration"];timing="timing_va" in m;standard=size in (48,52);memory=size in (24,48,52)
+    d=m["configuration"];timing="timing_va" in m;standard=size in (48,52,56);memory=size in (24,48,52,56)
     loaded=monitor.running_image()
     remote_path=R.resolve_ini(d,loaded)
     regions=monitor.readable_regions()
@@ -194,19 +200,22 @@ def capture(path,monitor):
         digest=hashlib.sha256(data).hexdigest()
         disk.update(status="retrieved",ini_sha256=digest,ini_bytes=len(data),
                     exported_revision_matches=digest==m.get("ini_sha256"))
-        capacity=R.STANDARD_STREAM_MAX_BYTES if m.get("standard_debug_version") in (2,3) else R.CURRENT_READER_BYTES
+        capacity=R.STANDARD_STREAM_MAX_BYTES if m.get("standard_debug_version") in (2,3,4) else R.CURRENT_READER_BYTES
         if len(data)>capacity:
             disk["reference_reader_status"]="exceeds_current_capacity"
         elif timing or standard:
             resolved=H.resolve(data,d["section"])
             disk["reference_reader_status"]=resolved["source"]
             if resolved["source"]=="ini":disk["declared_hardware"]=H.read_values(data,d["section"])
-            if m.get("standard_debug_version")==3:
+            if m.get("standard_debug_version") in (3,4):
                 try:
                     parser=P.parser();parser.optionxform=str;parser.read_string(data.decode("ascii"))
                     flag=parser.get(d["section"],"overlay_enabled",fallback="")
                     if parser.defaults() or flag not in ("0","1"):raise ValueError()
                     disk["declared_overlay_enabled"]=int(flag)
+                    if m.get("standard_debug_version")==4:
+                        from .overlay_metrics import parse_fields
+                        disk["declared_overlay_metrics"]=parse_fields(parser[d["section"]])
                 except (ValueError,UnicodeError,KeyError,__import__("configparser").Error):
                     disk["declared_overlay_enabled"]=None
         else:

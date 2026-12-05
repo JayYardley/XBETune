@@ -22,7 +22,8 @@ class OptionalLedgerUnavailable(PatchError):
 def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
             mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
             width=640,height=480,scale=2,origin_x=16,origin_y=16,
-            runner=None,stopped=lambda:False,ini_overlay=False):
+            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False):
+    if metric_controls and not ini_overlay:raise PatchError("Metric controls need startup INI support")
     if reviewed is not True:raise PatchError("Explicit initialization, presentation ABI and loader review required")
     if mode not in C.LIMITS or type(heartbeat)!=bool or type(ledger)!=bool:raise PatchError("Invalid overlay selection")
     src=Path(path)
@@ -39,8 +40,10 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     direct_target(x,res,init_call)
     from .diag_overlay_patcher import dimensions
     if dimensions(x,res)!=(width,height):raise PatchError("Reviewed backbuffer dimensions differ")
-    call,old,target,clear,slots=C.identity(x,res)
-    if init_call<call+5 and call<init_call+5:raise PatchError("Initialization and presentation hooks overlap")
+    call,old,target,clear,slots=C.identity(x,res,multiple=ini_overlay)
+    from .overlay_hooks import presentation_group
+    present_group=presentation_group(x,res,multiple=ini_overlay)
+    if any(init_call<a+5 and a<init_call+5 for a,_,_ in present_group):raise PatchError("Initialization and presentation hooks overlap")
     allocator=C.allocator_candidate(x,res) if mode=="advanced" else None
     if allocator and init_call<allocator[0]+6 and allocator[0]<init_call+5:
         raise PatchError("Initialization and allocator hooks overlap")
@@ -48,11 +51,11 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     if not info["existing_imports_eligible"]:raise PatchError("; ".join(info["missing_or_ambiguous"]))
     if sum(v==181 for v in x.kernel_imports.values())!=1:raise PatchError("Memory statistics import is ambiguous")
     descriptor=R.encode(info["descriptor"])
-    body,_=J.compile_payload(0x11000+256,entry_name="xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream")
+    body,_=J.compile_payload(0x11000+256,entry_name="xbt_load_standard_debug_metrics" if metric_controls else "xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream")
     runtime_code=256+len(body)
-    runtime_data=(((52 if ini_overlay else 48)+len(descriptor)+15)&~15)+J.PATH_CAPACITY+R.STANDARD_STREAM_SCRATCH
+    runtime_data=(((56 if metric_controls else 52 if ini_overlay else 48)+len(descriptor)+15)&~15)+J.PATH_CAPACITY+R.STANDARD_STREAM_SCRATCH
     overlay_code=len(C.blob(call,target,clear,*slots,call,origin_x,origin_y,scale,
-                             mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=ini_overlay,gate_va=0x20030 if ini_overlay else None)[0])
+                             mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=ini_overlay,gate_va=0x20030 if ini_overlay else None,metrics_va=0x20034 if metric_controls else None)[0])
     if allocator:
         from .allocation_probe import blob as alloc_blob
         overlay_code+=len(alloc_blob(call,allocator[1],call,allocator[2]))
@@ -65,7 +68,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
         try:ledger_identity=L.pair(x,res)
         except PatchError as exc:raise OptionalLedgerUnavailable(str(exc)) from exc
         create,release,ct,rt,slot=ledger_identity
-        spans=[(init_call,5),(call,5),(create,5),(release,5)]
+        spans=[(init_call,5),(create,5),(release,5)]+[(a,5) for a,_,_ in present_group]
         if allocator:spans.append((allocator[0],6))
         if any(a<b+m and b<a+n for i,(a,n) in enumerate(spans) for b,m in spans[:i]):
             raise OptionalLedgerUnavailable("Ledger and diagnostic hook spans overlap")
@@ -80,17 +83,17 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     def va(name):return locations[name]["va"]
     runtime,m=J.build(expanded,scan(expanded),path=relative_xbe,ini_name=ini_name,
                       call_va=init_call,cave_va=va("runtime-code"),data_va=va("runtime-data"),
-                      standard_debug=True,reviewed=True,workspace_journal=journal,ini_overlay=ini_overlay)
+                      standard_debug=True,reviewed=True,workspace_journal=journal,ini_overlay=ini_overlay,metric_controls=metric_controls)
     if (m["source_sha256"]!=source_sha256 or m["configuration"]!=info["descriptor"] or
         m["code_bytes"]>runtime_code or m["diagnostic_budget"]["data_bytes"]>runtime_data):
         raise PatchError("Final linked runtime payload or identity differs from placement plan")
     rx=Xbe(runtime);rr=scan(rx)
-    if C.identity(rx,rr)!=(call,old,target,clear,slots):
+    if C.identity(rx,rr,multiple=ini_overlay)!=(call,old,target,clear,slots) or presentation_group(rx,rr,multiple=ini_overlay)!=present_group:
         raise PatchError("Runtime initialization changed the reviewed presentation identity")
     if mode=="advanced" and C.allocator_candidate(rx,rr)!=allocator:
         raise PatchError("Runtime initialization changed the reviewed allocator identity")
     recs=C.recipes(rx,rr,call,va("overlay-code"),va("overlay-data"),clear,origin_x,origin_y,scale,
-                   C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=ini_overlay,gate_va=m.get("overlay_enabled_va"))
+                   C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=ini_overlay,gate_va=m.get("overlay_enabled_va"),metrics_va=m.get("overlay_metrics_va"))
     for role in ("code","state"):
         matches=[r for r in recs if r.id.endswith("-"+role)]
         name="overlay-code" if role=="code" else "overlay-data"
@@ -122,6 +125,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
               "patched_sha256":X.sha(final),"mapped_bytes":32768,"guest_verified":False,
               "heartbeat":heartbeat,"mode":mode,"workspace_journal":journal,
               **({"ini_overlay_control":True,"overlay_gate_va":m["overlay_enabled_va"]} if ini_overlay else {}),
+              **({"overlay_metrics_va":m["overlay_metrics_va"]} if metric_controls else {}),
               **({"ledger_review":ledger_review} if ledger else {}),
               "overlay_review":{"call":call,"cave":va("overlay-code"),"state":va("overlay-data"),
                     "clear":clear,"width":width,"height":height,"mode":mode,"scale":scale,
@@ -152,7 +156,7 @@ def initialization_candidate(x,res):
 
 def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
                     relative_xbe=None,ini_name="xbetune.ini",hardware=None,progress=lambda t:None,
-                    stopped=lambda:False,runner=None,ini_overlay=False):
+                    stopped=lambda:False,runner=None,ini_overlay=False,metric_controls=False):
     """Separate portable research bundle with source, storage-only,
     runtime-only and combined controls. Never replace an active clean test.
     Each runtime-bearing control has its own manifest and INI."""
@@ -173,7 +177,7 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     def build_selected(with_ledger):
         return compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
             source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=with_ledger,helper=helper,
-            reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped,ini_overlay=ini_overlay)
+            reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls)
     ledger_note=None
     try:final,m,e,storage,runtime=build_selected(ledger)
     except OptionalLedgerUnavailable as exc:
@@ -202,7 +206,8 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
             local={"schema":SCHEMA,"source_sha256":e["runtime_only_sha256"],
                    "patched_sha256":e["patched_sha256"],"overlay_review":e["overlay_review"],
                    **({"heartbeat_review":e["overlay_review"],"heartbeat_reviewed":True} if heartbeat else {}),
-                   **({"overlay_observability":True,"overlay_gate_va":e["overlay_gate_va"]} if ini_overlay else {}),"mode":mode,"runtime_manifest_up":relative_xbe.count("/"),**({"ledger_review":e["ledger_review"]} if ledger else {})}
+                   **({"overlay_observability":True,"overlay_gate_va":e["overlay_gate_va"]} if ini_overlay else {}),
+                   **({"overlay_metrics_va":e["overlay_metrics_va"]} if metric_controls else {}),"mode":mode,"runtime_manifest_up":relative_xbe.count("/"),**({"ledger_review":e["ledger_review"]} if ledger else {})}
             Path(str(exe)+".xbetune-overlay-tool.json").write_text(json.dumps(local,indent=2),encoding="utf-8")
         if ledger:
             from .stage_probe import descriptor
@@ -224,5 +229,5 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
             "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
-            "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,
+            "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,"metric_controls":metric_controls,
             "controls":["clean","storage-only","runtime-only","combined"]}

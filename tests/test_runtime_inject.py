@@ -126,8 +126,9 @@ def test_standard_debug_decode():
     assert v["actual_hardware_measured"] is False
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"),reason="Linux i386 compiler required")
-@pytest.mark.parametrize("ini_overlay",[False,True])
-def test_standard_debug_candidate(tmp_path,ini_overlay):
+@pytest.mark.parametrize("version",[2,3,4])
+def test_standard_debug_candidate(tmp_path,version):
+    ini_overlay=version>=3
     from xbetune.runtime_readback import load,capture
     import zlib
     x,a=fixture()
@@ -138,17 +139,18 @@ def test_standard_debug_candidate(tmp_path,ini_overlay):
     # slack and independent code/data sections, not a smaller guessed cave.
     struct.pack_into("<I",raw,0x108,0x500)
     x=Xbe(raw)
-    result,m=J.build(x,a,path="demos/game.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=None,reviewed=True,standard_debug=True,relocate_headers=True,ini_overlay=ini_overlay)
+    result,m=J.build(x,a,path="demos/game.xbe",ini_name="xbetune.ini",call_va=0x11000,cave_va=None,reviewed=True,standard_debug=True,relocate_headers=True,ini_overlay=ini_overlay,metric_controls=version==4)
     root=tmp_path/"standard";J.export(root,result,m)
     ini=(root/"xbetune.ini").read_bytes()
     manifest,sigs,size=load(root/"runtime-probe.json")
-    assert size==(52 if ini_overlay else 48) and manifest["standard_debug_version"]==(3 if ini_overlay else 2)
+    assert size==48+4*(version-2) and manifest["standard_debug_version"]==version
     assert (b"overlay_enabled=1" in ini)==ini_overlay
     assert manifest["scratch_bytes"]==4608
     assert manifest["diagnostic_budget"]["fits_payload"]
     patched=Xbe(result)
-    state=struct.pack("<12I",2,len(ini),1,1,16384,4096,733333333,64,233000000,0,zlib.crc32(ini)&0xffffffff,0x33444258 if ini_overlay else 0x32444258)
+    state=struct.pack("<12I",2,len(ini),1,1,16384,4096,733333333,64,233000000,0,zlib.crc32(ini)&0xffffffff,{2:0x32444258,3:0x33444258,4:0x34444258}[version])
     if ini_overlay:state+=struct.pack("<I",1)
+    if version==4:state+=struct.pack("<I",63)
     def read(va,n,regions):
         if va==m["state_va"] and n==size:return state
         return patched.read_va(va,n)
@@ -161,3 +163,6 @@ def test_standard_debug_candidate(tmp_path,ini_overlay):
     if ini_overlay:
         assert observed["observed_runtime"]["overlay_enabled_at_startup"] is True
         assert observed["disk_configuration"]["declared_overlay_enabled"]==1
+    if version==4:
+        assert all(observed["observed_runtime"]["overlay_metrics_at_startup"].values())
+        assert all(observed["disk_configuration"]["declared_overlay_metrics"].values())
