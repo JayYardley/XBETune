@@ -23,7 +23,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'INI editor build failed' }
     Copy-Item docs/README-INI-EDITOR.txt dist/xbetune-ini-editor/README.txt
     Copy-Item docs/THIRD-PARTY-NOTICES.md dist/xbetune-ini-editor/THIRD-PARTY-NOTICES.md
-    Compress-Archive -Path dist/xbetune-ini-editor -DestinationPath dist/xbetune-ini-editor-windows-x64.zip -Force
     foreach ($folder in @('dist/diag-overlay-patcher','dist/XBETune-Debug')) {
         New-Item -ItemType Directory -Force (Join-Path $folder 'tools') | Out-Null
         Copy-Item $helper (Join-Path $folder 'tools/XboxImageXploder') -Recurse -Force
@@ -31,7 +30,6 @@ try {
         Copy-Item docs/THIRD-PARTY-NOTICES.md (Join-Path $folder 'THIRD-PARTY-NOTICES.md')
     }
     Copy-Item docs/README-DIAG-OVERLAY.txt dist/diag-overlay-patcher/README.txt
-    Compress-Archive -Path dist/diag-overlay-patcher -DestinationPath dist/diag-overlay-patcher-windows-x64.zip -Force
     Copy-Item docs/README-DEBUG.txt dist/XBETune-Debug/README-DEBUG.txt -Force
     Copy-Item docs/TESTING.md dist/XBETune-Debug/TESTING.md -Force
     # Local packages can contain uncommitted edits. Never label them CI builds.
@@ -39,6 +37,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or !$commit) { $commit = 'unknown' }
     py -3.11 -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $commit --local
     if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
-    Compress-Archive -Path dist/XBETune-Debug -DestinationPath dist/XBETune-Debug-windows-x64.zip -Force
+    py -3.11 scripts/package_portable.py --dist dist
+    if ($LASTEXITCODE -ne 0) { throw 'Combined portable ZIP failed validation' }
     Write-Host 'Debug package: dist/XBETune-Debug-windows-x64.zip'
 } finally { Pop-Location }

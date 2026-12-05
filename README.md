@@ -17,7 +17,7 @@ These acknowledgements are permanent and must remain visible in the application 
 
 # XBETune Beta 11.2
 
-**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug.exe`. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 11.2 hotfix notes](docs/BETA-11.2.md) · [Beta 11.1 notes](docs/BETA-11.1.md) · [Beta 11 release notes](docs/BETA-11.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
+**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug/XBETune-Debug.exe`. The same ZIP includes the standalone `diag-overlay-patcher` and `xbetune-ini-editor` folders; no separate tool downloads are needed. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 11.2 hotfix notes](docs/BETA-11.2.md) · [Beta 11.1 notes](docs/BETA-11.1.md) · [Beta 11 release notes](docs/BETA-11.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
 
 ---
 
@@ -351,7 +351,7 @@ If an initial combined game test fails, up to 12 independently changed executabl
 
 ### Standalone INI editor
 
-The debug workflow also packages `xbetune-ini-editor-windows-x64.zip`. Open a deployed game's XBETune INI, select hardware presets or per-XBE settings, and save with an automatic backup. Existing runtime consumers determine which settings actually work; the INI format remains provisional.
+The debug workflow includes `xbetune-ini-editor/xbetune-ini-editor.exe` in the same `XBETune-Debug-windows-x64.zip` as the main application and standalone overlay patcher. Open a deployed game's XBETune INI, select hardware presets or per-XBE settings, and save with an automatic backup. Existing runtime consumers determine which settings actually work; the INI format remains provisional.
 
 Third-party acknowledgements and provenance
 
