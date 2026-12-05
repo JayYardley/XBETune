@@ -3,7 +3,7 @@
 Use Python HTTPS first, then Windows' system curl (Schannel/proxy support).
 Both paths enforce TLS; neither disables certificate validation.
 """
-import hashlib,os,subprocess,tempfile,time,urllib.parse,urllib.request
+import hashlib,os,subprocess,tempfile,time,urllib.parse,urllib.request,threading
 from pathlib import Path
 
 def official(url):
@@ -35,7 +35,7 @@ def python_download(url,path,limit,progress,stopped,opener=None,accept="applicat
         while True:
             if stopped():raise ValueError("Download cancelled")
             if time.monotonic()>deadline:raise ValueError("Download timed out")
-            data=response.read(256*1024)
+            data=response.read(64*1024)
             if not data:break
             count+=len(data)
             if count>limit:raise ValueError("Download exceeds permitted size")
@@ -75,31 +75,84 @@ def curl_download(url,path,limit,progress,stopped,accept="application/octet-stre
         finally:
             if p.poll() is None:p.kill();p.wait()
 
-def download(urls,path,*,limit,verify,progress=lambda *_:None,stopped=lambda:False,opener=None,accept="application/octet-stream",stage=lambda *_:None,deadline=None,attempt_seconds=None):
-    path=Path(path);errors=[]
-    for url in dict.fromkeys(filter(None,urls)):
-        for method in ("Python HTTPS","Windows HTTPS") if opener is None and system_curl() else ("Python HTTPS",):
+def _attempt(url,path,method,*,limit,verify,progress,stopped,opener,accept,deadline,idle_seconds):
+    """Bound even DNS, proxy and socket reads that ignore Python timeouts.
+
+    Every route owns a private temporary file. If abandoned, only that
+    worker may clean it up; late results cannot modify the destination.
+    """
+    fd,name=tempfile.mkstemp(prefix=path.name+".route-",suffix=".part",dir=path.parent)
+    os.close(fd);scratch=Path(name)
+    cancel=threading.Event();finished=threading.Event();lock=threading.Lock()
+    state={"bytes":0,"activity":time.monotonic(),"error":None,"abandoned":False}
+    def received(n,total):
+        with lock:
+            if n>state["bytes"]:
+                state["bytes"]=n;state["activity"]=time.monotonic()
+    def run():
+        try:
+            if method=="Python HTTPS":
+                python_download(url,scratch,limit,received,cancel.is_set,opener,accept,deadline=deadline)
+            else:curl_download(url,scratch,limit,received,cancel.is_set,accept,deadline=deadline)
+            if cancel.is_set():raise ValueError("Download cancelled")
+            if not verify(scratch):raise ValueError("Official asset size or SHA-256 mismatch")
+        except Exception as exc:
+            with lock:state["error"]=exc
+        finally:
+            with lock:
+                finished.set()
+                if state["abandoned"]:
+                    try:scratch.unlink(missing_ok=True)
+                    except OSError:pass
+    worker=threading.Thread(target=run,name="xbetune-https-route",daemon=True)
+    worker.start()
+    try:
+        last=-1
+        while True:
             if stopped():raise ValueError("Download cancelled")
-            if deadline is not None and time.monotonic()>=deadline:raise ValueError("Download timed out")
-            attempt_deadline=deadline
-            if attempt_seconds is not None:
-                end=time.monotonic()+attempt_seconds
-                attempt_deadline=min(end,deadline) if deadline is not None else end
-            path.unlink(missing_ok=True)
-            stage(method)
+            with lock:
+                n=state["bytes"];activity=state["activity"];error=state["error"];done=finished.is_set()
+            if n!=last:progress(n,limit);last=n
+            now=time.monotonic()
+            if now>=deadline:raise ValueError("Download route timed out")
+            if done:
+                if error is not None:raise error
+                if stopped():raise ValueError("Download cancelled")
+                os.replace(scratch,path)
+                return
+            if now-activity>=idle_seconds:raise ValueError("No download progress for "+str(idle_seconds)+" seconds")
+            finished.wait(min(.1,max(0,deadline-now)))
+    finally:
+        cancel.set()
+        with lock:
+            state["abandoned"]=True
+            if finished.is_set():
+                try:scratch.unlink(missing_ok=True)
+                except OSError:pass
+
+def download(urls,path,*,limit,verify,progress=lambda *_:None,stopped=lambda:False,opener=None,accept="application/octet-stream",stage=lambda *_:None,deadline=None,attempt_seconds=None,idle_seconds=20,prefer_system=False):
+    path=Path(path);errors=[]
+    if idle_seconds<=0 or (attempt_seconds is not None and attempt_seconds<=0):
+        raise ValueError("Invalid download deadline")
+    routes=("Python HTTPS",)
+    if opener is None and system_curl():
+        routes=("Windows HTTPS","Python HTTPS") if prefer_system else ("Python HTTPS","Windows HTTPS")
+    path.unlink(missing_ok=True)
+    for url in dict.fromkeys(filter(None,urls)):
+        for method in routes:
+            if stopped():raise ValueError("Download cancelled")
+            now=time.monotonic()
+            if deadline is not None and now>=deadline:raise ValueError("Download timed out: "+"; ".join(errors))
+            attempt_deadline=now+(attempt_seconds if attempt_seconds is not None else 180)
+            if deadline is not None:attempt_deadline=min(attempt_deadline,deadline)
+            stage(method);progress(0,limit)
             try:
-                if method=="Python HTTPS":python_download(url,path,limit,progress,stopped,opener,accept,deadline=attempt_deadline)
-                else:curl_download(url,path,limit,progress,stopped,accept,deadline=attempt_deadline)
-                if not verify(path):raise ValueError("Official asset size or SHA-256 mismatch")
+                _attempt(url,path,method,limit=limit,verify=verify,progress=progress,
+                         stopped=stopped,opener=opener,accept=accept,deadline=attempt_deadline,idle_seconds=idle_seconds)
                 return
             except Exception as exc:
-                # URLs in redirect exceptions can contain transient signed
-                # query strings; do not expose them in UI diagnostics.
                 import re
-                reason=re.sub(r"https?://[^\s]+","[release URL]",str(exc))[:300]
+                reason=re.sub(r"https?://[^\\s]+","[release URL]",str(exc))[:300]
                 errors.append(method+": "+reason)
                 if stopped():raise ValueError("Download cancelled") from exc
-            finally:
-                if stopped():path.unlink(missing_ok=True)
-    path.unlink(missing_ok=True)
     raise ValueError("; ".join(errors) or "No official download route available")

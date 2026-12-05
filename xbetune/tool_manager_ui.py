@@ -1,25 +1,37 @@
 from .localization import tr
 from PySide6 import QtWidgets as W,QtCore,QtGui
 from pathlib import Path
-import shutil
+import shutil,threading,time
 from . import tool_manager as tm
 
-class DownloadWorker(QtCore.QThread):
-    progress=QtCore.Signal(str,int,int)
-    stage=QtCore.Signal(str)
-    done=QtCore.Signal(str,str)
-    failed=QtCore.Signal(str,str)
-    def __init__(self,keys,parent,local_archive=None):
-        super().__init__(parent);self.keys=tuple(keys);self.local_archive=local_archive
+class DownloadWorker:
+    """Non-Qt job; cancelling never waits for network or touches closed UI."""
+    def __init__(self,keys,local_archive=None):
+        self.keys=tuple(keys);self.local_archive=local_archive
+        self.cancel=threading.Event();self.lock=threading.Lock()
+        self.progress=None;self.stage=None;self.results=[];self.finished=False
+        self.thread=threading.Thread(target=self.run,name="xbetune-tool-install",daemon=True)
+    def publish(self,field,value):
+        with self.lock:
+            if self.cancel.is_set():return
+            if field=="results":self.results.append(value)
+            else:setattr(self,field,value)
+    def snapshot(self):
+        with self.lock:
+            values=self.progress,self.stage,self.results[:],self.finished
+            self.progress=self.stage=None;self.results.clear()
+            return values
     def run(self):
-        for key in self.keys:
-            if self.isInterruptionRequested():break
-            try:
-                path=tm.install(key,lambda n,total:self.progress.emit(key,n,total),
-                    stopped=self.isInterruptionRequested,local_archive=self.local_archive,
-                    stage=lambda s:self.stage.emit(key+": "+s))
-                self.done.emit(key,path)
-            except Exception as e:self.failed.emit(key,str(e))
+        try:
+            for key in self.keys:
+                if self.cancel.is_set():break
+                try:
+                    path=tm.install(key,lambda n,total:self.publish("progress",(key,n,total)),
+                        stopped=self.cancel.is_set,local_archive=self.local_archive,
+                        stage=lambda s:self.publish("stage",(key,key+": "+s)))
+                    self.publish("results",(key,True,path))
+                except Exception as e:self.publish("results",(key,False,str(e)))
+        finally:self.publish("finished",True)
 
 def configured(key):
     t=tm.TOOLS[key];settings=QtCore.QSettings("xbetune","xbetune")
@@ -35,7 +47,9 @@ def configured(key):
 class ToolDialog(W.QDialog):
     def __init__(self,parent=None,key=None):
         super().__init__(parent);self.setWindowTitle(tr("Testing tools"));self.resize(680,400)
-        self.worker=None;self.labels={};self.buttons=[];self.initial_key=key;self.errors={}
+        self.worker=None;self.labels={};self.buttons=[];self.initial_key=key;self.errors={};self.closed=False
+        self.poll_timer=QtCore.QTimer(self);self.poll_timer.setInterval(50);self.poll_timer.timeout.connect(self.poll_job)
+        self.job_deadline=None;self.active_key=None
         root=W.QVBoxLayout(self)
         info=W.QLabel(tr("Install the testing tools in one step. xemu requires your own BIOS and MCPX boot ROM. XBETune supplies the public test HDD."))
         info.setWordWrap(True);root.addWidget(info)
@@ -77,39 +91,56 @@ class ToolDialog(W.QDialog):
         if not keys:self.status.setText(tr("All tools are already configured."));return
         self.start(keys)
     def start(self,keys,local=None):
-        if self.worker is not None:return
+        if self.worker is not None or self.closed:return
         self.errors={};self.details.clear();self.details.hide()
         self.bar.show();self.bar.setRange(0,0)
         self.status.setText(tr("Preparing tool installation…"))
         for b,_ in self.buttons:b.setEnabled(False)
-        self.close_btn.setText(tr("Cancel installation"))
-        self.worker=DownloadWorker(keys,self,local);self.worker.progress.connect(self.update_progress)
-        self.worker.stage.connect(self.status.setText);self.worker.done.connect(self.completed)
-        self.worker.failed.connect(self.error);self.worker.finished.connect(self.finished);self.worker.start()
+        self.close_btn.setText(tr("Cancel and close"))
+        self.worker=DownloadWorker(keys,local);self.active_key=keys[0]
+        self.job_deadline=time.monotonic()+150
+        self.worker.thread.start();self.poll_timer.start()
+    def detach_job(self):
+        w=self.worker;self.worker=None;self.poll_timer.stop();self.job_deadline=None
+        if w:w.cancel.set()
+    def poll_job(self):
+        w=self.worker
+        if w is None or self.closed:return
+        progress,stage,results,finished=w.snapshot()
+        if stage:
+            key,message=stage
+            if key!=self.active_key:self.active_key=key;self.job_deadline=time.monotonic()+150
+            self.status.setText(message)
+        if progress:self.update_progress(*progress)
+        for key,ok,value in results:
+            if ok:self.completed(key,value)
+            else:self.error(key,value)
+        if finished:self.finish_job()
+        elif time.monotonic()>=self.job_deadline:
+            self.error(self.active_key,"Installation timed out. Retry or import the official download.")
+            self.finish_job()
     def update_progress(self,key,n,total):
-        self.bar.setRange(0,total);self.bar.setValue(n);self.bar.setFormat(key+" %p%")
+        self.bar.setRange(0,max(1,total));self.bar.setValue(min(max(0,n),max(1,total)));self.bar.setFormat(key+" %p% — "+str(n//1024)+" / "+str(total//1024)+" KiB")
     def completed(self,key,path):
         self.save_path(key,path);self.status.setText(key+": "+tr("Installed. Path saved."))
     def error(self,key,msg):
         self.errors[key]=msg;self.details.appendPlainText(key+": "+msg);self.details.show();self.refresh()
-    def finished(self):
-        w=self.worker;self.worker=None
-        cancelled=w.isInterruptionRequested() if w else False
-        if w:w.deleteLater()
+    def finish_job(self):
+        self.detach_job()
         for b,windows in self.buttons:b.setEnabled(not windows or tm.supported())
         self.close_btn.setText(tr("Done"));self.close_btn.setEnabled(True);self.refresh()
-        self.status.setText(tr("Installation cancelled.") if cancelled else tr("Some tools failed. See details, retry or import an official download.") if self.errors else tr("Installation complete."))
-        if self.initial_key and configured(self.initial_key) and not cancelled and not self.errors:self.accept()
+        self.bar.hide()
+        self.status.setText(tr("Some tools failed. See details, retry or import an official download.") if self.errors else tr("Installation complete."))
+        if self.initial_key and configured(self.initial_key) and not self.errors:self.accept()
     def finish_or_cancel(self):
-        if self.worker:
-            self.worker.requestInterruption();self.status.setText(tr("Cancelling installation…"));self.close_btn.setEnabled(False)
+        if self.worker:self.reject()
         else:self.accept()
+    def accept(self):
+        self.closed=True;self.detach_job();super().accept()
     def reject(self):
-        if self.worker is not None:self.finish_or_cancel();return
-        super().reject()
+        self.closed=True;self.detach_job();super().reject()
     def closeEvent(self,event):
-        if self.worker is not None:self.finish_or_cancel();event.ignore()
-        else:super().closeEvent(event)
+        self.closed=True;self.detach_job();super().closeEvent(event)
 
 def ensure_tool(parent,key):
     p=configured(key)

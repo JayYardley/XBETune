@@ -1,7 +1,7 @@
 """Managed portable tools from pinned official releases; no installer or elevation."""
 from dataclasses import dataclass
 from pathlib import Path,PurePosixPath
-import hashlib,json,os,platform,re,shutil,stat,tempfile,urllib.request,urllib.parse,zipfile,sys,time
+import hashlib,json,os,platform,re,shutil,stat,tempfile,urllib.request,urllib.parse,zipfile,sys,time,threading
 
 @dataclass(frozen=True)
 class Tool:
@@ -107,7 +107,17 @@ def unpack(archive,dest,tool,stopped=lambda:False):
 def verified_archive(path,tool):
     return path.is_file() and path.stat().st_size==tool.size and (not tool.sha256 or file_sha(path)==tool.sha256)
 
+DOWNLOAD_TIMEOUT=120
+INSTALL_LOCKS={key:threading.Lock() for key in TOOLS}
+
 def install(key,progress=lambda *_:None,root=None,opener=None,stopped=lambda:False,local_archive=None,stage=lambda *_:None):
+    lock=INSTALL_LOCKS[key]
+    if not lock.acquire(blocking=False):raise ValueError("A previous installation of "+key+" is still finishing. Retry shortly.")
+    try:return _install(key,progress,root,opener,stopped,local_archive,stage)
+    finally:lock.release()
+
+def _install(key,progress,root,opener,stopped,local_archive,stage):
+    if stopped():raise ValueError("Tool installation cancelled")
     if not supported():raise ValueError("Automatic tool installation supports Windows x64.")
     tool=TOOLS[key]
     existing=installed(key,root)
@@ -136,7 +146,8 @@ def install(key,progress=lambda *_:None,root=None,opener=None,stopped=lambda:Fal
                 stage("Downloading "+tool.name)
                 try:
                     download([tool.url,api],part,limit=tool.size,verify=lambda p:verified_archive(p,tool),
-                             progress=progress,stopped=stopped,opener=opener,stage=stage)
+                             progress=progress,stopped=stopped,opener=opener,stage=lambda method:stage("Downloading "+tool.name+" via "+method),
+                             deadline=time.monotonic()+DOWNLOAD_TIMEOUT,attempt_seconds=60,idle_seconds=15,prefer_system=True)
                 except ValueError as exc:
                     raise ValueError("Could not download "+tool.name+": "+str(exc)) from exc
             if stopped() or not verified_archive(part,tool):raise ValueError("Installation cancelled or archive identity changed")
@@ -156,6 +167,7 @@ def install(key,progress=lambda *_:None,root=None,opener=None,stopped=lambda:Fal
         if not verified_archive(archive,tool):raise ValueError("Archive changed during installation")
         meta={"source":tool.url,"version":tool.version,"sha256":actual,
               "published_checksum_verified":bool(tool.sha256),"executable":exe.relative_to(final).as_posix(),"executable_sha256":file_sha(exe)}
+        if stopped():raise ValueError("Tool installation cancelled")
         (final/"xbetune-tool.json").write_text(json.dumps(meta,indent=2),encoding="utf-8")
         progress(tool.size,tool.size);stage("Installed "+tool.name)
         return str(exe)

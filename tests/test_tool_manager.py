@@ -111,3 +111,44 @@ def test_windows_https_fallback(tmp_path,monkeypatch):
     monkeypatch.setattr(d,"curl_download",fallback)
     d.download(["https://github.com/test"],path,limit=10,verify=lambda p:p.read_bytes()==b"asset")
     assert path.read_bytes()==b"asset"
+
+def test_stalled_route_falls_back_without_late_overwrite(tmp_path,monkeypatch):
+    import threading,time
+    from xbetune import release_download as d
+    gate=threading.Event();entered=threading.Event();out=tmp_path/"asset"
+    monkeypatch.setattr(d,"system_curl",lambda:Path("fixture"))
+    def hung(url,p,*args,**kw):
+        entered.set();gate.wait(3);p.write_bytes(b"late")
+    def fallback(url,p,*args,**kw):p.write_bytes(b"good")
+    monkeypatch.setattr(d,"python_download",hung);monkeypatch.setattr(d,"curl_download",fallback)
+    try:
+        start=time.monotonic()
+        d.download(["https://github.com/test"],out,limit=4,verify=lambda p:p.read_bytes()==b"good",idle_seconds=.15)
+        assert entered.is_set() and time.monotonic()-start<2 and out.read_bytes()==b"good"
+        gate.set()
+        end=time.monotonic()+2
+        while list(tmp_path.glob("*.part")) and time.monotonic()<end:time.sleep(.02)
+        assert not list(tmp_path.glob("*.part")) and out.read_bytes()==b"good"
+    finally:gate.set()
+
+def test_cancel_stalled_download_returns_without_waiting(tmp_path,monkeypatch):
+    import threading,time
+    from xbetune import release_download as d
+    gate=threading.Event();entered=threading.Event();out=tmp_path/"asset"
+    def hung(*a,**kw):entered.set();gate.wait(3)
+    monkeypatch.setattr(d,"python_download",hung)
+    try:
+        start=time.monotonic()
+        with pytest.raises(ValueError,match="cancelled"):
+            d.download(["https://github.com/test"],out,limit=10,verify=lambda p:True,opener=lambda *a:None,stopped=entered.is_set)
+        assert time.monotonic()-start<2 and not out.exists()
+    finally:gate.set()
+
+def test_prefer_windows_transport(tmp_path,monkeypatch):
+    from xbetune import release_download as d
+    seen=[]
+    monkeypatch.setattr(d,"system_curl",lambda:Path("fixture"))
+    def fallback(url,p,*a,**kw):p.write_bytes(b"good")
+    monkeypatch.setattr(d,"curl_download",fallback)
+    d.download(["https://github.com/test"],tmp_path/"asset",limit=4,verify=lambda p:p.read_bytes()==b"good",prefer_system=True,stage=seen.append)
+    assert seen==["Windows HTTPS"]
