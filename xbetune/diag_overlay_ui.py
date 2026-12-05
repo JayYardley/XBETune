@@ -11,6 +11,9 @@ class Worker(Q.QThread):
         super().__init__(parent);self.action=action;self.path=path;self.mode=mode;self.out=out;self.helper=helper;self.heartbeat=heartbeat
     def run(self):
         try:
+            if self.action=="native":
+                from .native_overlay import prepare
+                self.done.emit(prepare(self.path,self.out,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="guided":
                 from .standalone_qualification import prepare
                 self.done.emit(prepare(self.path,self.out,self.mode,heartbeat=self.heartbeat,helper=self.helper,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
@@ -59,12 +62,13 @@ class OverlayWindow(W.QWidget):
         self.guided=W.QPushButton(tr("Prepare guided overlay-only tests…"));self.guided.clicked.connect(self.prepare_guided);layout.addWidget(self.guided)
         self.guided_continue=W.QPushButton(tr("Continue guided overlay test…"));self.guided_continue.clicked.connect(self.continue_guided);layout.addWidget(self.guided_continue)
         self.guided_folder=""
+        self.native=W.QPushButton(tr("Prepare native renderer qualification…"));self.native.clicked.connect(self.prepare_native);layout.addWidget(self.native)
         self.batch=W.QPushButton(tr("Batch test XBE expansion…"));self.batch.clicked.connect(self.save_batch);layout.addWidget(self.batch)
         from .credits import credits_panel, about_button
         layout.addWidget(credits_panel(self))
         layout.addWidget(about_button(self,"XBETune Diagnostic Overlay Patcher"))
         self.stop=W.QPushButton(tr("Stop"));self.stop.clicked.connect(self.cancel);self.stop.hide();layout.addWidget(self.stop)
-        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse,self.batch,self.guided,self.guided_continue)
+        self.controls=(self.path,browse,group,self.inspect,self.patch,self.remove,self.storage,self.helper,self.helper_browse,self.batch,self.guided,self.guided_continue,self.native)
     def mode(self):return OPTIONS[self.modes.checkedId()][0]
     def browse(self):
         p,_=W.QFileDialog.getOpenFileName(self,tr("Open Xbox executable"),"","Xbox executable (*.xbe)")
@@ -93,6 +97,13 @@ class OverlayWindow(W.QWidget):
         if W.QMessageBox.question(self,tr("Storage-only test"),tr("Create a 64 KiB workspace (32 KiB code, 32 KiB data) using XboxImageXploder without injecting an overlay? Game behaviour should remain unchanged. This is a loader test, not a performance patch."))!=W.QMessageBox.Yes:return
         out,_=W.QFileDialog.getSaveFileName(self,tr("Save storage-only XBE"),str(p.with_name(p.stem+"-storage.xbe")),"Xbox executable (*.xbe)")
         if out:self.start("storage",out)
+    def prepare_native(self):
+        if self.worker:return
+        if not Path(self.path.text().strip()).is_file():
+            self.status.setText(tr("Choose an uninstrumented XBE."));return
+        folder=W.QFileDialog.getExistingDirectory(self,tr("Choose native overlay test output folder"))
+        if folder:self.start("native",folder)
+
     def prepare_guided(self):
         if self.worker:return
         if self.mode()=="none" or not Path(self.path.text().strip()).is_file():
@@ -140,6 +151,9 @@ class OverlayWindow(W.QWidget):
     def error(self,msg):self.status.setText(msg);self.result.setPlainText(msg)
     def finished_result(self,info):
         if isinstance(info,str):self.result.setPlainText("Restored exact input revision: "+info);self.status.setText(tr("Restored"));return
+        if info.get("schema")=="xbetune-native-overlay-selftest-v1":
+            self.status.setText(tr("Native renderer qualification prepared — not yet a visible retail overlay.") if info.get("controls") else tr("Native surface or presentation contract unresolved."))
+            self.result.setPlainText(info["folder"]+"\n\n"+json.dumps(info,indent=2));return
         if info.get("schema")=="xbetune-overlay-qualification-v1":
             self.guided_folder=info["folder"]
             status=info["status"]

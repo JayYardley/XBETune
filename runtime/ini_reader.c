@@ -565,3 +565,152 @@ int xbt_load_standard_debug_mode(const xbt_kernel_memory *k,const unsigned char 
     out[11]=ok?mode:0u;
     return ok;
 }
+
+
+/*
+ * XBETune native CPU overlay renderer v1.
+ * The caller owns a synchronized, CPU-writable, non-multisampled LINEAR
+ * presentation surface. No hardware registers, graphics API, texture,
+ * imports, allocation, or game resource access in this renderer.
+ * The ownership flags document the adapter contract; they do NOT establish
+ * ownership or validate a random pointer. Never accept them from an INI or
+ * a debugger command. Only a trusted in-guest surface adapter may set them.
+ */
+#define XBT_NATIVE_LINEAR_OWNED 7u
+#define XBT_NATIVE_RGB565 0x11u
+#define XBT_NATIVE_ARGB8888 0x12u
+#define XBT_NATIVE_XRGB8888 0x1eu
+#define XBT_NATIVE_MAX_BYTES (16u*1024u*1024u)
+typedef struct {
+    unsigned char *pixels;
+    u32 capacity, width, height, pitch, format, contract;
+} xbt_native_surface;
+typedef struct {
+    u32 mode, fps, free_mib, total_mib, min_mib, frame_ms, pc_connected;
+    u32 history[24];
+} xbt_native_metrics;
+/* Original compact 5x7 bitmap font. No external fonts or assets. */
+static const unsigned char xbt_native_font[][7] = {
+    {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31},
+    {30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+    {14,16,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14},
+    {14,17,17,15,1,1,14},
+    {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14},
+    {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+    {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17}, {14,4,4,4,4,4,14},
+    {7,2,2,2,18,18,12}, {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+    {17,27,21,21,17,17,17}, {17,25,21,19,17,17,17}, {14,17,17,17,17,17,14},
+    {30,17,17,30,16,16,16}, {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+    {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {17,17,17,17,17,17,14},
+    {17,17,17,17,17,10,4}, {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
+    {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
+    {0,0,0,31,0,0,0}, {0,4,4,0,4,4,0}, {0,0,0,0,0,0,0}
+};
+static u32 xbt_native_bpp(u32 format) {
+    return format==XBT_NATIVE_RGB565?2u:
+           (format==XBT_NATIVE_ARGB8888||format==XBT_NATIVE_XRGB8888)?4u:0u;
+}
+static int xbt_native_valid(const xbt_native_surface *s) {
+    u32 bpp;
+    if(!s || !s->pixels || s->contract!=XBT_NATIVE_LINEAR_OWNED) return 0;
+    bpp=xbt_native_bpp(s->format);
+    if(!bpp || s->width<32u || s->width>1920u || s->height<32u || s->height>1080u ||
+       s->pitch<s->width*bpp || s->pitch>16384u || s->pitch%bpp ||
+       s->capacity>XBT_NATIVE_MAX_BYTES || s->capacity<s->pitch*s->height ||
+       (unsigned long)s->pixels%bpp ||
+       (unsigned long)s->pixels+(unsigned long)s->capacity<(unsigned long)s->pixels) return 0;
+    return 1;
+}
+static void xbt_native_pixel(const xbt_native_surface *s,u32 x,u32 y,u32 rgb) {
+    unsigned char *p;
+    u32 bpp;
+    if(x>=s->width || y>=s->height) return;
+    bpp=xbt_native_bpp(s->format);
+    p=s->pixels+y*s->pitch+x*bpp;
+    if(bpp==2u) {
+        u32 v=((rgb>>8)&0xf800u)|((rgb>>5)&0x7e0u)|((rgb>>3)&31u);
+        p[0]=(unsigned char)v;p[1]=(unsigned char)(v>>8);
+    } else {
+        /* Preserve destination alpha/X byte. No depth or stencil writes. */
+        p[0]=(unsigned char)rgb;p[1]=(unsigned char)(rgb>>8);p[2]=(unsigned char)(rgb>>16);
+    }
+}
+static void xbt_native_rect(const xbt_native_surface *s,u32 x,u32 y,u32 w,u32 h,u32 rgb) {
+    u32 i,j;
+    if(x>=s->width||y>=s->height)return;
+    if(w>s->width-x)w=s->width-x;
+    if(h>s->height-y)h=s->height-y;
+    for(j=0;j<h;j++) for(i=0;i<w;i++) xbt_native_pixel(s,x+i,y+j,rgb);
+}
+static void xbt_native_char(const xbt_native_surface *s,u32 x,u32 y,u32 ch,u32 rgb,u32 scale) {
+    u32 i,j,k;
+    if(ch>='0'&&ch<='9')k=ch-'0';
+    else if(ch>='A'&&ch<='Z')k=ch-'A'+10;
+    else k=ch=='-'?36u:ch==':'?37u:38u;
+    for(j=0;j<7;j++)for(i=0;i<5;i++)
+        if(xbt_native_font[k][j]&(16u>>i))xbt_native_rect(s,x+i*scale,y+j*scale,scale,scale,rgb);
+}
+static void xbt_native_text(const xbt_native_surface *s,u32 x,u32 y,const char *text,u32 rgb,u32 scale) {
+    u32 i;
+    for(i=0;i<32u&&text[i];i++)xbt_native_char(s,x+i*6u*scale,y,(unsigned char)text[i],rgb,scale);
+}
+static void xbt_native_num(const xbt_native_surface *s,u32 x,u32 y,u32 n,u32 rgb,u32 scale) {
+    u32 i;
+    if(n>999u){xbt_native_text(s,x,y,"---",rgb,scale);return;}
+    for(i=0;i<3;i++) {
+        u32 div=i==0?100u:i==1?10u:1u;
+        xbt_native_char(s,x+i*6u*scale,y,'0'+n/div%10u,rgb,scale);
+    }
+}
+int xbt_native_overlay(const xbt_native_surface *s,const xbt_native_metrics *m) {
+    u32 scale,i,v,base,y;
+    if(!m||m->mode>3u||!xbt_native_valid(s))return 0;
+    if(m->mode==0u)return 1;
+    scale=s->width>=640u?2u:1u;
+    base=8u*scale;
+    /* One unmistakable 12x12 marker; marker mode performs no text or sampling. */
+    xbt_native_rect(s,base,base,12u*scale,12u*scale,0xff00ffu);
+    if(m->mode==1u)return 1;
+    xbt_native_text(s,base+16u*scale,base,"XBETUNE",0xf3f7ffu,scale);
+    y=base+16u*scale;
+    xbt_native_text(s,base,y,"FPS:",0xffce60u,scale);xbt_native_num(s,base+30u*scale,y,m->fps,0xffffffu,scale);
+    xbt_native_text(s,base+56u*scale,y,"FREE:",0x60dfe8u,scale);xbt_native_num(s,base+92u*scale,y,m->free_mib,0xffffffu,scale);
+    if(m->mode==3u) {
+        y+=10u*scale;
+        xbt_native_text(s,base,y,"RAM:",0x60dfe8u,scale);xbt_native_num(s,base+30u*scale,y,m->total_mib,0xffffffu,scale);
+        xbt_native_text(s,base+56u*scale,y,"MIN:",0x60dfe8u,scale);xbt_native_num(s,base+92u*scale,y,m->min_mib,0xffffffu,scale);
+        y+=10u*scale;
+        xbt_native_text(s,base,y,"MS:",0xffffffu,scale);xbt_native_num(s,base+30u*scale,y,m->frame_ms,0xffffffu,scale);
+        xbt_native_text(s,base+56u*scale,y,"PC",m->pc_connected?0x36d36bu:0xe34b4bu,scale);
+        y+=12u*scale;
+        for(i=0;i<24;i++) {
+            v=m->history[i];if(v>999u)continue;
+            if(v>25u)v=25u;
+            if(v)xbt_native_rect(s,base+i*4u*scale,y+(25u-v)*scale,2u*scale,v*scale,0x60dfe8u);
+        }
+    }
+    return 1;
+}
+
+/* Independent in-workspace guest test. The only destination is the
+ * caller's dedicated scratch span. Do not equate this with visible pixels. */
+int xbt_native_overlay_selftest(unsigned char *scratch,u32 capacity,u32 *result) {
+    xbt_native_surface s;
+    xbt_native_metrics m;
+    u32 i,changed=0;
+    if(!scratch||!result||capacity<4096u)return 0;
+    for(i=0;i<4096u;i++)scratch[i]=0x5au;
+    s.pixels=scratch;s.capacity=4096;s.width=64;s.height=32;s.pitch=128;
+    s.format=XBT_NATIVE_RGB565;s.contract=XBT_NATIVE_LINEAR_OWNED;
+    m.mode=1;m.fps=0;m.free_mib=0;m.total_mib=0;m.min_mib=0;m.frame_ms=0;m.pc_connected=0;
+    for(i=0;i<24;i++)m.history[i]=0;
+    if(!xbt_native_overlay(&s,&m))return 0;
+    for(i=0;i<4096u;i+=2u) {
+        u32 x=(i%128u)/2u,y=i/128u;
+        u32 expected=x>=8u&&x<20u&&y>=8u&&y<20u?0xf81fu:0x5a5au;
+        if((u32)(scratch[i]|((u32)scratch[i+1]<<8))!=expected)return 0;
+        if(expected==0xf81fu)changed++;
+    }
+    *result=changed;
+    return changed==144u;
+}

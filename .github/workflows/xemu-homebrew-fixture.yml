@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/xemu-homebrew-fixture.yml'
       - 'fixtures/xemu/**'
+      - 'fixtures/native_overlay/**'
       - 'runtime/ini_reader.c'
       - 'xbetune/runtime_config.py'
       - 'xbetune/ini_editor.py'
@@ -47,6 +48,25 @@ jobs:
           test -s bin/default.xbe
           test -s bin/xbetune.ini
           test -s xbetune-probe.iso
+      - name: Compile independent native overlay fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp runtime/ini_reader.c fixtures/native_overlay/ini_reader.c
+          cd nxdk
+          eval "$(./bin/activate -s)"
+          cd ../fixtures/native_overlay
+          make NXDK_DIR="$GITHUB_WORKSPACE/nxdk" -j"$(nproc)"
+          test -s bin/default.xbe
+          test -s xbetune-native-overlay.iso
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-native-overlay-fixture
+          path: |
+            fixtures/native_overlay/xbetune-native-overlay.iso
+            fixtures/native_overlay/bin/default.xbe
+          retention-days: 7
+          if-no-files-found: error
       - name: Validate fixture binary and output hashes
         run: |
           python - <<'PY'
