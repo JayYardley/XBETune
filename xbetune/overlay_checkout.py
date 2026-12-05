@@ -116,6 +116,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     requested_mode=mode;live_default=C.MODES.index(mode)
     draw_after=120 if s.get("qualification_return") else 0
     mode="advanced" # reserve both display modes in the same XBE
+    geometry=C.COMPACT_GEOMETRY
     overlay_base=x;workspace_journal=None
     # The geometry is a small top-left strip; use only the existing
     # conventional ABI adapter. A replayed mode request does not authorize
@@ -133,12 +134,12 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if allocator is not None:
         progress("Allocating standard 32 KiB diagnostic workspace…")
         try:
-            overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=allocator,stopped=stopped,observability=True,live_default=live_default,draw_after=draw_after)
+            overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=allocator,stopped=stopped,observability=True,live_default=live_default,draw_after=draw_after,geometry=geometry)
         except PatchError as exc:workspace_failure=str(exc)
     if workspace_journal is None:
         if stopped():raise PatchError("Cancelled")
         progress("Reusing the exact empty reserved code/data sections…" if existing else "Standard workspace unavailable; checking legacy verified padding fallback…")
-        try:placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,draw_after=draw_after,**({"heartbeat":True} if heartbeat else {}))
+        try:placement,recs,budget=C.suggest(x,res,*geometry,width=w,height=h,mode=mode,observability=True,live_default=live_default,draw_after=draw_after,**({"heartbeat":True} if heartbeat else {}))
         except PatchError as exc:
             if workspace_failure:raise PatchError("Workspace: "+str(workspace_failure)+"; padding fallback: "+str(exc)) from exc
             raise
@@ -146,7 +147,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if len(placement)==4:
         call,cave,state,clear=placement
         local_review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,
-                      "mode":mode,"scale":2,"origin_x":16,"origin_y":16}
+                      "mode":mode,"scale":geometry[2],"origin_x":geometry[0],"origin_y":geometry[1]}
     from .xploder_adapter import shared_plan
     shared_plan([("overlay-code","code",budget["code_bytes"]),("overlay-state","data",budget["state_bytes"])])
     trial=checked_session(overlay_base,recs)

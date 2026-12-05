@@ -140,7 +140,14 @@ def controls(folder,s,path,meta):
     if len(rows)<3:raise PatchError("Missing overlay hooks")
     state,code=rows[:2]
     raw=bytearray.fromhex(state["new"])
-    off=C.live_offset(16,16,2,"advanced",info.get("heartbeat") is True)
+    # Reconstruct the mailbox from the actual reviewed descriptor, not
+    # today's default geometry. Preserve the old layout for prior sessions.
+    from .diag_overlay_patcher import metadata
+    from .xbe import Xbe
+    review=(metadata(path,Xbe.load(str(path))) or {}).get("overlay_review") or {}
+    geometry=(review.get("origin_x",16),review.get("origin_y",16),review.get("scale",2))
+    if geometry not in ((16,16,2),C.COMPACT_GEOMETRY):raise PatchError("Unknown overlay geometry")
+    off=C.live_offset(*geometry,"advanced",info.get("heartbeat") is True)
     if off+12!=len(raw) or raw[off:]!=struct.pack("<III",0xffffffff,0xffffffff,0):raise PatchError("Live command identity differs")
     raw[off:off+4]=bytes(4)
     def recipe(row,new=None):

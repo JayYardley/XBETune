@@ -41,18 +41,19 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
     if stopped():raise PatchError("Cancelled")
     w,h=D.dimensions(x,res)
     live=C.MODES.index(mode)
+    geometry=C.COMPACT_GEOMETRY
     # Reserve a single advanced-capacity payload so controls exercise the
     # same code and layout as the eventual drawing variant.
     progress("Preparing exact 32 KiB workspace and independent hook controls…")
     if existing:
         from .diagnostic_workspace import rebase_analysis
         parent=selected
-        placement,recs,budget=C.suggest(parent,rebase_analysis(res,x,parent),width=w,height=h,mode="advanced",heartbeat=heartbeat,observability=True,live_default=live,draw_after=DELAY)
+        placement,recs,budget=C.suggest(parent,rebase_analysis(res,x,parent),*geometry,width=w,height=h,mode="advanced",heartbeat=heartbeat,observability=True,live_default=live,draw_after=DELAY)
     else:
-        parent,journal,placement,recs,budget=expand(path,x,res,width=w,height=h,mode="advanced",heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live,draw_after=DELAY)
+        parent,journal,placement,recs,budget=expand(path,x,res,width=w,height=h,mode="advanced",heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live,draw_after=DELAY,geometry=geometry)
     workspace_bytes=len(parent.data)-len(x.data)
     call,cave,state,clear=placement
-    review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,"mode":"advanced","scale":2,"origin_x":16,"origin_y":16}
+    review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,"mode":"advanced","scale":geometry[2],"origin_x":geometry[0],"origin_y":geometry[1]}
     trial=checked_session(parent,recs)
     verify_payload(trial.xbe,recs,review,heartbeat=heartbeat,observability=True,live_default=live)
     folder=Path(tempfile.mkdtemp(prefix="xbetune-overlay-only-",dir=root))
@@ -64,7 +65,7 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
         controls=[{"file":PARENT_NAME,"kind":"storage","sha256":parent.sha256(),"outcome":"pending"}]
         state_row,code_row=recs[:2]
         if not state_row.id.endswith("-state") or not code_row.id.endswith("-code"):raise PatchError("Unexpected diagnostic payload order")
-        hidden=bytearray(state_row.new);off=C.live_offset(16,16,2,"advanced",heartbeat)
+        hidden=bytearray(state_row.new);off=C.live_offset(*geometry,"advanced",heartbeat)
         if off+12!=len(hidden) or hidden[off:]!=struct.pack("<III",0xffffffff,0xffffffff,0):raise PatchError("Live state differs")
         hidden[off:off+4]=bytes(4)
         hooks=[r for r in recs[2:] if r.id.endswith("-hook") and not r.id.endswith("-alloc-hook")]

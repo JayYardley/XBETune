@@ -74,6 +74,8 @@ class OverlayWindow(W.QWidget):
         self.open_output=W.QPushButton(tr("Open test files"));self.open_output.clicked.connect(self.open_test_files);test.addWidget(self.open_output)
         self.pass_btn=W.QPushButton(tr("Game works"));self.pass_btn.setMinimumHeight(35);self.pass_btn.clicked.connect(lambda:self.record_result("works"))
         self.fail_btn=W.QPushButton(tr("Game failed"));self.fail_btn.setMinimumHeight(35);self.fail_btn.clicked.connect(lambda:self.record_result("failed"))
+        from .style import result_button_style
+        self.pass_btn.setStyleSheet(result_button_style(True));self.fail_btn.setStyleSheet(result_button_style(False))
         self.missing_btn=W.QPushButton(tr("Game works, overlay missing"));self.missing_btn.clicked.connect(lambda:self.record_result("missing"))
         buttons=W.QHBoxLayout();buttons.addWidget(self.pass_btn);buttons.addWidget(self.fail_btn);test.addLayout(buttons);test.addWidget(self.missing_btn)
         self.test_panel.hide();layout.addWidget(self.test_panel)
@@ -228,7 +230,7 @@ class OverlayWindow(W.QWidget):
             self.test_file.setVisible(bool(info.get("next_file")));self.open_output.show()
             active=status in ("awaiting_control","overlay_ready")
             self.pass_btn.setVisible(active);self.fail_btn.setVisible(active);self.missing_btn.setVisible(status=="overlay_ready")
-            self.pass_btn.setText(tr("Game works; overlay visible") if status=="overlay_ready" else tr("Game works"))
+            self.pass_btn.setText(tr("Game works; overlay visible") if status=="overlay_ready" else tr("Game booted normally - Next step"))
             if status=="awaiting_control":
                 self.test_title.setText(tr("Test ")+str(passed+1)+"/"+str(len(rows)+1)+" — "+tr("Storage compatibility" if passed==0 else "Presentation compatibility"))
                 self.test_note.setText(tr("Run the file shown above on your Xbox using a separate game copy. No overlay should appear yet. Report whether the game works normally."))

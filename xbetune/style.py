@@ -56,3 +56,14 @@ def stylesheet(dark: bool) -> str:
         QSplitter::handle { background: %(edge)s; width: 4px; }
         QToolTip { background: %(surface2)s; color: %(text)s; border: 1px solid %(edge)s; padding: 5px; }
     """ % c
+
+
+def result_button_style(success):
+    """Readable pastel semantic buttons in both application themes."""
+    base,edge,fg,hover,pressed=("#d6ead9","#a5c9ad","#254d32","#c4e1ca","#afcfb7") if success else ("#f4d6d6","#d8a7a7","#722e34","#efc3c4","#e6afb1")
+    return (
+        f"QPushButton {{ background: {base}; color: {fg}; border: 1px solid {edge}; border-radius: 8px; padding: 9px 14px; font-weight: 600; }}"
+        f"QPushButton:hover {{ background: {hover}; border-color: {fg}; }}"
+        f"QPushButton:pressed {{ background: {pressed}; }}"
+        "QPushButton:disabled { background: #e1e4e7; color: #777f87; border-color: #c8cdd1; }"
+    )

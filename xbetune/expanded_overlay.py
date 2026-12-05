@@ -10,19 +10,19 @@ from .runtime_graphics import checked_session
 PARENT_NAME="overlay-storage-only.xbe"
 JOURNAL_NAME="overlay-storage-only.xbetune-workspace.json"
 
-def prepare(path,x,res,*,width,height,mode,heartbeat,helper=None,runner=None,stopped=lambda:False,observability=False,live_default=None,draw_after=0):
-    spec,n,size,_=C.placement_spec(x,res,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+def prepare(path,x,res,*,width,height,mode,heartbeat,helper=None,runner=None,stopped=lambda:False,observability=False,live_default=None,draw_after=0,geometry=(16,16,2)):
+    spec,n,size,_=C.placement_spec(x,res,*geometry,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
     parts=[("overlay-code","code",n),("overlay-state","data",size)]
     from .diagnostic_workspace import allocate,rebase_analysis
     parent,e,j=allocate(path,x,parts,helper,runner=runner,stopped=stopped)
     raw=bytes(parent.data)
     r=rebase_analysis(res,x,parent)
-    spec2,n2,size2,_=C.placement_spec(parent,r,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+    spec2,n2,size2,_=C.placement_spec(parent,r,*geometry,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
     if stopped() or (spec,n,size)!=(spec2,n2,size2):raise PatchError("Expanded overlay identity or size changed")
     loc={v["name"]:v["va"] for v in e["layout"]["components"]}
     cave,state=loc["overlay-code"],loc["overlay-state"]
     call,_,clear,_,allocator=spec
-    recs=C.recipes(parent,r,call,cave,state,clear,16,16,2,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+    recs=C.recipes(parent,r,call,cave,state,clear,*geometry,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
     for suffix,addr,length in (("-code",cave,n),("-state",state,size)):
         rows=[v for v in recs if v.id.endswith(suffix)]
         if len(rows)!=1 or rows[0].va!=addr or len(rows[0].new)!=length:raise PatchError("Expanded overlay placement differs")

@@ -149,27 +149,31 @@ class AutomaticWindow(W.QMainWindow):
         top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand);top.addStretch()
         self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
         menu=W.QMenu(self.settings_btn)
-        menu.addAction(tr("Test target specs/definitions"),self.configure_hardware)
-        menu.addAction(tr("Current patch output directory"),self.choose_storage)
-        menu.addAction(tr("Resume saved test…"),self.pick_session)
-        self.export_log_action=menu.addAction(tr("Export session log…"),self.export_session_log)
+        std=W.QStyle.StandardPixmap
+        def icon(kind):return self.style().standardIcon(kind)
+        self.settings_btn.setIcon(icon(std.SP_FileDialogDetailedView))
+        self.settings_btn.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
+        menu.addAction(icon(std.SP_ComputerIcon),tr("Test target specs/definitions"),self.configure_hardware)
+        menu.addAction(icon(std.SP_DirIcon),tr("Current patch output directory"),self.choose_storage)
+        menu.addAction(icon(std.SP_DialogOpenButton),tr("Resume saved test…"),self.pick_session)
+        self.export_log_action=menu.addAction(icon(std.SP_DialogSaveButton),tr("Export session log…"),self.export_session_log)
         menu.addSeparator()
         from .xemu_firmware_ui import configure_firmware
-        menu.addAction(tr("Xemu config"),lambda:configure_firmware(self))
-        menu.addAction(tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
-        menu.addAction(tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
-        menu.addAction(tr("Overlay-only patcher…"),self.open_overlay_only)
+        menu.addAction(icon(std.SP_DriveHDIcon),tr("Xemu config"),lambda:configure_firmware(self))
+        menu.addAction(icon(std.SP_FileDialogContentsView),tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
+        menu.addAction(icon(std.SP_MessageBoxInformation),tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
+        menu.addAction(icon(std.SP_FileIcon),tr("Overlay-only patcher…"),self.open_overlay_only)
         menu.addSeparator()
         from .app_updates_ui import show_updates
-        menu.addAction(tr("Update now"),lambda:show_updates(self,"XBETune-Debug",central=True))
+        menu.addAction(icon(std.SP_BrowserReload),tr("Update now"),lambda:show_updates(self,"XBETune-Debug",central=True))
         menu.addSeparator()
-        menu.addAction(tr("Expert mode"),self.open_advanced)
-        menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
-        sync_option=menu.addAction(tr("Use public community test results"));sync_option.setCheckable(True);sync_option.setChecked(settings().value("auto_sync_reports",True,type=bool));sync_option.toggled.connect(lambda on:settings().setValue("auto_sync_reports",bool(on)))
+        menu.addAction(icon(std.SP_FileDialogDetailedView),tr("Expert mode"),self.open_advanced)
+        menu.addAction(icon(std.SP_DirHomeIcon),tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
+        sync_option=menu.addAction(icon(std.SP_DialogApplyButton),tr("Use public community test results"));sync_option.setCheckable(True);sync_option.setChecked(settings().value("auto_sync_reports",True,type=bool));sync_option.toggled.connect(lambda on:settings().setValue("auto_sync_reports",bool(on)))
         # Legacy opt-in no longer interrupts gameplay testing. Sharing is manual only.
         settings().remove("auto_report_drafts")
         from .localization import LANGUAGES,preference,set_preference
-        languages=menu.addMenu(tr("Language"));group=G.QActionGroup(languages);group.setExclusive(True)
+        languages=menu.addMenu(icon(std.SP_DialogHelpButton),tr("Language"));group=G.QActionGroup(languages);group.setExclusive(True)
         for code,label in LANGUAGES.items():
             a=languages.addAction(tr(label));a.setCheckable(True);a.setChecked(preference()==code);group.addAction(a)
             a.triggered.connect(lambda checked,code=code:(set_preference(code),W.QMessageBox.information(self,tr("Language"),tr("Restart XBETune to apply the new language. Your current session is unchanged."))) if checked else None)
@@ -211,9 +215,13 @@ class AutomaticWindow(W.QMainWindow):
         self.action_host=W.QWidget(self.body.parentWidget());self.action_host.setObjectName("automaticActionHost")
         self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9)
         self.body.insertWidget(index,self.action_host)
-    def button(self,text,callback,primary=False):
-        b=W.QPushButton(tr(text));b.setMinimumHeight(43 if primary else 34)
+    def button(self,text,callback,primary=False,*,result=None):
+        b=W.QPushButton(tr(text));b.setMinimumHeight(43 if primary or result is not None else 34)
         if primary:b.setObjectName("primaryButton")
+        if result is not None:
+            from .style import result_button_style
+            b.setStyleSheet(result_button_style(result))
+            b.setIcon(self.style().standardIcon(W.QStyle.SP_DialogApplyButton if result else W.QStyle.SP_DialogCancelButton))
         b.clicked.connect(callback);self.actions.addWidget(b);return b
     def lock_folder(self,folder):
         lock=C.QLockFile(str(Path(folder)/"session.lock"))
@@ -309,22 +317,27 @@ class AutomaticWindow(W.QMainWindow):
             if s.get("multi_isolation_history"):self.button("Open individual test results",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(self.folder))))
             self.button("Open another game",self.new_game);return
         if phase=="baseline":
-            self.step.setText(tr("2 · Confirm original game"));self.title.setText(tr("Does the original game work?"))
-            self.description.setText(tr("Test the unmodified game on the Xbox or emulator you intend to use. If you already know it works on that setup, confirm below."))
+            self.step.setText(tr("Stage 1 · Original game check"));self.title.setText(tr("Confirm the original game boots"))
+            self.description.setText(tr("This is the original game, not a 720p patch. Confirm that it boots and plays normally on your chosen setup. XBETune will then test the selected overlay at the original resolution before developing the 720p patch." if s.get("overlay_preference","none")!="none" or s.get("overlay_remote_when_hidden") else "This is the original game, not a 720p patch. Confirm normal gameplay on your chosen setup. XBETune will then prepare the 720p patch."))
             if s["hardware"].get("environment") in ("original_xbox","xemu"):
-                self.button("Yes, original game works",lambda:self.record("works"),True)
+                self.button("Game booted normally - Next step",lambda:self.record("works"),result=True)
             else:
-                self.button("Original works on my Xbox",lambda:self.record("works",environment="original_xbox"),True)
-                self.button("Original works in xemu",lambda:self.record("works",environment="xemu"))
-            self.button("No, original game fails",lambda:self.record("crash"))
+                self.button("Original works on my Xbox",lambda:self.record("works",environment="original_xbox"),result=True)
+                self.button("Original works in xemu",lambda:self.record("works",environment="xemu"),result=True)
+            self.button("Something didn’t work",lambda:self.record("crash"),result=False)
             # Fallback preference is in preparation options above.
         elif phase=="prepare":
-            self.step.setText(tr("3 · Automatic preparation"));self.title.setText(tr("Preparing your next test"))
-            self.description.setText(tr("XBETune develops the next experimental patch automatically. No patch settings are required."))
+            from .qualification import requested
+            overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
+            self.step.setText(tr("Stage 2 · Overlay preparation" if overlay_next else "Stage 3 · 720p patch development" if requested(s) else "Stage 2 · 720p patch development"));self.title.setText(tr("Preparing the next test"))
+            self.description.setText(tr("First, XBETune installs the diagnostic overlay at the original resolution. No 720p changes yet. After this test, XBETune develops the HD patch." if overlay_next else "XBETune now develops the 720p patch automatically. Each candidate is tested separately; actual output and gameplay must be confirmed."))
             self.preparation_options();self.button("Continue automatic preparation",self.advance,True)
         elif phase=="test":
-            self.step.setText(tr("4 · Test and report")+"  ·  "+str(attempt));self.title.setText(tr("Your test is ready"))
-            c=s["current"];p=Path(self.folder)/c["directory"];self.output.show()
+            c=s["current"];q=s.get("qualification_return") or {}
+            from .qualification import requested
+            original_overlay=q.get("scope")=="original"
+            self.step.setText(tr("Stage 2 · Overlay at original resolution" if original_overlay else "Stage 3 · 720p patch testing" if requested(s) else "Stage 2 · 720p patch testing")+"  ·  "+tr("Attempt")+" "+str(attempt));self.title.setText(tr("Your test is ready"))
+            p=Path(self.folder)/c["directory"];self.output.show()
             output=p/(c.get("disc") or ("changes" if c.get("incremental") else c.get("game_folder")) or "default.xbe")
             self.output.setText(tr("Local test prepared. Xbox transfer not yet recorded.") if s["hardware"].get("environment")=="original_xbox" else tr("Local test prepared."))
             self.description.setText(tr("Launch the current test on the same setup as the original, then choose what happened. XBETune saves the result locally and prepares the next step.")+"\n"+tr("Experimental patch — not hardware verified."))
@@ -332,7 +345,7 @@ class AutomaticWindow(W.QMainWindow):
             if waiting(s):
                 original=s.get("qualification_return",{}).get("scope")=="original"
                 self.output.hide();self.title.setText(tr("Preparing original-resolution overlay") if original else tr("Clean patch passed"))
-                self.description.setText(tr("Qualifying the requested overlay before changing graphics. The original game and any prepared HD test are preserved.") if original else tr("Preparing your separately selected diagnostics. Your working patch is preserved."))
+                self.description.setText(tr("This stage installs the overlay only. It intentionally retains the original resolution; 720p comes after this test. Your original game and any prepared HD test are preserved.") if original else tr("Adding diagnostics to the separately tested HD patch. Your working patch is preserved."))
                 self.button("Continue diagnostic preparation",self.continue_qualification,True)
                 self.button("Skip overlay qualification",self.skip_qualification)
                 return
@@ -355,20 +368,20 @@ class AutomaticWindow(W.QMainWindow):
             if c["key"].startswith(("overlay-storage:","overlay-hook:")):
                 storage=c["key"].startswith("overlay-storage:")
                 self.title.setText(tr("Diagnostic storage compatibility test" if storage else "Diagnostic presentation hook test"))
-                self.description.setText(tr("Isolating a failed overlay. No overlay is expected in this test. Report whether the game starts and plays normally."))
-                self.result_controls();self.more_test_actions(output=output);self.patch_visual();return
+                self.description.setText(tr("Isolating a failed overlay. No overlay is expected in this test. Report normal gameplay. 720p development continues after diagnosis." if original_overlay else "Isolating a failed overlay. No overlay is expected in this test. Report whether the game starts and plays normally."))
+                self.result_controls(boot_only=True);self.more_test_actions(output=output);self.patch_visual();return
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
                 self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
-                self.button("Something didn’t work",self.choose_failure,True)
-                self.button("Something worked",lambda:self.record("works"))
+                self.button("Something didn’t work",self.choose_failure,result=False)
+                self.button("Game booted normally - Next step",lambda:self.record("works"),result=True)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
-                self.title.setText(tr("Testing overlay — separate diagnostic copy"))
-                self.description.setText(tr("Test the complete experimental overlay. Check that it appears, values update and gameplay is correct. If the game fails, XBETune will isolate the cause automatically."))
-                self.button("Something didn’t work",self.choose_failure,True)
-                self.button("Something worked",self.choose_overlay_success)
+                self.title.setText(tr("Test the overlay — original resolution" if original_overlay else "Test the overlay on the HD patch"))
+                self.description.setText(tr("No 720p changes have been applied yet. This test checks the overlay at the game's original resolution. Launch the prepared XBE, check gameplay and confirm whether the overlay is visible. XBETune will then develop the 720p patch." if original_overlay else "Test the complete experimental overlay on this HD candidate. Confirm gameplay, output and overlay visibility. If the game fails, XBETune isolates the cause."))
+                self.button("Something didn’t work",self.choose_failure,result=False)
+                self.button("Game booted normally - Next step" if original_overlay else "Something worked",self.choose_overlay_success,result=True)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
             if c["key"].startswith(("hd:","plan:")):
@@ -606,14 +619,14 @@ class AutomaticWindow(W.QMainWindow):
             if widget:self.actions.addWidget(widget)
         except (OSError,ValueError,KeyError,TypeError):
             note=W.QLabel("Patch details unavailable for this saved test.");self.actions.addWidget(note)
-    def result_controls(self):
-        self.button("Something didn’t work",self.choose_failure,True)
-        self.button("Something worked",lambda:self.record("works"))
+    def result_controls(self,boot_only=False):
+        self.button("Something didn’t work",self.choose_failure,result=False)
+        self.button("Game booted normally - Next step" if boot_only else "Something worked",lambda:self.record("works"),result=True)
 
     def choose_overlay_success(self):
         hidden=self.session["current"].get("overlay_status",{}).get("requested")=="none"
         choices=[("Game works; overlay visible","visible"),("Game works; overlay intentionally hidden","unknown") if hidden else ("Game works; overlay missing","missing")]
-        label,ok=W.QInputDialog.getItem(self,tr("Something worked"),tr("What worked?"),[tr(v[0]) for v in choices],0,False)
+        label,ok=W.QInputDialog.getItem(self,tr("Something worked"),tr("Did the diagnostic overlay appear while the game was running?"),[tr(v[0]) for v in choices],0,False)
         if ok:
             value=next(v[1] for v in choices if tr(v[0])==label)
             self.record("distorted" if value=="missing" else "works",overlay_visibility=value)

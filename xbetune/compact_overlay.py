@@ -17,6 +17,31 @@ from .patch import Recipe,PatchError
 
 COLOR_FLAGS=0xf0
 COLOR=0xffe2e9f1
+# Geometry tuple is already persisted in every reviewed overlay descriptor.
+# Use a distinct tuple for the compact profile so historical payloads and
+# heartbeat addresses reconstruct byte-for-byte without a schema migration.
+COMPACT_GEOMETRY=(40,36,1)
+COMPACT_COLOR=0xffc5e9e8
+
+def compact_profile(x,y,s):return (x,y,s)==COMPACT_GEOMETRY
+
+def compact_digit_rects(digit):
+    from .overlay_graphics import DIGITS
+    # 6x9, seven segments, one pixel stroke. Same seven-rectangle maximum
+    # and 29-byte table entry as the original renderer.
+    segments={"a":(1,0,5,1),"b":(5,1,6,4),"c":(5,5,6,8),"d":(1,8,5,9),
+              "e":(0,5,1,8),"f":(0,1,1,4),"g":(1,4,5,5)}
+    return [r for key,r in segments.items() if key in DIGITS[digit]]
+
+def compact_labels(x,y,mode):
+    def row(text,i,col):return label_rects(text,x+2+48*col,y+14+13*i,1)
+    groups=[(0,label_rects("XBETUNE",x+2,y+1,1)+[(x+2,y+8,x+94,y+9)]),
+            (1,row("FPS",0,0)),(2,row("FREE",0,1))]
+    if mode=="advanced":
+        groups.extend([(2,row("RAM",1,0)),(2,row("MIN",1,1)),(4,row("MS",2,0)),
+                       (8,row("FBEST",3,0)),(16,row("FAIL",3,1)),
+                       (4,label_rects("MS",x+80,y+77,1)+[(x+2,y+91,x+74,y+92)])])
+    return groups
 HEADER=32
 MAX_CODE=4096
 MAX_STATE=4096
@@ -44,7 +69,9 @@ HB_SEQ,HB_SEEN,HB_LO,HB_HI,HB_LAST_LO,HB_LAST_HI,HB_CLOCK,HB_STATUS=range(0,32,4
 
 def header(mode):return ADV_HEADER if mode=="advanced" else HEADER
 def strip_height(mode):return STRIP_HEIGHT*4+GRAPH_HEIGHT if mode=="advanced" else STRIP_HEIGHT
-def origin(x,y,s,row,col):return digit_origin(x,y+(row//2)*STRIP_HEIGHT*s,s,row%2,col)
+def origin(x,y,s,row,col):
+    if compact_profile(x,y,s):return x+25+48*(row%2)+7*col,y+12+13*(row//2)
+    return digit_origin(x,y+(row//2)*STRIP_HEIGHT*s,s,row%2,col)
 
 def mode_sources(mode):
     if mode not in LIMITS:raise PatchError("Choose Basic or Advanced overlay")
@@ -54,6 +81,7 @@ LOCK,FREQ,LO,HI,CALLS,FPS,FREE,COUNT=range(0,32,4)
 
 def labels(x,y,s,mode="basic"):
     mode_sources(mode)
+    if compact_profile(x,y,s):return [r for _,rs in compact_labels(x,y,mode) for r in rs]
     result=(label_rects("XBETUNE",x+2*s,y+9*s,s)
             +label_rects("FPS",x+34*s,y+s,s)
             +label_rects("FREE",x+65*s,y+s,s))
@@ -68,6 +96,7 @@ def metric_bit(source):
     return {FPS:1,FREE:2,TOTAL:2,MINIMUM:2,FRAME_MS:4,FB_EST:8,FAIL:16}.get(source,0)
 
 def metric_labels(x,y,s,mode):
+    if compact_profile(x,y,s):return compact_labels(x,y,mode)
     groups=[(0,label_rects("XBETUNE",x+2*s,y+9*s,s)),(1,label_rects("FPS",x+34*s,y+s,s)),(2,label_rects("FREE",x+65*s,y+s,s))]
     if mode=="advanced":
         for i,pair in enumerate(((("RAM",2),("MIN",2)),(("MS",4),("CPU",0)),(("FBEST",8),("FAIL",16))),1):
@@ -100,7 +129,7 @@ def live_offset(x,y,s,mode,heartbeat=False):
     return observation_offset(x,y,s,mode,heartbeat)+12
 
 def heartbeat_rects(x,y,s):
-    return label_rects("PC",x+2*s,y+s,s)
+    return label_rects("PC",x+84,y+1,1) if compact_profile(x,y,s) else label_rects("PC",x+2*s,y+s,s)
 
 def heartbeat_offset(x,y,s,mode):
     return len(initial_state(x,y,s,mode))
@@ -305,6 +334,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     # All digits share one compact table. Per-digit origins are loaded
     # after division; EBX and EDX survive the local append helper.
     for row,source in enumerate(sources):
+        if compact_profile(x,y,scale) and source==CPU:continue
         if metrics_va is not None:
             bit=metric_bit(source)
             if bit==0:continue # CPU has no real measurement yet.
@@ -329,7 +359,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.emit(b"\xf7\x05"+u32(metrics_va)+u32(4));c.jump(b"\x0f\x84","graph_skip")
         # Last 24 presentation intervals, refreshed with numeric geometry.
         # Graph scale: 4 ms/pixel, clipped at 100 ms. Missing samples blank.
-        bottom=y+(4*STRIP_HEIGHT+25)*scale
+        bottom=y+91 if compact_profile(x,y,scale) else y+(4*STRIP_HEIGHT+25)*scale
         for i in range(HISTORY_COUNT):
             label="bar_done"+str(i)
             c.emit(b"\xa1"+addr(HISTORY+i*4)+b"\x83\xf8\xff");c.jump(b"\x0f\x84",label)
@@ -338,7 +368,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.emit(b"\xb8"+u32(25));c.label("bar_height"+str(i))
             if scale==2:c.emit(b"\x01\xc0")
             c.emit(b"\xba"+u32(bottom)+b"\x29\xc2")
-            left=x+(24+3*i)*scale
+            left=x+2+3*i if compact_profile(x,y,scale) else x+(24+3*i)*scale
             c.emit(b"\xb8"+u32(left)+b"\xab\x89\xd0\xab\xb8"+u32(left+2*scale)+b"\xab\xb8"+u32(bottom)+b"\xab\xff\x05"+addr(COUNT))
             c.label(label)
         if metrics_va is not None:c.label("graph_skip")
@@ -356,7 +386,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         c.jump(b"\x0f\x85","unlock")
     if observability:c.emit(b"\xff\x05"+u32(obs+4))
     # Single colour-only operation, no background fill and no depth/stencil.
-    c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
+    c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COMPACT_COLOR if compact_profile(x,y,scale) else COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if observability:c.emit(b"\xff\x05"+u32(obs+8))
     if live_default is not None:c.label("live_heartbeat")
@@ -376,7 +406,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     instructions=len(c.data);result=bytearray(c.finish())
     for off in tables:struct.pack_into("<I",result,off,cave+len(result))
     for digit in range(11):
-        rects=glyph_rects(digit,0,0,scale)
+        rects=compact_digit_rects(digit) if compact_profile(x,y,scale) else glyph_rects(digit,0,0,scale)
         result.extend(bytes([len(rects)])+b"".join(bytes(r) for r in rects)+bytes((7-len(rects))*4))
     for off,rects in label_tables:
         struct.pack_into("<I",result,off,cave+len(result))

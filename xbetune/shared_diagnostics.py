@@ -179,10 +179,12 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     width,height=dimensions(x,res)
     if stopped():raise PatchError("Cancelled")
     progress("Preparing shared 32 KiB diagnostic controls…")
+    from .compact_overlay import COMPACT_GEOMETRY
+    ox,oy,scale=COMPACT_GEOMETRY
     def build_selected(with_ledger):
         return compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
             source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=with_ledger,helper=helper,
-            reviewed=True,width=width,height=height,scale=2 if height>=480 else 1,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls)
+            reviewed=True,width=width,height=height,scale=scale,origin_x=ox,origin_y=oy,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls)
     ledger_note=None
     try:final,m,e,storage,runtime=build_selected(ledger)
     except OptionalLedgerUnavailable as exc:

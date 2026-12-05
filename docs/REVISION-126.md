@@ -1,0 +1,7 @@
+# Revision 126 — first user-confirmed retail overlay, compact layout and explicit stages
+
+The user supplied a private 640x480 Gladiator: Sword of Vengeance screenshot showing the Clear-based overlay visibly rendering in gameplay. It shows FPS 059, free RAM 003 MiB, total RAM 064 MiB, minimum 001 MiB, frame interval 017 ms, red PC indicator and history. These are displayed diagnostic values, not independent measurements or proof of HD output. Do not commit the screenshot or claim the separate native CPU/PVIDEO retail backends are qualified.
+
+New default compact geometry (40,36,1) uses smaller 6x9 digits, inline metric labels and values, title/connection header with thin divider, and short history area. Approximate foreground extent 94x92 px at 640x480, versus previous ~192x228. Pale cyan foreground and existing red/green heartbeat; no opaque panel or extra Clear operations. Existing geometry tuples reconstruct unchanged, including prior debugger descriptors. Allocation sizing and exact failure controls use actual geometry. Existing session outputs stay immutable and require a new overlay candidate for the restyle.
+
+Main UI names original boot check, original-resolution overlay check, and 720p development/testing separately; no 720p improvement expected until the HD stage. Success/next and failure actions use readable pastel green/red, with standard native Qt icons in Settings. Preserve actual outcome collection, no automatic success from boot. Standalone gets the same result colors. New compact layout still requires physical revalidation.
