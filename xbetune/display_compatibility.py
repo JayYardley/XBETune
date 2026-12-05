@@ -76,6 +76,11 @@ def evaluate(before,after,target):
     bytes_=budget["known_backbuffer_depth_bytes"]
     if bytes_ is not None and bytes_>=64*1024*1024:
         warn("stock_ram_pressure","Nominal backbuffer/depth storage alone reaches stock 64 MiB RAM; investigate reduced graphics settings before hardware testing.")
+    if changed&{"width","height","BackBufferFormat","AutoDepthStencilFormat","MultiSampleType","BackBufferCount"}:
+        from .tile_budget import presentation_scenario
+        tiled=presentation_scenario(after)
+        if tiled["available"] and tiled["full_depth_tags_exceed_assumed_capacity"]:
+            warn("modeled_depth_tag_pressure","Hypothetical full-depth compression exceeds the planning tag capacity. Verify real tile configuration; this is not a RAM shortage or proof that compression is enabled.")
     return issues
 
 def assess(xbe,res,experiment):

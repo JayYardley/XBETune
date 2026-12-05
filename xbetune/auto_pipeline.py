@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=62
+DEVELOPMENT_REVISION=63
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -194,10 +194,13 @@ def generated_candidates(xbe,res,s,evidence):
     from .research_patch import discover
     hypotheses=discover(xbe,res,target,ram_mb=config['ram'])
     from .native_mode_candidate import candidate as native_candidate
-    native=native_candidate(xbe,res,target=target,ram_mb=config['ram'])
+    from .patch import PatchError
+    try:native=native_candidate(xbe,res,target=target,ram_mb=config["ram"])
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):native=None
     if native is not None:hypotheses.insert(0,(130,native))
     from .sd_composite_experiment import native_variants
-    hypotheses[:0]=[(140,c) for c in native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])]
+    try:hypotheses[:0]=[(140,c) for c in native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])]
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     from .strategy_knowledge import Index,rank_hint
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}

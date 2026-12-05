@@ -81,9 +81,11 @@ def inventory(x,res):
     truncated=len(findings)>LIMIT or direct_truncated or composite["truncated"] or scaling["truncated"]
     from .graphics_contracts import inventory as contract_inventory,strategy_policy
     from .surface_budget import presentation
+    from .tile_budget import presentation_scenario
     policy=strategy_policy()
     budgets=[{"dimensions":[f.data.get("width"),f.data.get("height")],
-              **presentation({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")})}
+              **presentation({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")}),
+              "tiled_scenario":presentation_scenario({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")})}
              for f in findings[:LIMIT]]
     from .direct_scene_probe import feasibility
     injection=feasibility(x,res)

@@ -24,13 +24,15 @@ def _related(res,a,b):
 def _unbranched(f):
     return f.data.get("branch_group") is None and not f.data.get("guard") and not f.data.get("video_aware")
 
-def _fields(x,f):
+def _fields(x,f,*,allow_aa=False):
     from .research_patch import _checked_immediate
     fields=f.data.get("fields",{})
     if not isinstance(fields,dict):return None
     flags=fields.get("Flags")
     if type(flags)!=int or flags not in (0x40,0x50):return None
-    expected={"Flags":flags,"SwapEffect":1,"MultiSampleType":0x11}
+    sample=fields.get("MultiSampleType")
+    if type(sample)!=int or sample not in ((0x11,0x1021,0x1022) if allow_aa else (0x11,)):return None
+    expected={"Flags":flags,"SwapEffect":1,"MultiSampleType":sample}
     if any(fields.get(k)!=v for k,v in expected.items()):return None
     count=fields.get("BackBufferCount");fmt=fields.get("BackBufferFormat")
     enabled=fields.get("EnableAutoDepthStencil");depth=fields.get("AutoDepthStencilFormat")
@@ -88,7 +90,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     from .graphics_contracts import inventory
     hazards=inventory(res)
     if hazards["truncated"] or any(hazards["counts"][k] for k in ("recorded_commands","scaling")):return None
-    fields=_fields(x,d)
+    fields=_fields(x,d,allow_aa=True)
     dp=pair(x,d)
     if fields is None or not dp or overlaps(dp,fields[1]):return None
     spans=list(dp)+fields[1]
@@ -102,6 +104,13 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
         vp=pair(x,v)
         if not vp or overlaps(vp,spans):return None
     known=fields[0]
+    if known["MultiSampleType"]!=0x11:
+        # Keep the first AA path narrow: no known manual target allocations,
+        # copy or tile paths, fast target changes or inline AA/layout leads.
+        if any(f.category=="render_target" for f in fs) or any(hazards["counts"][k] for k in ("fast_target","copy","copy_state","tile")):return None
+        from .nv2a_dependencies import summary
+        inline=summary(res)
+        if inline["truncated"] or any(inline["counts"][k] for k in ("runtime_aa","surface_format","surface_pitch","surface_offsets")):return None
     old=presentation({**known,"width":source[0],"height":source[1]})
     new=presentation({**known,"width":TARGET[0],"height":TARGET[1]})
     if not old["depth_known"] or not new["depth_known"]:return None
@@ -109,6 +118,9 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     # Deliberately hypothetical overlap; real transitions may differ.
     transition=peak([Allocation("old-mode",old["known_backbuffer_depth_bytes"],0,2),
                      Allocation("new-mode",new["known_backbuffer_depth_bytes"],1,3)])
+    from .tile_budget import presentation_scenario
+    tiled=presentation_scenario({**known,"width":TARGET[0],"height":TARGET[1]})
+    tile_note=(" Modeled tiled primary bytes: %d; full automatic depth tag demand: %d (unverified profile)." % (tiled["modeled_primary_bytes"],tiled["full_depth_tags_requested"])) if tiled["available"] else ""
     recipes=[]
     group=PREFIX+f"{source[0]}x{source[1]}-to-720p"
     for label,f in [("Linked backbuffer",d)]+[("Linked viewport",v) for v in primary]:
@@ -124,9 +136,10 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
         "Resize linked primary creation and viewport together, preserving original depth, format, samples and timing.",
         "ready",(f"Unique linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
                  "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
-                 (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])),
+                 (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])+tile_note),
         ("Native raster, actual output, other resource consumers, aspect and hardware fit are unverified.",
-         "No separate compositor or depth-format change; verify scene pixels, HUD, input and transitions."),
+         "No separate compositor or depth-format change; verify scene pixels, HUD, input and transitions.",
+         "Tiled storage and compression are conditional estimates, not physical allocation evidence."),
         tuple(recipes),"probable",("native mode hypothesis","backbuffer","viewport"),TARGET)
 
 def is_candidate(e):

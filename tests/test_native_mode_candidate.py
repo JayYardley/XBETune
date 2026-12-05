@@ -141,3 +141,21 @@ def test_multiple_primary_viewports_require_positive_target_identity(monkeypatch
     assert N.candidate(x,r) is None
     rows.pop()
     assert N.candidate(x,r) is None
+
+
+def test_native_msaa_recovery_preserves_resolution_and_depth():
+    from xbetune.memory_recovery import variants
+    x,r=fixture()
+    f=r.findings[0];f.data["fields"]["MultiSampleType"]=0x1021
+    site=next(s for s in f.data["sites"] if s["role"]=="MultiSampleType")
+    site["imm"]=0x1021
+    old=x.read_va;raw=b"\x68"+struct.pack("<I",0x1021);base=site["insn_va"]
+    x.read_va=lambda va,n:raw[va-base:va-base+n] if base<=va and va+n<=base+5 else old(va,n)
+    e=N.candidate(x,r)
+    assert e and len(e.recipes)==4
+    assert "14745600" in e.evidence[1]
+    v=variants(x,r,e,validate=False)[0][1]
+    assert len(v.recipes)==5 and v.estimated_color_savings_bytes==3686400 and v.estimated_depth_savings_bytes==3686400
+    assert not N.preflight(x,r,v)
+    r.findings.append(NS(category="render_target",data=dict(width=256,height=256)))
+    assert N.candidate(x,r) is None
