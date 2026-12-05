@@ -150,7 +150,7 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va=None):
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if metrics_va is not None:c.label("hb_hidden")
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None):
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None,preserve_fp=False):
     if live_default is not None:
         if type(live_default)!=int or live_default not in (0,1,2) or mode!="advanced" or not observability or metrics_va is not None:raise PatchError("Invalid live overlay mode contract")
         live=state+live_offset(x,y,scale,mode,heartbeat);metrics_va=live+8
@@ -162,6 +162,11 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     def mov(k,n):c.emit(b"\xc7\x05"+addr(k)+u32(n))
     c.emit(b"\x9c\x60\xfc\xb8\x01\x00\x00\x00\x87\x05"+addr(LOCK)+b"\x85\xc0")
     c.jump(b"\x0f\x85","done")
+    if preserve_fp:
+        # Save x87 register stack, status and original control word. FNSAVE
+        # uses a 108-byte i386 image and resets x87; reload the caller\x27s
+        # control word for the reviewed Clear conversion routines.
+        c.emit(b"\x83\xec\x6c\xdd\x34\x24\xd9\x2c\x24")
     if observability:
         obs=state+observation_offset(x,y,scale,mode,heartbeat)
         c.emit(b"\xff\x05"+u32(obs))  # acquired entry, modulo 2^32
@@ -191,7 +196,11 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     c.emit(b"\xa1"+addr(FREQ)+b"\x83\xf8\xff")
     c.jump(b"\x0f\x84","draw")
     c.emit(b"\x85\xc0");c.jump(b"\x0f\x85","running")
-    c.emit(b"\xff\x15"+u32(qpf)+b"\x85\xd2")
+    if qpf is None:
+        # KeQueryInterruptTime (125) returns 100 ns units, coarse tick
+        # resolution. Frame interval estimates may be quantized.
+        c.emit(b"\xb8"+u32(10000000)+b"\x31\xd2")
+    else:c.emit(b"\xff\x15"+u32(qpf)+b"\x85\xd2")
     c.jump(b"\x0f\x85","bad_frequency")
     c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","bad_frequency")
     c.emit(b"\x3d"+u32(1000000000));c.jump(b"\x0f\x87","bad_frequency")
@@ -329,6 +338,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
     if live_default is not None:c.label("live_heartbeat")
     if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va)
     if gate_va is not None or live_default is not None:c.label("unlock")
+    if preserve_fp:c.emit(b"\xdd\x24\x24\x83\xc4\x6c") # FRSTOR, balance stack
     mov(LOCK,0)
     c.label("done");c.emit(b"\x61\x9d\xe9")
     c.emit(_rel32(cave+len(c.data)-1,target))
@@ -354,19 +364,26 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
 def named_clear(res):
     # Ordinary Clear or a positively stack-shaped optimized variant only.
     from .overlay_hooks import clear_candidates
+    from .ltcg_overlay_adapter import clear
+    exact=clear(res.xbe)
+    if exact is not None:return exact
     candidates=clear_candidates(res)
     if len(candidates)!=1:raise PatchError("Requires one named conventional Clear function with consistent RET 24")
     return candidates[0]
 
 def imports(x):
-    slots=[]
-    for ordinal in (126,127,181):
+    def slot(ordinal):
         found=[v for v,o in x.kernel_imports.items() if o==ordinal]
-        if len(found)!=1:raise PatchError("Requires existing unique timing and memory-statistics imports")
+        if len(found)!=1:return None
         va=found[0];sec=x.section_of_va(va)
-        if not sec or not sec.flags&2 or x.read_va(va,4) is None:raise PatchError("Required import is not preloaded and file backed")
-        slots.append(va)
-    return slots
+        if not sec or not sec.flags&2 or x.read_va(va,4) is None:return None
+        return va
+    qpc,qpf,stats=slot(126),slot(127),slot(181)
+    if stats is None:raise PatchError("Requires unique preloaded memory-statistics import")
+    if qpc is not None and qpf is not None:return [qpc,qpf,stats]
+    interrupt=slot(125)
+    if interrupt is not None:return [interrupt,None,stats]
+    raise PatchError("Requires performance-counter imports or a unique interrupt-time import")
 
 def identity(x,res,*,multiple=False):
     if res.xbe.sha256()!=x.sha256():raise PatchError("Scan the exact executable first")
@@ -426,7 +443,8 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va,live_default=live_default)
+    from .ltcg_overlay_adapter import matches
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va,live_default=live_default,preserve_fp=matches(x))
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -438,7 +456,7 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     from .xploder_adapter import shared_plan
     shared_plan([("overlay-code","code",len(payload)),("overlay-state","data",len(data))])
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
-    spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots],(target,16),(clear,16)]
+    spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots if v is not None],(target,16),(clear,16)]
     spans.extend((a,5) for a,_,_ in group[1:])
     if allocator:spans.extend([(allocator[0],6),(allocator[1],4)])
     if gate_va is not None:
@@ -462,8 +480,9 @@ def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbea
     from .overlay_hooks import presentation_group
     group=presentation_group(x,res,multiple=observability)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,live_default=live_default)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))
-    avoid=[(a,a+5) for a,_,_ in group]+[(v,v+4) for v in slots]
+    from .ltcg_overlay_adapter import matches
+    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,live_default=live_default,preserve_fp=matches(x))[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))
+    avoid=[(a,a+5) for a,_,_ in group]+[(v,v+4) for v in slots if v is not None]
     if allocator:
         from .allocation_probe import blob as alloc_blob
         n+=len(alloc_blob(call,allocator[1],call,allocator[2]))

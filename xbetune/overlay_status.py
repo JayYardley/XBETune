@@ -80,6 +80,15 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                                     "detail":detail,"runtime_verified":False,**({"live_mode_control":True} if start_hidden else {})}
     A.save(folder,s)
     progress("Overlay not installed: "+reason.replace("_"," "))
+    if reason in ("backbuffer_unresolved","presentation_unresolved","clear_abi_unresolved","imports_unresolved","storage_unavailable","graphics_contract") and O.eligible(s) and not stopped():
+        try:
+            from .passive_overlay_probe import prepare as passive
+            result=passive(folder,s,progress=progress,stopped=stopped)
+            from pathlib import Path
+            s["current"]["overlay_status"]["passive_diagnostic"]={**result,"directory":Path(result["directory"]).name}
+        except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
+            s["current"]["overlay_status"]["passive_failure"]=str(exc)[:320]
+        A.save(folder,s)
     return s,None
 
 def describe(current,preference="none"):
@@ -95,8 +104,11 @@ def describe(current,preference="none"):
         if st.get("dimension_source")=="exact_ltcg_request_replay":lines.append("LTCG device requests checked by exact replay. Active backbuffer dimensions and framebuffer usage are not measured.")
         return lines
     if st.get("status")=="not_installed":
-        return [mode.title()+" requested · NOT INSTALLED — clean test.",
+        lines=[mode.title()+" requested · NOT INSTALLED — clean test.",
                 st.get("detail") or st.get("reason","unknown").replace("_"," ")]
+        if st.get("passive_diagnostic"):lines.append("Separate no-drawing diagnostic prepared automatically. The active gameplay candidate is unchanged.")
+        elif st.get("passive_failure"):lines.append("No-drawing diagnostic unavailable: "+st["passive_failure"])
+        return lines
     return [str(mode).title()+" requested · installation not recorded; do not expect an overlay."]
 
 def clean_public(value):

@@ -18,7 +18,7 @@ def read_xbe(path):
 
 def header_review(x,mode):
     if mode not in C.MODES:raise PatchError("Unknown overlay mode")
-    required={str(o):sum(v==o for v in x.kernel_imports.values()) for o in (126,127,181)}
+    required={str(o):sum(v==o for v in x.kernel_imports.values()) for o in (125,126,127,181)}
     code=[s for s in x.sections if s.flags&2 and s.executable and s.raw_size]
     data=[s for s in x.sections if s.flags&2 and s.writable and not s.executable and s.raw_size]
     ltcg=any("LTCG" in l.name.upper() for l in x.libs)
@@ -29,8 +29,8 @@ def header_review(x,mode):
         except PatchError as e:blockers.append(str(e))
         if not code:blockers.append("No preloaded file-backed executable section")
         if not data:
-            blockers.append("No existing writable non-executable section; prepare the 64 KiB XboxImageXploder storage control first")
-        if ltcg:notes.append("LTCG library detected; current adapter requires conventional named presentation and Clear ABI")
+            blockers.append("No existing writable non-executable section; use guided testing to prepare the 32 KiB expanded-storage overlay")
+        if ltcg:notes.append("LTCG library detected; reviewed exact-revision adapter or verified named presentation and Clear ABI required")
         from .symbols import available
         if not available():notes.append("Optional xbsym helper not found; recognition may be limited")
     return {"schema":SCHEMA,"title":x.cert.title_name if x.cert else "Unknown title","source_sha256":x.sha256(),

@@ -16,20 +16,25 @@ def family(name):
     return re.sub(r"_\d+$","",name).replace("_","")
 
 def presentation_group(x,res,*,multiple=False):
+    from .ltcg_overlay_adapter import presentation
+    exact=presentation(x,res)
+    if exact is not None:
+        if not multiple:raise PatchError("Reviewed LTCG presentation uses multiple callers; grouped hooks required")
+        return exact
     rows={}
     for f in res.funcs.values():
         for call,target in f.calls:
             callee=res.funcs.get(target)
-            if not callee:continue
             sy=getattr(res,"symbols",{}).get(target)
-            name=family(getattr(sy,"name",None) or callee.name)
+            name=family(getattr(sy,"base",None) or getattr(sy,"name",None) or getattr(callee,"name",None))
             if name not in PRESENT:continue
             old,actual=direct_target(x,res,call)
             if actual!=target or any(call<v<call+5 for v in set(res.xrefs)|set(res.branch_destinations)):raise PatchError("Unsupported presentation hook")
             if call in rows and rows[call]!=(call,old,actual):raise PatchError("Ambiguous presentation call")
             rows[call]=(call,old,actual)
             if len(rows)>16:raise PatchError("Presentation path count exceeds supported group")
-    if not rows or not multiple and len(rows)!=1:raise PatchError("Requires a unique named presentation call")
+    if not rows:raise PatchError("No recognized presentation CALL (direct named or reviewed LTCG path)")
+    if not multiple and len(rows)!=1:raise PatchError("Multiple presentation calls require grouped hooks")
     result=tuple(rows[k] for k in sorted(rows))
     if len({row[2] for row in result})!=1:raise PatchError("Multiple presentation callees have unresolved ownership")
     return result

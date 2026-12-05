@@ -530,7 +530,14 @@ class AutomaticWindow(W.QMainWindow):
             label=W.QLabel(tr(line));label.setTextFormat(C.Qt.PlainText);label.setWordWrap(True);layout.addWidget(label)
         if current.get("overlay_status",{}).get("status")=="not_installed":
             button=W.QPushButton(tr("Retry selected overlay"));button.clicked.connect(lambda:self.prepare_overlay(current["overlay_status"]["requested"],self.session.get("overlay_heartbeat") is True));layout.addWidget(button)
-            passive=W.QPushButton(tr("Prepare no-drawing diagnostic instead…"));passive.clicked.connect(self.prepare_passive_overlay_probe);layout.addWidget(passive)
+            prepared=current.get("overlay_status",{}).get("passive_diagnostic")
+            if prepared:
+                directory=Path(self.folder)/prepared["directory"]
+                if directory.is_dir() and directory.parent==Path(self.folder):
+                    passive=W.QPushButton(tr("Open prepared no-drawing diagnostic…"));passive.clicked.connect(lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(directory))));layout.addWidget(passive)
+                else:prepared=None
+            if not prepared:
+                passive=W.QPushButton(tr("Prepare no-drawing diagnostic instead…"));passive.clicked.connect(self.prepare_passive_overlay_probe);layout.addWidget(passive)
         self.actions.addWidget(box)
     def prepare_passive_overlay_probe(self):
         if self.busy() or not self.session or self.session["phase"]!="test":return

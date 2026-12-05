@@ -25,6 +25,11 @@ def candidates(x,res):
             if actual!=target or not sec or not sec.flags&2 or any(call<v<call+5 for v in set(res.xrefs)|set(res.branch_destinations)):return None
         except (PatchError,ValueError):return None
         seen.add(call);return label,call,target
+    from .ltcg_overlay_adapter import matches,SWAP,CALLS
+    if matches(x):
+        for call,_ in CALLS:
+            row=add("Reviewed LTCG swap call (counter only)",call,SWAP)
+            if row:yield row
     # Entry-point calls are independent of D3D symbol recognition. Only
     # selected decoded calls, not guessed function entries, are instrumented.
     f=res.funcs.get(x.entry_point)

@@ -57,8 +57,9 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
     body,_=J.compile_payload(0x11000+256,entry_name="xbt_load_standard_debug_mode" if mode_controls else "xbt_load_standard_debug_metrics" if metric_controls else "xbt_load_standard_debug_overlay" if ini_overlay else "xbt_load_standard_debug_stream")
     runtime_code=256+len(body)
     runtime_data=(((56 if metric_controls else 52 if ini_overlay else 48)+len(descriptor)+15)&~15)+J.PATH_CAPACITY+R.STANDARD_STREAM_SCRATCH
+    from .ltcg_overlay_adapter import matches as reviewed_ltcg
     overlay_code=len(C.blob(call,target,clear,*slots,call,origin_x,origin_y,scale,
-                             mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=ini_overlay,gate_va=0x20030 if ini_overlay else None,metrics_va=0x20034 if metric_controls else None,live_default=live_default)[0])
+                             mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=ini_overlay,gate_va=0x20030 if ini_overlay else None,metrics_va=0x20034 if metric_controls else None,live_default=live_default,preserve_fp=reviewed_ltcg(x))[0])
     if allocator:
         from .allocation_probe import blob as alloc_blob
         overlay_code+=len(alloc_blob(call,allocator[1],call,allocator[2]))
