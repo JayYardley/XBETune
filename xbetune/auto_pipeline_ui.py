@@ -149,11 +149,13 @@ class AutomaticWindow(W.QMainWindow):
         menu.addAction(tr("Test target specs/definitions"),self.configure_hardware)
         menu.addAction(tr("Current patch output directory"),self.choose_storage)
         menu.addAction(tr("Resume saved test…"),self.pick_session)
+        self.export_log_action=menu.addAction(tr("Export session log…"),self.export_session_log)
         menu.addSeparator()
         from .xemu_firmware_ui import configure_firmware
         menu.addAction(tr("Xemu config"),lambda:configure_firmware(self))
         menu.addAction(tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
         menu.addAction(tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
+        menu.addAction(tr("Overlay-only patcher…"),self.open_overlay_only)
         menu.addSeparator()
         from .app_updates_ui import show_updates
         menu.addAction(tr("Update now"),lambda:show_updates(self,"XBETune-Debug",central=True))
@@ -187,7 +189,8 @@ class AutomaticWindow(W.QMainWindow):
         self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
         footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
-        self.share_btn=W.QPushButton(tr("Share results (optional)…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
+        self.share_btn=W.QPushButton(tr("Share results (optional)…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn)
+        self.log_btn=W.QPushButton(tr("Export session log…"));self.log_btn.clicked.connect(self.export_session_log);footer.addWidget(self.log_btn);outer.addLayout(footer)
         self.render()
         if resume:
             last=str(settings().value("auto_last_session",""))
@@ -264,6 +267,8 @@ class AutomaticWindow(W.QMainWindow):
         self.cpu_note.setText(tr(status_text(hw)));self.cpu_note.setVisible(bool(self.session and plan(hw)["timing_correction_recommended"]))
         self.settings_btn.setEnabled(not self.busy());self.new_btn.setVisible(self.session is not None);self.new_btn.setEnabled(not self.busy())
         self.share_btn.setVisible(bool(self.session and self.session["reports"]));self.share_btn.setEnabled(not self.busy())
+        self.log_btn.setVisible(self.session is not None);self.log_btn.setEnabled(not self.busy())
+        self.export_log_action.setEnabled(self.session is not None and not self.busy())
         self.game.setText(self.session["title"] if self.session else "")
         if not self.session:
             self.step.setText(tr("1 · Open game"));self.title.setText(tr("Choose your original Xbox game"))
@@ -401,7 +406,7 @@ class AutomaticWindow(W.QMainWindow):
         # Modeless window: keep painting, scrolling and the independent debugger
         # available, but do not allow another operation to mutate this session.
         self.investigation=dialog
-        self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.retry_btn.setEnabled(False)
+        self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.log_btn.setEnabled(False);self.retry_btn.setEnabled(False)
         for i in range(self.actions.count()):
             w=self.actions.itemAt(i).widget()
             if w:w.setEnabled(False)
@@ -785,22 +790,41 @@ class AutomaticWindow(W.QMainWindow):
 
     def loading(self,title):
         self.clear_actions();self.retry_btn.hide();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
-        self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False)
+        self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.log_btn.setEnabled(False)
         self.button("Stop after current operation",self.stop)
     def stop(self):
-        if self.worker is not None:self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
+        if self.worker is not None:
+            from .session_log import append
+            append(getattr(self.worker,"log_folder",None),"cancel_requested",operation=self.worker.action)
+            self.worker.requestInterruption();self.status.setText(tr("Stop requested. Finishing current operation safely."))
         elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
         self.loading("Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
-        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool));self.worker.progress.connect(self.status.setText)
+        self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
+        worker=self.worker;worker.log_folder=self.folder if action!="create" else None
+        from .session_log import append
+        append(worker.log_folder,"operation_started",operation=action)
+        progress_seen=set()
+        def progress(message):
+            import re
+            self.status.setText(message)
+            # One progress event per distinct stage, not per downloaded byte.
+            stage=re.sub(r"\d+%","%",str(message))
+            if stage not in progress_seen and len(progress_seen)<200:
+                progress_seen.add(stage);append(worker.log_folder,"operation_progress",operation=action,message=message)
+        worker.progress.connect(progress)
         self.worker.done.connect(lambda result:setattr(self,"pending_result",result))
         self.worker.failed.connect(lambda message:setattr(self,"pending_error",message))
         self.pending_result=None;self.pending_error=None
         self.worker.finished.connect(lambda:self.finished(callback));self.worker.start()
     def finished(self,callback):
         worker=self.worker;self.worker=None
-        if worker:worker.deleteLater()
+        if worker:
+            from .session_log import append
+            append(getattr(worker,"log_folder",None),"operation_finished",operation=worker.action,error=self.pending_error,
+                   result="failed" if self.pending_error else "stopped" if worker.isInterruptionRequested() else "returned")
+            worker.deleteLater()
         if self.pending_error:
             if self.folder:
                 try:self.session=P.load(self.folder)
@@ -891,6 +915,28 @@ class AutomaticWindow(W.QMainWindow):
             try:self.session=P.load(self.folder)
             except Exception:pass
             self.render();self.error(str(e))
+    def export_session_log(self):
+        if self.busy() or not self.session or not self.folder:return
+        path,_=W.QFileDialog.getSaveFileName(self,tr("Export session log"),"XBETune-session-"+self.session["id"][:12]+".json","JSON (*.json)")
+        if not path:return
+        try:
+            from .session_log import export
+            data=export(self.folder,self.session,self.report_dir,path)
+            note=tr("Session log saved. Review before sharing; nothing was uploaded.")
+            if data["log_warnings"]:note+=" "+tr("Some historical information may be incomplete.")
+            self.status.setText(note)
+        except Exception as exc:self.error(str(exc))
+
+    def open_overlay_only(self):
+        if self.busy():return
+        from .diag_overlay_ui import OverlayWindow
+        window=getattr(self,"overlay_only_window",None)
+        if window is None:
+            window=OverlayWindow(embedded=True);self.overlay_only_window=window
+            window.setAttribute(C.Qt.WA_DeleteOnClose)
+            window.destroyed.connect(lambda *_:setattr(self,"overlay_only_window",None))
+        window.show();window.raise_();window.activateWindow()
+
     def share(self):
         if self.busy() or not self.session or not self.session["reports"]:return
         try:
@@ -926,6 +972,8 @@ class AutomaticWindow(W.QMainWindow):
             if disc!=Path(self.folder)/c["directory"]/c["disc"]:raise ValueError("Test changed before launch")
             P.current_manifest(self.folder,self.session);P.validate_test_media(self.folder,self.session)
             self.render();launch_private(exe,disc,firmware,ram)
+            from .session_log import append
+            append(self.folder,"xemu_launch_requested",candidate_sha256=c["sha256"],ram_mb=ram)
         except (OSError,ValueError) as exc:self.error(str(exc))
     def configure_hardware(self):
         if self.session:
@@ -952,6 +1000,8 @@ class AutomaticWindow(W.QMainWindow):
     def return_from_advanced(self,*_):
         self.advanced=None;self.show()
     def error(self,message):
+        from .session_log import append
+        append(self.folder,"application_error",message=str(message))
         self.status.setText(str(message));W.QMessageBox.warning(self,tr("Could not continue"),str(message))
     def dragEnterEvent(self,event):
         if not self.busy() and event.mimeData().hasUrls() and len(event.mimeData().urls())==1:event.acceptProposedAction()

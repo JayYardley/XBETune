@@ -40,7 +40,10 @@ def source_game(source,packer="",converter=""):
         if len(files)!=1:raise PipelineError("The selected game must contain exactly one default.xbe.")
         yield Xbe.load(str(files[0])),folder
 
-def save(folder,s):atomic(Path(folder)/"session.json",s)
+def save(folder,s):
+    atomic(Path(folder)/"session.json",s)
+    from .session_log import checkpoint
+    checkpoint(folder,s)
 def load(folder):
     p=Path(folder)/"session.json"
     if p.stat().st_size>2*1024*1024:raise PipelineError("Invalid session size")
@@ -124,6 +127,8 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if symptom is not None:
         if clean_symptom(symptom,outcome) is None:raise PipelineError("Invalid gameplay regression symptom")
         obs["gameplay_symptom"]=symptom
+    from .session_log import append,manifest_summary
+    append(folder,"test_observation",key=key,manifest=manifest_summary(m),observation=obs)
     if phase=="test" and m.get("stage")=="multi-executable-test":
         from .multi_game import record
         return record(folder,s,outcome,obs)
@@ -531,6 +536,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         from .failure_diagnosis import session_diagnosis
         diagnosis=session_diagnosis(s,evidence)
         candidate,phase,message=select_next(candidates,s,diagnosis)
+        from .session_log import append,plan,manifest_summary
+        append(folder,"candidate_selection",diagnosis=diagnosis,available_count=len(candidates),selected=plan(candidate) if candidate else None,phase=phase,reason=message)
         # Do not ask users to test a byte-identical output twice. Failed writer
         # validation is a candidate rejection, not a gameplay observation.
         from .patch import PatchError
@@ -538,6 +545,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         while candidate is not None:
             if stopped():return s,analysis
             progress("Creating your next test…")
+            append(folder,"candidate_attempt",candidate=plan(candidate))
             directory=Path(tempfile.mkdtemp(prefix="test-",dir=folder));out=directory/"default.xbe"
             try:
                 if candidate.kind=="known":meta=hd.export(match,candidate.value,out)
@@ -550,10 +558,12 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name,hardware=s["hardware"])
                 debug_coverage=E.note_debug_coverage(folder,target_record,meta,ini_name)
                 atomic(directory/"debug-coverage.json",debug_coverage)
+                append(folder,"candidate_exported",candidate=plan(candidate),directory=directory.name,manifest=manifest_summary(meta),ini_sha256=configuration.get("sha256"))
                 break
             except (hd.CatalogError,PatchError,C.ConfigError) as exc:
                 # Source identity failures must stop, not silently skip candidates.
                 if xbe.path and digest(xbe.path)!=s["source_sha256"]:raise PipelineError("The original executable changed.") from exc
+                append(folder,"candidate_rejected",candidate=plan(candidate),reason=str(exc))
                 shutil.rmtree(directory)
                 blocked.append(candidate.title+": "+str(exc));candidates=[c for c in candidates if c.key!=candidate.key]
                 candidate,phase,message=select_next(candidates,s,diagnosis)
