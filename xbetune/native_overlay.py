@@ -43,9 +43,13 @@ def payload(cave,state,target):
     c.emit(b"\x9c\x60\xfc\xf0\xff\x05"+u32(state))
     c.emit(b"\x31\xc0\xba\x01\x00\x00\x00\xf0\x0f\xb1\x15"+u32(state+4))
     c.jump(b"\x0f\x85","done")
+    # Preserve x87/MMX/SSE across the compiler-generated body, using the
+    # same 16-byte aligned FXSAVE contract as the existing INI trampoline.
+    c.emit(b"\x89\xe5\x83\xe4\xf0\x81\xec\x00\x02\x00\x00\x0f\xae\x04\x24")
     # cdecl selftest(scratch,capacity,result) -> EAX, caller cleans stack.
     c.emit(b"\x68"+u32(state+12)+b"\x68"+u32(SCRATCH)+b"\x68"+u32(state+16))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),entry)+b"\x83\xc4\x0c\xa3"+u32(state+8))
+    c.emit(b"\x0f\xae\x0c\x24\x89\xec")
     c.emit(b"\xc7\x05"+u32(state+4)+u32(2))
     c.label("done");c.emit(b"\x61\x9d\xe9"+_rel32(cave+len(c.data)+2,target))
     wrapper=c.finish()
@@ -120,3 +124,53 @@ def decode(raw):
     return {"hook_entries":entries,"selftest_status":{0:"not_started",1:"running",2:"completed"}.get(status,"invalid"),
             "selftest_passed":status==2 and success==1 and pixels==144,"changed_pixels":pixels,
             "visible_pixels_verified":False}
+
+
+def capture(descriptor,monitor,*,stopped=lambda:False):
+    """Read only the known self-test words after exact local/live replay."""
+    from .xbe import Xbe
+    from .xbdm_reader import DebugError
+    from datetime import datetime,timezone
+    dp=Path(descriptor)
+    if dp.is_symlink() or not dp.is_file() or dp.stat().st_size>16384:raise DebugError("Invalid native self-test descriptor")
+    m=json.loads(dp.read_text(encoding="utf-8"))
+    name=m.get("file")
+    if (m.get("schema")!=SCHEMA or not isinstance(name,str) or not name.startswith("native-selftest-") or Path(name).name!=name or not name.endswith(".xbe")
+        or any(type(m.get(k))!=int or not 0x10000<=m[k]<0x7fff0000 for k in ("call_va","code_va","state_va"))
+        or m.get("state_bytes")!=STATE_BYTES):raise DebugError("Invalid native self-test identity")
+    local=dp.parent/name;storage=dp.parent/"storage-only.xbe"
+    if any(v.is_symlink() or not v.is_file() or v.stat().st_size>256*1024*1024 for v in (local,storage)):raise DebugError("Missing local native self-test or storage control")
+    parent=D.read_xbe(storage);candidate=D.read_xbe(local)
+    if parent.sha256()!=m.get("source_sha256") or candidate.sha256()!=m.get("patched_sha256"):raise DebugError("Native self-test files changed")
+    pair=reservation(parent)
+    call,cave,state=(m[k] for k in ("call_va","code_va","state_va"))
+    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr) or STATE_BYTES>pair[1].raw_size:raise DebugError("Invalid native workspace placement")
+    old=parent.read_va(call,5)
+    if old is None or len(old)!=5 or old[0]!=0xe8:raise DebugError("Original presentation call differs")
+    target=call+5+struct.unpack_from("<i",old,1)[0]
+    code=payload(cave,state,target)
+    if len(code)!=m.get("code_bytes") or len(code)>pair[0].raw_size:raise DebugError("Native payload size differs")
+    hook=b"\xe8"+_rel32(call,cave)
+    # Rebuild from exact storage parent and require complete candidate identity.
+    recs=[Recipe("native-selftest-code","Native raster self-test",cave,bytes(len(code)),code,category="diagnostics"),
+          Recipe("native-selftest-hook","Redirect one reviewed presentation call",call,old,hook,category="diagnostics")]
+    if checked_session(parent,recs).xbe.sha256()!=candidate.sha256():raise DebugError("Native self-test reconstruction differs")
+    running=monitor.running_image()
+    # Deployment can rename the candidate to default.xbe. Compare bytes
+    # rather than requiring the local descriptive filename.
+    if monitor.hash_running_xbe(running,local.stat().st_size,stopped=stopped)!=candidate.sha256():raise DebugError("Running executable disk identity differs")
+    regions=monitor.readable_regions()
+    def read(va,n):
+        return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
+    def verify():
+        if stopped():raise DebugError("Cancelled")
+        if read(call,5)!=hook or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
+    verify()
+    raw=read(state,16);again=read(state,16)
+    # The call counter can advance on every frame; the one-shot result must
+    # agree across both reads. Do not discard stable results at high FPS.
+    if raw[4:]!=again[4:]:raise DebugError("Native self-test still changing; read again")
+    result=decode(again);verify()
+    return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
+            "source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),
+            "running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}

@@ -7,8 +7,8 @@ import queue
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.mode_requests=queue.Queue(maxsize=1)
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.mode_requests=queue.Queue(maxsize=1)
     def request_overlay_mode(self,mode,identity=None):
         if mode not in (0,1,2) or not (self.heartbeat or self.multi_live and self.multi_live[2] and identity):return
         if self.multi_live:mode=(*identity,mode)
@@ -42,6 +42,10 @@ class QueryWorker(QtCore.QThread):
                 self.run_multi_live();return
             if self.heartbeat:
                 self.run_heartbeat();return
+            if self.native_read:
+                from .native_overlay import capture
+                with Monitor(self.host) as m:result=capture(self.native_read,m,stopped=self.isInterruptionRequested)
+                self.success.emit(result);return
             if self.overlay_read:
                 from .reviewed_heartbeat import ReviewedHeartbeat
                 parent,candidate,path=self.overlay_read
@@ -149,6 +153,7 @@ class DebuggerTab(W.QWidget):
         self.live_apply=W.QPushButton("Apply now");self.live_apply.setEnabled(False);self.live_apply.clicked.connect(self.apply_live_mode);row.addWidget(self.live_apply)
         self.live_status=W.QLabel("Not connected");self.live_identity=None;row.addWidget(self.live_status,1);v.addLayout(row)
         self.overlay_read_btn=W.QPushButton("Check whether overlay is executing (read-only)…");self.overlay_read_btn.clicked.connect(self.read_overlay);v.addWidget(self.overlay_read_btn)
+        self.native_read_btn=W.QPushButton("Read native renderer qualification…");self.native_read_btn.clicked.connect(self.read_native);v.addWidget(self.native_read_btn)
         self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
         row=W.QHBoxLayout()
@@ -199,7 +204,7 @@ class DebuggerTab(W.QWidget):
         w=self.worker;self.worker=None
         if w:w.deleteLater()
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
-        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True)
+        self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True);self.native_read_btn.setEnabled(True)
         self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected");self.live_identity=None
     def read_arena(self):
         if self.busy():return
@@ -314,6 +319,16 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,heartbeat=(parent,candidate,path))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
+    def read_native(self):
+        if self.busy():return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select native renderer self-test descriptor","","Native renderer (*.xbetune-native.json)")
+        if not p:return
+        self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
+        self.native_read_btn.setEnabled(False);self.out.setPlainText("Verifying exact running native renderer candidate and reading private raster result…")
+        self.worker=QueryWorker(self.host.text(),self,native_read=p)
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
+
     def read_overlay(self):
         if self.busy():return
         candidate,_=W.QFileDialog.getOpenFileName(self,"Select instrumented overlay XBE","","Xbox executable (*.xbe)")
@@ -412,6 +427,8 @@ class DebuggerTab(W.QWidget):
                 self.live_mode.setEnabled(True);self.live_apply.setEnabled(True)
                 self.live_status.setText("Game: "+(["None","Basic","Advanced"][control["applied_mode"]] if control.get("applied_mode") in (0,1,2) else "awaiting hook")+(" · pending" if control.get("status")=="pending" else ""))
             self.out.setPlainText(state+"\n\n"+json.dumps(result,indent=2));return
+        if result.get("schema")=="xbetune-native-overlay-observation-v1":
+            self.out.setPlainText(("Private native raster self-test passed." if result.get("selftest_passed") else "Private native raster self-test not yet passed.")+"\nThis does not establish visible game pixels.\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-overlay-observation-v1":
             messages={"counters_unavailable":"Counters could not be read consistently.","no_hook_execution_observed":"No entry into the installed hook has been observed.","hook_observed_no_drawing":"The hook executed, but no drawing call has been observed. Check the accepted mode and startup guard.","draw_entered_no_return_observed":"Drawing was attempted, but no return has been observed.","clear_return_observed_visibility_unverified":"Clear returned; if no overlay is visible, investigate the active target, viewport, clipping and later rendering."}
             self.out.setPlainText(messages.get(result.get("execution_assessment"),"Counter evidence is inconclusive.")+"\nLive hook/code matched. Counter observations do not prove visible pixels.\n\n"+json.dumps(result,indent=2));return

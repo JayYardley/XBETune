@@ -1,0 +1,3 @@
+# Revision 114 — native renderer qualification readback
+
+The self-test wrapper preserves integer registers, flags, and aligned x87/MMX/SSE state across the freestanding body. Both applications can export native qualification candidates through the same overlay-only UI. XBETune's debugger now reads the generated native descriptor, reconstructs the complete XBE from the storage-only parent, verifies the running disk identity (even if renamed default.xbe) and live hook/payload, and reads only the four dedicated result words. Snapshot success means the private 144-pixel raster test passed, not that the game displayed an overlay. Save the observation through the existing debugger export. Read-only, no framebuffer pointer or command word supplied by the PC.
