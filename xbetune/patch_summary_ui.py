@@ -67,7 +67,20 @@ def plain(label):
     w=W.QLabel(label);w.setTextFormat(C.Qt.PlainText);w.setWordWrap(True);return w
 
 def panel(folder,s,parent):
-    directory=Path(folder)/s["current"]["directory"];groups=extract(directory,s)
+    directory=Path(folder)/s["current"]["directory"]
+    key=str(s["current"].get("key",""))
+    if key.startswith(("overlay-storage:","overlay-hook:")):
+        from .qualification_summary import from_session
+        lines=from_session(folder,s)
+        box=W.QGroupBox("What changed in this test");v=W.QVBoxLayout(box)
+        v.addWidget(plain("\n".join(lines[:3])))
+        more=W.QPushButton("View diagnostic preparation details…");v.addWidget(more)
+        def details():
+            d=W.QDialog(parent);d.setWindowTitle("Diagnostic preparation and test status");d.resize(660,440)
+            layout=W.QVBoxLayout(d);body=W.QPlainTextEdit();body.setReadOnly(True);body.setPlainText("\n\n".join(lines));layout.addWidget(body)
+            b=W.QPushButton("Close");b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
+        more.clicked.connect(details);return box
+    groups=extract(directory,s)
     if not groups:return None
     box=W.QGroupBox("What changed in this test");v=W.QVBoxLayout(box)
     total=sum(len(rows) for _,_,rows,_ in groups)
@@ -75,6 +88,10 @@ def panel(folder,s,parent):
     summary=f"{len(groups)} executable(s) · {total-options} recorded binary edits"
     if options:summary+=f" · {options} options without byte details"
     v.addWidget(plain(summary))
+    if key.startswith("overlay:"):
+        from .qualification_summary import from_session
+        lines=from_session(folder,s)
+        if lines:v.addWidget(plain("\n".join(lines[:2])))
     for name,target,rows,h in groups[:2]:
         v.addWidget(plain(name+(" · requested "+str(target[0])+" × "+str(target[1]) if isinstance(target,list) and len(target)==2 else "")))
     if len(groups)>2:v.addWidget(plain("Additional executables in details."))

@@ -353,8 +353,8 @@ class AutomaticWindow(W.QMainWindow):
             if c["key"].startswith(("overlay-storage:","overlay-hook:")):
                 storage=c["key"].startswith("overlay-storage:")
                 self.title.setText(tr("Diagnostic storage compatibility test" if storage else "Diagnostic presentation hook test"))
-                self.description.setText(tr("This is the working patch with empty diagnostic storage only. No overlay hooks or drawing have been added. Check startup and gameplay again." if storage else "This test exercises one presentation hook without drawing or an allocation hook. The game should look the same as the working clean patch."))
-                self.result_controls();self.more_test_actions(output=output);return
+                self.description.setText(tr("No overlay is expected in this test. Check whether the game starts and plays normally. If it does, choose Something worked to continue."))
+                self.result_controls();self.more_test_actions(output=output);self.patch_visual();return
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
                 self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
@@ -645,6 +645,10 @@ class AutomaticWindow(W.QMainWindow):
         from .test_guidance import automatic_test
         c=self.session["current"]
         details=automatic_test()+"\n\n"+str(c.get("media_note",""))+"\n\n"+tr("Patch source: ")+str(c.get("author",""))
+        if c["key"].startswith(("overlay:","overlay-storage:","overlay-hook:")):
+            from .qualification_summary import from_session
+            try:details+="\n\n"+"\n".join(from_session(self.folder,self.session))
+            except (OSError,ValueError,KeyError,TypeError) as exc:details+="\n\nDiagnostic notes unavailable: "+str(exc)
         if c["key"].startswith("overlay:"):
             details+="\n\nFPS counts selected presentation calls, not verified displayed frames. MS and the 24-sample graph measure presentation intervals (clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL counts null returns at a selected allocator, capped at 999. Dashes mean unavailable data. CPU usage is not measured."
         self.show_text_details("Test instructions and details",details)

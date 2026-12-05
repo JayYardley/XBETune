@@ -58,7 +58,9 @@ def state(s):
             "history_count":len(s.get("history",[])),
             "report_count":len(s.get("reports",[])),
             "last_result":safe((s.get("history") or [None])[-1]),
-            "last_diagnostic_result":safe((s.get("qualification_results") or [None])[-1])}
+            "last_diagnostic_result":safe((s.get("qualification_results") or [None])[-1]),
+            "pending_overlay":candidate(s.get("qualification_overlay")),
+            "overlay_parent":candidate(s.get("overlay_parent"))}
 
 def append(folder,event,**fields):
     if folder is None:return False
