@@ -67,19 +67,26 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
     fs=getattr(res,"findings",())
     displays=[f for f in fs if f.category=="resolution_setup" and f.data.get("linked")]
     viewports=[f for f in fs if f.category=="viewport_setup" and f.data.get("linked")]
-    if len(displays)!=1 or not 1<=len(viewports)<=32:return None
-    d=displays[0]
-    if d.data.get("linked")!="Direct3D_CreateDevice" or not _unbranched(d):return None
+    if not 1<=len(displays)<=8 or len(viewports)>32:return None
+    from .native_display_scope import display_group,viewport_complete,implicit_primary
+    try:scope=display_group(x,res,displays)
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError):return None
+    if scope is None:return None
+    d,resets,has_reset=scope
+    if not all(_unbranched(f) for f in displays):return None
     source=(d.data.get("width"),d.data.get("height"))
     if source not in SOURCES:return None
-    if len(viewports)==1:
+    try:
+        if not viewport_complete(x,res,viewports):return None
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError):return None
+    if len(viewports)<=1:
         primary=viewports
     else:
         from .viewport_ownership import primary_viewports
         primary=primary_viewports(x,res,viewports,source)
         if not primary:return None
     for v in primary:
-        if v.data.get("linked")!="D3DDevice_SetViewport" or not _unbranched(v) or not _related(res,d.func_va,v.func_va):return None
+        if v.data.get("linked")!="D3DDevice_SetViewport" or not _unbranched(v) or not any(_related(res,f.func_va,v.func_va) for f in displays):return None
         if (v.data.get("width"),v.data.get("height"))!=source or v.data.get("origin")!=[0,0]:return None
     # Do not convert a known screen-sized secondary target, inset viewport,
     # mode-dependent alternative or existing compositor in this narrow path.
@@ -90,6 +97,12 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
     from .graphics_contracts import inventory
     hazards=inventory(res)
     if hazards["truncated"] or hazards["counts"]["recorded_commands"]:return None
+    implicit=not viewports
+    if implicit:
+        try:
+            if not d.data.get("presentation_calls") or not implicit_primary(x,res,d,hazards):return None
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError):return None
+    if has_reset and any(hazards["counts"][k] for k in ("scaling","fast_target","copy","tile","display_persistence")):return None
     from .scale_contract import FACTORS,unit_site
     if scale_factor is not None and (type(scale_factor)!=float or scale_factor not in FACTORS):return None
     scale=None
@@ -107,6 +120,11 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
     dp=pair(x,d)
     if fields is None or not dp or overlaps(dp,fields[1]):return None
     spans=list(dp)+fields[1]
+    for reset in resets:
+        if (reset.data.get("width"),reset.data.get("height"))!=source:return None
+        rp=pair(x,reset);rf=_fields(x,reset,allow_aa=True)
+        if not rp or not rf or rf[0]!=fields[0] or overlaps(rp,rf[1]) or overlaps(list(rp)+rf[1],spans):return None
+        spans.extend(list(rp)+rf[1])
     for v in primary:
         vp=pair(x,v)
         if not vp or overlaps(vp,spans):return None
@@ -118,6 +136,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
         if not vp or overlaps(vp,spans):return None
     known=fields[0]
     if scale and (known["MultiSampleType"]!=0x11 or overlaps([scale["sequence_span"]],spans)):return None
+    if implicit and known["MultiSampleType"]!=0x11:return None
     if known["MultiSampleType"]!=0x11:
         # Keep the first AA path narrow: no known manual target allocations,
         # copy or tile paths, fast target changes or inline AA/layout leads.
@@ -137,7 +156,9 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
     tile_note=(" Modeled tiled primary bytes: %d; full automatic depth tag demand: %d (unverified profile)." % (tiled["modeled_primary_bytes"],tiled["full_depth_tags_requested"])) if tiled["available"] else ""
     recipes=[]
     group=PREFIX+f"{source[0]}x{source[1]}-to-720p"
-    for label,f in [("Linked backbuffer",d)]+[("Linked viewport",v) for v in primary]:
+    if has_reset:group+="-reset-coordinated"
+    if implicit:group+="-default-viewport"
+    for label,f in [("Linked backbuffer",d)]+[("Linked reset backbuffer",r) for r in resets]+[("Linked viewport",v) for v in primary]:
         for role,value,next_value in zip(("width","height"),source,TARGET):
             s=next(s for s in f.data["sites"] if s["role"]==role)
             va=s["imm_va"];before=struct.pack("<I",value)
@@ -172,9 +193,11 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
             recipes.append(Recipe(group+"-"+role,"Existing scale factor "+role,va,struct.pack("<f",1.),struct.pack("<f",scale_factor),category="experimental backbuffer scale",group=group,confidence="probable"))
     ids=[r.id for r in recipes]
     for r in recipes:r.depends_on=[i for i in ids if i!=r.id]
-    evidence=(f"Unique linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
+    evidence=(f"Linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
               "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
               (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])+tile_note)
+    if has_reset:evidence+=("All recognized initialization/reset consumers share compatible coordinated dimensions; reset success unverified.",)
+    if implicit:evidence+=("No recognized explicit viewport calls; positive local default-target draw/presentation sequence. Default viewport behavior remains a hypothesis.",)
     if scale:evidence+=("Existing unique conventional scale call; factor "+str(scale_factor if scale_factor is not None else 1.)+" is an API input, not measured raster.",)
     return Experiment(group,(f"Experimental 720p · existing scale factor {scale_factor:g}" if scale_factor is not None else "Native-oriented 720p · coordinated display, viewport and projection" if projection else "Native-oriented 720p · coordinated display and viewport"),
         "Resize linked primary creation and viewport together, preserving original depth, format, samples and timing.",

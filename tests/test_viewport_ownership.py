@@ -21,4 +21,5 @@ def test_positive_secondary_and_backbuffer_ownership():
     assert [v["target_role"] for v in result["rows"]]==["surface","backbuffer"]
     assert tuple(result["rows"][1]["viewport"])==(0,0,640,480)
     r.branch_destinations.add(ins[-1][0])
-    assert len(V.scan(x,r)["rows"])==1
+    result=V.scan(x,r)
+    assert len(result["rows"])==1 and result["unresolved_call_count"]==1

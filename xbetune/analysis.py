@@ -601,7 +601,12 @@ class Analyzer:
                             if not same_fn or self._struct_key(st, 0 if kind == "pp" else -8) != key:
                                 continue
                             if kind == "pp":
-                                f.data["linked"] = sy.base
+                                # Preserve every recognized consumer instead of letting
+                                # the last Reset overwrite the CreateDevice identity.
+                                row={"api":sy.base,"call_va":a,"function_va":caller}
+                                links=f.data.setdefault("presentation_calls",[])
+                                if row not in links:links.append(row)
+                                if f.data.get("linked")!="Direct3D_CreateDevice":f.data["linked"]=sy.base
                                 f.evidence.append(f"CONFIRMED STRUCTURE: this buffer is passed as {p['name']} to {sy.base} at 0x{a:X}")
                                 f.heuristic_confidence = "probable"
                                 if lvl(f.confidence) < 1:

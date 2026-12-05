@@ -212,3 +212,48 @@ def test_native_unit_scale_and_optin_fixed_factor_siblings(monkeypatch):
     assert not allowed(c,{}) and allowed(c,{"allow_scaled_output":True})
     r.findings.append(NS(category="d3d_callsite",va=0x14020,data={"callee":"D3DDevice_SetRenderTargetScale"}))
     assert N.candidate(x,r) is None
+
+
+def test_reset_coordinated_native_group_and_no_partial_memory_recovery(monkeypatch):
+    from copy import deepcopy
+    from xbetune import native_display_scope as S,memory_recovery as M
+    x,r=fixture()
+    init=r.findings[0]
+    init.data["presentation_calls"]=[dict(api="Direct3D_CreateDevice",call_va=0x15000,function_va=init.func_va)]
+    reset=deepcopy(init);reset.data["linked"]="D3DDevice_Reset"
+    reset.data["presentation_calls"]=[dict(api="D3DDevice_Reset",call_va=0x15010,function_va=reset.func_va)]
+    extra={}
+    for site in reset.data["sites"]:
+        site["imm_va"]+=0x800;site["insn_va"]+=0x800
+        extra[site["insn_va"]]=b"\x68"+struct.pack("<I",site["imm"])
+    old=x.read_va
+    def read(va,n):
+        for base,raw in extra.items():
+            if base<=va and va+n<=base+5:return raw[va-base:va-base+n]
+        return old(va,n)
+    x.read_va=read
+    r.findings.append(reset)
+    known={0x15000:("Direct3D_CreateDevice",init.func_va),0x15010:("D3DDevice_Reset",reset.func_va)}
+    monkeypatch.setattr(S,"calls",lambda x,res,names:known if names==S.APIS else {})
+    e=N.candidate(x,r)
+    assert e and "-reset-coordinated" in e.key and len(e.recipes)==6
+    assert not N.preflight(x,r,e)
+    assert N.preflight(x,r,replace(e,recipes=e.recipes[:-1]))
+    assert not M.variants(x,r,e,validate=False)
+    known[0x15020]=("D3DDevice_Reset",reset.func_va)
+    assert N.candidate(x,r) is None
+    del known[0x15020]
+    reset.data["fields"]["BackBufferFormat"]=0x11
+    assert N.candidate(x,r) is None
+
+def test_default_viewport_native_hypothesis_requires_positive_draw(monkeypatch):
+    from xbetune import native_display_scope as S
+    x,r=fixture(False);d=r.findings[0];r.findings=[d]
+    d.data["presentation_calls"]=[dict(api="Direct3D_CreateDevice",call_va=0x15000,function_va=d.func_va)]
+    monkeypatch.setattr(S,"calls",lambda x,res,names:{0x15000:("Direct3D_CreateDevice",d.func_va)} if names==S.APIS else {})
+    assert N.candidate(x,r) is None
+    monkeypatch.setattr(S,"implicit_primary",lambda *a:True)
+    e=N.candidate(x,r)
+    assert e and "-default-viewport" in e.key and len(e.recipes)==2
+    assert not N.preflight(x,r,e)
+    assert N.preflight(x,r,replace(e,recipes=e.recipes[:-1]))

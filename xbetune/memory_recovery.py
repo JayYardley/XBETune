@@ -73,6 +73,10 @@ def _site_recipe(xbe,site,new,label,parent):
 def variants(xbe,res,parent,*,graduated=True,validate=True):
     if not parent.ready or not parent.recipes or parent.key.startswith("research-memory-recovery-"):return []
     if parent.target!=(1280,720):return []
+    # Coordinated display/reset structures cannot be reduced independently.
+    # Keep exact native resolution candidates, but do not derive partial
+    # buffer/MSAA edits that would diverge at a known reset.
+    if any("-reset-coordinated" in (r.group or "") for r in parent.recipes):return []
     out=[];seen=set()
     # Only match the exact width/height writes of this parent, not a different
     # mode branch or other structure with coincidentally equal dimensions.
