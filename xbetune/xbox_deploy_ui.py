@@ -1,6 +1,6 @@
 """Transient credentials and explicit deployment approval."""
 from PySide6 import QtWidgets as W,QtCore,QtNetwork
-from .xbox_deploy import local_address
+from .xbox_deploy import local_address,destination
 from .xbox_discovery import scan_network,discover
 
 class DiscoveryWorker(QtCore.QThread):
@@ -11,27 +11,27 @@ class DiscoveryWorker(QtCore.QThread):
         except Exception as e:self.failed.emit(str(e))
 
 class DeployDialog(W.QDialog):
-    def __init__(self,parent=None):
-        super().__init__(parent);self.values=None;self.worker=None;self.settings=QtCore.QSettings("xbetune","xbetune");self.setWindowTitle("Transfer test game to Xbox")
+    def __init__(self,parent=None,*,incremental=False):
+        super().__init__(parent);self.incremental=incremental;self.values=None;self.worker=None;self.settings=QtCore.QSettings("xbetune","xbetune");self.setWindowTitle("Transfer test game to Xbox")
         v=W.QVBoxLayout(self)
-        note=W.QLabel("Enable FTP in your Xbox dashboard. Use a trusted local network only: FTP is unencrypted. A new xbetune-test folder is created on the selected drive. Every file is read back and checked; existing installations are not replaced.");note.setWordWrap(True);v.addWidget(note)
+        note=W.QLabel("Enable FTP in your Xbox dashboard. Use a trusted local network only: FTP is unencrypted. "+("Choose the existing matching game folder. Only the versioned XBE and static INI are added; the original executable is checked and never replaced. Do not modify the destination during transfer." if incremental else "A fresh test folder is created inside the selected existing destination. Files are read back and checked."));note.setWordWrap(True);v.addWidget(note)
         form=W.QFormLayout()
         self.host=W.QLineEdit();self.host.setPlaceholderText("192.168.1.10")
         self.user=W.QLineEdit("xbox");self.password=W.QLineEdit("xbox");self.password.setEchoMode(W.QLineEdit.Password)
-        self.drive=W.QComboBox();self.drive.addItems(["E","F","G"]);self.drive.setCurrentText("F")
-        for name,field in (("Xbox IPv4",self.host),("FTP username",self.user),("FTP password",self.password),("Destination drive",self.drive)):form.addRow(name,field)
+        self.drive=W.QLineEdit();self.drive.setPlaceholderText("F:\\Games\\My Game" if incremental else "F:\\test");self.drive.setText("" if incremental else "F:\\")
+        for name,field in (("Xbox IPv4",self.host),("FTP username",self.user),("FTP password",self.password),("Destination game folder" if incremental else "Destination parent folder",self.drive)):form.addRow(name,field)
         v.addLayout(form)
-        self.remember=W.QCheckBox("Remember address, username and drive locally (never password)")
+        self.remember=W.QCheckBox("Remember address, username and destination locally (never password)")
         self.remember.setChecked(self.settings.value("deploy_remember",False,type=bool))
         if self.remember.isChecked():
             self.host.setText(str(self.settings.value("deploy_host","")))
             self.user.setText(str(self.settings.value("deploy_user","xbox")))
-            self.drive.setCurrentText(str(self.settings.value("deploy_drive","F")))
+            self.drive.setText(str(self.settings.value("deploy_destination", "" if incremental else self.settings.value("deploy_drive","F"))))
         v.addWidget(self.remember)
         self.scan=W.QPushButton("Find Xbox on a local network…");self.scan.clicked.connect(self.find_xbox);v.addWidget(self.scan)
         self.allow_unknown=W.QCheckBox("If automatic free-space check is unsupported, I have checked sufficient free space manually.")
         v.addWidget(self.allow_unknown)
-        self.confirm=W.QCheckBox("I own/control this Xbox, have enough free drive space, and approve uploading a separate test game.");v.addWidget(self.confirm)
+        self.confirm=W.QCheckBox("I own/control this Xbox, have enough free space, and approve adding test files to the selected destination.");v.addWidget(self.confirm)
         self.buttons=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel);v.addWidget(self.buttons)
         self.buttons.accepted.connect(self.submit);self.buttons.rejected.connect(self.reject)
     def find_xbox(self):
@@ -72,12 +72,13 @@ class DeployDialog(W.QDialog):
     def submit(self):
         try:
             if not self.confirm.isChecked():raise ValueError("Confirm the destination and upload first.")
-            host=local_address(self.host.text())
+            host=local_address(self.host.text());drive,parts=destination(self.drive.text())
+            if self.incremental and not parts:raise ValueError("Enter the existing game folder, not just a drive.")
             if not self.user.text() or not self.password.text():raise ValueError("Enter dashboard FTP credentials.")
             self.settings.setValue("deploy_remember",self.remember.isChecked())
-            for key,value in (("deploy_host",host),("deploy_user",self.user.text()),("deploy_drive",self.drive.currentText())):
+            for key,value in (("deploy_host",host),("deploy_user",self.user.text()),("deploy_destination",self.drive.text().strip())):
                 if self.remember.isChecked():self.settings.setValue(key,value)
                 else:self.settings.remove(key)
-            self.values=(host,self.user.text(),self.password.text(),self.drive.currentText(),self.allow_unknown.isChecked())
+            self.values=(host,self.user.text(),self.password.text(),self.drive.text().strip(),self.allow_unknown.isChecked())
             self.password.clear();self.accept()
         except ValueError as e:W.QMessageBox.warning(self,"Transfer unavailable",str(e))

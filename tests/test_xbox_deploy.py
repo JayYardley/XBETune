@@ -73,3 +73,36 @@ def test_space_check_before_creating_directory(game):
     with pytest.raises(D.DeploymentError,match="unambiguous"):run(game,ftp)
     assert not ftp.commands
     assert run(game,Unknown(),allow_unknown_space=True)["files_verified"]==2
+
+
+def test_custom_destination_and_incremental_transfer(tmp_path):
+    from xbetune.incremental_output import pair_names
+    from hashlib import sha256
+    class Existing(FTP):
+        def nlst(self):return list(self.files)
+    ftp=Existing();source=b"original";patch=b"patched";ini=b"static config"
+    h=lambda b:sha256(b).hexdigest()
+    exe,config=pair_names(h(patch),h(ini))
+    ftp.files["default.xbe"]=source
+    (tmp_path/exe).write_bytes(patch);(tmp_path/config).write_bytes(ini)
+    info={"kind":"single","source_entry":"default.xbe","source_sha256":h(source),"launch":exe,
+          "files":[{"path":config,"sha256":h(ini)},{"path":exe,"sha256":h(patch)}]}
+    def send():
+        return D.deploy_incremental(tmp_path,info,"192.168.1.20","xbox","xbox",r"F:\test\My Game",approved=True,ftp_factory=lambda:ftp)
+    r=send()
+    assert r["remote_path"]==r"F:\test\My Game" and r["launch_filename"]==exe and r["files_uploaded"]==2
+    assert ftp.commands==[("upload",config),("upload",exe)] and ftp.files["default.xbe"]==source
+    assert send()["files_uploaded"]==0
+    ftp.files[config]=b"conflict";ftp.commands.clear()
+    with pytest.raises(D.DeploymentError,match="nothing overwritten"):send()
+    assert not ftp.commands
+    ftp.files[config]=ini;ftp.files["default.xbe"]=b"wrong original"
+    with pytest.raises(D.DeploymentError,match="checksum differs"):send()
+    assert not ftp.commands
+    for value in (r"F:\..\Games",r"D:\Games",r"F:\Game:bad","F:/a//b"):
+        with pytest.raises(D.DeploymentError):D.destination(value)
+
+def test_full_copy_custom_parent(game):
+    ftp=FTP()
+    r=D.deploy(game,"192.168.1.20","xbox","xbox",r"F:\test",digest(game/"default.xbe"),approved=True,ftp_factory=lambda:ftp)
+    assert r["remote_path"].startswith("F:\\test\\xbetune-test-")
