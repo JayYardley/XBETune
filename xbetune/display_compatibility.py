@@ -71,12 +71,11 @@ def evaluate(before,after,target):
         warn("buffer_consumers","Reduced backbuffer count; verify explicit backbuffer indices and presentation dependencies.")
     if "MultiSampleType" in changed:
         warn("paired_surfaces","Multisampling changed; verify manually created render targets, depth surfaces and resolve operations use compatible settings.")
-    if w and h and aa in AA and fmt in COLOR and count in (0,1,2,3):
-        sx,sy=AA[aa]
-        bytes_=w*h*sx*sy*COLOR[fmt]*max(1,count)
-        if enabled==1 and depth in DEPTH:bytes_+=w*h*sx*sy*DEPTH[depth]
-        if bytes_>=64*1024*1024:
-            warn("stock_ram_pressure","Nominal backbuffer/depth storage alone reaches stock 64 MiB RAM; investigate reduced graphics settings before hardware testing.")
+    from .surface_budget import presentation
+    budget=presentation(after)
+    bytes_=budget["known_backbuffer_depth_bytes"]
+    if bytes_ is not None and bytes_>=64*1024*1024:
+        warn("stock_ram_pressure","Nominal backbuffer/depth storage alone reaches stock 64 MiB RAM; investigate reduced graphics settings before hardware testing.")
     return issues
 
 def assess(xbe,res,experiment):
@@ -84,8 +83,10 @@ def assess(xbe,res,experiment):
     from .research_patch import _checked_immediate
     from .render_dependencies import inventory,compatibility
     from .nv2a_dependencies import compatibility as gpu_compatibility,summary as gpu_summary,layout_compatibility
+    from .graphics_contracts import inventory as contracts,warnings as contract_warnings
     out=[]
     dependencies=None
+    hazards=None
     for f in getattr(res,"findings",()):
         if f.category!="resolution_setup":continue
         data=f.data
@@ -111,4 +112,6 @@ def assess(xbe,res,experiment):
                 out.extend(Issue(code,"warning",message) for code,message in compatibility(before,after,dependencies))
                 out.extend(Issue(code,"warning",message) for code,message in gpu_compatibility(before,after,gpu_summary(res)))
                 out.extend(Issue(code,"warning",message) for code,message in layout_compatibility(before,after,res,experiment.recipes))
+                if hazards is None:hazards=contract_warnings(contracts(res))
+                out.extend(Issue(code,"warning",message) for code,message in hazards)
     return list(dict.fromkeys(out))

@@ -153,8 +153,10 @@ def test_offscreen_textured_draw_never_draws_on_original(scenario,mode):
             if hd and args[0]==dest:
                 assert args==(dest,0,0,original,0);output_copies.append(args)
             else:
-                assert args==(original,state+L.HD_BASE+H.RECT,1,view,0) if hd else args==(original,0,0,view,0)
-                if hd:assert struct.unpack("<4I",bytes(m.mem_read(args[1],16)))==(0,0,640,480)
+                assert args==(original,state+L.HD_BASE+H.RECT,1,view,state+L.HD_BASE+H.INPUT_VIEWPORT) if hd else args==(original,0,0,view,0)
+                if hd:
+                    assert struct.unpack("<4I",bytes(m.mem_read(args[1],16)))==(0,0,640,480)
+                    assert struct.unpack("<2i",bytes(m.mem_read(args[4],8)))==(0,0)
                 copies.append(args)
         elif k=="describe":
             if copy:

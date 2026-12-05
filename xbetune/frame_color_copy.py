@@ -58,10 +58,12 @@ def emit(c,state,apis,cfg,view,texture,depth,*,region=None,viewport=None):
         cmp(desc+12,16*1024*1024);c.jump(b"\x0f\x87","fc_release")
     # Do not start a copy with observed pending GPU work after an idle wait.
     put(STATUS,5);call("idle");call("busy");c.emit(b"\x84\xc0");jne("fc_end")
-    # Entire matching color surfaces, null rect/point arrays, zero count.
+    # Entire matching surfaces use null arrays/count zero. For a region,
+    # the verified origin-zero viewport starts with two zero dwords;
+    # reuse those as a read-only destination POINT, without extra storage.
     if region is not None:
         for i,v in enumerate((0,0,w,h)):c.emit(b"\xc7\x05"+u32(region+4*i)+u32(v))
-    push(0);pushmem(view);push(1 if region is not None else 0);push(region or 0);c.emit(b"\x56");call("copy")
+    push(viewport if region is not None else 0);pushmem(view);push(1 if region is not None else 0);push(region or 0);c.emit(b"\x56");call("copy")
     c.emit(b"\xff\x05"+a(TOTAL));put(STATUS,3)
     call("idle");call("busy");c.emit(b"\x84\xc0");jne("fc_end")
     put(STATUS,4)

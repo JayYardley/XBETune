@@ -79,6 +79,11 @@ def inventory(x,res):
     known_hd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"]==[1280,720]]
     direct,direct_truncated=direct_backbuffer_leads(x,res)
     truncated=len(findings)>LIMIT or direct_truncated or composite["truncated"] or scaling["truncated"]
+    from .graphics_contracts import inventory as contract_inventory,strategy_policy
+    from .surface_budget import presentation
+    budgets=[{"dimensions":[f.data.get("width"),f.data.get("height")],
+              **presentation({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")})}
+             for f in findings[:LIMIT]]
     from .direct_scene_probe import feasibility
     injection=feasibility(x,res)
     from .frame_lifecycle import inventory as lifecycle_inventory
@@ -97,10 +102,14 @@ def inventory(x,res):
                 "selected_draw_entry_limit":3 if capture else None,
                 "nominal_private_pixel_bytes":cfg["nominal_pixel_bytes"]+(1280*720*COLOR[cfg["color_format"]] if draw else 0),
                 "guest_verified":False,"display_mode_changed":False,"hd_mode_requested":hd,
+                "strategy_classification":"scaled_diagnostic" if hd else "diagnostic_only",
+                "automatic_gameplay_eligible":False,
                 "nominal_added_hd_backbuffer_bytes":(1280*720-640*480)*COLOR[cfg["color_format"]] if hd else 0}
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
             lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
-    return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
+    return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,
+            "quality_policy":strategy_policy(),"graphics_contracts":contract_inventory(res),
+            "nominal_presentation_budgets":budgets,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
             "native_hd_conversion_lead":bool(sd or hd),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
             "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],
             "new_compositor_required_if_no_other_route":True,"new_compositor_implemented":False,
