@@ -55,7 +55,6 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
     if actual!={r["path"].casefold() for r in rows}:raise PatchError("Executable inventory differs")
     ini_name=C.choose_name(clean_root);results=[];prepared={};records=[]
     base_cfg=manifest.get("configuration") or {}
-    defaults=base_cfg.get("hardware_defaults",H.defaults(session["hardware"]))
     with tempfile.TemporaryDirectory(prefix=".multi-diagnostics-",dir=folder) as td:
         root=Path(td)/"bundle";root.mkdir();targets=root/"targets";targets.mkdir()
         for i,row in enumerate(rows):
@@ -69,8 +68,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
                     "clean_sha256":sha,"status":"retained","reason":"","ledger":False,
                     "individual_compatibility":"unverified","execution_confirmed":False}
             control=targets/tid
-            original_section=H.section_for(rel,row["source_sha256"],ini_name)
-            hardware=base_cfg.get("hardware_overrides",{}).get(original_section,defaults)
+            hardware=H.scoped_values(base_cfg,rel,row["source_sha256"],session["hardware"])
             try:
                 v=S.export_reviewed(src,control,relative_xbe=rel,ini_name=ini_name,mode=mode,
                     heartbeat=heartbeat,ledger=ledger,helper=helper,hardware=hardware,

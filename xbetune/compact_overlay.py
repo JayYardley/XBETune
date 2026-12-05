@@ -362,7 +362,11 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     members=[("state",state,before,data),("code",cave,pad,payload),("hook",call,old,b"\xe8"+_rel32(call,cave))]+extra
     return [Recipe(key+"-"+name,"Optional compact FPS and free RAM diagnostics",va,a,b,category="diagnostics",group=key,depends_on=[key+"-"+other for other,*_ in members if other!=name]) for name,va,a,b in members]
 
-def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False):
+class PaddingUnavailable(PatchError):
+    """No verified local placement; only this failure permits expansion."""
+
+
+def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False):
     call,_,target,clear,slots=identity(x,res)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
     n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat))
@@ -371,6 +375,14 @@ def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="b
         from .allocation_probe import blob as alloc_blob
         n+=len(alloc_blob(call,allocator[1],call,allocator[2]))
         avoid.extend([(allocator[0],allocator[0]+6),(allocator[1],allocator[1]+4)])
+    avoid.extend([(target,target+16),(clear,clear+16)])
+    from .xploder_adapter import shared_plan
+    shared_plan([("overlay-code","code",n),("overlay-state","data",size)])
+    return (call,target,clear,slots,allocator),n,size,avoid
+
+
+def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False):
+    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat)
     idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
@@ -378,4 +390,4 @@ def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="b
                 recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat)
                 return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue
-    raise PatchError("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")
+    raise PaddingUnavailable("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")

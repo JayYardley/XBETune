@@ -58,8 +58,12 @@ def assemble(folder,session,bundle,packer="",converter="",*,progress=lambda t:No
         # identity, rather than copying a stale clean executable binding.
         if clean_cfg:
             sm={**meta,"patched_sha256":e["storage_sha256"],"stage":"diagnostic-storage-only","patch_ids":[]}
-            configs["storage-only"]=C.write(paths["storage-only"].parent,[C.single_row("default.xbe",sm)],media,
-                                          name=ini_name,hardware=session["hardware"])
+            from .overlay_checkout import configuration_for
+            cfg,_,data=configuration_for(parent.parent,current,meta,sm)
+            if cfg["name"]!=ini_name:raise PatchError("Storage configuration filename differs")
+            (paths["storage-only"].parent/ini_name).write_bytes(data)
+            C.verify(paths["storage-only"].parent,cfg,[C.single_row("default.xbe",sm)])
+            configs["storage-only"]=cfg
         emulator=session["hardware"].get("environment")=="xemu"
         for name in CONTROLS:
             exe=paths[name];cfg=configs.get(name)

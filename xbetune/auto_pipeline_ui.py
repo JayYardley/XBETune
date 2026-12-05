@@ -28,7 +28,7 @@ class PipelineWorker(C.QThread):
             if self.action=="shared_diagnostics":
                 from .shared_diagnostics import export_reviewed
                 from .overlay_checkout import eligible
-                from .hardware_config import defaults
+                from .hardware_config import scoped_values
                 folder,session,out,mode,heartbeat,*options=args
                 ledger=bool(options and options[0])
                 if str(session["current"].get("key","")).startswith("multi:"):
@@ -57,7 +57,7 @@ class PipelineWorker(C.QThread):
                 result=export_reviewed(parent,out,mode=mode,heartbeat=heartbeat,ledger=ledger,
                     helper=str(settings().value("xploder_path","")),
                     relative_xbe=current.get("configuration_path") or "default.xbe",
-                    ini_name=ini_name,hardware=defaults(session["hardware"]),reviewed=True,
+                    ini_name=ini_name,hardware=scoped_values(current.get("configuration"),current.get("configuration_path") or "default.xbe",meta["source_sha256"],session["hardware"]),reviewed=True,
                     progress=self.progress.emit,stopped=self.isInterruptionRequested)
                 from .shared_diagnostic_media import assemble
                 try:
@@ -91,7 +91,7 @@ class PipelineWorker(C.QThread):
                     self.done.emit(promote(args[0],args[1],args[4],args[2],args[3],refine=self.action=="refine_recovery",progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="overlay_checkout":
                     from .overlay_checkout import prepare
-                    self.done.emit(prepare(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))
+                    self.done.emit(prepare(*args,reviewed=True,helper=str(settings().value("xploder_path","")),progress=self.progress.emit,stopped=self.isInterruptionRequested))
                 elif self.action=="storage_control":
                     from .storage_control import prepare
                     self.done.emit(prepare(*args,reviewed=True,progress=self.progress.emit,stopped=self.isInterruptionRequested))

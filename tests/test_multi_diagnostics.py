@@ -27,7 +27,7 @@ def test_multi_controls_keep_unsupported_member_and_scope_each_ini(tmp_path,monk
         rows.append({"path":name,"source_sha256":src,"patched_sha256":D.A.digest(p),"target_id":D.E.target_id(name,src)})
     (clean/"xbetune.ini").write_bytes(b"original sealed static configuration")
     (clean/"textures.bin").write_bytes(b"texture")
-    manifest={"members":rows,"missing_targets":["debug.xbe"],"configuration":{"hardware_defaults":H.stock(),
+    manifest={"members":rows,"missing_targets":["debug.xbe"],"configuration":{"name":"xbetune.ini","sha256":hashlib.sha256((clean/"xbetune.ini").read_bytes()).hexdigest(),"hardware_defaults":H.stock(),
               "hardware_overrides":{H.section_for(names[1],rows[1]["source_sha256"],"xbetune.ini"):{**H.stock(),"ram_mb":128}}}}
     session={"phase":"test","current":{"directory":"test-multi-fixture","sha256":"d"*64},
              "hardware":{"environment":"original_xbox"}}

@@ -108,3 +108,15 @@ def revised_copy(source_dir,descriptor,rows,destination,overrides):
     except BaseException:
         import shutil
         shutil.rmtree(dest);raise
+
+
+def scoped_values(descriptor,path,source,session_hardware):
+    """Look up declarations by the original sealed INI name, not a new runtime filename."""
+    d=descriptor or {}
+    fallback=validate(d.get("hardware_defaults",defaults(session_hardware)))
+    overrides=d.get("hardware_overrides",{})
+    if not isinstance(overrides,dict):raise ConfigError("Invalid hardware override mapping")
+    if not overrides:return fallback
+    if not d.get("name"):raise ConfigError("Hardware overrides require the original sealed INI name")
+    key=section_for(path,source,d["name"])
+    return validate(overrides.get(key,fallback))

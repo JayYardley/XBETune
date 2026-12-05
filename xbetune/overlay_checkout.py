@@ -2,7 +2,7 @@
 
 Never modify the pending clean candidate. No implicit instrumentation,
 no overlay result in normal patch history, no extra framebuffer. Existing
-padding only; expanded sections need separate verified integration.
+padding preferred; expanded storage is an isolated reviewed control.
 """
 import copy,json,tempfile,shutil,hashlib
 from pathlib import Path
@@ -32,7 +32,7 @@ def configuration_for(parent_dir,parent_current,parent_meta,overlay_meta):
     if version==2:
         kwargs=dict(hardware_defaults=previous["hardware_defaults"],hardware_overrides=previous.get("hardware_overrides",{}))
     # Keep parent static technique identities plus the separate overlay ID.
-    overlay_meta["patch_ids"]=list(dict.fromkeys([*row["configuration"]["patch_ids"],STAGE]))
+    overlay_meta["patch_ids"]=list(dict.fromkeys([*row["configuration"]["patch_ids"],overlay_meta["stage"]]))
     if len(overlay_meta["patch_ids"])>128:raise PatchError("Overlay exceeds report patch-ID budget")
     data=PC.render([PC.single_row(path,overlay_meta)],previous["name"] if version in (1,2) else None,**kwargs)
     return {**previous,"sha256":hashlib.sha256(data).hexdigest()},path,data
@@ -49,6 +49,9 @@ def clean(v):
     if "heartbeat" in v and v["heartbeat"] is not True:return None
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
     if v.get("heartbeat") is True:result["heartbeat"]=True
+    if "workspace_bytes" in v:
+        if type(v["workspace_bytes"])!=int or v["workspace_bytes"]!=32768:return None
+        result["workspace_bytes"]=32768
     if "tracked_allocation_sites" in v or "framebuffer_estimate_mib" in v:
         sites=v.get("tracked_allocation_sites");estimate=v.get("framebuffer_estimate_mib")
         if type(sites)!=int or sites not in (0,1) or (estimate is not None and (type(estimate)!=int or not 0<=estimate<=999)) or mode=="basic" and (sites or estimate is not None):return None
@@ -68,7 +71,7 @@ def target(res,manifest):
     if [w,h]!=manifest.get("target_resolution") or (w,h) not in ((640,480),(720,480),(1280,720)):raise PatchError("Backbuffer and test target differ; keep the clean test")
     return w,h
 
-def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,progress=lambda t:None,stopped=lambda:False):
+def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False):
     if mode=="none":return s,None
     if mode not in C.LIMITS or reviewed is not True or not eligible(s):raise PatchError("Overlay requires a prepared clean test and explicit review")
     folder=Path(folder).resolve();parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
@@ -76,18 +79,22 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     progress("Finding compatible presentation, Clear, and diagnostic storage…")
     res=Analyzer(x,learn=False,cancel=stopped).run()
     w,h=target(res,meta)
+    overlay_base=x;workspace_journal=None
+    try:
+        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,**({"heartbeat":True} if heartbeat else {}))
+    except C.PaddingUnavailable:
+        from .expanded_overlay import prepare as expanded
+        progress("Preparing isolated expanded-storage overlay control…")
+        overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=helper,stopped=stopped)
+    local_review=None
     if heartbeat:
-        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,heartbeat=True)
         call,cave,state,clear=placement
         local_review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,
                       "mode":mode,"scale":2,"origin_x":16,"origin_y":16}
-    else:
-        _,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode)
-        local_review=None
     from .xploder_adapter import shared_plan
     shared_plan([("overlay-code","code",budget["code_bytes"]),("overlay-state","data",budget["state_bytes"])])
-    trial=checked_session(x,recs)
-    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {})})
+    trial=checked_session(overlay_base,recs)
+    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
     edits=[{"va":r.va,"expected":r.expected.hex(),"new":r.new.hex(),"id":r.id} for r in recs]
@@ -103,6 +110,12 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 if PC.choose_name(media)!=configuration["name"]:raise PatchError("Original game configuration filename changed")
                 with (directory/configuration["name"]).open("xb") as f:f.write(config_data)
                 PC.verify(directory,configuration,[PC.single_row(config_path,overlay)])
+            if workspace_journal:
+                from .expanded_overlay import PARENT_NAME,JOURNAL_NAME,load_parent
+                (directory/PARENT_NAME).write_bytes(overlay_base.data)
+                (directory/JOURNAL_NAME).write_text(json.dumps(workspace_journal,indent=2),encoding="utf-8")
+                overlay["expanded_parent_sha256"]=overlay_base.sha256()
+                load_parent(directory,x,overlay_base.sha256())
             with out.open("xb") as f:f.write(trial.xbe.data)
             for suffix,data in ((".xbetune-patch.json",trial.journal()),(".xbetune-lab.json",overlay),(".xbetune-overlay.json",edits)):
                 with Path(str(out)+suffix).open("x",encoding="utf-8") as f:json.dump(data,f,indent=2)
@@ -110,7 +123,8 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 # Local-only reviewed reconstruction descriptor. Do not put
                 # retail addresses into the report or dashboard metadata.
                 from .diag_overlay_patcher import SCHEMA
-                hb={"schema":SCHEMA,"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256(),
+                hb={"schema":SCHEMA,"source_sha256":overlay_base.sha256(),"patched_sha256":trial.xbe.sha256(),
+                    **({"expanded_clean_sha256":x.sha256()} if workspace_journal else {}),
                     "heartbeat_review":local_review,"heartbeat_reviewed":True,"mode":mode}
                 with Path(str(out)+".xbetune-overlay-tool.json").open("x",encoding="utf-8") as f:json.dump(hb,f,indent=2)
             if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
@@ -119,6 +133,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         s["overlay_parent"]=copy.deepcopy(s["current"])
         s["current"]={"directory":directory.name,"key":"overlay:"+trial.xbe.sha256(),"sha256":trial.xbe.sha256(),"title":overlay["stage_title"],"author":"XBETune",
             "disc":"","media_pending":bool(media),"media_note":"Separate instrumented copy. The clean patch remains ready for testing."}
+        if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)
         if media:A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
@@ -135,6 +150,10 @@ def verify(folder,s,path,m):
     desc=Path(str(path)+".xbetune-overlay.json")
     if desc.is_symlink() or desc.stat().st_size>131072:raise PatchError("Invalid overlay descriptor")
     rows=json.loads(desc.read_text(encoding="utf-8"));x=Xbe.load(str(parent))
+    if info.get("workspace_bytes"):
+        from .expanded_overlay import load_parent
+        x=load_parent(path.parent,x,m.get("expanded_parent_sha256"))
+    elif "expanded_parent_sha256" in m:raise PatchError("Unexpected expanded overlay parent")
     tracked=info.get("tracked_allocation_sites",0)
     if not isinstance(rows,list) or len(rows)!=3+tracked:raise PatchError("Invalid overlay edit count")
     recs=[]

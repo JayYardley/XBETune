@@ -108,6 +108,10 @@ class ReviewedHeartbeat:
         if reviewed is not True:raise DebugError("Explicit heartbeat opt-in required")
         parent=read_xbe(parent_path);candidate=read_xbe(candidate_path)
         info=metadata(candidate_path,candidate)
+        if info and info.get("expanded_clean_sha256")==parent.sha256():
+            from pathlib import Path
+            from .expanded_overlay import load_parent
+            parent=load_parent(Path(candidate_path).parent,parent,info.get("source_sha256"))
         if not info or info.get("heartbeat_reviewed") is not True or info.get("source_sha256")!=parent.sha256():
             raise DebugError("Select the clean parent and matching reviewed heartbeat export")
         fields=info.get("heartbeat_review")
