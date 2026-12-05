@@ -7,6 +7,7 @@ on:
       - 'fixtures/xemu/**'
       - 'fixtures/native_overlay/**'
       - 'fixtures/pvideo_overlay/**'
+      - 'fixtures/pvideo_control/**'
       - 'runtime/ini_reader.c'
       - 'xbetune/runtime_config.py'
       - 'xbetune/ini_editor.py'
@@ -79,6 +80,24 @@ jobs:
           make NXDK_DIR="$GITHUB_WORKSPACE/nxdk" -j"$(nproc)"
           test -s bin/default.xbe
           test -s xbetune-pvideo-overlay.iso
+      - name: Compile read-only PVIDEO control
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd nxdk
+          eval "$(./bin/activate -s)"
+          cd ../fixtures/pvideo_control
+          make NXDK_DIR="$GITHUB_WORKSPACE/nxdk" -j"$(nproc)"
+          test -s bin/default.xbe
+          test -s xbetune-pvideo-control.iso
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-pvideo-read-only-control
+          path: |
+            fixtures/pvideo_control/xbetune-pvideo-control.iso
+            fixtures/pvideo_control/bin/default.xbe
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@v5
         with:
           name: xbetune-pvideo-overlay-fixture

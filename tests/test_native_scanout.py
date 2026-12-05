@@ -36,3 +36,11 @@ def test_yuy2_conversion_and_padding():
     assert bytes(vm.mem_read(dst,8))==b"\x10\x80\xeb\x80"+b"\xa5"*4
     assert call(src,8,8,dst,8,8,3,1)==0
     assert call(src,8,8,src,8,8,2,1)==0
+
+def test_pvideo_failure_not_overridden_by_idle_samples():
+    for obs in ({},{"stable_scanout_samples":50,"scanout_observed":True,"pvideo_conflict_observed":False}):
+        d=P.select(native_observation=obs,clear_recognized=True)
+        assert d["independent_pvideo"]=="blocked_physical_fixture_failed"
+        assert d["research_only_backends"]==["independent_pvideo"]
+        assert d["preferred_order"]==["native_cpu","legacy_clear"]
+        assert d["automatic_visible_backend"] is None
