@@ -263,10 +263,52 @@ def test_source_first_inventory_without_hd_or_compositor():
     r.disasm_function=lambda va:ins
     result=O.inventory(x,r)
     assert result["source_sd_dimensions"]==[[640,480]]
-    assert not result["source_hd_dimensions"] and not result["existing_hd_required"]
+    assert result["source_hd_dimensions"]==[]
+    assert result["existing_hd_required"] is False
+    assert result["quality_policy"]["existing_hd_required"] is False
     assert not result["sd_composite_leads"] and not result["hd_composite_leads"]
     assert result["native_hd_conversion_lead"]
     assert len(result["explicit_backbuffer_draw_leads"])==1
     assert not result["new_compositor_implemented"]
     r.branch_destinations.add(ins[-1][0])
     assert not O.inventory(x,r)["explicit_backbuffer_draw_leads"]
+
+
+def native_sd_fixture(paired=False):
+    x,r,ins,a=linear_fixture(paired=paired,source=(640,480))
+    f=r.findings[0];f.func_va=0x10000
+    f.data["linked"]="Direct3D_CreateDevice"
+    f.data["fields"]=dict(Flags=0x40,SwapEffect=1,MultiSampleType=0x11,BackBufferCount=1,
+                          BackBufferFormat=0x12,EnableAutoDepthStencil=0)
+    memory={}
+    for i,(role,value) in enumerate(f.data["fields"].items()):
+        va=0x10820+i*8
+        raw=b"\x68"+struct.pack("<I",value)
+        memory.update({va+j:b for j,b in enumerate(raw)})
+        f.data["sites"].append(dict(role=role,imm=value,imm_va=va+1,insn_va=va,insn_len=5))
+    old=x.read_va
+    x.read_va=lambda va,n:bytes(memory[va+i] for i in range(n)) if all(va+i in memory for i in range(n)) else old(va,n)
+    return x,r
+
+def test_native_sd_composite_changes_scene_not_just_output():
+    from xbetune import sd_composite_experiment as E
+    from dataclasses import replace
+    for paired in (False,True):
+        x,r=native_sd_fixture(paired)
+        lead=T.scan(x,r)["rows"][-1]
+        scaled=E.candidates(x,r)[0]
+        c=E.candidates(x,r,native=True)[0]
+        assert c.key.startswith(E.NATIVE_PREFIX) and len(c.recipes)==(18 if paired else 16)
+        edits={q.va:q for q in c.recipes}
+        for sites in (lead["creation_sites"],lead["internal_viewport"]["sites"])+((lead["depth"]["creation_sites"],) if paired else ()):
+            assert [struct.unpack("<I",edits[s["imm_va"]].new)[0] for s in sites]==[1280,720]
+        vertex=lead["geometry"]["vertex_va"]
+        assert struct.unpack("<f",edits[vertex+24+16].new)[0]==1280.
+        assert struct.unpack("<f",edits[vertex+48+20].new)[0]==720.
+        assert not E.preflight(x,r,c) and not E.preflight(x,r,scaled)
+        assert E.preflight(x,r,replace(c,recipes=c.recipes[:-1]))
+        assert all(q.expected==x.read_va(q.va,len(q.expected)) for q in c.recipes)
+        assert all(len(q.depends_on)==len(c.recipes)-1 for q in c.recipes)
+        assert not {s["imm_va"] for s in lead["creation_sites"]}.intersection(q.va for q in scaled.recipes)
+        r.findings.append(S(category="render_target",data=dict(width=640,height=480,sites=[])))
+        assert not E.candidates(x,r,native=True)

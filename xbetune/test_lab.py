@@ -283,7 +283,7 @@ def save_experiment(xbe: Xbe, res, experiment: Experiment, output: str | Path,
     from .graphics_contracts import inventory as graphics_inventory,strategy_policy
     manifest["graphics_contracts"]=graphics_inventory(res)
     manifest["quality_policy"]=strategy_policy()
-    manifest["rendering_hypothesis"]=("native_mode" if experiment.key.startswith("research-native-mode-") else "scaled_output" if experiment.key.startswith("research-sd-composite-") else "unclassified")
+    manifest["rendering_hypothesis"]=("native_mode" if experiment.key.startswith("research-native-mode-") else "native_composite" if experiment.key.startswith("research-native-composite-") else "scaled_output" if experiment.key.startswith("research-sd-composite-") else "unclassified")
     from .nv2a_dependencies import summary as gpu_summary
     manifest["nv2a_dependencies"]=gpu_summary(res)
     from .allocation_layout import gpu_links

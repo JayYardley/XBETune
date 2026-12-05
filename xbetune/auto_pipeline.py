@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=60
+DEVELOPMENT_REVISION=61
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -196,6 +196,8 @@ def generated_candidates(xbe,res,s,evidence):
     from .native_mode_candidate import candidate as native_candidate
     native=native_candidate(xbe,res,target=target,ram_mb=config['ram'])
     if native is not None:hypotheses.insert(0,(130,native))
+    from .sd_composite_experiment import native_variants
+    hypotheses[:0]=[(140,c) for c in native_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])]
     from .strategy_knowledge import Index,rank_hint
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}
@@ -287,7 +289,7 @@ def generated_candidates(xbe,res,s,evidence):
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
         k="plan:"+R.plan_hash(c.recipes)
-        if k not in unique or (c.key.startswith("research-native-mode-") and not unique[k].stage.startswith("research-native-mode-")) or (c.key.startswith("research-memory-recovery-") and not unique[k].stage.startswith("research-memory-recovery-")):
+        if k not in unique or (c.key.startswith(("research-native-mode-","research-native-composite-")) and not unique[k].stage.startswith(("research-native-mode-","research-native-composite-"))) or (c.key.startswith("research-memory-recovery-") and not unique[k].stage.startswith("research-memory-recovery-")):
             ok,bad=R.evidence_score(evidence,s["source_sha256"],s["hardware"],plan=k[5:])
             unique[k]=Candidate(k,c.key,"generated",c,c.title,scores.get(k[5:],0)+max(-10,min(10,ok-bad)))
     return list(unique.values()),blocked,config
@@ -336,7 +338,7 @@ def select_next(candidates,s,diagnosis=None):
         pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
         if not pending:
             if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
-            pending=[c for c in pending if c.stage.startswith("research-")] if pending else [c for c in candidates if c.key not in tried and c.stage.startswith("research-") and (not c.stage.startswith("research-sd-composite-") or s.get("allow_scaled_output") is True)]
+            pending=[c for c in candidates if c.key not in tried and c.stage.startswith("research-") and (not c.stage.startswith("research-sd-composite-") or s.get("allow_scaled_output") is True)]
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
     if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
@@ -357,7 +359,7 @@ def select_next(candidates,s,diagnosis=None):
     isolate_first=bool(parent and diagnosis and diagnosis.get("code") in ISOLATION_HINTS and not diagnosis.get("memory_priority"))
     def priority(c):
         if c.stage.startswith("research-sd-composite-"):return (0,-10000,c.score)
-        if c.stage.startswith("research-native-mode-") and (not last or last["outcome"]=="no_improvement"):return (1 if not last else 4,0,c.score)
+        if c.stage.startswith(("research-native-mode-","research-native-composite-")) and (not last or last["outcome"]=="no_improvement"):return (1 if not last else 4,0,c.score)
         if c.stage.startswith("research-coordinated-"):
             return (4,c.score,0) if last and last["outcome"]=="no_improvement" else (-2,c.score,0)
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):

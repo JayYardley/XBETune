@@ -5,14 +5,14 @@ STRATEGY_ORDER=("native_720p","adaptive","hybrid","scaled")
 LIMIT=4096
 MAX_VISITED_CALLS=131072
 GROUPS={
-    "fast_shader_constants":("D3DDevice_SetVertexShaderConstantFast",),
+    "fast_shader_constants":("D3DDevice_SetVertexShaderConstantFast","D3DDevice_SetVertexShaderConstant1Fast","D3DDevice_SetVertexShaderConstant4Fast","D3DDevice_SetVertexShaderConstantNotInlineFast"),
     "shader_mode":("D3DDevice_SetShaderConstantMode",),
     "recorded_commands":("D3DDevice_BeginPushBuffer","D3DDevice_EndPushBuffer","D3DDevice_RunPushBuffer","D3DPushBuffer_","D3DFixup_","D3DDevice_BeginStateBlock","D3DDevice_EndStateBlock"),
     "copy_state":("D3DDevice_SetCopyRectsState",),
     "copy":("D3DDevice_CopyRects",),
     "fast_target":("D3DDevice_SetRenderTargetFast",),
     "target_binding":("D3DDevice_SetRenderTarget",),
-    "depth_access":("D3DDevice_GetDepthStencilSurface","D3DDevice_CreateDepthStencilSurface"),
+    "depth_access":("D3DDevice_GetDepthStencilSurface","D3DDevice_GetDepthStencilSurface2","D3DDevice_CreateDepthStencilSurface"),
     "lifecycle":("Direct3D_CreateDevice","D3DDevice_Reset","D3DDevice_Release","XLaunchNewImage"),
     "resource_lifetime":("D3DResource_AddRef","D3DResource_Release","D3DResource_IsBusy","D3DResource_BlockUntilNotBusy"),
     "display_persistence":("D3DDevice_PersistDisplay","D3DDevice_GetPersistedSurface"),

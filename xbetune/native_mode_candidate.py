@@ -13,6 +13,7 @@ from .surface_budget import presentation,peak,Allocation
 TARGET=(1280,720)
 PREFIX="research-native-mode-"
 SOURCE=(640,480)
+SOURCES=(SOURCE,(720,480))
 
 def _related(res,a,b):
     if type(a)!=int or type(b)!=int:return False
@@ -27,7 +28,9 @@ def _fields(x,f):
     from .research_patch import _checked_immediate
     fields=f.data.get("fields",{})
     if not isinstance(fields,dict):return None
-    expected={"Flags":0x40,"SwapEffect":1,"MultiSampleType":0x11}
+    flags=fields.get("Flags")
+    if type(flags)!=int or flags not in (0x40,0x50):return None
+    expected={"Flags":flags,"SwapEffect":1,"MultiSampleType":0x11}
     if any(fields.get(k)!=v for k,v in expected.items()):return None
     count=fields.get("BackBufferCount");fmt=fields.get("BackBufferFormat")
     enabled=fields.get("EnableAutoDepthStencil");depth=fields.get("AutoDepthStencilFormat")
@@ -66,11 +69,12 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     d,v=displays[0],viewports[0]
     if d.data.get("linked")!="Direct3D_CreateDevice" or v.data.get("linked")!="D3DDevice_SetViewport":return None
     if not _unbranched(d) or not _unbranched(v) or not _related(res,d.func_va,v.func_va):return None
-    if any((f.data.get("width"),f.data.get("height"))!=SOURCE for f in (d,v)) or v.data.get("origin")!=[0,0]:return None
+    source=(d.data.get("width"),d.data.get("height"))
+    if source not in SOURCES or (v.data.get("width"),v.data.get("height"))!=source or v.data.get("origin")!=[0,0]:return None
     # Do not convert a known screen-sized secondary target, inset viewport,
     # mode-dependent alternative or existing compositor in this narrow path.
     if any(f.category in ("screen_framing","mode_dependent_resolution") or
-           (f.category=="render_target" and (f.data.get("width"),f.data.get("height"))==SOURCE)
+           (f.category=="render_target" and (f.data.get("width"),f.data.get("height"))==source)
            for f in fs):return None
     if any(f.category=="resolution_setup" and f is not d and f.data.get("branch_group") is not None for f in fs):return None
     from .graphics_contracts import inventory
@@ -80,7 +84,7 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     dp=pair(x,d);vp=pair(x,v)
     if fields is None or not dp or not vp or overlaps(dp,vp) or overlaps(dp+vp,fields[1]):return None
     known=fields[0]
-    old=presentation({**known,"width":SOURCE[0],"height":SOURCE[1]})
+    old=presentation({**known,"width":source[0],"height":source[1]})
     new=presentation({**known,"width":TARGET[0],"height":TARGET[1]})
     if not old["depth_known"] or not new["depth_known"]:return None
     if new["known_backbuffer_depth_bytes"]>=ram_mb*1048576:return None
@@ -88,9 +92,9 @@ def candidate(x,res,*,target=TARGET,ram_mb=64):
     transition=peak([Allocation("old-mode",old["known_backbuffer_depth_bytes"],0,2),
                      Allocation("new-mode",new["known_backbuffer_depth_bytes"],1,3)])
     recipes=[]
-    group=PREFIX+"640x480-to-720p"
+    group=PREFIX+f"{source[0]}x{source[1]}-to-720p"
     for label,f in (("Linked backbuffer",d),("Linked viewport",v)):
-        for role,value,next_value in zip(("width","height"),SOURCE,TARGET):
+        for role,value,next_value in zip(("width","height"),source,TARGET):
             s=next(s for s in f.data["sites"] if s["role"]==role)
             va=s["imm_va"];before=struct.pack("<I",value)
             if x.read_va(va,4)!=before:return None

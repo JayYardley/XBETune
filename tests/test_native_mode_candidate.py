@@ -68,3 +68,29 @@ def test_native_priority_and_scaled_explicit_optin():
     assert A.select_next([scaled],s)[0] is None
     assert A.select_next([scaled],dict(history=[],allow_scaled_output=True))[0]==scaled
     assert A.select_next([display,scaled],dict(history=[],allow_scaled_output=True))[0]==display
+
+
+def test_fast_variants_are_detected_even_without_a_stdcall_signature():
+    for name in ("D3DDevice_SetVertexShaderConstant1Fast","D3DDevice_SetVertexShaderConstantNotInlineFast","D3DDevice_SetVertexShaderConstant4Fast"):
+        r=NS(funcs={1:NS(calls=[(10,20)])},symbols={20:NS(base=name)})
+        assert G.inventory(r)["counts"]["fast_shader_constants"]==1
+        assert G.drawing_blockers(G.inventory(r))
+    assert not G.groups("D3DDevice_SetVertexShaderConstant4")
+
+def test_progressive_720x480_direct_source():
+    x,r=fixture()
+    memory={}
+    for f in r.findings:
+        f.data["width"]=720
+        f.data["fields"]["width"]=720
+        site=next(s for s in f.data["sites"] if s["role"]=="width")
+        site["imm"]=720
+        memory[site["insn_va"]]=b"\x68"+struct.pack("<I",720)
+    old=x.read_va
+    def read(va,n):
+        for base,raw in memory.items():
+            if base<=va and va+n<=base+len(raw):return raw[va-base:va-base+n]
+        return old(va,n)
+    x.read_va=read
+    e=N.candidate(x,r)
+    assert e and "720x480" in e.key and not N.preflight(x,r,e)

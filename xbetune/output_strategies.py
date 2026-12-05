@@ -81,6 +81,7 @@ def inventory(x,res):
     truncated=len(findings)>LIMIT or direct_truncated or composite["truncated"] or scaling["truncated"]
     from .graphics_contracts import inventory as contract_inventory,strategy_policy
     from .surface_budget import presentation
+    policy=strategy_policy()
     budgets=[{"dimensions":[f.data.get("width"),f.data.get("height")],
               **presentation({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")})}
              for f in findings[:LIMIT]]
@@ -108,10 +109,10 @@ def inventory(x,res):
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
             lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
     return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,
-            "quality_policy":strategy_policy(),"graphics_contracts":contract_inventory(res),
+            "quality_policy":policy,"graphics_contracts":contract_inventory(res),
             "nominal_presentation_budgets":budgets,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd,
             "native_hd_conversion_lead":bool(sd or hd),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
             "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],
             "new_compositor_required_if_no_other_route":True,"new_compositor_implemented":False,
-            "existing_hd_required":False,"truncated":truncated,
+            "existing_hd_required":policy["existing_hd_required"],"truncated":truncated,
             "interpretation":"Original-source mode leads, not verified active rendering. Native direct conversion remains available without any compositor. Missing recognized paths do not prove absence."}
