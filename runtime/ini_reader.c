@@ -751,3 +751,65 @@ int xbt_native_yuy2(const unsigned char *src,u32 src_bytes,u32 src_pitch,
     }
     return 1;
 }
+
+
+/* Continuous private raster producer. No actual display surface is touched.
+ * The caller serializes each invocation and supplies only verified imports.
+ * Low 32-bit 100ns counter deltas are valid for windows shorter than wrap;
+ * invalid long intervals restart the measurement rather than divide by zero.
+ */
+typedef unsigned long long (XBT_STDCALL *xbt_native_clock)(void);
+typedef struct {
+    u32 entries,lock,initialized,previous,start,calls,updates,head;
+    xbt_native_metrics metrics;
+} xbt_native_live_state;
+#define XBT_LIVE_PANEL_OFFSET 256u
+#define XBT_LIVE_PANEL_W 128u
+#define XBT_LIVE_PANEL_H 80u
+#define XBT_LIVE_PANEL_BYTES (XBT_LIVE_PANEL_W*XBT_LIVE_PANEL_H*2u)
+int xbt_native_live_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_query_memory query,xbt_irql irql) {
+    u32 i,now=0,dt=0,elapsed=0,update=0;
+    xbt_native_surface s;
+    xbt_native_metrics *m;
+    if(!v)return 0;
+    m=&v->metrics;
+    if(clock)now=(u32)clock();
+    if(!v->initialized) {
+        v->initialized=1;v->previous=now;v->start=now;v->calls=0;
+        m->mode=3;m->fps=0xffffffffu;m->free_mib=0xffffffffu;m->total_mib=0xffffffffu;
+        m->min_mib=0xffffffffu;m->frame_ms=0xffffffffu;m->pc_connected=0;
+        for(i=0;i<24u;i++)m->history[i]=0xffffffffu;
+        update=1;
+    } else {
+        v->calls++;
+        if(clock) {
+            dt=now-v->previous;v->previous=now;elapsed=now-v->start;
+            m->frame_ms=dt<=9990000u?dt/10000u:0xffffffffu;
+            for(i=0;i<23u;i++)m->history[i]=m->history[i+1u];
+            m->history[23]=m->frame_ms;
+            if(elapsed>=10000000u) {
+                /* Calls are bounded before multiplication. Use millisecond
+                 * window duration to avoid a 64-bit divide helper. */
+                m->fps=(elapsed<=100000000u&&v->calls<=9999u)?v->calls*1000u/(elapsed/10000u):0xffffffffu;
+                if(m->fps>999u)m->fps=0xffffffffu;
+                v->calls=0;v->start=now;update=1;
+            }
+        } else if(v->calls>=120u){v->calls=0;update=1;}
+    }
+    if(!update)return 0;
+    m->free_mib=0xffffffffu;m->total_mib=0xffffffffu;
+    if(query&&irql&&irql()==0) {
+        xbt_mm_stats stats={0,0,0,0,0,0,0,0,0};
+        stats.length=sizeof(stats);
+        if(query(&stats)==0&&stats.length==sizeof(stats)&&stats.total&&stats.total<=65536u&&stats.available<=stats.total) {
+            m->total_mib=stats.total/256u;m->free_mib=stats.available/256u;
+            if(m->free_mib<m->min_mib)m->min_mib=m->free_mib;
+        }
+    }
+    s.pixels=(unsigned char *)v+XBT_LIVE_PANEL_OFFSET;
+    s.capacity=XBT_LIVE_PANEL_BYTES;s.width=XBT_LIVE_PANEL_W;s.height=XBT_LIVE_PANEL_H;
+    s.pitch=XBT_LIVE_PANEL_W*2u;s.format=XBT_NATIVE_RGB565;s.contract=XBT_NATIVE_LINEAR_OWNED;
+    for(i=0;i<XBT_LIVE_PANEL_BYTES;i++)s.pixels[i]=0;
+    if(!xbt_native_overlay(&s,m))return 0;
+    v->updates++;return 1;
+}

@@ -81,12 +81,20 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False)
         try:size=max(4096,len(payload(0x40000,0x50000,original.entry_point)))
         except PatchError as exc:
             size=4096;report["raster_bundle_blocker"]=str(exc)
+        from . import native_live as L
+        try:
+            live_size=len(L.payload(0x40000,0x50000,original.entry_point,L.slots(original)))
+            from .xploder_adapter import shared_plan
+            shared_plan([("native-renderer","code",max(size,live_size)),("native-state","data",L.STATE_BYTES)])
+            size=max(size,live_size);data_size=L.STATE_BYTES
+        except (PatchError,ValueError) as exc:
+            data_size=STATE_BYTES;report["native_panel_blocker"]=str(exc)
         if existing:
             parent=selected;pair=reservation(parent)
-            if size>pair[0].raw_size or STATE_BYTES>pair[1].raw_size:raise PatchError("Existing workspace too small for native renderer")
+            if min(pair[0].raw_size,pair[1].raw_size)<4096 or STATE_BYTES>pair[1].raw_size:raise PatchError("Existing workspace too small for native raster self-test")
             cave,state=pair[0].vaddr,pair[1].vaddr
         else:
-            parent,e,journal=allocate(path,original,[("native-renderer","code",size),("native-state","data",STATE_BYTES)],helper,stopped=stopped)
+            parent,e,journal=allocate(path,original,[("native-renderer","code",size),("native-state","data",data_size)],helper,stopped=stopped)
             loc={v["name"]:v["va"] for v in e["layout"]["components"]}
             cave,state=loc["native-renderer"],loc["native-state"]
         report["workspace"]=describe(parent,reservation(parent))
@@ -151,7 +159,21 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False)
                     export(trial,code,"native-selftest-scanout.xbe",present_calls[0],"scanout_observation",av_calls=av_calls,present_calls=present_calls)
                 else:report["scanout_blocker"]="No verified AV and presentation pairing"
             except PatchError as exc:report["scanout_blocker"]=str(exc)
-        report["backend_selection"]=P.select(clear_recognized=bool(res is not None and report.get("surface",{}).get("api_leads",{}).get("D3DDevice_GetBackBuffer")))
+        clear_recognized=False
+        if res is not None:
+            try:
+                from .compact_overlay import identity
+                identity(original,res,multiple=True);clear_recognized=True
+            except (PatchError,ValueError):pass
+            try:
+                group=presentation_group(original,res,multiple=True)
+                calls=[v[0] for v in group]
+                trial,code,hooks=L.session(parent,cave,state,calls)
+                export(trial,code,"native-selftest-live.xbe",calls[0],"private_live_panel",present_calls=calls,
+                       live_state_bytes=L.STATE_BYTES,clock_import_present=L.slots(parent)[0] is not None,
+                       memory_imports_present=all(v is not None for v in L.slots(parent)[1:]))
+            except (PatchError,ValueError) as exc:report["native_panel_blocker"]=str(exc)
+        report["backend_selection"]=P.select(clear_recognized=clear_recognized)
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
         if stopped() or D.read_xbe(path).sha256()!=selected.sha256():raise PatchError("Cancelled or source changed")
@@ -199,6 +221,10 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         from . import native_scanout as S
         if not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid scanout descriptor")
         session,code,hooks=S.session(parent,cave,state,m.get("av_calls"),m["present_calls"]);hook=None
+    elif kind=="private_live_panel":
+        from . import native_live as L
+        if m.get("live_state_bytes")!=L.STATE_BYTES or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid native panel descriptor")
+        session,code,hooks=L.session(parent,cave,state,m["present_calls"]);hook=None
     elif kind=="private_scratch_selftest":
         old=parent.read_va(call,5)
         if old is None or len(old)!=5 or old[0]!=0xe8:raise DebugError("Original presentation call differs")
@@ -220,14 +246,18 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     def verify():
         if stopped():raise DebugError("Cancelled")
         if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-        if kind=="scanout_observation" and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+        if kind in ("scanout_observation","private_live_panel") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
     verify()
-    n=S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
+    n=L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
     raw=read(state,n);again=read(state,n)
     if kind=="scanout_observation":
         # Recurring counts can legitimately change. Require AV mode words
         # and the scanout sample's address/flags to remain stable.
         if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
+    elif kind=="private_live_panel":
+        # Published metrics may change between refreshes; accept only a
+        # coherent unlocked pair with identical update and memory values.
+        if raw[24:28]!=again[24:28] or raw[68:84]!=again[68:84] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Native panel updating; read again")
     elif raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
     if kind=="loader_entry":
         count=struct.unpack_from("<I",again)[0]
@@ -236,6 +266,7 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     elif kind=="scanout_observation":
         from . import native_backend_policy as P
         result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)
+    elif kind=="private_live_panel":result=L.decode(again)
     else:result=decode(again)
     result["kind"]=kind;verify()
     return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
