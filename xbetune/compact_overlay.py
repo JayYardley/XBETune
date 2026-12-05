@@ -505,12 +505,27 @@ def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbea
 
 def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False,observability=False,live_default=None,draw_after=0):
     (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+    from .workspace_reuse import reservation,describe
+    pair=reservation(x)
+    if pair:
+        a,b=pair
+        if n>a.raw_size or size>b.raw_size:raise PatchError("Existing workspace capacity insufficient for overlay code/state")
+        recs=recipes(x,res,call,a.vaddr,b.vaddr,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
+        return (call,a.vaddr,b.vaddr,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,
+            **({"presentation_hook_count":sum(r.id.endswith("-hook") and not r.id.endswith("-alloc-hook") for r in recs)} if observability else {}),
+            **({"heartbeat_mailbox_va":b.vaddr+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),
+            "tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None,
+            "existing_workspace":describe(x,pair)}
     idx=PlacementIndex(res)
-    for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
-        for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
+    code_candidates=idx.find(n,executable=True,exclude=avoid,limit=12);data_count=0;rejected=[]
+    for cave in code_candidates:
+        states=idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12);data_count+=len(states)
+        for state in states:
             try:
                 recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
                 return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,
                     **({"presentation_hook_count":sum(r.id.endswith("-hook") and not r.id.endswith("-alloc-hook") for r in recs)} if observability else {}),**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
-            except (PatchError,ValueError):continue
-    raise PaddingUnavailable("Insufficient verified preloaded code or data padding. Expanded storage requires a separate loader control first.")
+            except (PatchError,ValueError) as exc:
+                if str(exc) not in rejected and len(rejected)<6:rejected.append(str(exc))
+    if rejected:raise PatchError("Candidate placement validation failed: "+"; ".join(rejected))
+    raise PaddingUnavailable(f"Insufficient verified preloaded code or data padding (need {n} code and {size} data bytes; found {len(code_candidates)} code and {data_count} compatible data candidates). Expanded storage requires a separate loader control first.")

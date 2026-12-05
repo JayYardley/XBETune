@@ -117,9 +117,13 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     progress("Checking presentation and Clear ABI independently of device-request dimensions…")
     from .expanded_overlay import prepare as expanded
     from .xploder_adapter import configured_helper
+    from .workspace_reuse import reservation
+    existing=reservation(x)
     workspace_failure=None
-    try:allocator=configured_helper(helper)
-    except PatchError as exc:allocator=None;workspace_failure=str(exc)
+    allocator=None
+    if existing is None:
+        try:allocator=configured_helper(helper)
+        except PatchError as exc:workspace_failure=str(exc)
     if allocator is not None:
         progress("Allocating standard 32 KiB diagnostic workspace…")
         try:
@@ -127,7 +131,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         except PatchError as exc:workspace_failure=str(exc)
     if workspace_journal is None:
         if stopped():raise PatchError("Cancelled")
-        progress("Standard workspace unavailable; checking legacy verified padding fallback…")
+        progress("Reusing the exact empty reserved code/data sections…" if existing else "Standard workspace unavailable; checking legacy verified padding fallback…")
         try:placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,draw_after=draw_after,**({"heartbeat":True} if heartbeat else {}))
         except PatchError as exc:
             if workspace_failure:raise PatchError("Workspace: "+str(workspace_failure)+"; padding fallback: "+str(exc)) from exc
@@ -156,6 +160,10 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             "patch_groups":[*meta.get("patch_groups",[]),{"category":"diagnostics"}],
             "options":[*meta.get("options",[])[:13],"overlay-"+requested_mode,*(["heartbeat"] if heartbeat else [])],
             "plan_sha256":R.plan_hash(recs)}
+        if local_review:
+            from .overlay_status import placement_evidence
+            overlay["overlay_placement"]=placement_evidence(trial.xbe,recs,local_review)
+            if existing:overlay["existing_workspace"]=budget.get("existing_workspace")
         try:
             configuration,config_path,config_data=configuration_for(parent.parent,s["current"],meta,overlay)
             if configuration:
@@ -190,7 +198,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             s["current"]["overlay_status"]=installed(requested_mode,trial.xbe.sha256(),heartbeat)
             s["current"]["overlay_status"]["live_mode_control"]=True
             s["current"]["overlay_status"]["dimension_source"]=dimension_source
-            s["current"]["overlay_status"]["storage_backend"]="shared_workspace" if workspace_journal else "legacy_padding"
+            s["current"]["overlay_status"]["storage_backend"]="shared_workspace" if workspace_journal else "existing_workspace" if existing else "legacy_padding"
             from .sdk_profile import profile,label
             s["current"]["overlay_status"]["sdk_profile"]=label(profile(x))
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."

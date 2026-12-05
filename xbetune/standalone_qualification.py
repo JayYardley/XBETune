@@ -26,10 +26,14 @@ DELAY=120
 def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,stopped=lambda:False):
     path=Path(path);root=Path(root)
     if mode not in ("basic","advanced") or not root.is_dir():raise PatchError("Choose Basic or Advanced and an existing output folder")
-    x=D.read_xbe(path);info=D.header_review(x,mode)
+    selected=D.read_xbe(path);x=selected
+    from .workspace_reuse import verified_parent
+    existing=verified_parent(path,selected)
+    if existing:x,journal=existing
+    info=D.header_review(x,mode)
     # A new RW section is permitted only on this separately qualified path.
     blockers=[v for v in info["blockers"] if not v.startswith("No existing writable non-executable section;")]
-    if D.metadata(path,x):raise PatchError("Choose the uninstrumented input XBE")
+    if D.metadata(path,selected):raise PatchError("Choose the uninstrumented input XBE")
     if blockers:raise PatchError("; ".join(blockers))
     if stopped():raise PatchError("Cancelled")
     progress("Recognising original-resolution presentation and Clear…")
@@ -40,7 +44,13 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
     # Reserve a single advanced-capacity payload so controls exercise the
     # same code and layout as the eventual drawing variant.
     progress("Preparing exact 32 KiB workspace and independent hook controls…")
-    parent,journal,placement,recs,budget=expand(path,x,res,width=w,height=h,mode="advanced",heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live,draw_after=DELAY)
+    if existing:
+        from .diagnostic_workspace import rebase_analysis
+        parent=selected
+        placement,recs,budget=C.suggest(parent,rebase_analysis(res,x,parent),width=w,height=h,mode="advanced",heartbeat=heartbeat,observability=True,live_default=live,draw_after=DELAY)
+    else:
+        parent,journal,placement,recs,budget=expand(path,x,res,width=w,height=h,mode="advanced",heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live,draw_after=DELAY)
+    workspace_bytes=len(parent.data)-len(x.data)
     call,cave,state,clear=placement
     review={"call":call,"cave":cave,"state":state,"clear":clear,"width":w,"height":h,"mode":"advanced","scale":2,"origin_x":16,"origin_y":16}
     trial=checked_session(parent,recs)
@@ -50,7 +60,7 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
         storage=folder/PARENT_NAME
         storage.write_bytes(parent.data)
         (folder/JOURNAL_NAME).write_text(json.dumps(journal,indent=2),encoding="utf-8")
-        load_parent(folder,x,parent.sha256())
+        load_parent(folder,x,parent.sha256(),workspace_bytes=workspace_bytes)
         controls=[{"file":PARENT_NAME,"kind":"storage","sha256":parent.sha256(),"outcome":"pending"}]
         state_row,code_row=recs[:2]
         if not state_row.id.endswith("-state") or not code_row.id.endswith("-code"):raise PatchError("Unexpected diagnostic payload order")
@@ -68,12 +78,14 @@ def prepare(path,root,mode,*,heartbeat=False,helper=None,progress=lambda _:None,
             (folder/name).write_bytes(control.xbe.data)
             controls.append({"file":name,"kind":"presentation_hook_no_drawing","sha256":control.xbe.sha256(),"outcome":"pending"})
         pending=folder/".pending";pending.mkdir()
-        meta={**info,**budget,"blockers":[],"notes":[*info["notes"],"Original resolution; no graphics quality, FPS unlock or HD edits.","Drawing delayed until 120 selected hook entries; this is not GPU readiness proof."],"mode":"advanced","requested_mode":mode,"status":"ready_for_review","source_sha256":parent.sha256(),"expanded_clean_sha256":x.sha256(),"overlay_review":review,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live,"draw_after":DELAY,"target_resolution":[w,h],"active_backbuffer_verified":False,"workspace_bytes":32768}
+        meta={**info,**budget,"blockers":[],"notes":[*info["notes"],"Original resolution; no graphics quality, FPS unlock or HD edits.","Drawing delayed until 120 selected hook entries; this is not GPU readiness proof."],"mode":"advanced","requested_mode":mode,"status":"ready_for_review","source_sha256":parent.sha256(),"expanded_clean_sha256":x.sha256(),"overlay_review":review,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live,"draw_after":DELAY,"target_resolution":[w,h],"active_backbuffer_verified":False,"workspace_bytes":workspace_bytes}
         if heartbeat:meta["heartbeat_review"]=review
+        from .overlay_status import placement_evidence
+        meta["placement_evidence"]=placement_evidence(trial.xbe,recs,review)
         final=D.export(storage,pending/FINAL,parent,trial,meta,reviewed=True)
         files={suffix:digest(pending/(FINAL+suffix)) for suffix in SUFFIXES}
-        manifest={"schema":SCHEMA,"revision":DEVELOPMENT_REVISION,"title":info["title"],"source_sha256":x.sha256(),"mode":mode,"requested_resolution":[w,h],"workspace_bytes":32768,"controls":controls,"final_sha256":final["patched_sha256"],"final_files":files,"status":"awaiting_control","next_file":PARENT_NAME,"active_backbuffer_verified":False}
-        if stopped() or D.read_xbe(path).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
+        manifest={"schema":SCHEMA,"revision":DEVELOPMENT_REVISION,"title":info["title"],"source_sha256":x.sha256(),"mode":mode,"requested_resolution":[w,h],"workspace_bytes":workspace_bytes,"controls":controls,"final_sha256":final["patched_sha256"],"final_files":files,"placement_evidence":meta["placement_evidence"],"status":"awaiting_control","next_file":PARENT_NAME,"active_backbuffer_verified":False}
+        if stopped() or D.read_xbe(path).sha256()!=selected.sha256():raise PatchError("Cancelled or source changed")
         atomic(folder/MANIFEST,manifest)
         return view(folder,manifest)
     except Exception:

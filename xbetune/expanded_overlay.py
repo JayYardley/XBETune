@@ -34,12 +34,12 @@ def prepare(path,x,res,*,width,height,mode,heartbeat,helper=None,runner=None,sto
             "framebuffer_estimate_mib":C.framebuffer_estimate(parent,r,width,height) if mode=="advanced" else None}
     return parent,j,(call,cave,state,clear),recs,budget
 
-def load_parent(directory,clean,expected):
+def load_parent(directory,clean,expected,*,workspace_bytes=32768):
     """Verify local control identity and exact rollback to the clean test."""
     root=Path(directory);p=root/PARENT_NAME;jp=root/JOURNAL_NAME
     if p.is_symlink() or jp.is_symlink() or not p.is_file() or not jp.is_file() or jp.stat().st_size>256*1024:
         raise PatchError("Missing isolated overlay storage control")
-    if p.stat().st_size!=len(clean.data)+32768:raise PatchError("Expanded overlay extent differs")
+    if workspace_bytes not in (32768,65536) or p.stat().st_size!=len(clean.data)+workspace_bytes:raise PatchError("Expanded overlay extent differs")
     x=Xbe.load(str(p));j=json.loads(jp.read_text(encoding="utf-8"))
     if x.sha256()!=expected or X.restore(bytes(x.data),j)!=bytes(clean.data):raise PatchError("Expanded overlay parent or rollback differs")
     X.validate(x)
@@ -49,7 +49,7 @@ def load_parent(directory,clean,expected):
         or x.cert!=clean.cert or x.libs!=clean.libs):
         raise PatchError("Expanded overlay changed existing mappings")
     a,b=x.sections[-2:]
-    if (a.name,a.flags,b.name,b.flags)!=(".xbtcod",6,".xbtdat",3) or a.raw_size+b.raw_size!=32768 or any(
+    if (a.name,a.flags,b.name,b.flags)!=(".xbtcod",6,".xbtdat",3) or a.raw_size+b.raw_size!=workspace_bytes or any(
         s.raw_size!=s.vsize or s.raw_size%4096 or s.raw_size<4096 or s.raw_addr%4096 or s.vaddr%4096 or x.section_bytes(s)!=bytes(s.raw_size) for s in (a,b)):
         raise PatchError("Invalid expanded overlay storage")
     if a.raw_addr!=len(clean.data) or b.raw_addr!=a.raw_addr+a.raw_size:raise PatchError("Expanded overlay append order differs")

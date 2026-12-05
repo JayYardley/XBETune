@@ -101,7 +101,7 @@ def read_json(path,limit=2*1024*1024):
     except (OSError,ValueError,TypeError):return None
 
 def manifest_summary(m):
-    return pick(m,("schema","stage","stage_title","source_sha256","patched_sha256","author","source_revision","target_resolution","patch_ids","patch_groups","plan_sha256","option_key","options","quality","evidence_status","testing_overlay","diagnostic_control","diagnostic_parent_sha256","diagnostic_mode","estimated_color_savings_bytes","estimated_depth_savings_bytes","surface_provenance","static_surface_dependencies","viewport_ownership","scaling_paths","allocation_inventory","render_dependencies","render_evidence","strategy_signature","isolated_target","parent_bundle_sha256","diagnostic_recovery"))
+    return pick(m,("schema","stage","stage_title","source_sha256","patched_sha256","author","source_revision","target_resolution","patch_ids","patch_groups","plan_sha256","option_key","options","quality","evidence_status","testing_overlay","overlay_placement","existing_workspace","diagnostic_control","diagnostic_parent_sha256","diagnostic_mode","estimated_color_savings_bytes","estimated_depth_savings_bytes","surface_provenance","static_surface_dependencies","viewport_ownership","scaling_paths","allocation_inventory","render_dependencies","render_evidence","strategy_signature","isolated_target","parent_bundle_sha256","diagnostic_recovery"))
 
 def journal_summary(j):
     rows=j.get("applied",[]) if isinstance(j,dict) else []

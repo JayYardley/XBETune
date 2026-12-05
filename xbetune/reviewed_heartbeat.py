@@ -118,7 +118,7 @@ class ReviewedHeartbeat:
         if info and info.get("expanded_clean_sha256")==parent.sha256():
             from pathlib import Path
             from .expanded_overlay import load_parent
-            parent=load_parent(Path(candidate_path).parent,parent,info.get("source_sha256"))
+            parent=load_parent(Path(candidate_path).parent,parent,info.get("source_sha256"),workspace_bytes=info.get("workspace_bytes",32768))
         if not info or info.get("source_sha256")!=parent.sha256():
             raise DebugError("Select the clean parent and matching reviewed overlay export")
         heartbeat=info.get("heartbeat_reviewed") is True
@@ -229,7 +229,8 @@ class ReviewedHeartbeat:
                 execution=decode_execution(raw)
         control=self.live_status(read)
         verify();check_path()
-        return {"overlay_control":control,"overlay_execution":execution,"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
+        from .overlay_status import execution_assessment
+        return {"overlay_control":control,"overlay_execution":execution,"execution_assessment":execution_assessment(execution,control),"candidate_sha256":self.candidate_sha256,"write_readback_verified":False,
                 "guest_connected_verified":False,"full_running_image_hash_verified":False,
                 "overlay_telemetry":telemetry,"surface_ledger":ledger,"runtime":runtime,
                 "simultaneous_gpu_memory_verified":False,"kernel_memory_context":context}

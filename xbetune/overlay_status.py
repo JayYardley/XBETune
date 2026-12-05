@@ -48,6 +48,29 @@ def verify_payload(x,recs,review,*,heartbeat=False,observability=False,live_defa
         expected=bytes(12)+(struct.pack("<III",0xffffffff,0xffffffff,0) if live_default is not None else b"")
         if len(state.new)!=offset+len(expected) or state.new[offset:]!=expected:raise PatchError("Overlay observation state differs")
 
+def placement_evidence(x,recs,review):
+    """File-level evidence, deliberately not a runtime execution claim."""
+    rows={}
+    for suffix in ("code","state"):
+        r=next(v for v in recs if v.id.endswith("-"+suffix))
+        sec=x.section_of_va(r.va)
+        rows[suffix]={"section":sec.name,"va":r.va,"raw_offset":x.va_to_off(r.va),"bytes":len(r.new),"preloaded":bool(sec.flags&2)}
+    rows["presentation_calls"]=[{"va":r.va,"original_target":r.va+5+struct.unpack_from("<i",r.expected,1)[0],"redirect_target":r.va+5+struct.unpack_from("<i",r.new,1)[0]} for r in recs if r.id.endswith("-hook") and not r.id.endswith("-alloc-hook")]
+    rows["clear_va"]=review["clear"]
+    rows["runtime_execution_verified"]=False
+    rows["visible_pixels_verified"]=False
+    return rows
+
+def execution_assessment(execution,control=None):
+    if not isinstance(execution,dict):return "counters_unavailable"
+    entries,attempts,returns=(execution.get(k) for k in ("hook_entries","draw_attempts","draw_returns"))
+    if any(type(v)!=int or not 0<=v<=0xffffffff for v in (entries,attempts,returns)):return "counters_unavailable"
+    if not entries and not attempts and not returns:return "no_hook_execution_observed"
+    if not attempts and not returns:return "hook_observed_no_drawing"
+    if attempts and not returns:return "draw_entered_no_return_observed"
+    if returns:return "clear_return_observed_visibility_unverified"
+    return "counters_inconclusive"
+
 def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,reviewed=False,helper=None,progress=lambda t:None,stopped=lambda:False):
     from . import auto_pipeline as A,overlay_checkout as O
     from .analysis import ScanCancelled
@@ -102,7 +125,7 @@ def describe(current,preference="none"):
         lines=[("Starts hidden" if mode=="none" else mode.title()+" requested")+" · code, state and CALL bytes verified in exported XBE.",
                 "Runtime execution and visible pixels: not verified. "+detail]
         if st.get("sdk_profile"):lines.append(st["sdk_profile"])
-        if st.get("storage_backend"):lines.append("Storage: "+("32 KiB isolated RX/RW workspace" if st["storage_backend"]=="shared_workspace" else "legacy verified padding fallback"))
+        if st.get("storage_backend"):lines.append("Storage: "+("32 KiB isolated RX/RW workspace" if st["storage_backend"]=="shared_workspace" else "existing reserved RX/RW sections" if st["storage_backend"]=="existing_workspace" else "legacy verified padding fallback"))
         if st.get("dimension_source")=="exact_ltcg_request_replay":lines.append("LTCG device requests checked by exact replay. Active backbuffer dimensions and framebuffer usage are not measured.")
         return lines
     if st.get("status")=="not_installed":

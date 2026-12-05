@@ -79,9 +79,16 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=Fa
     res=Analyzer(x,learn=False,cancel=stopped,progress=lambda s,f:progress(s)).run()
     if stopped():raise PatchError("Cancelled")
     try:
-        w,h=dimensions(x,res)
+        from .workspace_reuse import verified_parent
+        previous_workspace=verified_parent(path,x)
+        if previous_workspace:
+            original,_=previous_workspace
+            original_res=Analyzer(original,learn=False,cancel=stopped,progress=lambda s,f:progress(s)).run()
+            w,h=dimensions(original,original_res)
+            info["notes"].append("Verified existing allocator reservation; original resolution recovered from exact pre-expansion identity. Test the storage-only parent first.")
+        else:w,h=dimensions(x,res)
         from .ltcg_display import SHA
-        if x.sha256()==SHA:info["notes"].append("Reviewed original LTCG device request; active render-target dimensions remain unmeasured.")
+        if (previous_workspace[0] if previous_workspace else x).sha256()==SHA:info["notes"].append("Reviewed original LTCG device request; active render-target dimensions remain unmeasured.")
         scale=2 if h>=480 else 1
         placement,recs,budget=C.suggest(x,res,width=w,height=h,scale=scale,mode=mode,heartbeat=heartbeat,observability=True)
         call,cave,state,clear=placement
@@ -92,7 +99,8 @@ def prepare(path,mode,progress=lambda s:None,stopped=lambda:False,*,heartbeat=Fa
         session=checked_session(x,recs)
         from .overlay_status import verify_payload
         verify_payload(session.xbe,recs,info["overlay_review"],heartbeat=heartbeat,observability=True)
-        info.update(status="ready_for_review",target_resolution=[w,h],**budget)
+        from .overlay_status import placement_evidence
+        info.update(status="ready_for_review",target_resolution=[w,h],**budget,placement_evidence=placement_evidence(session.xbe,recs,info["overlay_review"]))
         return x,session,info
     except PatchError as e:
         info["blockers"].append(str(e));info["status"]="blocked"
