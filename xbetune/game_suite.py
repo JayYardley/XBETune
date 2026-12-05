@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 from typing import Callable
 
+from .process_utils import quiet_process_kwargs
 from .game_coverage import GameCoverage, GameSourceError, scan_game_folder, staged_game, _safe_tree, _require_tool
 from .xemu_telemetry import run_unattended_xemu
 
@@ -31,7 +32,7 @@ def _digest(path: Path) -> str:
 
 def _external(argv: list[str], label: str, timeout: int = 3600) -> None:
     try:
-        p = subprocess.run(argv, shell=False, capture_output=True, text=True,
+        p = subprocess.run(argv, **quiet_process_kwargs(), shell=False, capture_output=True, text=True,
                            timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GameSourceError(f'{label}: {exc}') from exc

@@ -8,6 +8,7 @@ or process exit status alone. A loader test is still required.
 """
 import hashlib,json,os,struct,subprocess,tempfile,sys
 from pathlib import Path
+from .process_utils import quiet_process_kwargs
 from .xbe import Xbe
 from .patch import PatchError
 from .runtime_graphics import section_digest
@@ -168,7 +169,7 @@ def allocate(path,helper,kind="code",size=4096,*,runner=None):
     with tempfile.TemporaryDirectory(prefix="xbetune-xploder-") as td:
         p=Path(td)/"input.xbe";p.write_bytes(original)
         try:
-            r=invoke([str(exe),str(p),name,str(length)],cwd=td,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60,check=False,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            r=invoke([str(exe),str(p),name,str(length)],cwd=td,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60,check=False,**quiet_process_kwargs())
         except (OSError,subprocess.TimeoutExpired) as e:raise PatchError("External allocator failed or timed out") from e
         if r.returncode!=0 or p.stat().st_size!=len(original)+length:raise PatchError("External allocator did not produce the expected append")
         y=Xbe(p.read_bytes())

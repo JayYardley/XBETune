@@ -4,6 +4,7 @@ Use Python HTTPS first, then Windows' system curl (Schannel/proxy support).
 Both paths enforce TLS; neither disables certificate validation.
 """
 import hashlib,os,subprocess,tempfile,time,urllib.parse,urllib.request,threading
+from .process_utils import quiet_process_kwargs
 from pathlib import Path
 
 def official(url):
@@ -59,7 +60,7 @@ def curl_download(url,path,limit,progress,stopped,accept="application/octet-stre
               "--proto","=https","--proto-redir","=https","--connect-timeout",str(min(15,remaining)),"--max-time",str(min(175,remaining)),
               "--max-filesize",str(limit),"--user-agent","XBETune/portable","--header","Accept: "+accept,
               "--header","Cache-Control: no-cache","--output",str(path),"--write-out","%{url_effective}",url]
-        p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=result,stderr=error,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=result,stderr=error,**quiet_process_kwargs())
         try:
             while p.poll() is None:
                 if stopped() or time.monotonic()>deadline:raise ValueError("Download cancelled or timed out")

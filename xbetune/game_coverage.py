@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 from typing import Iterator
 
+from .process_utils import quiet_process_kwargs
 from .xbe import Xbe, XbeError
 
 _ASCII = re.compile(rb'[\x20-\x7e]{1,180}\.xbe(?=\x00|[\x20\x22\x27])', re.I)
@@ -94,7 +95,7 @@ def _safe_tree(root: Path) -> list[Path]:
 
 def _run(argv: list[str], *, timeout: int = 3600) -> None:
     try:
-        result = subprocess.run(argv, shell=False, capture_output=True, text=True,
+        result = subprocess.run(argv, **quiet_process_kwargs(), shell=False, capture_output=True, text=True,
                                 timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GameSourceError(f'Game-image conversion/extraction failed: {exc}') from exc

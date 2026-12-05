@@ -4,6 +4,7 @@ No download of firmware or commercial game data. No implicit use of a
 developer's normal xemu configuration. Only report observed evidence.
 """
 import hashlib,json,os,shutil,signal,socket,subprocess,tempfile,time,sys
+from .process_utils import quiet_process_kwargs
 from pathlib import Path
 
 class RunnerError(ValueError):pass
@@ -89,7 +90,7 @@ def capture_x11(work,env):
         capture_env=dict(env,DISPLAY=info["display"],XAUTHORITY=info["auth"])
         output=work/"guest.png"
         subprocess.run([sys.executable,"-c","from PIL import ImageGrab; import sys; ImageGrab.grab().save(sys.argv[1])",str(output)],
-                       env=capture_env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
+                       **quiet_process_kwargs(),env=capture_env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
         return output.read_bytes()
     except (OSError,ValueError,KeyError,subprocess.SubprocessError):
         return None
@@ -131,7 +132,7 @@ def run(*,xemu,mcpx,bios,hdd,iso,seconds=30,display="xvfb",eeprom=None,ram_mb=64
         timed=False;log_limit=False;status=None;running_seen=False;next_query=0;next_image=0;image_bytes=None
         images=[];image_samples=0;last_image=None;image_trace_truncated=False
         with log.open("wb") as stream:
-            proc=subprocess.Popen(args,env=env,cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True)
+            proc=subprocess.Popen(args,**quiet_process_kwargs(),env=env,cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True)
             try:
                 while proc.poll() is None:
                     if log.stat().st_size>32*1024*1024:

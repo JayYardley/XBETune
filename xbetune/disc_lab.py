@@ -18,13 +18,14 @@ import subprocess
 import tempfile
 from typing import Callable, Optional
 
+from .process_utils import quiet_process_kwargs
 from .bridge_xemu import DiscBuildError, _file_hash, _packer, _read_manifest
 
 
 def _run(argv: list[str], cwd: Path, action: str, timeout: int = 3600) -> None:
     """Use a fixed, documented tool interface; never execute shell templates."""
     try:
-        result = subprocess.run(argv, cwd=str(cwd), shell=False,
+        result = subprocess.run(argv, **quiet_process_kwargs(), cwd=str(cwd), shell=False,
                                 capture_output=True, text=True, timeout=timeout,
                                 check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:

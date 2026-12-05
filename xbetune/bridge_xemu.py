@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from .process_utils import quiet_process_kwargs
 import tempfile
 import time
 from typing import Callable, Optional
@@ -206,7 +207,7 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                 expected_output = tmp_iso
             status("Creating XISO (this can take time for large games)", 0, 1)
             try:
-                completed_proc = subprocess.run(argv, cwd=str(tmp), shell=False, check=False,
+                completed_proc = subprocess.run(argv, **quiet_process_kwargs(), cwd=str(tmp), shell=False, check=False,
                                                 capture_output=True, text=True, timeout=3600)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise DiscBuildError("XISO packing tool failed to start/finish: " + str(exc)) from exc
@@ -223,7 +224,7 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                 status("Verifying the finished disc contains your test XBE", 0, 1)
                 argv = [str(packer), "copy-out", str(expected_output), "default.xbe", str(roundtrip)]
                 try:
-                    checked = subprocess.run(argv, cwd=str(tmp), shell=False, check=False,
+                    checked = subprocess.run(argv, **quiet_process_kwargs(), cwd=str(tmp), shell=False, check=False,
                                              capture_output=True, text=True, timeout=3600)
                 except (OSError, subprocess.TimeoutExpired) as exc:
                     raise DiscBuildError("Could not independently verify the XBE inside the new disc: " + str(exc)) from exc
@@ -231,7 +232,7 @@ def build_test_xiso(game_dir: str | Path, patched_xbe: str | Path, out_iso: str 
                     raise DiscBuildError("Packed image does not contain the expected test XBE; refusing to publish")
                 if configuration:
                     roundtrip_config = tmp / "roundtrip-config.ini"
-                    checked = subprocess.run([str(packer), "copy-out", str(expected_output), configuration["name"], str(roundtrip_config)], cwd=str(tmp), shell=False, check=False, capture_output=True, text=True, timeout=3600)
+                    checked = subprocess.run([str(packer), "copy-out", str(expected_output), configuration["name"], str(roundtrip_config)], **quiet_process_kwargs(), cwd=str(tmp), shell=False, check=False, capture_output=True, text=True, timeout=3600)
                     if checked.returncode or not roundtrip_config.is_file() or roundtrip_config.read_bytes() != C.verify(patched.parent,configuration):
                         raise DiscBuildError("Packed image does not contain expected patch configuration")
                 readback_verified = True
@@ -300,7 +301,7 @@ def build_iso(game_dir: str, patched_xbe: str, xiso_cmd: str, out_iso: str):
 def run_and_capture(xemu_path: str, iso: str, seconds: float, shot_path: str, extra_args=()):
     """Experimental timed capture of the primary screen, not a GPU-buffer proof."""
     import mss  # lazy optional dependency
-    proc = subprocess.Popen([xemu_path, "-dvd_path", iso, *extra_args])
+    proc = subprocess.Popen([xemu_path, "-dvd_path", iso, *extra_args], **quiet_process_kwargs())
     try:
         time.sleep(seconds)
         with mss.mss() as sct:

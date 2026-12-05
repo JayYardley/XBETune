@@ -65,8 +65,29 @@ def create(root,source,hardware,packer="",converter=""):
         if not match and hd.legacy(bytes(xbe.data),catalog):raise PipelineError("This is a known older patched executable. Select the original game.")
         identity=xbe.identity()
         s={"schema":SCHEMA,"id":uuid.uuid4().hex,"source":str(p),"source_sha256":xbe.sha256(),"title":identity.get("title_name") or p.name,
-           "title_id":str(identity.get("title_id","")),"hardware":dict(hardware),"hardware_confirmed":True,"phase":"baseline","history":[],"current":None,"reports":[],"message":"","target":[1280,720]}
+           "title_id":str(identity.get("title_id","")),"hardware":dict(hardware),"hardware_confirmed":True,"phase":"baseline","prerequisites_started":False,"history":[],"current":None,"reports":[],"message":"","target":[1280,720]}
     folder=root/s["id"];folder.mkdir();save(folder,s);return folder,s
+
+def begin_analysis(folder,s,packer="",converter="",progress=lambda text:None,stopped=lambda:False):
+    """Inspect the original without creating a patch or fabricating a boot result."""
+    if s.get("phase")!="baseline" or not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):
+        raise PipelineError("Confirm the target Xbox before beginning analysis.")
+    if s.get("prerequisites_started"):return s
+    progress("Checking original executable and game files…")
+    if stopped():return s
+    with source_game(s["source"],packer,converter) as (xbe,media):
+        checked_source(s,xbe)
+        from .game_scope import scope
+        progress("Checking game executables and launch relationships…")
+        inventory=scope(xbe,media)
+        if stopped():return s
+        atomic(Path(folder)/"executable-scope.json",inventory)
+        s["executable_scope"]={"source_kind":inventory["source_kind"],"member_count":len(inventory["members"]),"missing_count":len(inventory["missing_targets"]),"multi_executable":inventory["multi_executable"],"warning":inventory["warning"]}
+        s["prerequisites_started"]=True
+        from .session_log import append
+        append(folder,"initial_analysis_completed",source_sha256=s["source_sha256"],member_count=len(inventory["members"]))
+        save(folder,s)
+    return s
 
 def checked_source(s,xbe):
     if xbe.sha256()!=s["source_sha256"]:raise PipelineError("The original executable has changed. Restore it before continuing.")

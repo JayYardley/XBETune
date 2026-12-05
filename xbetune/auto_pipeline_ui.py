@@ -1,6 +1,6 @@
 """Default XBETune experience: original -> one test -> result -> next test."""
 from pathlib import Path
-import json,shutil,subprocess,copy
+import json,shutil,copy
 from PySide6 import QtCore as C,QtGui as G,QtWidgets as W
 from . import auto_pipeline as P
 from .localization import tr,initialize
@@ -85,6 +85,12 @@ class PipelineWorker(C.QThread):
                     args[3]=args[3] or self.tool("xdvdfs")
                     if ext==".cci":args[4]=args[4] or self.tool("xverter")
                 self.done.emit(P.create(*args))
+            elif self.action=="begin_analysis":
+                source=Path(args[1]["source"]);ext=source.suffix.lower()
+                if source.is_file() and ext in (".iso",".xiso",".cci"):
+                    args[2]=args[2] or self.tool("xdvdfs")
+                    if ext==".cci":args[3]=args[3] or self.tool("xverter")
+                self.done.emit(P.begin_analysis(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested))
             else:
                 session=args[1];source=Path(session["source"]);ext=source.suffix.lower()
                 pi,ci=(4,5) if self.action=="advance" else (2,3)
@@ -298,7 +304,14 @@ class AutomaticWindow(W.QMainWindow):
         # Hardware declarations and executable inventory are secondary actions.
         scope=s.get("executable_scope") or {}
         coverage=s.get("multi_summary")
-        if phase=="baseline":self.preparation_options()
+        if phase=="baseline" and not s.get("prerequisites_started"):
+            self.step.setText(tr("Stage 1 · Configuration"))
+            self.title.setText(tr("Configure prerequisites and begin"))
+            self.description.setText(tr("Choose your test options, then begin analysing the original game. XBETune will check game files and guide you through testing, memory and performance optimisation before developing 720p."))
+            self.preparation_options()
+            self.button("Begin analysis",self.begin_analysis,True)
+            self.status.setText(tr("Your original game will not be changed."))
+            return
         if phase=="test" and str(s["current"].get("key","")).startswith("multi:"):
             c=s["current"];p=Path(self.folder)/c["directory"];output=p/(c.get("disc") or ("changes" if c.get("incremental") else "game"))
             self.title.setText(tr("Your game test is ready"));self.description.setText(tr(c["media_note"])+"\n"+tr("Missing references were skipped. Only eligible patches were applied."))
@@ -317,7 +330,7 @@ class AutomaticWindow(W.QMainWindow):
             if s.get("multi_isolation_history"):self.button("Open individual test results",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(self.folder))))
             self.button("Open another game",self.new_game);return
         if phase=="baseline":
-            self.step.setText(tr("Stage 1 · Original game check"));self.title.setText(tr("Confirm the original game boots"))
+            self.step.setText(tr("Original game check"));self.title.setText(tr("Test the original game"))
             self.description.setText(tr("This is the original game, not a 720p patch. Confirm that it boots and plays normally on your chosen setup. XBETune will then test the selected overlay, check memory at the original resolution and develop the 720p patch." if s.get("overlay_preference","none")!="none" or s.get("overlay_remote_when_hidden") else "This is the original game, not a 720p patch. Confirm normal gameplay on your chosen setup. XBETune will then check memory and prepare the 720p patch."))
             if s["hardware"].get("environment") in ("original_xbox","xemu"):
                 self.button("Game booted normally - Next step",lambda:self.record("works"),result=True)
@@ -325,7 +338,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Original works on my Xbox",lambda:self.record("works",environment="original_xbox"),result=True)
                 self.button("Original works in xemu",lambda:self.record("works",environment="xemu"),result=True)
             self.button("Something didn’t work",lambda:self.record("crash"),result=False)
-            # Fallback preference is in preparation options above.
+            # Configuration is complete; these controls record real observations.
         elif phase=="prepare":
             from .qualification import requested
             from . import memory_preparation as M
@@ -861,7 +874,7 @@ class AutomaticWindow(W.QMainWindow):
         elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
+        self.loading("Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
         from .session_log import append
@@ -920,6 +933,12 @@ class AutomaticWindow(W.QMainWindow):
         if self.session and self.session["phase"] in ("baseline","prepare","test") and W.QMessageBox.question(self,tr("Start another game"),tr("The current session is saved. Start another game?"))!=W.QMessageBox.Yes:return
         if self.lock:self.lock.unlock();self.lock=None
         self.session=None;self.folder=None;self.analysis=None;settings().remove("auto_last_session");self.render()
+    def begin_analysis(self):
+        if self.busy() or not self.session or self.session["phase"]!="baseline" or self.session.get("prerequisites_started"):return
+        self.start_worker("begin_analysis",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter")),self.analysis_started)
+    def analysis_started(self,result):
+        self.session=result
+        self.render()
     def advance(self):
         if self.busy() or not self.session or self.session["phase"]!="prepare":return
         from .memory_preparation import awaiting

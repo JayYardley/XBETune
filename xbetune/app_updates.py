@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path,PurePosixPath
 import hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile,zipfile,time,threading,queue
 from contextlib import contextmanager
+from .process_utils import quiet_process_kwargs
 from .release_download import download,digest
 
 REPO="JayYardley/XBETune"
@@ -241,7 +242,7 @@ def launch(app,folder,args=()):
     env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
     for k in tuple(env):
         if k.startswith("_PYI_"):env.pop(k,None)
-    subprocess.Popen([str(exe),*args],cwd=str(folder),env=env,close_fds=True)
+    subprocess.Popen([str(exe),*args],**quiet_process_kwargs(),cwd=str(folder),env=env,close_fds=True)
 def remember_portable_tools(folder):
     # Keep previously downloaded external tools discoverable after moving
     # into a managed application directory. Never move or delete user data.
