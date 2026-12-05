@@ -319,7 +319,7 @@ def test_render_replaces_action_host_before_deferred_delete(tmp_path,source,monk
         assert old.isHidden() and old.parent() is None and not old.isEnabled()
         assert not any(b.isVisible() for b in buttons)
         for _ in range(3):w.render()
-        assert len([x for x in w.body.parentWidget().findChildren(W.QWidget,C.Qt.FindDirectChildrenOnly) if x is w.action_host])==1
+        assert w.body.parentWidget().findChildren(W.QWidget,"automaticActionHost",C.Qt.FindDirectChildrenOnly)==[w.action_host]
         assert sum(b.text()=="Something worked" for b in w.findChildren(W.QPushButton))==1
         assert not local.contains("auto_report_drafts")
         w.record("black_screen")

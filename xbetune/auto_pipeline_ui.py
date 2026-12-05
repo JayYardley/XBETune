@@ -170,7 +170,7 @@ class AutomaticWindow(W.QMainWindow):
         self.cpu_note=W.QLabel();self.cpu_note.setObjectName("cpuCompatibilityNote");self.cpu_note.setWordWrap(True);self.cpu_note.setTextFormat(C.Qt.PlainText);self.body.addWidget(self.cpu_note)
         self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
-        self.action_host=W.QWidget(body);self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9);self.body.addWidget(self.action_host)
+        self.action_host=W.QWidget(body);self.action_host.setObjectName("automaticActionHost");self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9);self.body.addWidget(self.action_host)
         self.body.addStretch()
         self.body.addWidget(credits_panel(body))
         self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
@@ -191,7 +191,7 @@ class AutomaticWindow(W.QMainWindow):
         index=self.body.indexOf(old)
         old.hide();old.setEnabled(False);self.body.removeWidget(old)
         old.setParent(None);old.deleteLater()
-        self.action_host=W.QWidget(self.body.parentWidget())
+        self.action_host=W.QWidget(self.body.parentWidget());self.action_host.setObjectName("automaticActionHost")
         self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9)
         self.body.insertWidget(index,self.action_host)
     def button(self,text,callback,primary=False):
