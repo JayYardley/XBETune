@@ -6,6 +6,7 @@ on:
       - '.github/workflows/xemu-homebrew-fixture.yml'
       - 'fixtures/xemu/**'
       - 'fixtures/native_overlay/**'
+      - 'fixtures/pvideo_overlay/**'
       - 'runtime/ini_reader.c'
       - 'xbetune/runtime_config.py'
       - 'xbetune/ini_editor.py'
@@ -65,6 +66,25 @@ jobs:
           path: |
             fixtures/native_overlay/xbetune-native-overlay.iso
             fixtures/native_overlay/bin/default.xbe
+          retention-days: 7
+          if-no-files-found: error
+      - name: Compile independent PVIDEO hardware fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp runtime/ini_reader.c fixtures/pvideo_overlay/ini_reader.c
+          cd nxdk
+          eval "$(./bin/activate -s)"
+          cd ../fixtures/pvideo_overlay
+          make NXDK_DIR="$GITHUB_WORKSPACE/nxdk" -j"$(nproc)"
+          test -s bin/default.xbe
+          test -s xbetune-pvideo-overlay.iso
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xbetune-pvideo-overlay-fixture
+          path: |
+            fixtures/pvideo_overlay/xbetune-pvideo-overlay.iso
+            fixtures/pvideo_overlay/bin/default.xbe
           retention-days: 7
           if-no-files-found: error
       - name: Validate fixture binary and output hashes

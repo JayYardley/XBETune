@@ -24,6 +24,21 @@ int main(void) {
     for(i=0;i<24;i++)m.history[i]=8+i%9;
     if(!pass||!xbt_native_overlay(&s,&m))return 1;
     DbgPrint("XBT_NATIVE_OVERLAY: PASS; private pixels=%u; visible marker requested\n",pixels);
-    while(1)Sleep(1000);
+    /* Live memory statistics; there is no game presentation rate in this
+     * owned static display, so FPS and frame time remain unavailable. */
+    m.fps=0xffffffffu;m.frame_ms=0xffffffffu;m.min_mib=0xffffffffu;
+    for(i=0;i<24;i++)m.history[i]=0xffffffffu;
+    while(1) {
+        MM_STATISTICS stats;
+        stats.Length=sizeof(stats);
+        if(MmQueryStatistics(&stats)==0 && stats.TotalPhysicalPages && stats.AvailablePages<=stats.TotalPhysicalPages) {
+            m.total_mib=stats.TotalPhysicalPages/256u;m.free_mib=stats.AvailablePages/256u;
+            if(m.free_mib<m.min_mib)m.min_mib=m.free_mib;
+        } else {m.total_mib=0xffffffffu;m.free_mib=0xffffffffu;}
+        for(i=0;i<s.capacity;i+=4) {s.pixels[i]=36;s.pixels[i+1]=26;s.pixels[i+2]=20;s.pixels[i+3]=255;}
+        xbt_native_overlay(&s,&m);
+        __asm__ __volatile__("sfence" ::: "memory");
+        Sleep(1000);
+    }
     return 0;
 }

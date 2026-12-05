@@ -717,3 +717,37 @@ int xbt_native_overlay_selftest(unsigned char *scratch,u32 capacity,u32 *result)
     *result=changed;
     return changed==144u;
 }
+
+
+/* Bounded RGB565 -> packed YUY2 panel converter. Only private buffers;
+ * no display registers or allocation. Chroma is averaged per pixel pair.
+ * Integer BT.601 limited-range conversion. Row padding is untouched. */
+static u32 xbt_native_clamp(int v) {return v<0?0u:v>255?255u:(u32)v;}
+static void xbt_native_rgb565(const unsigned char *p,int *r,int *g,int *b) {
+    u32 v=(u32)p[0]|((u32)p[1]<<8);
+    *r=(int)(((v>>11)&31u)*255u/31u);
+    *g=(int)(((v>>5)&63u)*255u/63u);
+    *b=(int)((v&31u)*255u/31u);
+}
+int xbt_native_yuy2(const unsigned char *src,u32 src_bytes,u32 src_pitch,
+                    unsigned char *dst,u32 dst_bytes,u32 dst_pitch,u32 width,u32 height) {
+    u32 x,y;
+    unsigned long a=(unsigned long)src,b=(unsigned long)dst;
+    if(!src||!dst||!width||width>640u||width%2u||!height||height>480u||
+       src_pitch<width*2u||dst_pitch<width*2u||src_pitch>8192u||dst_pitch>8192u||
+       src_bytes<src_pitch*height||dst_bytes<dst_pitch*height||
+       src_bytes>4u*1024u*1024u||dst_bytes>4u*1024u*1024u||
+       a+src_bytes<a||b+dst_bytes<b||(a<b+dst_bytes&&b<a+src_bytes))return 0;
+    for(y=0;y<height;y++)for(x=0;x<width;x+=2u) {
+        const unsigned char *p=src+y*src_pitch+x*2u;
+        unsigned char *q=dst+y*dst_pitch+x*2u;
+        int r0,g0,b0,r1,g1,b1,r,g,bb;
+        xbt_native_rgb565(p,&r0,&g0,&b0);xbt_native_rgb565(p+2,&r1,&g1,&b1);
+        r=(r0+r1)/2;g=(g0+g1)/2;bb=(b0+b1)/2;
+        q[0]=(unsigned char)xbt_native_clamp(16+(66*r0+129*g0+25*b0+128)/256);
+        q[1]=(unsigned char)xbt_native_clamp(128+(-38*r-74*g+112*bb)/256);
+        q[2]=(unsigned char)xbt_native_clamp(16+(66*r1+129*g1+25*b1+128)/256);
+        q[3]=(unsigned char)xbt_native_clamp(128+(112*r-94*g-18*bb)/256);
+    }
+    return 1;
+}

@@ -430,6 +430,7 @@ class DebuggerTab(W.QWidget):
         if result.get("schema")=="xbetune-native-overlay-observation-v1":
             if result.get("kind")=="loader_entry":message="SDK-independent loader bootstrap executed." if result.get("bootstrap_execution_observed") else "Loader bootstrap execution not observed."
             elif result.get("kind")=="display_mode_observation":message="Display-mode request/return observed." if result.get("last_completed_request") else "No completed display-mode observation."
+            elif result.get("kind")=="scanout_observation":message="Recurring scanout observed; PVIDEO activity recorded separately." if result.get("scanout_observed") else "No stable scanout observations yet."
             else:message="Private native raster self-test passed." if result.get("selftest_passed") else "Private native raster self-test not yet passed."
             self.out.setPlainText(message+"\nThis does not establish visible game pixels.\n\n"+json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-overlay-observation-v1":

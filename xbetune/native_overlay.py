@@ -140,6 +140,18 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False)
                         trial=checked_session(parent,recs)
                         export(trial,code,f"native-selftest-{i:02d}.xbe",call,"private_scratch_selftest",expected_changed_pixels=144)
                     except PatchError as exc:report.setdefault("presentation_blockers",[]).append({"call_va":call,"reason":str(exc)})
+        from . import native_scanout as S,native_backend_policy as P
+        if res is not None:
+            try:
+                av=B.av_sites(original,res)
+                group=presentation_group(original,res,multiple=True)
+                if av and group:
+                    av_calls=[v[0] for v in av];present_calls=[v[0] for v in group]
+                    trial,code,hooks=S.session(parent,cave,state,av_calls,present_calls)
+                    export(trial,code,"native-selftest-scanout.xbe",present_calls[0],"scanout_observation",av_calls=av_calls,present_calls=present_calls)
+                else:report["scanout_blocker"]="No verified AV and presentation pairing"
+            except PatchError as exc:report["scanout_blocker"]=str(exc)
+        report["backend_selection"]=P.select(clear_recognized=bool(res is not None and report.get("surface",{}).get("api_leads",{}).get("D3DDevice_GetBackBuffer")))
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
         if stopped() or D.read_xbe(path).sha256()!=selected.sha256():raise PatchError("Cancelled or source changed")
@@ -183,6 +195,10 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         session,code=B.entry_session(parent,cave,state);hook=None
     elif kind=="display_mode_observation":
         session,code,hook=B.av_session(parent,call,cave,state)
+    elif kind=="scanout_observation":
+        from . import native_scanout as S
+        if not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid scanout descriptor")
+        session,code,hooks=S.session(parent,cave,state,m.get("av_calls"),m["present_calls"]);hook=None
     elif kind=="private_scratch_selftest":
         old=parent.read_va(call,5)
         if old is None or len(old)!=5 or old[0]!=0xe8:raise DebugError("Original presentation call differs")
@@ -204,14 +220,22 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     def verify():
         if stopped():raise DebugError("Cancelled")
         if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
+        if kind=="scanout_observation" and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
     verify()
-    n=B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
+    n=S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
     raw=read(state,n);again=read(state,n)
-    if raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
+    if kind=="scanout_observation":
+        # Recurring counts can legitimately change. Require AV mode words
+        # and the scanout sample's address/flags to remain stable.
+        if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
+    elif raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
     if kind=="loader_entry":
         count=struct.unpack_from("<I",again)[0]
         result={"bootstrap_entries":count,"bootstrap_execution_observed":True if count else None,"visible_pixels_verified":False}
     elif kind=="display_mode_observation":result=B.decode_av(again)
+    elif kind=="scanout_observation":
+        from . import native_backend_policy as P
+        result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)
     else:result=decode(again)
     result["kind"]=kind;verify()
     return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
