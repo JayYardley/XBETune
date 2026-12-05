@@ -2,6 +2,12 @@
 
 This portable build is a **test candidate**, not a feature-complete HD patcher. Use only a successful debug prerelease or matching completed workflow. Extract the entire ZIP; run XBETune-Debug.exe. Include BUILD-IDENTITY.json when reporting a problem. The version label may be historical; the development revision and commit identify the actual build. Local builds are marked unverified source.
 
+## Revision 80 — incremental physical Xbox testing
+
+Choose the overlay (or none) at baseline, then confirm the original works. The normal physical Xbox output is now a small `changes` folder: one uniquely named XBE and its matching static metadata INI, not a full copied game. Select Transfer test files to Xbox, enter the existing game folder (e.g. `F:\Games\My Game`), and launch the exact reported XBE. The installed original executable must match the source checksum. Existing identical test files are reused; conflicting names are refused. FTP requires a trusted local network and exclusive use of the destination during transfer. The renamed INI is not a runtime configuration reader. Linked/multi-XBE games export changed original relative filenames and an INI; apply to a separate existing working copy and restore original executable files before independent tests. Do not rename launch targets or replace the original installation. Full disc generation remains necessary for xemu; advanced full-media controls remain separate. Selected overlays are attempted before presenting a test; unsupported or linked cases are clearly reported. Overlay controls still retain a clean comparison.
+
+The visual HTML/PDF guide currently illustrates revision 78; this section supersedes its old full-game transfer workflow. Report a problem… replaces the separate failure buttons, and More test options… contains secondary actions. Hardware INI revisions are metadata-only and do not copy or rebuild a game.
+
 ## Normal use (no reverse engineering required)
 
 1. Select the complete original extracted game folder. Keep all files including other XBEs. XISO/CCI extraction and rebuilding are optional. A loose XBE does not make a standalone playable game.

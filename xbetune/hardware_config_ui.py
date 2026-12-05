@@ -12,7 +12,7 @@ class HardwareProfileDialog(W.QDialog):
         self.overrides=dict(descriptor.get("hardware_overrides",{}))
         self.setWindowTitle(tr("Hardware INI defaults"));self.resize(570,380)
         v=W.QVBoxLayout(self)
-        note=W.QLabel(tr("These values describe the target hardware, not requested clock changes. This test's runtime hardware consumer is not installed. Changing these declarations alone will not change gameplay or memory allocation. Save a separate INI revision; the existing test stays unchanged."))
+        note=W.QLabel(tr("These values describe the target hardware, not requested clock changes. This test's runtime hardware consumer is not installed. Changing these declarations alone will not change gameplay or memory allocation. Save a separate INI revision only. No XBE, disc image or game assets will be generated or copied. The existing test stays unchanged."))
         note.setWordWrap(True);v.addWidget(note)
         f=W.QFormLayout();v.addLayout(f)
         self.member=W.QComboBox()
@@ -55,7 +55,7 @@ class HardwareProfileDialog(W.QDialog):
             values=H.validate({"cpu_hz":int(self.cpu.text()),"gpu_hz":int(self.gpu.text()),"ram_mb":self.ram.currentData(),"timing_mode":self.mode.currentData()})
             keys=[self.member.itemData(i) for i in range(self.member.count())] if self.all.isChecked() else [self.member.currentData()]
             for key in keys:self.overrides[key]=dict(values)
-            self.status.setText(tr("Values staged for a separate configuration revision."));return True
+            self.status.setText(tr("Values staged for an INI-only revision."));return True
         except ValueError as exc:self.status.setText(str(exc));return False
 
     def save_revision(self):

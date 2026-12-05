@@ -26,7 +26,7 @@ These acknowledgements are permanent and must remain visible in the application 
 - [Interactive HTML guide](docs/XBETune-Usage-Guide.html) — download the raw HTML and open in a browser.
 - [Printable PDF guide](docs/XBETune-Usage-Guide.pdf) — generated from the same HTML by the documentation workflow.
 
-Both cover the guided testing workflow, not verified hardware compatibility. The schematic screens describe revision 78; the PDF and HTML include the release download and current testing limits.
+Both cover the revision 78 guided testing workflow, not verified hardware compatibility. For revision 80 changed-file deployment and simplified controls, see [current testing instructions](docs/TESTING.md#revision-80--incremental-physical-xbox-testing). The schematic screens describe revision 78; the PDF and HTML include the release download and current testing limits.
 
 ## Current development — hardware testing
 
