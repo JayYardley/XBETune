@@ -10,7 +10,7 @@ TARGET=(1280,720)
 def discover(a):
     from .analysis import compute_sp,resolve_pointer
     res=a.res;x=a.xbe
-    if not any(l.name.upper().startswith("D3D") and "LTCG" in l.name.upper() for l in x.libs):return
+    if not any(l.name.upper().startswith("D3D") and "LTCG" in l.name.upper() for l in getattr(x,'libs',())):return
     grouped={}
     for f in res.findings:
         if f.category=="resolution_setup" and f.data.get("struct",{}).get("base")=="esp":

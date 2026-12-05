@@ -115,8 +115,8 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
         suffix="/"+"/".join((*parts,remote))
         if base.rstrip("/").lower() not in (("/"+drive+suffix).lower(),("/"+drive+":"+suffix).lower()):
             raise DeploymentError("FTP server did not enter the expected isolated directory")
-        for parts in dirs:
-            check();ftp.mkd("/".join(parts))
+        for subdir in dirs:
+            check();ftp.mkd("/".join(subdir))
         for rel,p,size in items:
             check()
             if p.is_symlink() or not p.is_file() or p.stat().st_size!=size:raise DeploymentError("Local test files changed")

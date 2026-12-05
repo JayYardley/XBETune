@@ -155,3 +155,19 @@ def test_guest_heartbeat_connection_expiry_and_clock_fault(mode):
         assert colors==[C.COLOR,expected]
         assert em.reg_read(UC_X86_REG_ESP)==sp
         assert struct.unpack("<I",bytes(em.mem_read(mailbox+C.HB_STATUS,4)))[0]==int(expected==C.HEARTBEAT_CONNECTED)
+
+@pytest.mark.parametrize("ready,enabled,expected",[(0,1,0),(1,1,0),(2,0,0),(2,1,1)])
+def test_startup_ini_gate_blocks_only_drawing(ready,enabled,expected):
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import UC_X86_REG_ESP
+    cave,target,clear,thunk,state,gate=0x11000,0x14000,0x15000,0x16000,0x17000,0x1f030
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
+    code,_=C.blob(cave,target,clear,thunk,thunk+4,thunk+8,state,16,16,2,observability=True,gate_va=gate)
+    initial=bytearray(C.initial_state(16,16,2,observability=True));struct.pack_into("<I",initial,C.FREQ,0xffffffff)
+    em.mem_write(cave,code);em.mem_write(state,bytes(initial));em.mem_write(clear,b"\xc2\x18\x00")
+    em.mem_write(gate-48,struct.pack("<I",ready));em.mem_write(gate,struct.pack("<I",enabled));em.reg_write(UC_X86_REG_ESP,0x3f000)
+    em.emu_start(cave,target,count=5000)
+    off=C.observation_offset(16,16,2,"basic")
+    assert struct.unpack("<III",bytes(em.mem_read(state+off,12)))==(1,expected,expected)
+    assert struct.unpack("<I",bytes(em.mem_read(state+C.LOCK,4)))[0]==0
+    assert em.reg_read(UC_X86_REG_ESP)==0x3f000

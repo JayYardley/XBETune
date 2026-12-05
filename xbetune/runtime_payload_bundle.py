@@ -9,7 +9,7 @@ import argparse,hashlib,json,shutil,struct,subprocess,tempfile
 from pathlib import Path
 
 ENTRIES=("xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory",
-         "xbt_load_standard_debug","xbt_load_standard_debug_stream")
+         "xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay")
 BASE=0x40000
 ALIGNMENT=256
 MAX_CODE=16384

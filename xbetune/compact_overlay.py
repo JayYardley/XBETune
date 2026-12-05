@@ -130,7 +130,7 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode):
     c.emit(b"\x6a\x00\x6a\x00\x50\x68"+u32(flags)+b"\x68"+u32(base+HEARTBEAT_WORDS*4)+b"\x68"+u32(len(heartbeat_rects(x,y,scale))))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False):
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None):
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
     sources=mode_sources(mode);h=header(mode)
     fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[]
@@ -244,12 +244,19 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.emit(b"\xb8"+u32(left)+b"\xab\x89\xd0\xab\xb8"+u32(left+2*scale)+b"\xab\xb8"+u32(bottom)+b"\xab\xff\x05"+addr(COUNT))
             c.label(label)
     c.label("draw")
+    if gate_va is not None:
+        if type(gate_va)!=int or gate_va%4 or not 0x10030<=gate_va<=0x7ffffffc:raise PatchError("Invalid startup visibility gate")
+        c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02")
+        c.jump(b"\x0f\x85","unlock")
+        c.emit(b"\x83\x3d"+u32(gate_va)+b"\x01")
+        c.jump(b"\x0f\x85","unlock")
     if observability:c.emit(b"\xff\x05"+u32(obs+4))
     # Single colour-only operation, no background fill and no depth/stencil.
     c.emit(b"\x6a\x00\x6a\x00\x68"+u32(COLOR)+b"\x68"+u32(flags)+b"\x68"+u32(state+h)+b"\xff\x35"+addr(COUNT))
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if observability:c.emit(b"\xff\x05"+u32(obs+8))
     if heartbeat:emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode)
+    if gate_va is not None:c.label("unlock")
     mov(LOCK,0)
     c.label("done");c.emit(b"\x61\x9d\xe9")
     c.emit(_rel32(cave+len(c.data)-1,target))
@@ -344,12 +351,12 @@ def allocator_candidate(x,res):
         except PatchError:continue
     return None
 
-def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False):
+def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None):
     site,old,target,callee,slots=identity(x,res)
     if call!=site or clear!=callee:raise PatchError("Selected hook or Clear differs from recognized identity")
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability)
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va)
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -363,6 +370,10 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     pad=storage_check(x,res,cave,len(payload),exec=True);before=storage_check(x,res,state,len(data),write=True)
     spans=[(call,5),(cave,len(payload)),(state,len(data)),*[(v,4) for v in slots],(target,16),(clear,16)]
     if allocator:spans.extend([(allocator[0],6),(allocator[1],4)])
+    if gate_va is not None:
+        g=x.section_of_va(gate_va-48)
+        if not g or g.executable or not g.writable or x.section_of_va(gate_va)!=g or x.read_va(gate_va-48,52)!=bytes(52):raise PatchError("Startup gate storage differs")
+        spans.append((gate_va-48,52))
     for i,(va,n) in enumerate(spans):
         sec=x.section_of_va(va)
         if not sec or not sec.flags&2 or va+n>sec.vaddr+min(sec.vsize,sec.raw_size) or (i==2 and sec.executable):raise PatchError("Requires disjoint preloaded code and writable data")

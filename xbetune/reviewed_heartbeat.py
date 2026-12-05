@@ -66,7 +66,7 @@ class ReviewedHeartbeat:
         self.console_path=validated_console_path(console_path,".xbe")
         # Regenerate all bytes and hook identities from the local clean XBE.
         recs=C.recipes(parent,analysis,call,cave,state,clear,origin_x,origin_y,
-                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability)
+                       scale,C.COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,gate_va=gate_va)
         trial=checked_session(parent,recs)
         self.ledger_state=None
         ledger_recs=[]
@@ -128,7 +128,7 @@ class ReviewedHeartbeat:
             raise DebugError("Invalid reviewed target")
         analysis=Analyzer(parent,learn=False,cancel=cancel).run()
         if cancel():raise DebugError("Cancelled")
-        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,**fields)
+        obj=cls(parent,candidate,analysis,console_path=console_path,reviewed=True,ledger_review=info.get("ledger_review"),heartbeat=heartbeat,observability=observability,gate_va=info.get("overlay_gate_va"),**fields)
         # Shared diagnostic export includes a separately validated standard
         # runtime manifest. Bind its exact code and immutable descriptor.
         from pathlib import Path
@@ -143,11 +143,12 @@ class ReviewedHeartbeat:
         if manifest.exists():
             from .runtime_readback import load
             m,sigs,n=load(manifest)
-            if (m["patched_sha256"]!=obj.candidate_sha256 or n!=48 or
+            if (m["patched_sha256"]!=obj.candidate_sha256 or n not in (48,52) or m.get("overlay_enabled_va")!=info.get("overlay_gate_va") or
                 root.joinpath(*m["configuration"]["path"].split("/")).resolve()!=path.resolve()):
                 raise DebugError("Shared runtime manifest differs from heartbeat candidate")
-            obj.runtime_state=m["state_va"];obj.runtime_version=m.get("standard_debug_version",1)
+            obj.runtime_state=m["state_va"];obj.runtime_version=m.get("standard_debug_version",1);obj.runtime_size=n
             obj.signatures+=tuple(sigs)
+        elif info.get("overlay_gate_va") is not None:raise DebugError("INI visibility gate requires matching runtime manifest")
         return obj
 
     def observe(self,monitor):
@@ -183,7 +184,7 @@ class ReviewedHeartbeat:
                 except PatchError:pass
         if getattr(self,"runtime_state",None) is not None:
             from .runtime_readback import decode_state
-            raw=stable(self.runtime_state,48)
+            raw=stable(self.runtime_state,getattr(self,"runtime_size",48))
             if raw is not None:
                 runtime=decode_state(raw,standard=True,memory=True,standard_version=self.runtime_version)
                 context=memory_context(runtime.get("kernel_memory_at_initialization"),telemetry,ledger)
@@ -252,8 +253,8 @@ class ReviewedHeartbeat:
             context=None
             if getattr(self,"runtime_state",None) is not None:
                 from .runtime_readback import decode_state
-                initial_raw=read(self.runtime_state,48)
-                if initial_raw==read(self.runtime_state,48):
+                initial_raw=read(self.runtime_state,getattr(self,"runtime_size",48))
+                if initial_raw==read(self.runtime_state,getattr(self,"runtime_size",48)):
                     measured=decode_state(initial_raw,standard=True,memory=True,standard_version=self.runtime_version)
                     context=memory_context(measured.get("kernel_memory_at_initialization"),telemetry,ledger)
             execution=None
