@@ -129,3 +129,7 @@ The maintainer's independently authored XBETune Ultimate Original Xbox Patch Eng
 ## Patch engineering guide v1.1 and implementation gates
 
 Read docs/PATCH-ENGINEERING-GUIDE.md before planning graphics or runtime changes; the independently authored public edition is available without private references. Private v1.1 supersedes v1.0 for local research and must not be committed. Follow G0 evidence/strategy, G1 correctness, G2 native conversion, G3 diagnostics alongside G2, G4 adaptive/hybrid/optional scaled, G5 verification. Effective GPU state can diverge from getters after fast setters, inline writes or recorded commands. Names are leads, never automatic injection authority. Establish copy state, bounds, resource reference ownership, target/depth pairing, synchronization, device generation and transition peak memory before promoting a compositor. Existing bounded HD region capture is scaled diagnostic only. Require original geometry at verified higher raster and real gameplay evidence before native success. No mandatory existing HD path, no default SD capture. Preserve all prior requirements and credits.
+
+## Update publication
+
+Every new distributable application build must increment `DEVELOPMENT_REVISION` in `xbetune/revision.py` above the latest published update index. A new GitHub tag alone is not an update: the in-app updater compares packaged revisions. Keep the bump in the same batch as the application changes. The release workflow rejects non-increasing revisions before publication.

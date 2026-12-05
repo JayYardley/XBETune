@@ -393,6 +393,21 @@ jobs:
           DIAG="$DIR/diag-overlay-patcher-windows-x64.zip"
           INI="$DIR/xbetune-ini-editor-windows-x64.zip"
           python3 scripts/package_portable.py --release-index "$DIR" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          # The updater compares packaged revisions, not release tags.
+          # Reject an invisible update before publishing any release assets.
+          PREVIOUS="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft == false and any(.assets[]; .name == "XBETune-updates.json"))][0].tag_name // ""')"
+          if [[ -n "$PREVIOUS" ]]; then
+            PRIOR="$(mktemp -d)"
+            gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern XBETune-updates.json --dir "$PRIOR"
+            python3 - "$PRIOR/XBETune-updates.json" "$DIR/XBETune-updates.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          previous, current = [json.loads(Path(p).read_text(encoding="utf-8"))["applications"] for p in sys.argv[1:]]
+          for app, row in current.items():
+              if app in previous and row["revision"] <= previous[app]["revision"]:
+                  raise SystemExit(f"{app}: revision {row['revision']} is not newer than {previous[app]['revision']}; increment xbetune/revision.py before releasing.")
+          PY
+          fi
           (cd "$DIR" && sha256sum *-windows-x64.zip XBETune-updates.json > SHA256SUMS.txt)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite."; exit 1
