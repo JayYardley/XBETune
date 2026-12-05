@@ -27,11 +27,23 @@ COPY_SIZE=COPY_BASE+F.SIZE
 HD_BASE=COPY_SIZE
 HD_SIZE=HD_BASE+H.SIZE
 
-def storage_size(cfg):return HD_SIZE if cfg.get("hd_region") is True else COPY_SIZE if cfg.get("copy_game_frame") is True else CAPTURE_SIZE if cfg.get("capture_game_draw") is True else DRAW_SIZE if cfg.get("reuse_draw") is True else SIZE
+GENERATION,COMPLETED_GENERATIONS,RESET_REARMS,PENDING_REARM=range(SIZE,SIZE+16,4)
+GENERATION_SIZE=SIZE+16
+def recreation(cfg):
+    if "generation_reuse" in cfg:
+        if cfg["generation_reuse"] is not True or any(cfg.get(k) for k in ("reuse_draw","capture_game_draw","copy_game_frame","hd_region")):
+            raise PatchError("Generation recreation requires binding-only mode")
+        return True
+    return False
+
+def storage_size(cfg):
+    if recreation(cfg):return GENERATION_SIZE
+    return HD_SIZE if cfg.get("hd_region") is True else COPY_SIZE if cfg.get("copy_game_frame") is True else CAPTURE_SIZE if cfg.get("capture_game_draw") is True else DRAW_SIZE if cfg.get("reuse_draw") is True else SIZE
 # phase: 0 untouched, 1 retained, 2 completed, 3 stopped and cleaned,
 # 4 quarantined. FAULT=1 lifecycle boundary, 2 overlap, 4 uncertain output.
 def blob(cave,target,state,apis,cfg,argc):
     from .direct_scene_probe import SD,COLOR_MAP,DEPTH_MAP,APIS
+    rearm=recreation(cfg)
     w,h=cfg["dimensions"];color=cfg["color_format"];depth=cfg["depth_format"]
     draw=cfg.get("reuse_draw") is True
     capture=cfg.get("capture_game_draw") is True
@@ -85,6 +97,10 @@ def blob(cave,target,state,apis,cfg,argc):
     cmp(BOUNDARY_ACTIVE,0);je("boundary_clear")
     fault(1);put(BOUNDARIES,1)
     c.label("boundary_clear");cmp(FAULT,0);jne("invalidate")
+    if rearm:
+        cmp(GENERATION,0);jne("generation_ready")
+        fault(1);put(BOUNDARIES,1);jump("invalidate")
+        c.label("generation_ready")
     # Preserve original CPU state across all borrowed APIs.
     c.emit(b"\x89\xe5\x83\xe4\xf0\x81\xec\x00\x02\x00\x00\x0f\xae\x04\x24\xfc")
     inc(ATTEMPTS)
@@ -176,7 +192,10 @@ def blob(cave,target,state,apis,cfg,argc):
         pushmem(k);call("release");c.emit(b"\x83\x0d"+a(RELEASED)+bytes([bit]))
         c.label("skip"+str(bit))
     cmp(FAULT,0);jne("quarantine")
-    c.emit(b"\x89\x35"+a(PHASE));jump("erase")
+    c.emit(b"\x89\x35"+a(PHASE))
+    if rearm:
+        cmp(PHASE,2);jne("erase");inc(COMPLETED_GENERATIONS)
+    jump("erase")
     c.label("quarantine");put(PHASE,4)
     c.label("erase")
     for k in (TEX,VIEW,DEPTH_PTR)+((DEST,) if draw else ()):put(k,0)
@@ -209,9 +228,69 @@ def boundary_blob(cave,target,state,argc):
     c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
     return c.finish()
 
-def identities(x,res,*,draw=False,capture=False,copy=False,hd=False):
+def generation_boundary_blob(cave,target,state,api):
+    """Rearm once, only after exact-zero original Reset and clean completion.
+
+    The entry contract is intentionally conservative: no calls into the game
+    other than the original boundary; no retained handle is ever revived.
+    """
+    if api not in NAMES or NAMES[api][0] not in ("initialize","reset","release") or state%4:
+        raise PatchError("Unsupported recreation boundary")
+    role,argc=NAMES[api]
+    c=Code(cave)
+    def a(k):return u32(state+k)
+    def cmp(k,n):c.emit(b"\x81\x3d"+a(k)+u32(n))
+    def put(k,n):c.emit(b"\xc7\x05"+a(k)+u32(n))
+    def j(op,k):c.jump(bytes.fromhex(op),k)
+    def go(k):j("e9",k)
+    def invalid():
+        c.emit(b"\xf0\x83\x0d"+a(FAULT)+b"\x01")
+        put(BOUNDARIES,1);put(PENDING_REARM,0)
+    c.emit(b"\x9c\x60\xb8\x01\x00\x00\x00\xf0\x0f\xc1\x05"+a(BOUNDARY_ACTIVE)+b"\x85\xc0")
+    j("0f85","invalid_entry")
+    cmp(LOCK,0);j("0f85","invalid_entry")
+    cmp(FAULT,0);j("0f85","invalid_entry")
+    if role=="initialize":
+        for k in (GENERATION,COMPLETED_GENERATIONS,PHASE,ATTEMPTS,OWNED,RELEASED):
+            cmp(k,0);j("0f85","invalid_entry")
+        put(PENDING_REARM,1);go("invoke")
+    elif role=="reset":
+        for k,n in ((GENERATION,1),(COMPLETED_GENERATIONS,1),(RESET_REARMS,0),(PHASE,2),(ATTEMPTS,LIMIT),(SUCCESSES,LIMIT)):
+            cmp(k,n);j("0f85","invalid_entry")
+        c.emit(b"\xa1"+a(OWNED)+b"\x3b\x05"+a(RELEASED));j("0f85","invalid_entry")
+        for k in (TEX,VIEW,DEPTH_PTR):
+            cmp(k,0);j("0f85","invalid_entry")
+        put(PENDING_REARM,2);go("invoke")
+    c.label("invalid_entry");invalid()
+    c.label("invoke");c.emit(b"\x61\x9d")
+    c.emit((b"\xff\x74\x24"+bytes([argc*4]))*argc)
+    c.emit(b"\xe8"+_rel32(c.va+len(c.data),target))
+    c.emit(b"\x9c\x60")
+    if role in ("initialize","reset"):
+        cmp(PENDING_REARM,1 if role=="initialize" else 2);j("0f85","end")
+        cmp(BOUNDARY_ACTIVE,1);j("0f85","invalid_return")
+        cmp(LOCK,0);j("0f85","invalid_return")
+        cmp(FAULT,0);j("0f85","invalid_return")
+        # Cxbx public Reset trampoline returns HRESULT; exact zero is the
+        # reviewed success assumption. Do not infer hardware retirement.
+        c.emit(b"\x83\x7c\x24\x1c\x00");j("0f85","invalid_return")
+        if role=="initialize":put(GENERATION,1)
+        else:
+            for k in range(0,SIZE,4):
+                if k not in (LOCK,BOUNDARY_ACTIVE):put(k,0)
+            put(GENERATION,2);put(RESET_REARMS,1)
+        put(PENDING_REARM,0);go("end")
+        c.label("invalid_return");invalid()
+    c.label("end");c.emit(b"\x61\x9d\x9c\xf0\xff\x0d"+a(BOUNDARY_ACTIVE)+b"\x9d")
+    c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
+    return c.finish()
+
+def identities(x,res,*,draw=False,capture=False,copy=False,hd=False,generation=False):
     from .direct_scene_probe import targets
     cfg,call,target,apis,argc=targets(x,res,binding="draw" if draw else True)
+    if generation:
+        cfg["generation_reuse"]=True
+        if draw or capture or copy or hd:raise PatchError("Recreation is binding-only")
     if copy:
         from .graphics_contracts import inventory as contracts,drawing_blockers
         blockers=drawing_blockers(contracts(res),copy=True)
@@ -256,6 +335,10 @@ def identities(x,res,*,draw=False,capture=False,copy=False,hd=False):
         if direct_target(x,res,a)[1]!=t or any(a<i<a+5 for i in set(res.xrefs)|set(res.branch_destinations)):
             raise PatchError("Ambiguous boundary CALL")
         stack_abi(res,t,4*NAMES[name][1])
+    if generation:
+        from .guarded_surface_ledger import boundaries
+        if rows!=boundaries(x,res) or sum(r[2]=="D3DDevice_Reset" for r in rows)!=1:
+            raise PatchError("Require complete named boundaries and one recognized Reset site")
     return cfg,call,target,apis,argc,rows
 
 def payloads(cave,state,cfg,call,target,apis,argc,rows):
@@ -268,7 +351,7 @@ def payloads(cave,state,cfg,call,target,apis,argc,rows):
     code=bytearray(blob(cave,target,state,apis,cfg,argc))
     hooks=[(call,b"\xe8"+_rel32(call,cave))]
     for a,t,name in rows:
-        va=cave+len(code);code.extend(boundary_blob(va,t,state,NAMES[name][1]));hooks.append((a,b"\xe8"+_rel32(a,va)))
+        va=cave+len(code);code.extend(generation_boundary_blob(va,t,state,name) if recreation(cfg) else boundary_blob(va,t,state,NAMES[name][1]));hooks.append((a,b"\xe8"+_rel32(a,va)))
     return bytes(code),hooks
 
 def summarize(raw,cfg):
@@ -307,7 +390,16 @@ def summarize(raw,cfg):
         if B.summarize(raw[:B.SIZE],{},cfg)["binding_status"]!=B.RESULTS[3]:raise PatchError("Last round-trip evidence differs")
     from .resource_observations import reuse_ownership
     ownership=reuse_ownership(owned,released,phase,fault,boundaries)
-    return {"resource_ownership":ownership,"mode":"hd_region_composite" if hd else "persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse","status":"invalidated_pending" if phase==1 and fault else ("not_reached","retained","completed","stopped","quarantined")[phase],
+    extra={}
+    if recreation(cfg):
+        generation,completed,rearms,pending=struct.unpack_from("<4I",raw,SIZE)
+        if (generation not in (0,1,2) or rearms!=int(generation==2) or pending or completed>generation
+            or completed!=(generation if phase==2 else max(0,generation-1)) or (not generation and (attempts or batches or owned or completed))):
+            raise PatchError("Inconsistent recreation generation")
+        extra={"generation_reuse":True,"observed_initialized_generations":generation,"completed_generation_batches":completed,
+               "successful_reset_rearms":rearms,"fresh_allocation_after_reset_observed":bool(generation==2 and batches),
+               "two_generation_binding_trials_completed":completed==2 and not fault,"gpu_retirement_verified":False}
+    return {**extra,"resource_ownership":ownership,"mode":"hd_region_composite" if hd else "persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse","status":"invalidated_pending" if phase==1 and fault else ("not_reached","retained","completed","stopped","quarantined")[phase],
             "eligible_presentation_attempts":None if capture else attempts,"eligible_game_draw_attempts":attempts if capture else None,
             "matched_binding_restore_roundtrips":successes,
             "allocation_batches":batches,"release_calls_returned":released.bit_count(),"fault_flags":fault,
@@ -335,13 +427,14 @@ def check_spans(x,cave,state,code,hooks,targets,cfg):
             or va+n>sec.vaddr+min(sec.vsize,sec.raw_size)
             or any(va<b+m and b<va+n for b,m,_ in spans[:i])):
             raise PatchError("Invalid resource reuse spans")
+    if recreation(cfg) and any(state<t+4 and t<state+storage_size(cfg) for t in x.kernel_imports):raise PatchError("Recreation state intersects kernel imports")
     for va in targets:
         sec=x.section_of_va(va)
         if not sec or not sec.executable or not sec.flags&2 or va+16>sec.vaddr+min(sec.vsize,sec.raw_size) or any(va<b+n and b<va+16 for b,n,_ in spans):
             raise PatchError("Reuse API entry overlaps probe or is not preloaded")
 
 def recipes(x,res,cave,state,identity,*,reviewed=False):
-    if reviewed is not True or identities(x,res,draw=identity[0].get("reuse_draw") is True,capture=identity[0].get("capture_game_draw") is True,copy=identity[0].get("copy_game_frame") is True,hd=identity[0].get("hd_region") is True)!=identity:raise PatchError("Require reviewed exact reuse identities")
+    if reviewed is not True or identities(x,res,draw=identity[0].get("reuse_draw") is True,capture=identity[0].get("capture_game_draw") is True,copy=identity[0].get("copy_game_frame") is True,hd=identity[0].get("hd_region") is True,generation=recreation(identity[0]))!=identity:raise PatchError("Require reviewed exact reuse identities")
     cfg,call,target,apis,argc,rows=identity
     code,hooks=payloads(cave,state,cfg,call,target,apis,argc,rows)
     check_spans(x,cave,state,code,hooks,[target,*apis.values(),*[r[1] for r in rows]],cfg)
@@ -382,7 +475,7 @@ def capture(read,state,cfg):
     if raw!=read(state,storage_size(cfg)):raise PatchError("Reuse observation changed during capture")
     return summarize(raw,cfg)
 
-def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=False,hd=False,stopped=lambda:False):
+def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=False,hd=False,generation=False,stopped=lambda:False):
     if reviewed is not True:raise PatchError("Explicit isolated reuse review required")
     import json,shutil
     from pathlib import Path
@@ -394,7 +487,7 @@ def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=
     if src.is_symlink() or not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or src.parent.resolve() in out.resolve().parents:
         raise PatchError("Choose a new output folder outside the original game")
     original=Xbe.load(str(src));x=original;r=Analyzer(x,learn=False,cancel=stopped).run()
-    identity=identities(x,r,draw=draw,capture=capture,copy=copy,hd=hd);cfg,call,target,apis,argc,rows=identity
+    identity=identities(x,r,draw=draw,capture=capture,copy=copy,hd=hd,generation=generation);cfg,call,target,apis,argc,rows=identity
     n=len(payloads(call,call&~3,*identity)[0]);idx=PlacementIndex(r)
     recs=None;workspace=None;journal=None
     for cave in idx.find(n,executable=True,limit=12):
@@ -408,7 +501,7 @@ def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=
         raw,workspace,journal=X.shared_workspace(src,[("reuse-code","code",n),("reuse-state","data",storage_size(cfg))],helper,stopped=stopped)
         if X.restore(raw,journal)!=bytes(original.data):raise PatchError("Workspace rollback differs")
         x=Xbe(raw);r=Analyzer(x,learn=False,cancel=stopped).run()
-        if identities(x,r,draw=draw,capture=capture,copy=copy,hd=hd)!=identity:raise PatchError("Expanded reuse identities differ")
+        if identities(x,r,draw=draw,capture=capture,copy=copy,hd=hd,generation=generation)!=identity:raise PatchError("Expanded reuse identities differ")
         loc={v["name"]:v["va"] for v in workspace["layout"]["components"]}
         cave,state=loc["reuse-code"],loc["reuse-state"]
         recs=recipes(x,r,cave,state,identity,reviewed=True)
@@ -419,7 +512,7 @@ def prepare(path,out,*,reviewed=False,helper=None,draw=False,capture=False,copy=
         exe=out/src.name;exe.write_bytes(trial.xbe.data)
         d=descriptor(original,trial.xbe,exe.name,call,cave,state,"hd_region_composite" if hd else "persistent_frame_copy" if copy else "persistent_game_draw" if capture else "persistent_scene_draw" if draw else "persistent_scene_reuse",pair_info={
             "scene_configuration":cfg,"scene_target":target,"scene_apis":apis,"scene_presentation_argc":argc,"reuse_boundaries":rows})
-        meta={"source_sha256":original.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"hd-region-composite" if hd else "persistent-frame-copy" if copy else "persistent-game-draw" if capture else "persistent-scene-draw" if draw else "persistent-scene-reuse",
+        meta={"source_sha256":original.sha256(),"patched_sha256":trial.xbe.sha256(),"stage":"hd-region-composite" if hd else "persistent-frame-copy" if copy else "persistent-game-draw" if capture else "persistent-scene-draw" if draw else "persistent-scene-recreation" if generation else "persistent-scene-reuse",
               "patch_ids":[r.id for r in recs],"target_resolution":[1280,720] if hd else []}
         row={"path":exe.name,"source_sha256":meta["source_sha256"],"patched_sha256":meta["patched_sha256"],"status":"patched","configuration":C.binding(exe.name,meta)}
         config=C.write(out,[row],src.parent);C.verify(out,config,[row]);d["static_configuration"]=config

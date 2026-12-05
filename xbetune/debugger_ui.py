@@ -13,9 +13,9 @@ class QueryWorker(QtCore.QThread):
             if self.surface_prepare:
                 from .surface_runtime_probe import prepare
                 path,out,kind=self.surface_prepare
-                if kind in ("persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"):
+                if kind in ("persistent_scene_reuse","persistent_scene_recreation","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"):
                     from .persistent_scene_probe import prepare as prepare_reuse
-                    result=prepare_reuse(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),draw=kind in ("persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"),capture=kind=="persistent_game_draw",copy=kind in ("persistent_frame_copy","hd_region_composite"),hd=kind=="hd_region_composite",stopped=self.isInterruptionRequested)
+                    result=prepare_reuse(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),draw=kind in ("persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite"),capture=kind=="persistent_game_draw",copy=kind in ("persistent_frame_copy","hd_region_composite"),hd=kind=="hd_region_composite",generation=kind=="persistent_scene_recreation",stopped=self.isInterruptionRequested)
                 elif kind=="frame_lifecycle":
                     from .frame_lifecycle_probe import prepare as prepare_frame
                     result=prepare_frame(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
@@ -236,13 +236,16 @@ class DebuggerTab(W.QWidget):
             message=("Run a separate three-presentation color-copy test? It checks the actual SD backbuffer and private texture layouts, copies the full color surface and submits a private 720p composite without replaying game draws. Extra memory and GPU waits may stall; copied pixels and HD output are not verified. Restart after test.")
         if selected==choices[-1]:
             message=("Request a real 1280x720 backbuffer with a preserved SD viewport? Use a separate offline copy, a 720p-capable component output and enabled dashboard 720p. Only narrow progressive depthless setups are eligible. This may black-screen, increase memory usage or alter framing. Three bounded composites, then original behavior with the HD mode still requested. Restart the original title to revert. No physical scanout verified.")
+        generation=False
+        if selected==choices[-5]:
+            generation=W.QMessageBox.question(self,"Optional reset recreation test","After three successful binding/restoration rounds and returned releases, allow one more fresh allocation batch following a successful original game Reset? Never reuse an invalidated reference. This is a separate experimental copy. No GPU retirement or complete state restoration is proven.")==W.QMessageBox.Yes
         if W.QMessageBox.question(self,"Reviewed experiment",message)!=W.QMessageBox.Yes:return
         out=Path(root)/("xbetune-surface-"+uuid4().hex[:12])
         self.snapshot=None;self.probe_path=None;self.pending_checkpoint=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,"persistent_scene_recreation" if generation else ("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_multi_live(self):
