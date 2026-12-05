@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=59
+DEVELOPMENT_REVISION=60
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -193,6 +193,9 @@ def generated_candidates(xbe,res,s,evidence):
     candidates=[c for c,_ in ready]+lean
     from .research_patch import discover
     hypotheses=discover(xbe,res,target,ram_mb=config['ram'])
+    from .native_mode_candidate import candidate as native_candidate
+    native=native_candidate(xbe,res,target=target,ram_mb=config['ram'])
+    if native is not None:hypotheses.insert(0,(130,native))
     from .strategy_knowledge import Index,rank_hint
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}
@@ -203,7 +206,8 @@ def generated_candidates(xbe,res,s,evidence):
     from .patch import PatchError
     try:sd=sd_composite_variants(xbe,res,target=target,cable=cable)
     except (PatchError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):sd=[]
-    for c in sd:
+    # Explicit opt-in only; the advanced SD compositor remains available.
+    for c in sd if s.get("allow_scaled_output") is True else ():
         candidates.append(c)
         scores[R.plan_hash(c.recipes)]=35
     # Recreate reductions of prior failed plans; bounded depth/number, exact byte dedup.
@@ -283,7 +287,7 @@ def generated_candidates(xbe,res,s,evidence):
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
         k="plan:"+R.plan_hash(c.recipes)
-        if k not in unique or (c.key.startswith("research-memory-recovery-") and not unique[k].stage.startswith("research-memory-recovery-")):
+        if k not in unique or (c.key.startswith("research-native-mode-") and not unique[k].stage.startswith("research-native-mode-")) or (c.key.startswith("research-memory-recovery-") and not unique[k].stage.startswith("research-memory-recovery-")):
             ok,bad=R.evidence_score(evidence,s["source_sha256"],s["hardware"],plan=k[5:])
             unique[k]=Candidate(k,c.key,"generated",c,c.title,scores.get(k[5:],0)+max(-10,min(10,ok-bad)))
     return list(unique.values()),blocked,config
@@ -325,14 +329,14 @@ def select_next(candidates,s,diagnosis=None):
         return None,"exhausted","Test limit reached. Results are saved for developer investigation."
     if history and history[-1]["outcome"]=="works" and history[-1]["stage"].startswith("mulzoffh-"):
         return None,"complete","The credited HD patch passed your test. Keep the tested copy; further gameplay checks are recommended."
-    pending=[c for c in candidates if c.key not in tried]
+    pending=[c for c in candidates if c.key not in tried and (not c.stage.startswith("research-sd-composite-") or s.get("allow_scaled_output") is True)]
     last=history[-1] if history else None
     if last and last["outcome"] in ("works","no_improvement") and last["stage"] in ("projection","surfaces","display"):
         stages=["display","surfaces","projection"]
         pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
         if not pending:
             if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
-            pending=[c for c in candidates if c.key not in tried and c.stage.startswith("research-")]
+            pending=[c for c in pending if c.stage.startswith("research-")] if pending else [c for c in candidates if c.key not in tried and c.stage.startswith("research-") and (not c.stage.startswith("research-sd-composite-") or s.get("allow_scaled_output") is True)]
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
     if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
@@ -352,6 +356,8 @@ def select_next(candidates,s,diagnosis=None):
     from .failure_diagnosis import ISOLATION_HINTS
     isolate_first=bool(parent and diagnosis and diagnosis.get("code") in ISOLATION_HINTS and not diagnosis.get("memory_priority"))
     def priority(c):
+        if c.stage.startswith("research-sd-composite-"):return (0,-10000,c.score)
+        if c.stage.startswith("research-native-mode-") and (not last or last["outcome"]=="no_improvement"):return (1 if not last else 4,0,c.score)
         if c.stage.startswith("research-coordinated-"):
             return (4,c.score,0) if last and last["outcome"]=="no_improvement" else (-2,c.score,0)
         if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
@@ -371,7 +377,7 @@ def select_next(candidates,s,diagnosis=None):
             if c.stage.startswith("research-"):return (2 if c.stage.startswith("research-lean-") else 1,c.score,0)
             # Do not escalate to a larger untested cumulative patch after a failed baseline display.
             return (-1,c.score,0)
-        if c.kind=="known":return (1,0,0)
+        if c.kind=="known":return (2,0,0)
         return (0,{"display":3,"surfaces":2,"projection":1}.get(c.stage,0),c.score)
     if last and last["outcome"]!="works" and not (last["outcome"]=="no_improvement" and last["stage"] in ("display","surfaces","projection")):
         pending=[c for c in pending if c.kind=="known" or priority(c)[0]>=0]

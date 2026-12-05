@@ -3,6 +3,7 @@ from collections import Counter
 
 STRATEGY_ORDER=("native_720p","adaptive","hybrid","scaled")
 LIMIT=4096
+MAX_VISITED_CALLS=131072
 GROUPS={
     "fast_shader_constants":("D3DDevice_SetVertexShaderConstantFast",),
     "shader_mode":("D3DDevice_SetShaderConstantMode",),
@@ -25,7 +26,7 @@ def groups(name):
         name==n or (n.endswith("_") and name.startswith(n)) for n in names))
 
 def inventory(res):
-    counts=Counter(dict.fromkeys(GROUPS,0));seen=set();truncated=False
+    counts=Counter(dict.fromkeys(GROUPS,0));seen=set();truncated=False;visited=0
     def add(va,name):
         nonlocal truncated
         if type(va)!=int or not isinstance(name,str):return
@@ -43,6 +44,9 @@ def inventory(res):
         symbols=getattr(res,"symbols",{})
         for fn in getattr(res,"funcs",{}).values():
             for va,target in fn.calls:
+                visited+=1
+                if visited>MAX_VISITED_CALLS:
+                    truncated=True;break
                 sy=symbols.get(target)
                 if sy:add(va,getattr(sy,"base",None))
                 if truncated:break
@@ -70,3 +74,17 @@ def strategy_policy():
             "existing_hd_required":False,"native_raster_verified":False,
             "classification":"unverified",
             "native_requires":"Observed original primary game geometry rasterized at target; output and UI reported independently."}
+
+
+def drawing_blockers(report,*,copy=False):
+    """Reject positive unresolved hazards for current getter-based probes.
+
+    Empty output is not restoration or injection authorization. Existing
+    narrow ABI and runtime guards remain mandatory.
+    """
+    c=report["counts"];out=[]
+    if report["truncated"]:out.append("Graphics contract inventory truncated")
+    if c["fast_shader_constants"] or c["shader_mode"]:out.append("Effective shader constant restoration unresolved")
+    if c["recorded_commands"]:out.append("Recorded command/state restoration unresolved")
+    if copy and c["copy_state"]:out.append("Non-default copy state may affect captured pixels")
+    return out

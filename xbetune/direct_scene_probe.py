@@ -52,6 +52,10 @@ def stage_mode(binding):
     return "direct_scene_normalized_pixels" if binding=="normalized_pixels" else "direct_scene_normalized" if binding=="normalized" else "direct_scene_sampler" if binding=="sampler" else "direct_scene_render" if binding=="render" else "direct_scene_pixels" if binding=="pixels" else "direct_scene_draw" if binding=="draw" else "direct_scene_state" if binding=="state" else "direct_scene_binding" if binding else "direct_scene_allocation"
 
 def targets(x,res,*,binding=False):
+    from .graphics_contracts import inventory,drawing_blockers
+    if binding in ("state","draw","pixels","render","sampler","normalized","normalized_pixels"):
+        blockers=drawing_blockers(inventory(res))
+        if blockers:raise PatchError("; ".join(blockers))
     from .symbols import SIGS
     cfg=configuration(x,res);out={}
     required={**APIS,**stage_apis(binding)}

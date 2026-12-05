@@ -1,0 +1,70 @@
+import struct
+from types import SimpleNamespace as NS
+from dataclasses import replace
+from xbetune import native_mode_candidate as N,graphics_contracts as G,auto_pipeline as A
+
+def fixture(depth=True):
+    memory={};va=0x11000
+    def finding(category,fields,**kw):
+        nonlocal va
+        sites=[]
+        for role,value in fields.items():
+            memory[va]=b"\x68"+struct.pack("<I",value)
+            sites.append(dict(role=role,imm=value,imm_va=va+1,insn_va=va,insn_len=5))
+            va+=8
+        return NS(category=category,func_va=0x11000,data=dict(width=640,height=480,fields=fields,sites=sites,**kw))
+    fields=dict(width=640,height=480,Flags=0x40,SwapEffect=1,MultiSampleType=0x11,BackBufferCount=1,
+                BackBufferFormat=0x12,EnableAutoDepthStencil=int(depth),FullScreen_RefreshRateInHz=60)
+    if depth:fields["AutoDepthStencilFormat"]=0x2e
+    d=finding("resolution_setup",fields,linked="Direct3D_CreateDevice")
+    v=finding("viewport_setup",dict(width=640,height=480),linked="D3DDevice_SetViewport",origin=[0,0])
+    def read(addr,n):
+        for base,raw in memory.items():
+            if base<=addr and addr+n<=base+len(raw):return raw[addr-base:addr-base+n]
+        return None
+    x=NS(sha256=lambda:"a"*64,read_va=read,section_of_va=lambda _:NS(executable=True,flags=2,vaddr=0x10000,vsize=0x10000,raw_size=0x10000))
+    return x,NS(xbe=x,findings=[d,v],funcs={},symbols={})
+
+def test_real_decoded_native_group_preserves_depth_and_format():
+    x,r=fixture()
+    e=N.candidate(x,r)
+    assert e and len(e.recipes)==4 and len({v.group for v in e.recipes})==1
+    assert [struct.unpack("<I",v.new)[0] for v in e.recipes]==[1280,720,1280,720]
+    assert all(len(v.depends_on)==3 for v in e.recipes)
+    assert not N.preflight(x,r,e)
+    assert N.preflight(x,r,replace(e,recipes=e.recipes[:2]))
+    assert "7372800" in e.evidence[1]
+    assert N.candidate(*fixture(False))
+    assert N.candidate(x,r,target=(720,480)) is None
+
+def test_refuses_inset_secondary_and_unproved_mode():
+    x,r=fixture();r.findings[1].data["origin"]=[1,0]
+    assert N.candidate(x,r) is None
+    x,r=fixture();r.findings.append(NS(category="render_target",data=dict(width=640,height=480)))
+    assert N.candidate(x,r) is None
+    x,r=fixture();r.findings[0].data["fields"]["Flags"]=0x20
+    assert N.candidate(x,r) is None
+    x,r=fixture();r.findings[0].data["fields"]["AutoDepthStencilFormat"]=0
+    assert N.candidate(x,r) is None
+    x,r=fixture();r.findings[1].func_va=0x12000
+    assert N.candidate(x,r) is None
+
+def test_positive_hazards_block_optional_drawing_not_native_mode():
+    x,r=fixture()
+    r.findings.append(NS(category="d3d_callsite",va=0x13000,data={"callee":"D3DDevice_SetVertexShaderConstantFast"}))
+    assert G.drawing_blockers(G.inventory(r))
+    assert N.candidate(x,r) is not None
+    r.findings.append(NS(category="d3d_callsite",va=0x13005,data={"callee":"D3DDevice_RunPushBuffer"}))
+    assert N.candidate(x,r) is None
+    assert not G.drawing_blockers(G.inventory(NS()))
+
+def test_native_priority_and_scaled_explicit_optin():
+    x,r=fixture();e=N.candidate(x,r)
+    native=A.Candidate("native",e.key,"generated",e,e.title,130)
+    display=A.Candidate("display","display","generated",e,"display",100)
+    scaled=A.Candidate("scaled","research-sd-composite-test","generated",e,"scaled",999)
+    s={"history":[]}
+    assert A.select_next([display,scaled,native],s)[0]==native
+    assert A.select_next([scaled],s)[0] is None
+    assert A.select_next([scaled],dict(history=[],allow_scaled_output=True))[0]==scaled
+    assert A.select_next([display,scaled],dict(history=[],allow_scaled_output=True))[0]==display

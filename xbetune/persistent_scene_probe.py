@@ -213,6 +213,9 @@ def identities(x,res,*,draw=False,capture=False,copy=False,hd=False):
     from .direct_scene_probe import targets
     cfg,call,target,apis,argc=targets(x,res,binding="draw" if draw else True)
     if copy:
+        from .graphics_contracts import inventory as contracts,drawing_blockers
+        blockers=drawing_blockers(contracts(res),copy=True)
+        if blockers:raise PatchError("; ".join(blockers))
         from .symbols import SIGS
         if not draw or capture:raise PatchError("Conflicting frame copy mode")
         for k,(name,n) in F.APIS.items():
