@@ -83,7 +83,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if reason in ("backbuffer_unresolved","presentation_unresolved","clear_abi_unresolved","imports_unresolved","storage_unavailable","graphics_contract") and O.eligible(s) and not stopped():
         try:
             from .passive_overlay_probe import prepare as passive
-            result=passive(folder,s,progress=progress,stopped=stopped)
+            result=passive(folder,s,progress=progress,stopped=stopped,helper=helper)
             from pathlib import Path
             s["current"]["overlay_status"]["passive_diagnostic"]={**result,"directory":Path(result["directory"]).name}
         except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:
@@ -101,6 +101,8 @@ def describe(current,preference="none"):
         detail="None / Basic / Advanced can be switched in the connected debugger." if st.get("live_mode_control") else "Standard overlay is not INI-controlled."
         lines=[("Starts hidden" if mode=="none" else mode.title()+" requested")+" · code, state and CALL bytes verified in exported XBE.",
                 "Runtime execution and visible pixels: not verified. "+detail]
+        if st.get("sdk_profile"):lines.append(st["sdk_profile"])
+        if st.get("storage_backend"):lines.append("Storage: "+("32 KiB isolated RX/RW workspace" if st["storage_backend"]=="shared_workspace" else "legacy verified padding fallback"))
         if st.get("dimension_source")=="exact_ltcg_request_replay":lines.append("LTCG device requests checked by exact replay. Active backbuffer dimensions and framebuffer usage are not measured.")
         return lines
     if st.get("status")=="not_installed":

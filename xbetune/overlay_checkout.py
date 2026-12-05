@@ -109,12 +109,21 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     # conventional ABI adapter. A replayed mode request does not authorize
     # register-specialized Clear, unverified presentation, or GPU state.
     progress("Checking presentation and Clear ABI independently of device-request dimensions…")
-    try:
-        placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,**({"heartbeat":True} if heartbeat else {}))
-    except C.PaddingUnavailable:
-        from .expanded_overlay import prepare as expanded
-        progress("Preparing isolated expanded-storage overlay control…")
-        overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=helper,stopped=stopped,observability=True,live_default=live_default)
+    from .expanded_overlay import prepare as expanded
+    from .xploder_adapter import configured_helper
+    workspace_failure=None
+    try:allocator=configured_helper(helper)
+    except PatchError as exc:allocator=None;workspace_failure=str(exc)
+    if allocator is not None:
+        progress("Allocating standard 32 KiB diagnostic workspace…")
+        try:
+            overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=allocator,stopped=stopped,observability=True,live_default=live_default)
+        except PatchError as exc:workspace_failure=str(exc)
+    if workspace_journal is None:
+        if stopped():raise PatchError("Cancelled")
+        progress("Standard workspace unavailable; checking legacy verified padding fallback…")
+        try:placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,**({"heartbeat":True} if heartbeat else {}))
+        except C.PaddingUnavailable as exc:raise PatchError("Standard diagnostic storage unavailable: "+str(workspace_failure or exc)) from exc
     local_review=None
     if len(placement)==4:
         call,cave,state,clear=placement
@@ -170,6 +179,9 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             s["current"]["overlay_status"]=installed(requested_mode,trial.xbe.sha256(),heartbeat)
             s["current"]["overlay_status"]["live_mode_control"]=True
             s["current"]["overlay_status"]["dimension_source"]=dimension_source
+            s["current"]["overlay_status"]["storage_backend"]="shared_workspace" if workspace_journal else "legacy_padding"
+            from .sdk_profile import profile,label
+            s["current"]["overlay_status"]["sdk_profile"]=label(profile(x))
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)

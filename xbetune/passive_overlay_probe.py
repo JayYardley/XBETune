@@ -49,18 +49,29 @@ def candidates(x,res):
                 if row:yield row
                 if len(seen)>=64:return
 
-def prepare(folder,s,*,progress=lambda text:None,stopped=lambda:False):
+def prepare(folder,s,*,progress=lambda text:None,stopped=lambda:False,helper=None):
     if s.get("phase")!="test" or str(s["current"].get("key","")).startswith(("multi:","overlay:")):raise PatchError("Select a single clean test first")
     parent,meta=A.current_manifest(folder,s);A.validate_test_media(folder,s)
     x=Xbe.load(str(parent))
     progress("Searching for a no-drawing startup or presentation probe…")
     res=Analyzer(x,learn=False,cancel=stopped,progress=lambda stage,f:progress(stage+" "+str(int(f*100))+"%")).run()
-    idx=PlacementIndex(res)
+    clean=x;workspace=None
+    from .diagnostic_workspace import allocate,rebase_analysis
+    from .xploder_adapter import configured_helper
+    try:
+        allocator=configured_helper(helper)
+        progress("Allocating standard no-drawing diagnostic workspace…")
+        x,e,workspace=allocate(parent,clean,[("probe-code","code",14),("probe-state","data",4)],allocator,stopped=stopped)
+        res=rebase_analysis(res,clean,x)
+        loc={v["name"]:v["va"] for v in e["layout"]["components"]}
+    except PatchError:
+        x=clean;workspace=None
+    idx=PlacementIndex(res) if workspace is None else None
     for label,call,target in candidates(x,res):
         if stopped():raise PatchError("Diagnostic cancelled")
         avoid=[(call,call+5),(target,target+1)]
-        for cave in idx.find(14,executable=True,exclude=avoid,limit=8):
-            for state in idx.find(4,writable=True,exclude=avoid+[(cave,cave+14)],limit=4):
+        for cave in ([loc["probe-code"]] if workspace else idx.find(14,executable=True,exclude=avoid,limit=8)):
+            for state in ([loc["probe-state"]] if workspace else idx.find(4,writable=True,exclude=avoid+[(cave,cave+14)],limit=4)):
                 try:
                     recs=G.counter_recipes(x,res,call,cave,state)
                     for va,n in ((call,5),(cave,14),(state,4)):
@@ -76,8 +87,11 @@ def prepare(folder,s,*,progress=lambda text:None,stopped=lambda:False):
                     p=Path(str(out)+".xbetune-probe.json");p.write_text(json.dumps(d,indent=2),encoding="utf-8")
                     Path(str(out)+".xbetune-patch.json").write_text(json.dumps(trial.journal(),indent=2),encoding="utf-8")
                     stage_probe.validate_descriptor(p)
-                    if A.digest(parent)!=x.sha256() or A.digest(out)!=trial.xbe.sha256() or stopped():raise PatchError("Probe identity changed or cancelled")
-                    return {"directory":str(directory),"label":label,"source_sha256":x.sha256(),"patched_sha256":trial.xbe.sha256()}
+                    if workspace:
+                        (directory/"storage-only.xbe").write_bytes(x.data)
+                        (directory/"storage-only.xbetune-workspace.json").write_text(json.dumps(workspace,indent=2),encoding="utf-8")
+                    if A.digest(parent)!=clean.sha256() or A.digest(out)!=trial.xbe.sha256() or stopped():raise PatchError("Probe identity changed or cancelled")
+                    return {"directory":str(directory),"label":label,"source_sha256":clean.sha256(),"patched_sha256":trial.xbe.sha256(),"storage_backend":"shared_workspace" if workspace else "legacy_padding"}
                 except BaseException:
                     shutil.rmtree(directory);raise
     raise PatchError("No safely placed direct-call counter found. Clean test preserved.")

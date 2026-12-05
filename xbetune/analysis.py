@@ -940,6 +940,8 @@ class Analyzer:
                          {"mask": imm})
 
     def find_libs(self):
+        from .sdk_profile import profile
+        self.res.stats["sdk_profile"]=profile(self.xbe)
         for l in self.xbe.libs:
             if l.name.upper().startswith(("D3D", "XAPI", "XGRPH", "DSOUND", "XNET")):
                 self.add("library", l.label, self.xbe.base, None, "confirmed",

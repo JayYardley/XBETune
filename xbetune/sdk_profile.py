@@ -1,0 +1,44 @@
+"""Read-only SDK and kernel capability evidence, independent of game identity.
+
+SDK library revisions describe the linked code, not the running Xbox kernel.
+No profile alone authorizes a call convention, import relocation or a patch.
+"""
+from collections import Counter
+from .patch import PatchError
+
+def kernel_slot(x,ordinal):
+    slots=[a for a,o in x.kernel_imports.items() if o==ordinal]
+    if len(slots)!=1:return None
+    a=slots[0];s=x.section_of_va(a)
+    if s is None or not s.flags&2 or x.read_va(a,4) is None:return None
+    return a
+
+def timing_slots(x):
+    qpc,qpf,stats=(kernel_slot(x,o) for o in (126,127,181))
+    if stats is None:raise PatchError("Requires unique preloaded memory-statistics import")
+    if qpc is not None and qpf is not None:return [qpc,qpf,stats]
+    interrupt=kernel_slot(x,125)
+    if interrupt is not None:return [interrupt,None,stats]
+    raise PatchError("Requires performance-counter imports or a unique interrupt-time import")
+
+def profile(x):
+    libs=[]
+    for l in getattr(x,"libs",()):
+        name=l.name.upper()
+        libs.append({"name":name,"major":getattr(l,"major",None),"minor":getattr(l,"minor",None),
+                     "build":l.build,"qfe":getattr(l,"qfe",None),"debug":bool(getattr(l,"debug_build",False))})
+    libs.sort(key=lambda l:(l["name"],l["build"],l["qfe"] or 0))
+    d3d=[l for l in libs if l["name"].startswith("D3D")]
+    api=[l for l in libs if l["name"].startswith("XAPI")]
+    counts=Counter(x.kernel_imports.values())
+    unique=[o for o in sorted(counts) if counts[o]==1 and kernel_slot(x,o) is not None]
+    mode="mixed" if any("LTCG" in l["name"] for l in d3d) and any("LTCG" not in l["name"] for l in d3d) else "ltcg" if any("LTCG" in l["name"] for l in d3d) else "conventional" if d3d else "unknown"
+    timer="performance_counter" if 126 in unique and 127 in unique else "interrupt_time" if 125 in unique else "unavailable"
+    return {"schema":"xbetune-sdk-profile-v1","libraries":libs,"graphics_builds":sorted({l["build"] for l in d3d}),
+            "xapi_builds":sorted({l["build"] for l in api}),"graphics_abi_family":mode,
+            "unique_preloaded_imports":unique,"ambiguous_imports":sorted(o for o,c in counts.items() if c>1),
+            "timing":timer,"memory_statistics":181 in unique,"runtime_kernel_build":None,
+            "calling_convention_verified":False}
+def label(p):
+    builds=", ".join(str(b) for b in p["graphics_builds"]) or "unknown"
+    return "Graphics SDK "+builds+" ("+p["graphics_abi_family"]+"); timing: "+p["timing"].replace("_"," ")+", memory statistics: "+("available" if p["memory_statistics"] else "unavailable")

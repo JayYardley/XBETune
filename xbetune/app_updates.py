@@ -44,7 +44,7 @@ def identity(folder,app):
         raise ValueError("Application build identity differs")
     return v
 def current_revision(app):
-    from .auto_pipeline import DEVELOPMENT_REVISION
+    from .revision import DEVELOPMENT_REVISION
     if getattr(sys,"frozen",False) and Path(sys.executable).stem==app:
         try:return identity(Path(sys.executable).parent,app)["development_revision"]
         except (ValueError,OSError,KeyError):pass

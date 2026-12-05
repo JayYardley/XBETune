@@ -372,18 +372,8 @@ def named_clear(res):
     return candidates[0]
 
 def imports(x):
-    def slot(ordinal):
-        found=[v for v,o in x.kernel_imports.items() if o==ordinal]
-        if len(found)!=1:return None
-        va=found[0];sec=x.section_of_va(va)
-        if not sec or not sec.flags&2 or x.read_va(va,4) is None:return None
-        return va
-    qpc,qpf,stats=slot(126),slot(127),slot(181)
-    if stats is None:raise PatchError("Requires unique preloaded memory-statistics import")
-    if qpc is not None and qpf is not None:return [qpc,qpf,stats]
-    interrupt=slot(125)
-    if interrupt is not None:return [interrupt,None,stats]
-    raise PatchError("Requires performance-counter imports or a unique interrupt-time import")
+    from .sdk_profile import timing_slots
+    return timing_slots(x)
 
 def identity(x,res,*,multiple=False):
     if res.xbe.sha256()!=x.sha256():raise PatchError("Scan the exact executable first")

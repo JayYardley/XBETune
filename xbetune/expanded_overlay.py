@@ -13,10 +13,10 @@ JOURNAL_NAME="overlay-storage-only.xbetune-workspace.json"
 def prepare(path,x,res,*,width,height,mode,heartbeat,helper=None,runner=None,stopped=lambda:False,observability=False,live_default=None):
     spec,n,size,_=C.placement_spec(x,res,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default)
     parts=[("overlay-code","code",n),("overlay-state","data",size)]
-    raw,e,j=X.shared_workspace(path,parts,helper,runner=runner,stopped=stopped)
-    if stopped() or X.restore(raw,j)!=bytes(x.data):raise PatchError("Expanded overlay parent changed")
-    parent=Xbe(raw)
-    r=Analyzer(parent,learn=False,cancel=stopped).run()
+    from .diagnostic_workspace import allocate,rebase_analysis
+    parent,e,j=allocate(path,x,parts,helper,runner=runner,stopped=stopped)
+    raw=bytes(parent.data)
+    r=rebase_analysis(res,x,parent)
     spec2,n2,size2,_=C.placement_spec(parent,r,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default)
     if stopped() or (spec,n,size)!=(spec2,n2,size2):raise PatchError("Expanded overlay identity or size changed")
     loc={v["name"]:v["va"] for v in e["layout"]["components"]}
