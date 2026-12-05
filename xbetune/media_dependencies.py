@@ -139,7 +139,7 @@ def inventory(root):
             if len(paths)+len(dirs)>200000:raise DependencyError("Media inventory exceeds safety limit")
     return paths,dirs
 
-def check(root,entry="default.xbe"):
+def check(root,entry="default.xbe",*,overrides=None):
     """Check root boot executable plus transitively referenced local XBEs.
     Relative references may resolve from root or the original entry directory.
     Non-disc paths are reported, not mistaken for missing disc assets.
@@ -147,6 +147,12 @@ def check(root,entry="default.xbe"):
     root=Path(root)
     if not root.is_dir():raise DependencyError("Provide complete extracted game media")
     paths,dirs=inventory(root)
+    if overrides is not None:
+        for name,path in overrides.items():
+            if name not in paths or not name.endswith(".xbe"):raise DependencyError("Replacement executable not in original inventory")
+            path=Path(path)
+            if path.is_symlink() or not path.is_file():raise DependencyError("Invalid replacement executable")
+            paths[name]=path
     start=entry.replace("\\","/").casefold()
     if start not in paths:raise DependencyError("Missing boot executable: "+entry)
     todo=[start];visited=set();missing=[];missing_paths=[];warnings=[];reports=[]
@@ -249,3 +255,19 @@ def require_image(image,xdvdfs=None,cci_converter=None):
     tool=xdvdfs or shutil.which("xdvdfs") or shutil.which("xdvdfs-cli")
     if not tool:raise DependencyError("Install/configure xdvdfs to verify media dependencies before unattended testing")
     with staged_game(image,xdvdfs=tool,cci_converter=cci_converter) as root:return require(root)
+
+
+def require_virtual(original_root,overrides,*,baseline_confirmed=False):
+    """Check changed executables against the original inventory without copying assets."""
+    after=check(original_root,overrides=overrides)
+    if after["ready"]:return after
+    if baseline_confirmed:
+        before=check(original_root)
+        existing=set(before["missing_paths"])
+        tolerated=sorted(set(after["missing_paths"])&existing)
+        if not (set(before["missing"])-existing or set(after["missing"])-set(tolerated)):
+            after["ready"]=True;after["missing"]=[]
+            after["preexisting_unresolved_paths"]=tolerated
+            after["assurance"]="virtual_original_inventory_and_static_paths; baseline_self_reported"
+            return after
+    raise DependencyError("New or unresolved game dependencies; testing blocked:\n"+"\n".join(after["missing"][:20]),after)

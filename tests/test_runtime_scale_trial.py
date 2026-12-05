@@ -129,7 +129,7 @@ def test_repeated_runtime_response_requalifies_and_withdraws():
         # Cycle 2: no benefit. Cycle 3: stable measured benefit.
         useful=reduced and ((cycle==0 and phase==1) or cycle==2 and phase==1 or cycle==3 and phase==3)
         put(T.BOUND,1);put(T.ENTRIES,n);put(T.VALID,1);put(T.MATCHED,n-1);put(T.WAITS,n)
-        put(T.FRAME,800 if useful else 1000);put(T.WAIT,600 if useful else 800)
+        put(T.FRAME,(800 if useful else 1000) if n>1 else 0);put(T.WAIT,(600 if useful else 800) if n>1 else 0)
         em.mem_write(sp,struct.pack("<I2f",stop,1.,1.));em.reg_write(U.UC_X86_REG_ESP,sp)
         em.emu_start(cave,stop,count=8000)
         assert em.reg_read(U.UC_X86_REG_ESP)==sp+12 and em.reg_read(U.UC_X86_REG_EAX)==0x12345678

@@ -47,6 +47,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
     if out.parent.resolve()!=folder or not out.name.startswith("diagnostic-controls-") or out.exists() or out.is_symlink():
         raise PatchError("Choose a new isolated diagnostic directory")
     _,manifest=M.verify(folder,session)
+    if manifest.get("incremental"):raise PatchError("Linked diagnostic media needs a separate complete game; this test contains only changed files and executable snapshots")
     clean_root=folder/session["current"]["directory"]/"game"
     paths=_safe_tree(clean_root)
     rows=manifest["members"]

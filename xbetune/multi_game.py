@@ -184,12 +184,15 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                 s.pop("multi_recovery",None);s["phase"]="exhausted";s["message"]="No safe diagnostic-led reduction could be generated. Earlier tests are preserved."
             else:s["phase"]="blocked";s["message"]="All available executables checked. No eligible patch found."
             s["development_revision"]=A.DEVELOPMENT_REVISION;A.save(folder,s);return s,None
-        if shutil.disk_usage(directory).free<sum(p.stat().st_size for p in paths)+64*1024*1024:raise A.PipelineError("Not enough space for test game")
-        game=directory/"game";game.mkdir()
-        for base,dirs,_ in os.walk(media,followlinks=False):
-            for n in dirs:(game/(Path(base)/n).relative_to(media)).mkdir(parents=True,exist_ok=True)
+        sparse=s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"
         by_path={r["path"]:r for r in rows}
-        for p in paths:
+        copied_paths=[p for p in paths if p.relative_to(media).as_posix() in by_path] if sparse else paths
+        if shutil.disk_usage(directory).free<sum(p.stat().st_size for p in copied_paths)+64*1024*1024:raise A.PipelineError("Not enough space for test files")
+        game=directory/"game";game.mkdir()
+        if not sparse:
+            for base,dirs,_ in os.walk(media,followlinks=False):
+                for n in dirs:(game/(Path(base)/n).relative_to(media)).mkdir(parents=True,exist_ok=True)
+        for p in copied_paths:
             if stopped():raise A.PipelineError("Cancelled")
             rel=p.relative_to(media).as_posix()
             if p.name.lower().endswith((".xbetune-lab.json",".xbetune-patch.json",".xbetune-xiso.json")):continue
@@ -197,10 +200,16 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             dest=game/rel;dest.parent.mkdir(parents=True,exist_ok=True);r=by_path.get(rel)
             shutil.copy2(safe(patches,r["patch"]) if r and r["status"]=="patched" else p,dest)
             if r and (A.digest(p)!=r["source_sha256"] or A.digest(dest)!=r["patched_sha256"]):raise A.PipelineError("Executable copy differs")
-        require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
+        if sparse:
+            from .media_dependencies import require_virtual
+            require_virtual(media,{r["path"].casefold():safe(game,r["path"]) for r in changed},baseline_confirmed=A.confirmed_baseline(s))
+        else:require_copy(game,media,changed_executables={r["path"].casefold() for r in changed})
         configuration=C.write(directory,rows,media,name=ini_name,hardware=s["hardware"])
         C.copy(directory,game,configuration)
         manifest={"configuration":configuration,"schema":"xbetune-multi-test-v1","stage":STAGE,"source_sha256":s["source_sha256"],"members":rows,"missing_targets":inventory["missing_targets"],"quality":"UNVERIFIED"}
+        if sparse:
+            from .incremental_output import multi
+            manifest["incremental"]=multi(directory,rows,configuration)
         if selected is not None:
             manifest["isolated_target"]=selected;manifest["parent_bundle_sha256"]=previous_current["sha256"]
             if recovery and recovery.get("status")=="ready" and not isolation:manifest["diagnostic_recovery"]=True
@@ -213,6 +222,9 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
             if manifest.get("diagnostic_recovery"):
                 c["diagnostic_recovery"]=True;c["title"]="Isolated graphics-memory experiment"
                 c["media_note"]=f"Graphics-memory experiment {len(recovery.get('attempts',[]))+1}/3. Testing one independent setting reduction. Check the same gameplay and report the result."
+        if sparse:
+            c.pop("game_folder",None);c["incremental"]=manifest["incremental"]
+            c["media_note"]="Changed files only. Copy them over a separate existing working game folder, preserving their original paths. Restore original XBEs before each independent test. Launch the game normally. Automatic FTP replacement is not enabled for linked executables."
         if s["hardware"].get("environment")!="original_xbox":
             if packer:
                 try:c["disc_stamp"]=pack(directory,rows,packer,progress,configuration);c["disc"]="test.iso"
@@ -234,6 +246,10 @@ def verify(folder,s):
     if m.get("configuration"):
         C.verify(directory,m["configuration"],m["members"])
         C.verify(directory/"game",m["configuration"],m["members"])
+    if m.get("incremental"):
+        from .incremental_output import verify_multi
+        if c.get("incremental")!=m["incremental"]:raise A.PipelineError("Changed-file manifest differs")
+        verify_multi(directory,m["members"],m["configuration"],m["incremental"])
     if c.get("disc"):
         st=(directory/"test.iso").stat()
         if c.get("disc_stamp")!=[st.st_size,st.st_mtime_ns]:raise A.PipelineError("Test disc changed")

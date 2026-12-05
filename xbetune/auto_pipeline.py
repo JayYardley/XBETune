@@ -9,7 +9,7 @@ from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
 MAX_TESTS=12
-DEVELOPMENT_REVISION=79
+DEVELOPMENT_REVISION=80
 PROFILE_FIELDS=("environment","ram_mb","cpu_mhz","encoder","cable","bios","region")
 
 def profile_ready(h):
@@ -566,7 +566,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
         s["current"].update(configuration=configuration,configuration_path=config_path,debug_coverage="debug-coverage.json")
         s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)
-        if media:
+        if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):
             prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return s,analysis
 
@@ -614,6 +614,9 @@ def validate_test_media(folder,s):
     if str(c.get("key","")).startswith("multi:"):
         from .multi_game import verify
         verify(folder,s);return
+    if c.get("incremental"):
+        from .incremental_output import verify_single
+        _,m=current_manifest(folder,s);verify_single(directory,c,m)
     if c.get("game_folder")=="game":
         if c.get("configuration"):C.verify(directory/"game",c["configuration"])
         if digest(directory/"game"/"default.xbe")!=c["sha256"]:raise PipelineError("The prepared game executable changed. Restore the test output.")
@@ -638,6 +641,21 @@ def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
     c["media_pending"]=True;save(folder,s)
     errors=[]
     baseline_confirmed=confirmed_baseline(s)
+    if s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox":
+        try:
+            if stopped():raise PipelineError("Preparation cancelled")
+            progress("Preparing changed XBE and INI only…")
+            dep={}
+            if media is not None:
+                from .media_dependencies import require_virtual
+                dep=require_virtual(media,{c["configuration_path"].casefold():out},baseline_confirmed=baseline_confirmed)
+            from .incremental_output import single
+            c["incremental"]=single(directory,c,meta);c["media_pending"]=False
+            c["media_note"]="Only changed XBE and static companion INI. Transfer to the existing matching game folder and launch the named test XBE. Original files stay unchanged."+dependency_note(len(dep.get("preexisting_unresolved_paths",[])))
+            if media is None:c["media_note"]+=" Original assets were not supplied; their availability is not verified."
+            save(folder,s);return
+        except Exception as exc:
+            c["media_note"]="Changed-file preparation could not finish: "+str(exc);save(folder,s);return
     if packer and s["hardware"].get("environment")!="original_xbox" and not stopped():
         try:
             progress("Preparing test disc…")
@@ -663,7 +681,7 @@ def retry_media(folder,s,packer="",converter="",progress=lambda s:None,stopped=l
     if not s["current"].get("media_pending"):return s
     with source_game(s["source"],packer,converter) as (xbe,media):
         checked_source(s,xbe)
-        if media is None:raise PipelineError("The complete original game is required.")
+        if media is None and not (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):raise PipelineError("The complete original game is required.")
         prepare_media(folder,s,media,out,meta,packer,progress,stopped)
     return s
 

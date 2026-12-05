@@ -136,7 +136,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
         A.save(folder,s)
-        if media:A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
+        if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
     return s,None
 
 def verify(folder,s,path,m):
