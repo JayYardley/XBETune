@@ -66,7 +66,7 @@ def extract(directory,s):
 def plain(label):
     w=W.QLabel(label);w.setTextFormat(C.Qt.PlainText);w.setWordWrap(True);return w
 
-def panel(folder,s,parent):
+def panel(folder,s,parent,*,compact=False):
     directory=Path(folder)/s["current"]["directory"]
     key=str(s["current"].get("key",""))
     if key.startswith(("overlay-storage:","overlay-hook:")):
@@ -79,7 +79,10 @@ def panel(folder,s,parent):
             d=W.QDialog(parent);d.setWindowTitle("Diagnostic preparation and test status");d.resize(660,440)
             layout=W.QVBoxLayout(d);body=W.QPlainTextEdit();body.setReadOnly(True);body.setPlainText("\n\n".join(lines));layout.addWidget(body)
             b=W.QPushButton("Close");b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
-        more.clicked.connect(details);return box
+        more.clicked.connect(details)
+        if compact:
+            more.setParent(parent);box.deleteLater();return more
+        return box
     groups=extract(directory,s)
     if not groups:return None
     box=W.QGroupBox("What changed in this test");v=W.QVBoxLayout(box)
@@ -107,4 +110,7 @@ def panel(folder,s,parent):
             top.setExpanded(True)
         tree.header().setSectionResizeMode(0,W.QHeaderView.Stretch);layout.addWidget(tree)
         b=W.QPushButton("Close");b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
-    more.clicked.connect(details);return box
+    more.clicked.connect(details)
+    if compact:
+        more.setParent(parent);box.deleteLater();return more
+    return box

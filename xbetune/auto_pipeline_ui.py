@@ -640,28 +640,18 @@ class AutomaticWindow(W.QMainWindow):
         self.actions.addWidget(panel)
 
     def overlay_status_panel(self):
-        from .overlay_status import describe
-        current=self.session["current"];lines=describe(current,self.session.get("overlay_preference","none"))
-        box=W.QGroupBox(tr("Diagnostic overlay"));layout=W.QVBoxLayout(box)
-        st=current.get("overlay_status",{})
-        # Only the actionable status is shown by default.
-        summary=lines[0]
-        if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")==current.get("sha256"):
-            summary=tr("Overlay included in current XBE. Visibility not yet tested.")
-        label=W.QLabel(tr(summary));label.setTextFormat(C.Qt.PlainText);label.setWordWrap(True);layout.addWidget(label)
-        if len(lines)>1:
-            details=W.QPushButton(tr("Overlay details…"));details.clicked.connect(lambda:self.show_text_details("Diagnostic overlay","\n".join(lines)));layout.addWidget(details)
-        if current.get("overlay_status",{}).get("status")=="not_installed":
-            button=W.QPushButton(tr("Retry selected overlay"));button.clicked.connect(lambda:self.prepare_overlay(current["overlay_status"]["requested"],self.session.get("overlay_heartbeat") is True));layout.addWidget(button)
-            prepared=current.get("overlay_status",{}).get("passive_diagnostic")
-            if prepared:
-                directory=Path(self.folder)/prepared["directory"]
-                if directory.is_dir() and directory.parent==Path(self.folder):
-                    passive=W.QPushButton(tr("Open prepared no-drawing diagnostic…"));passive.clicked.connect(lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(directory))));layout.addWidget(passive)
-                else:prepared=None
-            if not prepared:
-                passive=W.QPushButton(tr("Prepare no-drawing diagnostic instead…"));passive.clicked.connect(self.prepare_passive_overlay_probe);layout.addWidget(passive)
-        self.actions.addWidget(box)
+        # Status and diagnostic context are already in Session activity.
+        # Only show controls that can actually act on a missing overlay.
+        current=self.session["current"];st=current.get("overlay_status") or {}
+        if st.get("status")!="not_installed":return
+        self.button("Retry selected overlay",lambda:self.prepare_overlay(st["requested"],self.session.get("overlay_heartbeat") is True))
+        prepared=st.get("passive_diagnostic")
+        if prepared:
+            directory=Path(self.folder)/prepared["directory"]
+            if directory.is_dir() and directory.parent==Path(self.folder):
+                self.button("Open prepared no-drawing diagnostic…",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(directory))))
+                return
+        self.button("Prepare no-drawing diagnostic instead…",self.prepare_passive_overlay_probe)
     def prepare_passive_overlay_probe(self):
         if self.busy() or not self.session or self.session["phase"]!="test":return
         if W.QMessageBox.question(self,tr("Separate startup diagnostic"),tr("Prepare a separate diagnostic XBE to count a selected startup or presentation call without invoking the GPU, changing resolution, or calling new kernel functions? Test only in an isolated copy. The clean test stays active."))!=W.QMessageBox.Yes:return
@@ -674,8 +664,9 @@ class AutomaticWindow(W.QMainWindow):
     def patch_visual(self):
         from .patch_summary_ui import panel
         try:
-            widget=panel(self.folder,self.session,self)
-            if widget:self.actions.addWidget(widget)
+            widget=panel(self.folder,self.session,self,compact=True)
+            if widget:
+                widget.setMaximumWidth(420);self.actions.addWidget(widget,0,C.Qt.AlignLeft)
         except (OSError,ValueError,KeyError,TypeError):
             note=W.QLabel("Patch details unavailable for this saved test.");self.actions.addWidget(note)
     def section_heading(self,text):

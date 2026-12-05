@@ -101,8 +101,11 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     folder,s=P.create(tmp_path/"sessions",source,HW)
     w=UI.AutomaticWindow(str(tmp_path/"kb.json"),resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
     w.resume_session(folder)
-    assert "original" in w.title.text().lower()
+    assert w.title.text()=="Configure prerequisites and begin"
     assert w.online_warning.isHidden()
+    w.analysis_started(P.begin_analysis(folder,w.session))
+    assert "original" in w.title.text().lower()
+    assert not w.session["reports"]
     # The UI's result action schedules automatic generation, not a recipe dialog.
     monkeypatch.setattr(w,"advance",lambda:None)
     w.record("works")
@@ -112,7 +115,8 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     w.advanced_result((s,None))
     assert w.session["phase"]=="test" and "ready" in w.title.text().lower()
     assert not w.online_warning.isHidden()
-    assert "Insignia" in w.online_warning.text() and "everyone" in w.online_warning.text()
+    assert "Insignia" in w.online_warning.toolTip() and "everyone" in w.online_warning.toolTip()
+    assert "Insignia" in w.activity.toPlainText()
     assert not w.findChildren(W.QTabWidget)
     w.close()
 
