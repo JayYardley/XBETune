@@ -8,6 +8,7 @@ import tempfile
 from threading import Thread
 
 from .xemu_runner import config_text
+from .process_utils import quiet_process_kwargs
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ def launch_private(executable, disc, firmware, ram=64):
     config = context.__enter__()
     try:
         process = subprocess.Popen([str(exe), "-config_path", str(config),
-                                    "-dvd_path", str(image), "-snapshot", "-nic", "none"])
+                                    "-dvd_path", str(image), "-snapshot", "-nic", "none"], **quiet_process_kwargs())
     except BaseException:
         context.__exit__(None, None, None)
         raise
