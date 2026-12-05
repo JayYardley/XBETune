@@ -144,6 +144,8 @@ class AutomaticWindow(W.QMainWindow):
         from .xemu_firmware_ui import configure_firmware
         menu.addAction(tr("xemu testing setup…"),lambda:configure_firmware(self))
         menu.addAction(tr("Real Xbox runtime debugger…"),self.open_hardware_debugger)
+        from .app_updates_ui import show_updates
+        menu.addAction(tr("Application updates…"),lambda:show_updates(self,"XBETune-Debug",central=True))
         menu.addAction(tr("Testing tools…"),lambda:ToolDialog(self).exec());menu.addAction(tr("Test output folder…"),self.choose_storage)
         menu.addAction(tr("Resume saved test…"),self.pick_session);menu.addAction(tr("Advanced research tools…"),self.open_advanced)
         menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))

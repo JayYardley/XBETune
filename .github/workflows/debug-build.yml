@@ -237,12 +237,12 @@ jobs:
           Copy-Item 'docs/TESTING.md' 'dist/XBETune-Debug/TESTING.md' -Force
           python -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
-          python scripts/package_portable.py --dist dist
-          if ($LASTEXITCODE -ne 0) { throw 'Combined portable ZIP failed validation' }
+          python scripts/package_portable.py --split dist
+          if ($LASTEXITCODE -ne 0) { throw 'Separate portable ZIPs failed validation' }
       - uses: actions/upload-artifact@v5
         with:
-          name: XBETune-Debug-windows-x64
-          path: dist/XBETune-Debug-windows-x64.zip
+          name: XBETune-Windows-packages
+          path: dist/*-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -273,7 +273,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          name: XBETune-Debug-windows-x64
+          name: XBETune-Windows-packages
           path: ${{ runner.temp }}/xbetune-release
       - name: Publish prerelease
         shell: bash
@@ -282,25 +282,25 @@ jobs:
         run: |
           ASSET="$RUNNER_TEMP/xbetune-release/XBETune-Debug-windows-x64.zip"
           set -euo pipefail
-          test -s "$ASSET"
-          python3 scripts/package_portable.py --verify "$ASSET"
-          unzip -tq "$ASSET"
-          unzip -p "$ASSET" XBETune-Debug/BUILD-IDENTITY.json | jq -e --arg sha "$GITHUB_SHA" '.commit == $sha and .development_revision > 0 and .physical_xbox_verified == false'
-          (cd "$(dirname "$ASSET")" && sha256sum "$(basename "$ASSET")" > SHA256SUMS.txt)
+          DIR="$(dirname "$ASSET")"
+          DIAG="$DIR/diag-overlay-patcher-windows-x64.zip"
+          INI="$DIR/xbetune-ini-editor-windows-x64.zip"
+          python3 scripts/package_portable.py --release-index "$DIR" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          (cd "$DIR" && sha256sum *-windows-x64.zip XBETune-updates.json > SHA256SUMS.txt)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to overwrite."; exit 1
           fi
           if [[ "$RELEASE_TAG" == 'v0.6.2-beta.11.2' ]]; then
             grep -Fx '__version__ = "0.6.2-beta.11.2"' xbetune/__init__.py
             test -s docs/BETA-11.2.md
-            gh release create "$RELEASE_TAG" "$ASSET" "$(dirname "$ASSET")/SHA256SUMS.txt" \
+            gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "XBETune Beta 11.2 — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi
-          gh release create "$RELEASE_TAG" "$ASSET" "$(dirname "$ASSET")/SHA256SUMS.txt" \
+          gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "XBETune $RELEASE_TAG" \
-            --notes "Windows x64 portable debug build. One ZIP includes XBETune, the standalone diagnostic overlay patcher, and the standalone INI editor, with their required support files and pinned helpers. Credits: Mulzoffh, Grimdoomer, XbSymbolDatabase/Cxbx-Reloaded, xemu, xdvdfs, xverter, nxdk; see bundled THIRD-PARTY-NOTICES.md. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
+            --notes "Windows x64 portable debug build. Three independent portable application ZIPs with in-app update support and a verified release index. Download only the tools you need. Credits: Mulzoffh, Grimdoomer, XbSymbolDatabase/Cxbx-Reloaded, xemu, xdvdfs, xverter, nxdk; see bundled THIRD-PARTY-NOTICES.md. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
             --prerelease

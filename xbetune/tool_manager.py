@@ -28,7 +28,13 @@ def portable_root():
 def fallback_root():
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()/".xbetune")/"XBETune"/"tools"
 
-def roots():return tuple(dict.fromkeys((portable_root(),fallback_root())))
+def roots():
+    # Managed app versions must share a persistent download cache rather
+    # than downloading the same external tools for each update.
+    from .app_updates import root_dir
+    portable=portable_root();fallback=fallback_root()
+    if root_dir().resolve() in portable.resolve().parents:return (fallback,portable)
+    return tuple(dict.fromkeys((portable,fallback)))
 
 def install_root():
     errors=[]

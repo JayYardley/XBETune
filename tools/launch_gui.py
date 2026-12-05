@@ -43,6 +43,9 @@ def _self_test() -> None:
 
 def main() -> None:
     freeze_support()
+    from xbetune.app_updates import redirect
+    if redirect("XBETune-Debug"):return
+    if "--no-update-redirect" in sys.argv:sys.argv.remove("--no-update-redirect")
     if "--verify-tool-downloads" in sys.argv:
         from xbetune import tool_manager as tm,xemu_hdd
         import json

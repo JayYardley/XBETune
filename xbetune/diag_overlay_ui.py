@@ -25,6 +25,8 @@ class OverlayWindow(W.QWidget):
         super().__init__();self.worker=None;self.setWindowTitle("XBETune — Diagnostic Overlay Patcher");self.resize(640,520);self.setAcceptDrops(True)
         layout=W.QVBoxLayout(self)
         title=W.QLabel(tr("Diagnostic overlay patcher"));font=title.font();font.setPointSize(18);font.setBold(True);title.setFont(font);layout.addWidget(title)
+        from .app_updates_ui import show_updates
+        updates=W.QPushButton(tr("Check for updates…"));updates.clicked.connect(lambda:show_updates(self,"diag-overlay-patcher"));layout.addWidget(updates)
         desc=W.QLabel(tr("Open any stock or previously patched XBE. Check compatibility or create an isolated overlay copy. No HD testing session required."));desc.setWordWrap(True);layout.addWidget(desc)
         row=W.QHBoxLayout();self.path=W.QLineEdit();self.path.setPlaceholderText(tr("Drop an XBE here or browse…"));row.addWidget(self.path)
         browse=W.QPushButton(tr("Browse…"));browse.clicked.connect(self.browse);row.addWidget(browse);layout.addLayout(row)

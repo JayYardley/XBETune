@@ -37,7 +37,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or !$commit) { $commit = 'unknown' }
     py -3.11 -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $commit --local
     if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
-    py -3.11 scripts/package_portable.py --dist dist
-    if ($LASTEXITCODE -ne 0) { throw 'Combined portable ZIP failed validation' }
+    py -3.11 scripts/package_portable.py --split dist
+    if ($LASTEXITCODE -ne 0) { throw 'Separate portable ZIPs failed validation' }
     Write-Host 'Debug package: dist/XBETune-Debug-windows-x64.zip'
 } finally { Pop-Location }

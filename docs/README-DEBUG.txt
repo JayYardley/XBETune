@@ -3,8 +3,8 @@ XBETune Beta 11.2 (0.6.2-beta.11.2) - Windows x64
 
 1. Extract ALL files from XBETune-Debug-windows-x64.zip.
 2. Open the XBETune-Debug folder and double-click XBETune-Debug.exe.
-   The same ZIP includes diag-overlay-patcher and xbetune-ini-editor folders.
-   Keep each application's entire folder intact.
+   Optional tools have their own ZIPs. Settings > Application updates installs
+   or updates individual applications. Keep each application's folder intact.
 3. Open your original complete game folder or supported disc image in Automatic game testing.
 4. Confirm the hardware profile and test the original before testing generated outputs.
 5. Record the result in the guided session. Preserve the original and working outputs.
@@ -44,7 +44,7 @@ Grimdoomer — for their tool XboxImageXploder.
 https://github.com/grimdoomer/XboxImageXploder
 Original authorship remains with the respective creators.
 
-Included standalone tools:
+Separately downloadable standalone tools:
 - diag-overlay-patcher/diag-overlay-patcher.exe: separate overlay preparation.
 - xbetune-ini-editor/xbetune-ini-editor.exe: edit existing XBETune INI settings
   and save with a backup. No XBE edits.
