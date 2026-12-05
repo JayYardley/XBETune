@@ -333,3 +333,38 @@ def test_enhanced_sd_origin_keeps_output_and_resizes_paired_scene():
         assert not E.preflight(x,r,c)
         assert E.preflight(x,r,replace(c,recipes=c.recipes[:-1]))
     assert not E.candidates(x,r,native=True,scene=(640,480))
+
+
+def test_hybrid_original_output_ui_draw_is_independent():
+    from xbetune import sd_composite_experiment as E
+    from dataclasses import replace
+    x,r=native_sd_fixture(True)
+    ins=r.disasm_function(0x10000)
+    symbols={s.base:va for va,s in r.symbols.items()}
+    ins=ins[:-2];va=ins[-1][0]+ins[-1][1]
+    ops=[]
+    def call(name,*args):
+        ops.extend(("push",a) for a in reversed(args));ops.append(("call",hex(symbols[name])))
+    call("D3DDevice_SetTexture","0","0")
+    call("D3DDevice_SetVertexShader","0x44")
+    call("D3DDevice_DrawVerticesUP","6","4","0x22200","20")
+    call("D3DDevice_Swap","0")
+    for m,o in ops:
+        ins.append((va,5,m,o));va+=5
+    r.funcs[0x10000]=S(size=va-0x10000,calls=[(a,int(o,16)) for a,_,m,o in ins if m=="call"])
+    r.disasm_function=lambda _:ins
+    r.xrefs[0x22200]=[a for a,_,m,o in ins if m=="push" and o=="0x22200"]
+    raw=b"".join(struct.pack("<4fI",a,b,0.,1.,0xffffffff) for a,b in ((20,20),(120,20),(20,80),(120,80)))
+    old=x.read_va
+    x.read_va=lambda a,n:raw[a-0x22200:a-0x22200+n] if 0x22200<=a and a+n<=0x22250 else old(a,n)
+    assert not T.scan(x,r)["counts"]["explicit_viewport_composite"]
+    assert T.scan(x,r,hybrid=True)["counts"]["hybrid_viewport_composite"]==1
+    c=E.candidates(x,r,native=True,scene=(1152,648),hybrid=True)[0]
+    assert c.key.startswith(E.HYBRID_PREFIX) and not E.preflight(x,r,c)
+    edits={v.va:v for v in c.recipes}
+    assert struct.unpack("<f",edits[0x22200].new)[0]==190.
+    assert struct.unpack("<f",edits[0x22204].new)[0]==30.
+    assert not any(0x22200<=v.va<0x22250 and (v.va-0x22200)%20 not in (0,4) for v in c.recipes)
+    assert E.preflight(x,r,replace(c,recipes=c.recipes[:-1]))
+    r.xrefs[0x22200].append(0x70000)
+    assert not E.candidates(x,r,native=True,scene=(1152,648),hybrid=True)

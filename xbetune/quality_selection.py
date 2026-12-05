@@ -6,6 +6,7 @@ is a separate fallback, not live adaptive or hybrid UI. Scaling stays last.
 def hypothesis(stage,recipes=()):
     names=[stage]+[str(getattr(r,"group","") or "") for r in recipes]+[str(getattr(r,"id","") or "") for r in recipes]
     if any(n.startswith("research-sd-composite-") for n in names):return "scaled_output"
+    if any(n.startswith("research-hybrid-composite-") for n in names):return "hybrid"
     if any(n.startswith(("research-enhanced-composite-","internal-composite-","research-memory-recovery-composite-")) for n in names):return "enhanced_internal_scaled"
     if any(n.startswith("research-native-composite-") for n in names):return "native_composite"
     if any(n.startswith("research-native-mode-") for n in names):return "native_mode"
@@ -13,13 +14,13 @@ def hypothesis(stage,recipes=()):
 
 def fallback_tier(candidate):
     h=hypothesis(candidate.stage,getattr(candidate.value,"recipes",()) if candidate.kind=="generated" else ())
-    return {"enhanced_internal_scaled":1,"scaled_output":2}.get(h,0)
+    return {"hybrid":1,"enhanced_internal_scaled":2,"scaled_output":3}.get(h,0)
 
 def allowed(candidate,session):
-    return fallback_tier(candidate)!=2 or session.get("allow_scaled_output") is True
+    return fallback_tier(candidate)!=3 or session.get("allow_scaled_output") is True
 
 def report_fields(manifest):
     h=manifest.get("rendering_hypothesis")
-    if h not in ("scaled_output","enhanced_internal_scaled","native_composite","native_mode","unclassified"):return {}
+    if h not in ("scaled_output","enhanced_internal_scaled","hybrid","native_composite","native_mode","unclassified"):return {}
     # Intentionally no observed raster values based on static patch recipes.
     return {"rendering_hypothesis":h,"native_raster_verified":False}

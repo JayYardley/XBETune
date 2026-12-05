@@ -75,14 +75,19 @@ def inventory(x,res):
                   if all(type(f.data.get(k))==int and 1<=f.data[k]<=4096 for k in ("width","height"))})
     sd=[list(s) for s in sizes if s[1]<=576];hd_sizes=[list(s) for s in sizes if s[1]>=720]
     composite=composite_scan(x,res);scaling=scale_scan(x,res)
+    hybrid=composite_scan(x,res,hybrid=True)
     known_sd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"][1]<=576]
     known_hd=[r for r in composite["rows"] if r["kind"]=="explicit_viewport_composite" and r["output_dimensions"]==[1280,720]]
     direct,direct_truncated=direct_backbuffer_leads(x,res)
-    truncated=len(findings)>LIMIT or direct_truncated or composite["truncated"] or scaling["truncated"]
+    truncated=len(findings)>LIMIT or direct_truncated or composite["truncated"] or scaling["truncated"] or hybrid["truncated"]
     from .graphics_contracts import inventory as contract_inventory,strategy_policy
     from .surface_budget import presentation
     from .tile_budget import presentation_scenario
     policy=strategy_policy()
+    contracts=contract_inventory(res)
+    from .effective_state import inventory as state_inventory
+    from .adaptive_controller import capability as adaptive_capability
+    state=state_inventory(contracts)
     budgets=[{"dimensions":[f.data.get("width"),f.data.get("height")],
               **presentation({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")}),
               "tiled_scenario":presentation_scenario({**f.data.get("fields",{}),"width":f.data.get("width"),"height":f.data.get("height")})}
@@ -111,7 +116,8 @@ def inventory(x,res):
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
             lifecycle[label]={"eligible_for_review":False,"reason":str(exc)[:240],"guest_verified":False}
     return {"frame_lifecycle":lifecycle,"direct_scene_injection":injection,
-            "quality_policy":policy,"graphics_contracts":contract_inventory(res),
+            "quality_policy":policy,"graphics_contracts":contracts,"effective_state":state,
+            "adaptive_capability":adaptive_capability(),"hybrid_composite_leads":hybrid["counts"].get("hybrid_viewport_composite",0),
             "nominal_presentation_budgets":budgets,"schema":"xbetune-output-strategies-v1","source_sd_dimensions":sd,"source_hd_dimensions":hd_sizes,
             "native_hd_conversion_lead":bool(sd or hd_sizes),"sd_composite_leads":len(known_sd),"hd_composite_leads":len(known_hd),
             "explicit_backbuffer_draw_leads":direct,"existing_scale_calls":scaling["counts"]["scale_calls"],

@@ -63,9 +63,26 @@ def geometry(x,va,count,stride,primitive,output,texture=None):
                 "texel_uv_literals":uv!=(1.,1.),"vertex_va":va,"uv_extent":list(uv)}
     return None
 
-def scan(x,res):
+def hud_geometry(x,va,count,stride,primitive,output):
+    """Separate immutable XYZRHW|DIFFUSE rectangle, not an arbitrary UI mesh."""
+    if count!=4 or stride!=20 or primitive!=6 or not output or type(va)!=int:return None
+    sec=x.section_of_va(va)
+    if not sec or sec.executable or sec.writable or not sec.flags&2 or va+80>sec.vaddr+min(sec.vsize,sec.raw_size):return None
+    raw=x.read_va(va,80)
+    if raw is None or len(raw)!=80:return None
+    vs=list(struct.iter_unpack("<4fI",raw))
+    if not all(all(math.isfinite(v) for v in row[:4]) and 0<=row[2]<=1 and row[3]==1 for row in vs):return None
+    xs=sorted({v[0] for v in vs});ys=sorted({v[1] for v in vs})
+    if len(xs)!=2 or len(ys)!=2 or {v[:2] for v in vs}!={(a,b) for a in xs for b in ys}:return None
+    if not (0<=xs[0]<xs[1]<=output[0] and 0<=ys[0]<ys[1]<=output[1]):return None
+    if vs[1][0]==vs[2][0] or vs[1][1]==vs[2][1]:return None
+    if xs[1]-xs[0]>=output[0] and ys[1]-ys[0]>=output[1]:return None
+    return {"vertex_va":va,"rect":[xs[0],ys[0],xs[1],ys[1]],"stride":20,"count":4}
+
+def scan(x,res,*,hybrid=False):
     if getattr(res,"xbe",None) is None or res.xbe.sha256()!=x.sha256():raise ValueError("Analysis identity mismatch")
     funcs=getattr(res,"funcs",{});counts=Counter(dict.fromkeys(KEYS,0));rows=[];truncated=False;total=0
+    if hybrid:counts["hybrid_viewport_composite"]=0
     if not isinstance(funcs,dict) or not callable(getattr(res,"disasm_function",None)):
         return {"counts":dict(counts),"rows":[],"truncated":True,"resize_authorized":False}
     output={ (f.data.get("width"),f.data.get("height")) for f in getattr(res,"findings",())
@@ -87,10 +104,11 @@ def scan(x,res):
         joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
         regs={};slots={};args=[];arg_sites=[];arg_addrs=[];textures={};rendered=set();stores={};bound=None;sample=None;quad=None;fvf=None;pixel=None;prev=None
         view=None;inner={};depths={};depth_binding=None;depth_null=False;region_start=None
+        hud_phase=0;hud=None
         def reset():
-            nonlocal bound,sample,quad,fvf,pixel,view,depth_binding,depth_null,region_start
+            nonlocal bound,sample,quad,fvf,pixel,view,depth_binding,depth_null,region_start,hud_phase,hud
             regs.clear();slots.clear();args.clear();arg_sites.clear();arg_addrs.clear();textures.clear();rendered.clear();stores.clear();inner.clear();depths.clear()
-            bound=sample=quad=fvf=pixel=view=region_start=depth_binding=None;depth_null=False
+            bound=sample=quad=fvf=pixel=view=region_start=depth_binding=None;depth_null=False;hud_phase=0;hud=None
         def val(o):
             if o in ("eax","ebx","ecx","edx","esi","edi"):return regs.get(o)
             v=parse_imm(o)
@@ -102,6 +120,7 @@ def scan(x,res):
             if (prev is not None and prev!=va) or va in joins:reset()
             prev=va+n;p=split_ops(o)
             if m=="nop":continue
+            if hud_phase and m not in ("push","call"):reset();continue
             if m=="mov" and len(p)==2 and not args:
                 dst,src=p;v=val(src)
                 if dst in ("eax","ebx","ecx","edx","esi","edi"):
@@ -128,6 +147,18 @@ def scan(x,res):
             a=list(reversed(args));sites=list(reversed(arg_sites));start=arg_addrs[0] if arg_addrs else va
             args.clear();arg_sites.clear();arg_addrs.clear();regs.clear()
             current_stores=stores.copy();stores.clear()
+            # Strict original UI sequence after scene composite. No extra GPU calls.
+            if hybrid and hud_phase:
+                if hud_phase==1 and name=="D3DDevice_SetVertexShader" and imm(a[0])==0x44:
+                    hud_phase=2;continue
+                if hud_phase==2 and name=="D3DDevice_DrawVerticesUP":
+                    prim,count,ptr,stride=map(imm,a)
+                    hud=hud_geometry(x,ptr,count,stride,prim,output)
+                    if hud is not None:hud={**hud,"draw_call":va};hud_phase=3;continue
+                if hud_phase!=3 or name not in ("D3DDevice_Present","D3DDevice_Swap"):
+                    reset();continue
+            if hybrid and name=="D3DDevice_SetTexture" and quad and quad[1] is not None and sample and pixel==0 and imm(a[0])==0 and imm(a[1])==0:
+                hud_phase=1;continue
             if name=="D3DDevice_CreateTexture":
                 w,h,levels,usage,fmt,pool=map(imm,a[:6]);out=absolute_out(x,a[6])
                 if (type(w)!=int or type(h)!=int or not 1<=w<=4096 or not 1<=h<=4096
@@ -199,10 +230,10 @@ def scan(x,res):
                             depth=draw["depth"]
                             known_depth=(draw["depth_null"] and not depths) or (depth is not None and len(depths)==1 and depth["dimensions"]==list(textures[origin][:2]) and all(depth["creation_sites"]))
                             if known_depth and iv and iv["dimensions"]==list(textures[origin][:2]) and all(info["creation_sites"]):
-                                emit("explicit_viewport_composite",fn,va,origin=origin,creation_sites=info["creation_sites"],
+                                emit("hybrid_viewport_composite" if hud_phase==3 else "explicit_viewport_composite",fn,va,origin=origin,creation_sites=info["creation_sites"],
                                     internal_viewport=iv,output_viewport=view,handle_slots=sorted(slots),
                                     region_start=region_start,output_dimensions=list(output),dimensions=list(textures[origin][:2]),format=textures[origin][2],
-                                    geometry=quad[1],draw_call=quad[0],depth=depth)
+                                    geometry=quad[1],draw_call=quad[0],depth=depth,**({"hud_geometry":hud} if hud_phase==3 else {}))
                 reset()
     return {"counts":dict(counts),"rows":rows,"truncated":truncated,"resize_authorized":False,
             "interpretation":"Conditional texture/level-zero view identity and literal geometry only; successful rendering, sampler semantics, native scaling and physical savings are unverified."}

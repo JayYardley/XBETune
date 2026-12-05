@@ -141,16 +141,16 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False):
         f=ratios[0];const=f.data.get("const") or {};va=const.get("va");bits=const.get("bits")
         if type(va)!=int or type(bits)!=int or not 0<=bits<=0xffffffff or f.data.get("shared"):return None
         if not _related(res,d.func_va,f.func_va):return None
-        old=struct.pack("<I",bits);value=struct.unpack("<f",old)[0]
+        ratio_bytes=struct.pack("<I",bits);value=struct.unpack("<f",ratio_bytes)[0]
         rep=f.data.get("representation")
         if rep not in ("aspect","inverse_aspect"):return None
         expected_ratio=4/3 if rep=="aspect" else 3/4
-        if abs(value-expected_ratio)>1e-5 or x.read_va(va,4)!=old:return None
+        if abs(value-expected_ratio)>1e-5 or x.read_va(va,4)!=ratio_bytes:return None
         sec=x.section_of_va(va)
         if not sec or sec.executable or not sec.flags&2 or va+4>sec.vaddr+min(sec.vsize,sec.raw_size) or overlaps([(va,va+4)],spans):return None
         group+="-projection"
         for i,r in enumerate(recipes):r.id=group+"-"+str(i);r.group=group
-        recipes.append(Recipe(group+"-ratio","Linked horizontal projection ratio",va,old,struct.pack("<f",16/9 if rep=="aspect" else 9/16),category="native mode hypothesis",group=group,confidence="probable"))
+        recipes.append(Recipe(group+"-ratio","Linked horizontal projection ratio",va,ratio_bytes,struct.pack("<f",16/9 if rep=="aspect" else 9/16),category="native mode hypothesis",group=group,confidence="probable"))
     ids=[r.id for r in recipes]
     for r in recipes:r.depends_on=[i for i in ids if i!=r.id]
     return Experiment(group,"Native-oriented 720p · coordinated display, viewport and projection" if projection else "Native-oriented 720p · coordinated display and viewport",
