@@ -36,7 +36,7 @@ class PipelineWorker(C.QThread):
                     packer=configured("xdvdfs")
                     if session["hardware"].get("environment")=="xemu":packer=packer or self.tool("xdvdfs")
                     result=prepare(folder,session,out,mode=mode,heartbeat=heartbeat,ledger=ledger,
-                        helper=str(settings().value("xploder_path","")),packer=packer,reviewed=True,
+                        helper=str(settings().value("xploder_path","")),packer=packer,reviewed=True,metric_controls=True,
                         progress=self.progress.emit,stopped=self.isInterruptionRequested)
                     self.done.emit(result);return
                 if not eligible(session):raise ValueError("A clean prepared test is required")
@@ -569,8 +569,7 @@ class AutomaticWindow(W.QMainWindow):
         if c.get("deployment",{}).get("backup_local"):
             menu.addAction(tr("Open PC backup folder"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(c["deployment"]["backup_local"])))
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)
-        if not c.get("incremental") or not multi:
-            menu.addAction(tr("Advanced diagnostic controls…"),lambda:self.show_overlay_dialog(multi))
+        menu.addAction(tr("Advanced diagnostic controls…"),lambda:self.show_overlay_dialog(multi))
         button.setMenu(menu);self.actions.addWidget(button)
 
     def show_overlay_dialog(self,multi=False):
@@ -628,7 +627,9 @@ class AutomaticWindow(W.QMainWindow):
         media=result.get("media",{})
         ready=media.get("ready",0)
         message=tr("Test in order: clean, storage-only, runtime-only, combined. The runtime-only executable is the immediate parent for the combined heartbeat.")
-        if ready==4:message+="\n\n"+tr("All four complete game folders or verified test discs are ready.")
+        if media.get("changed_files_ready"):
+            message+="\n\n"+str(media["changed_files_ready"])+"/4 "+tr("changed-file controls ready. They contain executable snapshots and INIs, not standalone games. Preserve original names and use a backed-up working installation; do not launch these folders alone.")
+        elif ready==4:message+="\n\n"+tr("All four complete game folders or verified test discs are ready.")
         else:message+="\n\n"+str(ready)+"/4 "+tr("complete test media ready. Executable-only controls remain available; do not boot a blocked or cancelled control as a complete game.")+"\n"+str(media.get("reason",""))
         if result.get("schema")=="xbetune-multi-diagnostics-export-v1":
             message+="\n\n"+str(result["instrumented"])+tr(" executables instrumented; ")+str(result["retained"])+tr(" retained unchanged.")

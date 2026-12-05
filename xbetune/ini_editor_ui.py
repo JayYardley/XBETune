@@ -31,6 +31,11 @@ class IniWindow(W.QWidget):
         self.mode=W.QComboBox()
         for n,name in enumerate(("Original timing","Correct CPU timing","Firmware already compensates")):self.mode.addItem(tr(name),n)
         form.addRow(tr("CPU timing"),self.mode)
+        self.overlay_group=W.QGroupBox(tr("Diagnostic overlay — restart game to apply"));overlay_layout=W.QVBoxLayout(self.overlay_group)
+        self.overlay_controls={}
+        for key,label in (("overlay_enabled","Enable overlay"),("show_fps","FPS"),("show_memory","Memory"),("show_frame_time","Frame timing and graph"),("show_framebuffer","Framebuffer estimate"),("show_allocator_failures","Allocator failures"),("show_debugger_status","Debugger connection indicator")):
+            field=W.QCheckBox(tr(label));self.overlay_controls[key]=field;overlay_layout.addWidget(field);field.toggled.connect(self.edited)
+        form.addRow(self.overlay_group);self.overlay_group.hide()
         self.all=W.QPushButton(tr("Apply to every XBE"));self.all.clicked.connect(self.apply_all);form.addRow(self.all)
         self.stack.addWidget(hw)
         diag=W.QWidget();dl=W.QVBoxLayout(diag);self.enabled=W.QCheckBox(tr("Enable diagnostic runtime probe"));dl.addWidget(self.enabled);dl.addStretch();self.stack.addWidget(diag)
@@ -61,13 +66,16 @@ class IniWindow(W.QWidget):
             self.member.addItem(label,name)
         self.file.setText(str(self.path));self.loading=False;self.dirty=False;self.changed_fields=False
         self.editor.setEnabled(True);self.save_btn.setEnabled(True);self.copy_btn.setEnabled(True);self.switch()
-        self.status.setText(tr("Ready. Save creates a backup of the original INI.")+(" "+tr("Warning: exceeds current 16 KiB guest reader capacity.") if len(doc.raw)>I.CURRENT_READER_BYTES else ""));return True
+        self.status.setText(tr("Ready. Save creates a backup of the original INI.")+(" "+tr("Warning: exceeds current 16 KiB guest reader capacity.") if len(doc.raw)>doc.reader_limit() else ""));return True
     def hardware_values(self):
         return H.validate({"cpu_hz":round(self.cpu.value()*1000000),"gpu_hz":round(self.gpu.value()*1000000),"ram_mb":self.ram.currentData(),"timing_mode":self.mode.currentData()})
     def stage(self):
         if self.active is None or not self.changed_fields:return True
         try:
-            if self.doc.members[self.active]["kind"]=="hardware":self.doc.set_hardware(self.active,self.hardware_values())
+            if self.doc.members[self.active]["kind"]=="hardware":
+                self.doc.set_hardware(self.active,self.hardware_values())
+                keys=self.doc.members[self.active].get("overlay_controls",())
+                if keys:self.doc.set_overlay(self.active,{k:int(self.overlay_controls[k].isChecked()) for k in keys})
             else:self.doc.set_diagnostic(self.active,int(self.enabled.isChecked()))
             self.changed_fields=False;return True
         except ValueError as exc:self.status.setText(str(exc));return False
@@ -83,6 +91,10 @@ class IniWindow(W.QWidget):
         self.active=name;meta=self.doc.members[name];self.loading=True
         if meta["kind"]=="hardware":
             self.stack.setCurrentIndex(0);self.preset.setCurrentIndex(0);self.show_values(self.doc.hardware(name))
+            keys=meta.get("overlay_controls",());self.overlay_group.setVisible(bool(keys))
+            values=self.doc.overlay_values(name) if keys else {}
+            for key,control in self.overlay_controls.items():
+                control.setVisible(key in keys);control.setChecked(bool(values.get(key,0)))
             self.note.setText(tr("Runtime hardware consumer: ")+meta["consumer"]+". "+I.binding_status(self.path.parent,name,meta,self.path.name)+". "+tr("These settings only affect patches with a matching installed consumer.")+(" "+tr("Invalid profile: showing stock fallback.") if self.doc.hardware_status(name)=="stock_fallback" and name not in self.doc.pending else ""))
         else:
             self.stack.setCurrentIndex(1);self.enabled.setChecked(str(self.doc.pending.get(name,{}).get("enabled",self.doc.values(name)["enabled"]))=="1")
@@ -96,6 +108,7 @@ class IniWindow(W.QWidget):
             self.loading=True;self.show_values({**current,**values});self.loading=False;self.changed_fields=True;self.dirty=True
     def apply_all(self):
         try:
+            if not self.stage():return
             values=self.hardware_values()
             if W.QMessageBox.question(self,tr("Apply to all"),tr("Use these hardware settings for every editable XBE?"),W.QMessageBox.Yes|W.QMessageBox.No,W.QMessageBox.No)!=W.QMessageBox.Yes:return
             for name,meta in self.doc.members.items():

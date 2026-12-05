@@ -28,26 +28,39 @@ def merge_ini(records):
         if q.defaults() or q.sections()!=[key] or key in p:
             raise PatchError("Duplicate or unexpected runtime INI section")
         values=H.read_values(data,key)
-        if q[key].get("runtime_consumer")!="standard_debug_stream_v2":
+        consumer=q[key].get("runtime_consumer")
+        if consumer not in ("standard_debug_stream_v2","standard_debug_overlay_v3","standard_debug_metrics_v4"):
             raise PatchError("Unexpected runtime consumer")
-        p[key]={**{k:str(v) for k,v in values.items()},"runtime_consumer":"standard_debug_stream_v2"}
+        fields={k:str(v) for k,v in values.items()}
+        if consumer in ("standard_debug_overlay_v3","standard_debug_metrics_v4"):
+            flag=q[key].get("overlay_enabled")
+            if flag not in ("0","1"):raise PatchError("Invalid scoped overlay flag")
+            fields["overlay_enabled"]=flag
+        if consumer=="standard_debug_metrics_v4":
+            from .overlay_metrics import parse_fields
+            fields.update({k:str(v) for k,v in parse_fields(q[key]).items()})
+        fields["runtime_consumer"]=consumer;p[key]=fields
     buf=io.StringIO();p.write(buf);raw=buf.getvalue().encode("ascii")
     if not records or len(raw)>256*1024 or any(len(line)>4096 for line in raw.splitlines()):
         raise PatchError("Merged runtime INI exceeds supported reader bounds")
     for data,d in records:
         if H.read_values(raw,d["section"])!=H.read_values(data,d["section"]):
             raise PatchError("Merged runtime profile differs")
+        q=C.parser();q.optionxform=str;q.read_string(data.decode("ascii"))
+        for k in ("overlay_enabled",*__import__("xbetune.overlay_metrics",fromlist=["KEYS"]).KEYS):
+            if q[d["section"]].get(k)!=p[d["section"]].get(k):raise PatchError("Merged overlay setting differs")
     return raw
 
 def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helper=None,
-            packer="",reviewed=False,progress=lambda t:None,stopped=lambda:False):
+            packer="",reviewed=False,progress=lambda t:None,stopped=lambda:False,metric_controls=False):
     if reviewed is not True or not A.confirmed_baseline(session) or session.get("phase")!="test":
         raise PatchError("Reviewed diagnostic preparation requires a confirmed clean game test")
     folder=Path(folder).resolve();out=Path(out)
     if out.parent.resolve()!=folder or not out.name.startswith("diagnostic-controls-") or out.exists() or out.is_symlink():
         raise PatchError("Choose a new isolated diagnostic directory")
     _,manifest=M.verify(folder,session)
-    if manifest.get("incremental"):raise PatchError("Linked diagnostic media needs a separate complete game; this test contains only changed files and executable snapshots")
+    sparse=bool(manifest.get("incremental"))
+    if sparse and session["hardware"].get("environment")!="original_xbox":raise PatchError("Sparse linked diagnostics require the installed original Xbox game")
     clean_root=folder/session["current"]["directory"]/"game"
     paths=_safe_tree(clean_root)
     rows=manifest["members"]
@@ -73,7 +86,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             try:
                 v=S.export_reviewed(src,control,relative_xbe=rel,ini_name=ini_name,mode=mode,
                     heartbeat=heartbeat,ledger=ledger,helper=helper,hardware=hardware,
-                    reviewed=True,progress=progress,stopped=stopped)
+                    reviewed=True,progress=progress,stopped=stopped,ini_overlay=metric_controls,metric_controls=metric_controls)
             except (PatchError,ValueError) as exc:
                 if stopped():raise PatchError("Cancelled")
                 record["reason"]=str(exc)[:1000];results.append(record);continue
@@ -87,6 +100,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             data=C.verify(control/"combined",{"name":ini_name,"sha256":m["ini_sha256"]})
             records.append((data,m["configuration"]))
             record.update(status="instrumented",ledger=v["ledger"],reason=v.get("ledger_unavailable_reason") or "",
+                          ini_overlay_control=bool(v.get("ini_overlay_control")),metric_controls=bool(v.get("metric_controls")),
                           controls={stage:e[key] for stage,key in zip(STAGES,KEYS)})
             results.append(record);prepared[rel]=(control,e)
         if not prepared:
@@ -139,7 +153,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
                 (directory/ini_name).write_bytes(raw);C.copy(directory,game,cfg)
             if base_cfg.get("name"):C.verify(game,base_cfg)
             require_copy(game,clean_root,changed_executables={r["path"].casefold() for r in stage_rows if r["path"] in prepared and stage!="clean"})
-            output="game";status="ready"
+            output="game";status="changed_files_ready" if sparse else "ready"
             if session["hardware"].get("environment")=="xemu":
                 try:
                     if not packer:raise PatchError("Verified xdvdfs packer required")
@@ -157,7 +171,7 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
         result={"schema":"xbetune-multi-diagnostics-v1","parent_bundle_sha256":session["current"]["sha256"],
                 "session_id":session.get("id"),"hardware":session["hardware"],
                 "members":results,"missing_targets":manifest.get("missing_targets",[]),
-                "configuration":cfg,"controls":controls,"guest_verified":False,
+                "configuration":cfg,"controls":controls,"guest_verified":False,"changed_files_only":sparse,
                 "max_added_bytes_per_instrumented_xbe":32768,"aggregate_reserved_bytes":32768*len(prepared)}
         A.atomic(root/"multi-diagnostics.json",result)
         out.mkdir()
@@ -167,5 +181,5 @@ def prepare(folder,session,out,*,mode="basic",heartbeat=False,ledger=False,helpe
             shutil.rmtree(out);raise
     return {"schema":"xbetune-multi-diagnostics-export-v1","output_directory":str(out),
             "instrumented":len(prepared),"retained":len(rows)-len(prepared),"members":results,
-            "media":{"ready":sum(r["status"]=="ready" for r in controls),"controls":controls},
-            "guest_verified":False}
+            "media":{"ready":sum(r["status"]=="ready" for r in controls),"changed_files_ready":sum(r["status"]=="changed_files_ready" for r in controls),"controls":controls},
+            "ini_overlay_control":any(r.get("ini_overlay_control") for r in results),"metric_controls":any(r.get("metric_controls") for r in results),"guest_verified":False}

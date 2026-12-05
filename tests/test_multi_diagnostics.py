@@ -89,3 +89,15 @@ def test_all_unsupported_retains_inventory_without_creating_game_copies(tmp_path
     assert data["members"][0]["reason"]=="No eligible initialization hook"
     assert not (out/"combined").exists()
     assert exe.read_bytes()==b"clean"
+
+
+def test_merge_v2_and_v4_preserves_exact_member_controls():
+    from xbetune.overlay_metrics import ini_fields,KEYS
+    a=R.descriptor("default.xbe","a"*64,"hardware-profile","xbetune-1.ini")
+    b=R.descriptor("bin/game.xbe","b"*64,"hardware-profile","xbetune-1.ini")
+    data=ini(b,128).replace(b"runtime_consumer=standard_debug_stream_v2\n",(ini_fields(settings={k:int(k!="show_fps") for k in KEYS})+"runtime_consumer=standard_debug_metrics_v4\n").encode())
+    merged=D.merge_ini([(ini(a),a),(data,b)])
+    from xbetune.ini_editor import Document
+    d=Document(merged);assert not d.members[a["section"]]["overlay_controls"]
+    assert d.overlay_values(b["section"])["show_fps"]==0 and d.overlay_values(b["section"])["show_memory"]==1
+    assert d.hardware(b["section"])["ram_mb"]==128

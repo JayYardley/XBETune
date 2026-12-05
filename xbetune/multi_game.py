@@ -224,7 +224,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                 c["media_note"]=f"Graphics-memory experiment {len(recovery.get('attempts',[]))+1}/3. Testing one independent setting reduction. Check the same gameplay and report the result."
         if sparse:
             c.pop("game_folder",None);c["incremental"]=manifest["incremental"]
-            c["media_note"]="Changed files only. Copy them over a separate existing working game folder, preserving their original paths. Restore original XBEs before each independent test. Launch the game normally. Automatic FTP replacement is not enabled for linked executables."
+            c["media_note"]="Changed files only. Copy them over a separate existing working game folder, preserving their original paths. Restore original XBEs before each independent test. Launch the game normally. Optional backed-up FTP replacement is available for linked executables."
         if s["hardware"].get("environment")!="original_xbox":
             if packer:
                 try:c["disc_stamp"]=pack(directory,rows,packer,progress,configuration);c["disc"]="test.iso"

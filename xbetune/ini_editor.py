@@ -7,7 +7,7 @@ No XBE writes, schema migration or session-manifest resealing.
 from pathlib import Path
 import hashlib,os,re,tempfile
 from urllib.parse import unquote
-from . import hardware_config as H
+from . import hardware_config as H,overlay_metrics as M
 from .patch_config import ConfigError,section
 
 from .runtime_config import MAX_INI_BYTES as MAX_BYTES,CURRENT_READER_BYTES
@@ -64,8 +64,14 @@ class Document:
                 # Recognize known four-key schema; allow repair of invalid
                 # values but never insert missing keys or new identities.
                 if all(k in values for k in H.FIELDS):
+                    consumer=values.get("runtime_consumer","unknown")
+                    controls=()
+                    if consumer in ("standard_debug_overlay_v3","standard_debug_metrics_v4") and "overlay_enabled" in values:
+                        controls=("overlay_enabled",)
+                        if consumer=="standard_debug_metrics_v4" and all(k in values for k in M.KEYS):controls+=M.KEYS
+                        elif consumer=="standard_debug_metrics_v4":controls=()
                     self.members[name]={"path":path,"checksum":m[2],"kind":"hardware",
-                        "consumer":values.get("runtime_consumer","unknown")}
+                        "consumer":consumer,"overlay_controls":controls}
             elif m[3]=="diagnostic-config" and "enabled" in values and "relative_ini_json" not in values:
                 self.members[name]={"path":path,"checksum":m[2],"kind":"diagnostic","consumer":"experimental"}
         if not self.members:raise ConfigError("No supported editable XBETune sections found. This version preserves but cannot edit other patch settings.")
@@ -74,7 +80,7 @@ class Document:
         return {k:v for k,(_,v) in self.sections[name].items()}
     def hardware(self,name):
         if self.members[name]["kind"]!="hardware":raise ConfigError("Not a hardware profile.")
-        if name in self.pending:return dict(self.pending[name])
+        if name in self.pending and all(k in self.pending[name] for k in H.FIELDS):return {k:self.pending[name][k] for k in H.FIELDS}
         vals=self.values(name)
         try:
             if any(not re.fullmatch(r"[0-9]{1,10}",vals[k]) for k in H.FIELDS):raise ValueError()
@@ -85,7 +91,20 @@ class Document:
         return resolve(self.raw,name)["source"]
     def set_hardware(self,name,values):
         if self.members[name]["kind"]!="hardware":raise ConfigError("Not a hardware profile.")
-        self.pending[name]=H.validate(values)
+        self.pending.setdefault(name,{}).update(H.validate(values))
+    def overlay_values(self,name):
+        keys=self.members[name].get("overlay_controls",())
+        if not keys:raise ConfigError("No supported overlay controls in this runtime section.")
+        raw={**self.values(name),**self.pending.get(name,{})}
+        return {k:int(str(raw[k])=="1") for k in keys}
+    def set_overlay(self,name,values):
+        keys=self.members[name].get("overlay_controls",())
+        if not keys or set(values)!=set(keys) or any(type(v)!=int or v not in (0,1) for v in values.values()):raise ConfigError("Invalid overlay display settings.")
+        self.pending.setdefault(name,{}).update(values)
+    def reader_limit(self):
+        # A shared INI must obey the smallest installed reader limit.
+        legacy=any(m["kind"]=="diagnostic" or m["consumer"] not in ("not_installed","unknown","standard_debug_stream_v2","standard_debug_overlay_v3","standard_debug_metrics_v4") for m in self.members.values())
+        return CURRENT_READER_BYTES if legacy else MAX_BYTES
     def set_diagnostic(self,name,enabled):
         if self.members[name]["kind"]!="diagnostic" or type(enabled)!=int or enabled not in (0,1):raise ConfigError("Invalid diagnostic setting.")
         self.pending[name]={"enabled":enabled}
@@ -99,8 +118,8 @@ class Document:
                 lines[i]=m[1]+m[2]+m[3]+str(value)+m[5]+line[len(s):]
         data="".join(lines).encode("ascii")
         if len(data)>MAX_BYTES:raise ConfigError("Edited INI exceeds runtime size.")
-        if self.pending and len(data)>CURRENT_READER_BYTES and any(m["kind"]=="diagnostic" or m["consumer"] not in ("not_installed","unknown") for m in self.members.values()):
-            raise ConfigError("Edited INI exceeds the current 16 KiB runtime file-reader capacity.")
+        if self.pending and len(data)>self.reader_limit():
+            raise ConfigError("Edited INI exceeds the current "+str(self.reader_limit()//1024)+" KiB runtime file-reader capacity.")
         return data
 
 def binding_status(root,name,member,ini_name):

@@ -90,3 +90,11 @@ def test_summary_keeps_counter_maxima_not_restart_sums():
     assert b["next_investigation"]=="isolate_surface_dimensions_and_format"
     assert not b["automatic_patch_authorized"]
     with pytest.raises(DebugError):L.update_summary(b,{**r,"patched_sha256":"different"})
+
+
+def test_sparse_control_live_session_preserves_exact_paths(tmp_path,monkeypatch):
+    root,ini,rows=fixture(tmp_path,monkeypatch)
+    index=root/"multi-diagnostics.json";meta=json.loads(index.read_text())
+    meta["changed_files_only"]=True;meta["controls"][0]["status"]="changed_files_ready";index.write_text(json.dumps(meta))
+    s=L.Session(root,r"E:\Games\Test",reviewed=True)
+    result=s.tick(Monitor(r"E:\Games\Test\default.xbe",ini));assert result["target_id"]==rows[0]["target_id"]

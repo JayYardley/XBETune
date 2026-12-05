@@ -53,6 +53,12 @@ def update_summary(previous,record):
             v["max_observed_failed_creations"]=max(v["max_observed_failed_creations"],ledger["failed_creations"])
             peak=ledger["nominal_peak_pixel_bytes"]
             if peak is not None:v["max_observed_nominal_peak_bytes"]=max(v["max_observed_nominal_peak_bytes"] or 0,peak)
+    execution=record.get("overlay_execution")
+    if isinstance(execution,dict):
+        for k in ("hook_entries","draw_attempts","draw_returns"):
+            n=execution.get(k)
+            if type(n)==int and 0<=n<=0xffffffff:v["max_"+k]=max(v.get("max_"+k,0),n)
+        if execution.get("hook_execution_observed") is True:v["execution_confirmed"]=True
     v["latest_sequence"]=record["sequence"]
     v["next_investigation"]=("isolate_surface_dimensions_and_format" if v["max_observed_failed_creations"] else
         "compare_selected_surface_footprint_and_kernel_pages" if v["max_observed_nominal_peak_bytes"] else
@@ -71,7 +77,7 @@ class Session:
         self.bundle_sha=C.hash_value(self.meta["parent_bundle_sha256"])
         rows=self.meta.get("members")
         if not isinstance(rows,list) or not 1<=len(rows)<=MAX_MEMBERS:raise DebugError("Unsupported diagnostic inventory size")
-        combined=next((v for v in self.meta.get("controls",[]) if v["control"]=="combined" and v["status"]=="ready"),None)
+        combined=next((v for v in self.meta.get("controls",[]) if v["control"]=="combined" and (v["status"]=="ready" or v["status"]=="changed_files_ready" and self.meta.get("changed_files_only") is True)),None)
         if not combined:raise DebugError("Combined diagnostic media is not ready")
         self.cfg=self.meta["configuration"]
         self.ini=C.verify(self.root/"combined"/"game",self.cfg)
@@ -106,7 +112,7 @@ class Session:
         mp=base/"combined"/"runtime-probe.json"
         if mp.is_symlink():raise DebugError("Linked runtime manifest")
         m,_,n=load(mp)
-        if (n!=48 or m["source_sha256"]!=row["clean_sha256"] or m["patched_sha256"]!=row["controls"]["combined"]
+        if (n not in (48,52,56) or m["source_sha256"]!=row["clean_sha256"] or m["patched_sha256"]!=row["controls"]["combined"]
             or m["configuration"]["path"]!=rel or m["configuration"]["ini_name"]!=self.cfg["name"]
             or m["ini_sha256"]!=self.cfg["sha256"] or C.verify(mp.parent,self.cfg)!=self.ini):
             raise DebugError("Runtime manifest differs from selected member")
@@ -114,7 +120,7 @@ class Session:
         hb=None
         if Path(str(candidate)+".xbetune-overlay-tool.json").is_file():
             if A.digest(parent)!=row["controls"]["runtime-only"]:raise DebugError("Heartbeat parent differs")
-            hb=ReviewedHeartbeat.from_files(parent,candidate,path,reviewed=True)
+            hb=ReviewedHeartbeat.from_files(parent,candidate,path,reviewed=True,read_only=True)
         probe=Path(str(candidate)+".xbetune-probe.json")
         if probe.is_symlink() or row.get("ledger") and not probe.is_file():raise DebugError("Missing or linked ledger probe")
         return mp,hb,probe
@@ -132,7 +138,7 @@ class Session:
         mp,hb,probe=self.member(row,path) if changed or key not in self.cache else self.cache[key]
         self.cache[key]=(mp,hb,probe)
         m,_,n=load(mp)
-        if (n!=48 or m["source_sha256"]!=row["clean_sha256"] or m["configuration"]["path"]!=row["path"]
+        if (n not in (48,52,56) or m["source_sha256"]!=row["clean_sha256"] or m["configuration"]["path"]!=row["path"]
             or m["configuration"]["ini_name"]!=self.cfg["name"] or m["patched_sha256"]!=row["controls"]["combined"]
             or m["ini_sha256"]!=self.cfg["sha256"] or C.verify(mp.parent,self.cfg)!=self.ini):
             raise DebugError("Local member revision changed")
@@ -143,7 +149,7 @@ class Session:
             if monitor.running_image().casefold()!=key:raise DebugError("Executable switched during observation")
         verify_remote()
         if hb:
-            live=hb.refresh(monitor) if self.heartbeat else hb.observe(monitor)
+            live=hb.refresh(monitor) if self.heartbeat and hb.mailbox is not None else hb.observe(monitor)
         else:
             live={"guest_connected_verified":False}
             runtime=capture(mp,monitor)
@@ -168,7 +174,7 @@ class Session:
                 "individual_compatibility":"unverified","switched":changed,
                 "guest_connected_verified":bool(live.get("guest_connected_verified")),
                 "surface_ledger":clean_ledger(live.get("surface_ledger")),
-                "overlay_telemetry":live.get("overlay_telemetry"),"kernel_memory_context":live.get("kernel_memory_context"),
+                "overlay_telemetry":live.get("overlay_telemetry"),"overlay_execution":live.get("overlay_execution"),"kernel_memory_context":live.get("kernel_memory_context"),
                 "runtime":live.get("runtime")}
         target=self.run_dir/row["target_id"];target.mkdir(exist_ok=True)
         if target.is_symlink():raise DebugError("Linked observation target")

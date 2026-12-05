@@ -70,3 +70,18 @@ def test_baked_descriptor_is_not_execution_proof(tmp_path):
     (tmp_path/"default.xbe").write_bytes(b"XBEH"+encode(descriptor("default.xbe","a"*64,"hardware-profile","xbetune.ini")))
     assert "execution unverified" in I.binding_status(tmp_path,name,m,"xbetune.ini")
     assert "No matching" in I.binding_status(tmp_path,name,m,"xbetune-1.ini")
+
+
+def test_scoped_overlay_edits_preserve_hardware_and_comments():
+    from xbetune.overlay_metrics import ini_fields
+    from xbetune.runtime_config import descriptor
+    names=[descriptor(p,"a"*64,"hardware-profile","xbetune.ini")["section"] for p in ("default.xbe","bin/game.xbe")]
+    raw="; retained\n"+"".join("["+n+"]\n"+"".join(f"{k}={v}\n" for k,v in H.stock().items())+ini_fields()+"runtime_consumer=standard_debug_metrics_v4\n" for n in names)
+    d=I.Document(raw.encode());values=d.overlay_values(names[0]);values["show_fps"]=0
+    d.set_overlay(names[0],values);d.set_hardware(names[0],{**H.stock(),"ram_mb":128})
+    edited=I.Document(d.render());assert edited.overlay_values(names[0])["show_fps"]==0
+    assert edited.overlay_values(names[1])["show_fps"]==1
+    assert edited.hardware(names[0])["ram_mb"]==128 and edited.hardware(names[1])["ram_mb"]==64
+    assert edited.raw.startswith(b"; retained\n")
+    assert d.reader_limit()==I.MAX_BYTES
+    with pytest.raises(C.ConfigError):d.set_overlay(names[0],{"show_fps":0})
