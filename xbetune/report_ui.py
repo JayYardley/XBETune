@@ -185,8 +185,16 @@ def preview_session(parent,records):
     import urllib.parse
     title,body=R.session_issue(records)
     d=W.QDialog(parent);d.setWindowTitle("Share test session");d.resize(660,480);v=W.QVBoxLayout(d)
-    label=W.QLabel(f"{len(records)} test results in one public GitHub report. No game files or local paths are included. Review before submitting.");label.setWordWrap(True);v.addWidget(label)
-    p=W.QPlainTextEdit(body);p.setReadOnly(True);v.addWidget(p)
+    label=W.QLabel(f"{len(records)} locally saved test results. Sharing is optional. A public GitHub draft includes no game files or local paths.");label.setWordWrap(True);v.addWidget(label)
+    tree=W.QTreeWidget();tree.setHeaderLabels(["Test","Result","Target"]);tree.setRootIsDecorated(False)
+    for r in records:
+        target=r.get("target")
+        target_text=" × ".join(str(x) for x in target) if isinstance(target,list) and target else "Original / unspecified"
+        tree.addTopLevelItem(W.QTreeWidgetItem([str(r.get("stage","")).replace("-"," "),str(r.get("outcome","")).replace("_"," "),target_text]))
+    tree.header().setSectionResizeMode(0,W.QHeaderView.Stretch);v.addWidget(tree)
+    raw=W.QPushButton("View exact report JSON…");raw.setCheckable(True);v.addWidget(raw)
+    p=W.QPlainTextEdit(body);p.setReadOnly(True);p.hide();v.addWidget(p)
+    raw.toggled.connect(p.setVisible)
     def open_draft():
         url=R.REPO+"/issues/new?"+urllib.parse.urlencode({"title":title,"body":body})
         if len(url)>7800:

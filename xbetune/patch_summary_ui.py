@@ -1,5 +1,4 @@
 """Compact actual journal/manifest summary; requested output is not measured raster."""
-from collections import Counter
 import json,struct
 from pathlib import Path
 from PySide6 import QtCore as C,QtWidgets as W
@@ -40,12 +39,24 @@ def extract(directory,s):
         if meta and (meta.get("source_sha256")!=src or meta.get("patched_sha256")!=dst):continue
         j=read(str(p)+".xbetune-patch.json")
         rows=[]
-        if j.get("source_sha256")==src and j.get("patched_sha256")==dst:
+        journal_src=src
+        overlay_parent=s.get("overlay_parent")
+        if not multi and isinstance(overlay_parent,dict) and str(c["key"]).startswith("overlay:"):
+            info=meta.get("testing_overlay") or {}
+            if info.get("parent_sha256")==overlay_parent.get("sha256"):
+                journal_src=meta.get("expanded_parent_sha256",overlay_parent["sha256"])
+        if j.get("source_sha256")==journal_src and j.get("patched_sha256")==dst:
             for r in j.get("applied",[])[:4096]:
                 if not isinstance(r,dict) or r.get("category")=="section integrity":continue
                 label=str(r.get("description") or r.get("id") or "Binary edit")[:180]
                 va=r.get("va")
                 rows.append((str(r.get("category") or "binary edit"),label,value(r.get("original"),label),value(r.get("new"),label),hex(va) if type(va)==int else "—"))
+        if not multi and isinstance(overlay_parent,dict) and str(c["key"]).startswith("overlay:") and rows:
+            # The overlay journal starts at the clean or expanded parent.
+            # Show its actual writes plus the clean gameplay journal separately.
+            base=directory.parent/overlay_parent["directory"]
+            parent_groups=extract(base,{**s,"current":overlay_parent,"overlay_parent":None})
+            rows=[r for _,_,rr,_ in parent_groups for r in rr]+rows
         if not rows:
             for opt in (meta.get("options") or meta.get("patch_ids") or fallback.get("patch_ids") or [])[:256]:
                 rows.append(("Recorded option",str(opt)[:180],"—","—","—"))
@@ -60,16 +71,15 @@ def panel(folder,s,parent):
     if not groups:return None
     box=W.QGroupBox("What changed in this test");v=W.QVBoxLayout(box)
     total=sum(len(rows) for _,_,rows,_ in groups)
-    v.addWidget(plain(f"{len(groups)} executable(s) · {total} recorded edits/options · Hardware result not yet verified"))
-    for name,target,rows,h in groups[:4]:
-        v.addWidget(plain(name+(" · requested "+str(target[0])+" × "+str(target[1]) if isinstance(target,list) and len(target)==2 else "")+" · "+h.replace("_"," ")))
-        counts=Counter(r[0] for r in rows)
-        for kind,n in counts.most_common(4):
-            row=W.QHBoxLayout();row.addWidget(plain(kind.replace("-"," ")+": "+str(n)))
-            bar=W.QProgressBar();bar.setRange(0,max(1,len(rows)));bar.setValue(n);bar.setTextVisible(False);bar.setMaximumHeight(8);row.addWidget(bar,1);v.addLayout(row)
-        for _,label,before,after,_ in rows[:3]:
-            v.addWidget(plain(label+"   "+before+" → "+after))
-    if len(groups)>4:v.addWidget(plain("Additional executables in details."))
+    options=sum(r[0]=="Recorded option" for _,_,rows,_ in groups for r in rows)
+    summary=f"{len(groups)} executable(s) · {total-options} recorded binary edits"
+    if options:summary+=f" · {options} options without byte details"
+    v.addWidget(plain(summary))
+    for name,target,rows,h in groups[:2]:
+        v.addWidget(plain(name+(" · requested "+str(target[0])+" × "+str(target[1]) if isinstance(target,list) and len(target)==2 else "")))
+    if len(groups)>2:v.addWidget(plain("Additional executables in details."))
+    if (s["current"].get("overlay_status") or {}).get("storage_backend")=="shared_workspace":
+        v.addWidget(plain("Added diagnostic workspace: 32 KiB (RX/RW)."))
     more=W.QPushButton("View recorded patch details…");v.addWidget(more)
     def details():
         d=W.QDialog(parent);d.setWindowTitle("Recorded patch changes — unverified hardware result");d.resize(900,500)

@@ -150,12 +150,8 @@ class AutomaticWindow(W.QMainWindow):
         menu.addAction(tr("Resume saved test…"),self.pick_session);menu.addAction(tr("Advanced research tools…"),self.open_advanced)
         menu.addAction(tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
         sync_option=menu.addAction(tr("Use public community test results"));sync_option.setCheckable(True);sync_option.setChecked(settings().value("auto_sync_reports",True,type=bool));sync_option.toggled.connect(lambda on:settings().setValue("auto_sync_reports",bool(on)))
-        share_option=menu.addAction(tr("Automatically open public report drafts"));share_option.setCheckable(True);share_option.setChecked(settings().value("auto_report_drafts",False,type=bool))
-        def change_sharing(on):
-            if on and W.QMessageBox.question(self,tr("Public reporting"),tr("Review one combined public report at the end of each test session? You still review and submit it yourself. Your GitHub account is public; no game binaries or private paths are included."))!=W.QMessageBox.Yes:
-                share_option.blockSignals(True);share_option.setChecked(False);share_option.blockSignals(False);on=False
-            settings().setValue("auto_report_drafts",bool(on))
-        share_option.toggled.connect(change_sharing)
+        # Legacy opt-in no longer interrupts gameplay testing. Sharing is manual only.
+        settings().remove("auto_report_drafts")
         from .localization import LANGUAGES,preference,set_preference
         languages=menu.addMenu(tr("Language"));group=G.QActionGroup(languages);group.setExclusive(True)
         for code,label in LANGUAGES.items():
@@ -174,13 +170,13 @@ class AutomaticWindow(W.QMainWindow):
         self.cpu_note=W.QLabel();self.cpu_note.setObjectName("cpuCompatibilityNote");self.cpu_note.setWordWrap(True);self.cpu_note.setTextFormat(C.Qt.PlainText);self.body.addWidget(self.cpu_note)
         self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
-        self.actions=W.QVBoxLayout();self.actions.setSpacing(9);self.body.addLayout(self.actions)
+        self.action_host=W.QWidget(body);self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9);self.body.addWidget(self.action_host)
         self.body.addStretch()
         self.body.addWidget(credits_panel(body))
         self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
         footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
-        self.share_btn=W.QPushButton(tr("Share test session…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
+        self.share_btn=W.QPushButton(tr("Share results (optional)…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn);outer.addLayout(footer)
         self.render()
         if resume:
             last=str(settings().value("auto_last_session",""))
@@ -189,9 +185,15 @@ class AutomaticWindow(W.QMainWindow):
                 except Exception as e:self.status.setText(tr("Could not resume saved test: ")+str(e))
     def busy(self):return self.worker is not None or self.investigation is not None
     def clear_actions(self):
-        while self.actions.count():
-            i=self.actions.takeAt(0)
-            if i.widget():i.widget().deleteLater()
+        # Remove the whole previous page synchronously. deleteLater alone
+        # leaves visible orphan widgets until the outer event loop resumes.
+        old=self.action_host
+        index=self.body.indexOf(old)
+        old.hide();old.setEnabled(False);self.body.removeWidget(old)
+        old.setParent(None);old.deleteLater()
+        self.action_host=W.QWidget(self.body.parentWidget())
+        self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9)
+        self.body.insertWidget(index,self.action_host)
     def button(self,text,callback,primary=False):
         b=W.QPushButton(tr(text));b.setMinimumHeight(43 if primary else 34)
         if primary:b.setObjectName("primaryButton")
@@ -270,7 +272,8 @@ class AutomaticWindow(W.QMainWindow):
             elif c.get("incremental") and s["hardware"].get("environment")=="original_xbox":
                 self.button("Transfer test files to Xbox…",self.deploy_xbox,True)
             else:self.button("Open changed files" if c.get("incremental") else "Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
-            self.overlay_status_panel();self.patch_visual();self.result_controls();self.more_test_actions(multi=True,output=output)
+            self.button("Open current patched files…",self.open_current_files)
+            self.result_controls();self.more_test_actions(multi=True,output=output);self.overlay_status_panel();self.patch_visual()
             return
         if phase in ("complete","exhausted","blocked") and coverage:
             self.title.setText(tr("Game test results"));self.description.setText(s.get("message",""))
@@ -296,9 +299,8 @@ class AutomaticWindow(W.QMainWindow):
             self.step.setText(tr("4 · Test and report")+"  ·  "+str(attempt));self.title.setText(tr("Your test is ready"))
             c=s["current"];p=Path(self.folder)/c["directory"];self.output.show()
             output=p/(c.get("disc") or ("changes" if c.get("incremental") else c.get("game_folder")) or "default.xbe")
-            self.output.setText(str(output))
-            self.description.setText(tr("Test this new output on the same setup as the original. Then select what happened below. XBETune will prepare the next test automatically.")+"\n\n"+c["media_note"]+"\n"+tr("Patch source: ")+c["author"]+(("\n"+tr("Experimental hypothesis: this test investigates a possible graphics control. It is not a verified HD patch.")) if c["key"].startswith("plan:") and c["title"].startswith("Experimental ") else ""))
-            self.overlay_status_panel()
+            self.output.setText(tr("Local test prepared. Xbox transfer not yet recorded.") if s["hardware"].get("environment")=="original_xbox" else tr("Local test prepared."))
+            self.description.setText(tr("Launch the current test on the same setup as the original, then choose what happened. XBETune saves the result locally and prepares the next step.")+"\n"+tr("Experimental patch — not hardware verified."))
             if c.get("media_pending"):
                 self.title.setText(tr("Finishing test preparation"));self.description.setText(tr("The game copy is not ready. Your original game and current patch are preserved. Retry preparation after correcting the problem."))
                 self.output.hide();self.retry_btn.setEnabled(not self.busy());self.retry_btn.show()
@@ -306,31 +308,30 @@ class AutomaticWindow(W.QMainWindow):
                 self.status.setText(tr("No result can be recorded until the complete test is ready."))
                 if s.get("overlay_parent"):self.button("Return to no-overlay test",self.restore_no_overlay)
                 return
-            from .test_guidance import automatic_test
-            self.description.setText(self.description.text()+"\n\n"+automatic_test())
+            # Full test guidance and media notes live under More test options.
             can_transfer=(c.get("incremental") or c.get("game_folder")=="game") and s["hardware"].get("environment")=="original_xbox"
             if can_transfer:
                 self.button("Transfer test files to Xbox…" if c.get("incremental") else "Transfer test game to Xbox…",self.deploy_xbox,True)
                 if c.get("deployment") and c["deployment"].get("patched_sha256")==c["sha256"]:
-                    self.output.setText(str(output)+"\nXbox: "+c["deployment"]["remote_path"]+"\\"+c["deployment"].get("launch_filename","default.xbe")+(("\nBackup: "+c["deployment"]["backup_remote"]) if c["deployment"].get("replacement") else ""))
+                    self.output.setText(tr("Transferred and read back from Xbox: ") + c["deployment"]["remote_path"]+"\\"+c["deployment"].get("launch_filename","default.xbe"))
             elif c.get("disc"):self.button("Launch test in xemu",self.launch_xemu,True)
             else:self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
-            self.patch_visual()
+            self.button("Open current patched files…",self.open_current_files)
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
                 self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
                 self.button("Something didn’t work",self.choose_failure,True)
                 self.button("Something worked",lambda:self.record("works"))
-                self.more_test_actions(output=output)
+                self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Testing overlay — separate diagnostic copy"))
-                self.description.setText(tr("Compare with the same clean patch on the same console. Check that the strip appears, values update, and menus, HUD, FMV and gameplay remain correct. Watch for stuttering. Report the overlay copy's behaviour; XBETune will then return to the clean test. FPS means selected presentation calls, not verified displayed frames. Advanced: MS and the 24-sample graph measure presentation intervals (graph clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL is null returns at a selected allocator, capped at 999, not all game failures. Dashes indicate unavailable data. CPU usage is not yet measured."))
+                self.description.setText(tr("Test this diagnostic copy. Check that the overlay appears, values update and gameplay is correct. XBETune will return to the clean comparison after recording the result locally."))
                 self.button("Something didn’t work",self.choose_failure,True)
                 self.button("Something worked",self.choose_overlay_success)
-                self.more_test_actions(output=output)
+                self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
-            self.result_controls();self.more_test_actions(output=output)
+            self.result_controls();self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
             self.description.setText(s.get("message",""))
@@ -355,7 +356,6 @@ class AutomaticWindow(W.QMainWindow):
             elif can_measure_order(s):self.button("Measure allocation-order result…",self.measure_order,True)
             from .combined_pacing import eligible as can_pace
             if can_pace(s):self.button("Investigate higher frame rate on working HD test…",self.combined_pacing)
-            if s["reports"]:self.button("Share report with developer…",self.share,not bool(good))
             self.button("Open another game",self.new_game)
         diagnosis=s.get("last_diagnosis")
         if isinstance(diagnosis,dict) and diagnosis.get("code") not in ("no_failure_evidence","baseline_unknown",None) and phase in ("test","blocked","exhausted"):
@@ -442,7 +442,6 @@ class AutomaticWindow(W.QMainWindow):
             if r["report_id"] not in self.session["reports"]:self.session["reports"].append(r["report_id"])
             P.save(self.folder,self.session);self.render()
             summary=classify(r);self.status.setText(summary["observation"]+" "+summary["next_action"])
-            self.open_report_draft(r["report_id"])
 
     def storage_control(self):
         if self.busy() or not self.session:return
@@ -526,8 +525,14 @@ class AutomaticWindow(W.QMainWindow):
         from .overlay_status import describe
         current=self.session["current"];lines=describe(current,self.session.get("overlay_preference","none"))
         box=W.QGroupBox(tr("Diagnostic overlay"));layout=W.QVBoxLayout(box)
-        for line in lines:
-            label=W.QLabel(tr(line));label.setTextFormat(C.Qt.PlainText);label.setWordWrap(True);layout.addWidget(label)
+        st=current.get("overlay_status",{})
+        # Only the actionable status is shown by default.
+        summary=lines[0]
+        if st.get("status")=="installed_bytes_verified" and st.get("candidate_sha256")==current.get("sha256"):
+            summary=tr("Overlay included in current XBE. Visibility not yet tested.")
+        label=W.QLabel(tr(summary));label.setTextFormat(C.Qt.PlainText);label.setWordWrap(True);layout.addWidget(label)
+        if len(lines)>1:
+            details=W.QPushButton(tr("Overlay details…"));details.clicked.connect(lambda:self.show_text_details("Diagnostic overlay","\n".join(lines)));layout.addWidget(details)
         if current.get("overlay_status",{}).get("status")=="not_installed":
             button=W.QPushButton(tr("Retry selected overlay"));button.clicked.connect(lambda:self.prepare_overlay(current["overlay_status"]["requested"],self.session.get("overlay_heartbeat") is True));layout.addWidget(button)
             prepared=current.get("overlay_status",{}).get("passive_diagnostic")
@@ -579,10 +584,32 @@ class AutomaticWindow(W.QMainWindow):
         elif outcome=="no_improvement":self.record(outcome)
         else:self.record_failure(outcome,audio=audio)
 
+    def show_text_details(self,title,text):
+        d=W.QDialog(self);d.setWindowTitle(tr(title));d.resize(660,440)
+        v=W.QVBoxLayout(d);body=W.QPlainTextEdit();body.setReadOnly(True);body.setPlainText(text);v.addWidget(body)
+        close=W.QPushButton(tr("Close"));close.clicked.connect(d.accept);v.addWidget(close);d.exec()
+
+    def open_current_files(self):
+        if self.busy() or not self.session or self.session.get("phase")!="test":return
+        try:
+            p,_=P.current_manifest(self.folder,self.session)
+            directory=Path(self.folder)/self.session["current"]["directory"]
+            G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p.parent if p.is_file() else directory)))
+        except Exception as exc:self.error(str(exc))
+
+    def test_instructions(self):
+        from .test_guidance import automatic_test
+        c=self.session["current"]
+        details=automatic_test()+"\n\n"+str(c.get("media_note",""))+"\n\n"+tr("Patch source: ")+str(c.get("author",""))
+        if c["key"].startswith("overlay:"):
+            details+="\n\nFPS counts selected presentation calls, not verified displayed frames. MS and the 24-sample graph measure presentation intervals (clipped at 100 ms); FBEST is estimated framebuffer MiB, FAIL counts null returns at a selected allocator, capped at 999. Dashes mean unavailable data. CPU usage is not measured."
+        self.show_text_details("Test instructions and details",details)
+
     def more_test_actions(self,*,output=None,multi=False):
         s=self.session;c=s["current"];p=Path(self.folder)/c["directory"]
         button=W.QPushButton(tr("More test options…"));menu=W.QMenu(button)
         if output is not None:menu.addAction(tr("Open changed files" if c.get("incremental") else "Open test output"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))))
+        menu.addAction(tr("Test instructions and details…"),self.test_instructions)
         if multi or (c.get("configuration") or {}).get("runtime_contract")==2:menu.addAction(tr("Save separate hardware INI revision…"),self.edit_hardware_ini)
         menu.addAction(tr("Executable details…"),self.show_executable_scope)
         if c.get("deployment",{}).get("backup_local"):
@@ -762,7 +789,6 @@ class AutomaticWindow(W.QMainWindow):
         self.start_worker("advance",args,self.advanced_result)
     def advanced_result(self,result):
         self.session,self.analysis=result;self.render()
-        if self.session["phase"] in ("blocked","complete","exhausted") and self.session["reports"]:self.open_report_draft(self.session["reports"][-1])
     def preparation_details(self,message):
         dialog=W.QMessageBox(self);dialog.setWindowTitle(tr("Preparation details"));dialog.setText(tr("Complete game preparation could not finish."));dialog.setDetailedText(str(message));dialog.exec()
     def retry_media(self):
@@ -791,22 +817,15 @@ class AutomaticWindow(W.QMainWindow):
     def record(self,outcome,*,audio="unknown",environment=None,when="unknown",signal="unknown",symptom=None,overlay_visibility="unknown"):
         if self.busy() or not self.session:return
         try:
-            was_patch=self.session["phase"]=="test"
             r=P.report(self.folder,self.session,self.report_dir,outcome,audio=audio,environment=environment,when=when,signal=signal,symptom=symptom,overlay_visibility=overlay_visibility)
             self.render()
-            if was_patch and self.session["phase"]!="prepare":self.open_report_draft(r["report_id"])
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
         except Exception as e:
             try:self.session=P.load(self.folder)
             except Exception:pass
             self.render();self.error(str(e))
-    def open_report_draft(self,rid):
-        if not settings().value("auto_report_drafts",False,type=bool):return
-        try:
-            self.share()
-        except Exception:self.status.setText(tr("Report saved locally. Use Share latest report to submit it."))
     def share(self):
-        if not self.session or not self.session["reports"]:return
+        if self.busy() or not self.session or not self.session["reports"]:return
         try:
             records=P.session_reports(self.session,self.report_dir)
             from .report_ui import preview_session

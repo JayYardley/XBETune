@@ -296,3 +296,34 @@ def test_isolation_never_splits_atomic_groups_or_drops_dependencies():
     assert P.isolation_rank(candidate((c,)),parent,[]) is None
     assert P.isolation_rank(candidate((a,b)),parent,[])==(0,0)
     assert P.isolation_rank(parent,parent,[]) is None
+
+def test_render_replaces_action_host_before_deferred_delete(tmp_path,source,monkeypatch):
+    from PySide6 import QtWidgets as W,QtCore as C
+    from xbetune import auto_pipeline_ui as UI,report_ui
+    app=W.QApplication.instance() or W.QApplication([])
+    local=C.QSettings(str(tmp_path/"render.ini"),C.QSettings.IniFormat)
+    local.setValue("auto_report_drafts",True)
+    monkeypatch.setattr(UI,"settings",lambda:local)
+    known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    reports=tmp_path/"reports";P.report(folder,s,reports,"works")
+    s,_=P.advance(folder,s,reports,str(tmp_path/"kb.json"))
+    w=UI.AutomaticWindow(str(tmp_path/"kb.json"),resume=False,root=tmp_path/"sessions",report_dir=reports)
+    opened=[];monkeypatch.setattr(report_ui,"preview_session",lambda *a:opened.append(a))
+    monkeypatch.setattr(w,"advance",lambda:None)
+    try:
+        w.resume_session(folder);w.show();app.processEvents()
+        old=w.action_host;buttons=old.findChildren(W.QPushButton)
+        assert buttons and old.isVisible()
+        w.render()
+        assert old.isHidden() and old.parent() is None and not old.isEnabled()
+        assert not any(b.isVisible() for b in buttons)
+        for _ in range(3):w.render()
+        assert len([x for x in w.body.parentWidget().findChildren(W.QWidget,C.Qt.FindDirectChildrenOnly) if x is w.action_host])==1
+        assert sum(b.text()=="Something worked" for b in w.findChildren(W.QPushButton))==1
+        assert not local.contains("auto_report_drafts")
+        w.record("black_screen")
+        assert not opened
+        assert len(w.session["reports"])==2
+        w.share();assert len(opened)==1
+    finally:w.close();w.deleteLater();app.processEvents()
