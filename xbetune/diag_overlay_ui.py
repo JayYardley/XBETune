@@ -49,7 +49,7 @@ class OverlayWindow(W.QWidget):
             if mode=="basic":radio.setChecked(True)
         self.heartbeat=W.QCheckBox(tr("Show red/green PC debugger connection"))
         self.heartbeat.setToolTip(tr("Optional reviewed overlay. Requires a compatible local XBDM monitor; remains red until the guest receives a fresh XBETune heartbeat."))
-        self.heartbeat.setEnabled(False);g.addWidget(self.heartbeat)
+        self.heartbeat.setEnabled(self.mode()!="none");g.addWidget(self.heartbeat)
         self.modes.idToggled.connect(lambda i,checked:self.heartbeat.setEnabled(self.mode()!="none") if checked else None)
         layout.addWidget(group)
         self.result=W.QPlainTextEdit();self.result.setReadOnly(True);layout.addWidget(self.result,1)

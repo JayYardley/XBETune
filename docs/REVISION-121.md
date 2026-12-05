@@ -1,0 +1,3 @@
+# Revision 121 — fix standalone startup regression without undoing CI acceleration
+
+Revision 120's Windows package job compiled the standalone overlay patcher, then timed out in its 90-second startup test. Revision 119 changed the default radio selection to Basic but left the launcher asserting None. This is a deterministic mismatch and the likely reason for the frozen windowed executable's timeout; the actual modal error was not captured. Align the startup contract with Basic, enable the optional heartbeat control for the initial selection, keep it unchecked, and fail the self-test explicitly with a traceback log rather than a modal dialog. Add source-level launcher and UI tests. Preserve parallel CI, complete test shards and packaged smoke tests.

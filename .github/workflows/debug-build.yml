@@ -280,9 +280,10 @@ jobs:
             --name diag-overlay-patcher --collect-data xbetune --collect-binaries xbetune `
             --hidden-import capstone tools/launch_diag_overlay.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path 'dist/diag-overlay-patcher/diag-overlay-patcher.exe')) { throw 'Standalone build failed' }
+          $env:XBETUNE_SELFTEST_LOG = Join-Path $env:RUNNER_TEMP 'overlay-selftest.log'
           $p = Start-Process -FilePath 'dist/diag-overlay-patcher/diag-overlay-patcher.exe' -ArgumentList '--self-test' -PassThru
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'Standalone startup timeout' }
-          if ($p.ExitCode -ne 0) { throw 'Standalone startup failed' }
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); if (Test-Path $env:XBETUNE_SELFTEST_LOG) { Get-Content $env:XBETUNE_SELFTEST_LOG }; throw 'Standalone startup timeout' }
+          if ($p.ExitCode -ne 0) { if (Test-Path $env:XBETUNE_SELFTEST_LOG) { Get-Content $env:XBETUNE_SELFTEST_LOG }; throw "Standalone startup failed: exit $($p.ExitCode)" }
           $helper = Join-Path $env:RUNNER_TEMP 'xbetune-helpers/xbetune-xploder'
           New-Item -ItemType Directory -Force 'dist/diag-overlay-patcher/tools' | Out-Null
           Copy-Item $helper 'dist/diag-overlay-patcher/tools/XboxImageXploder' -Recurse -Force
