@@ -174,6 +174,8 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
 
 def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=False,replace_existing=False,*,approved=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
     if s.get("phase")!="test" or s.get("hardware",{}).get("environment")!="original_xbox":raise DeploymentError("No original Xbox test is ready")
+    from .qualification import waiting
+    if waiting(s):raise DeploymentError("Diagnostic control preparation is not finished")
     out,meta=A.current_manifest(folder,s)
     A.validate_test_media(folder,s)
     if replace_existing:

@@ -161,7 +161,8 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va=None):
     c.emit(b"\xe8"+_rel32(cave+len(c.data),clear))
     if metrics_va is not None:c.label("hb_hidden")
 
-def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None,preserve_fp=False):
+def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mode="basic",observe_alloc=False,heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None,preserve_fp=False,draw_after=0):
+    if type(draw_after)!=int or not 0<=draw_after<=600 or (draw_after and (not observability or live_default is None)):raise PatchError("Invalid drawing startup guard")
     if live_default is not None:
         if type(live_default)!=int or live_default not in (0,1,2) or mode!="advanced" or not observability or metrics_va is not None:raise PatchError("Invalid live overlay mode contract")
         live=state+live_offset(x,y,scale,mode,heartbeat);metrics_va=live+8
@@ -342,6 +343,9 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
             c.label(label)
         if metrics_va is not None:c.label("graph_skip")
     c.label("draw")
+    if draw_after:
+        # Count selected hook entries, not verified displayed frames.
+        c.emit(b"\x81\x3d"+u32(obs)+u32(draw_after));c.jump(b"\x0f\x82","unlock")
     if live_default is not None:
         c.emit(b"\x83\x3d"+u32(live+4)+b"\x00");c.jump(b"\x0f\x84","unlock")
     elif gate_va is not None:
@@ -445,7 +449,7 @@ def allocator_candidate(x,res):
         except PatchError:continue
     return None
 
-def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None):
+def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,height,*,mode="basic",heartbeat=False,observability=False,gate_va=None,metrics_va=None,live_default=None,draw_after=0):
     site,old,target,callee,slots=identity(x,res,multiple=observability)
     from .overlay_hooks import presentation_group
     group=presentation_group(x,res,multiple=observability)
@@ -453,7 +457,7 @@ def recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,flags,width,heig
     if min(origin_x,origin_y)<0 or origin_x+STRIP_WIDTH*scale>width or origin_y+strip_height(mode)*scale>height or state%4:raise PatchError("Overlay exceeds verified target or storage is unaligned")
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
     from .ltcg_overlay_adapter import matches
-    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va,live_default=live_default,preserve_fp=matches(x))
+    payload,_=blob(cave,target,clear,*slots,state,origin_x,origin_y,scale,flags,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,gate_va=gate_va,metrics_va=metrics_va,live_default=live_default,preserve_fp=matches(x),draw_after=draw_after)
     extra=[]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -482,13 +486,13 @@ class PaddingUnavailable(PatchError):
     """No verified local placement; only this failure permits expansion."""
 
 
-def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False,observability=False,live_default=None):
+def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbeat=False,observability=False,live_default=None,draw_after=0):
     call,_,target,clear,slots=identity(x,res,multiple=observability)
     from .overlay_hooks import presentation_group
     group=presentation_group(x,res,multiple=observability)
     allocator=allocator_candidate(x,res) if mode=="advanced" else None
     from .ltcg_overlay_adapter import matches
-    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,live_default=live_default,preserve_fp=matches(x))[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))
+    n=len(blob(call,target,clear,*slots,call,origin_x,origin_y,scale,mode=mode,observe_alloc=allocator is not None,heartbeat=heartbeat,observability=observability,live_default=live_default,preserve_fp=matches(x),draw_after=draw_after)[0]);size=len(initial_state(origin_x,origin_y,scale,mode,heartbeat=heartbeat,observability=observability,live_default=live_default))
     avoid=[(a,a+5) for a,_,_ in group]+[(v,v+4) for v in slots if v is not None]
     if allocator:
         from .allocation_probe import blob as alloc_blob
@@ -499,13 +503,13 @@ def placement_spec(x,res,origin_x=16,origin_y=16,scale=2,*,mode="basic",heartbea
     return (call,target,clear,slots,allocator),n,size,avoid
 
 
-def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False,observability=False,live_default=None):
-    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default)
+def suggest(x,res,origin_x=16,origin_y=16,scale=2,width=640,height=480,*,mode="basic",heartbeat=False,observability=False,live_default=None,draw_after=0):
+    (call,target,clear,slots,allocator),n,size,avoid=placement_spec(x,res,origin_x,origin_y,scale,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
     idx=PlacementIndex(res)
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size,writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             try:
-                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default)
+                recs=recipes(x,res,call,cave,state,clear,origin_x,origin_y,scale,COLOR_FLAGS,width,height,mode=mode,heartbeat=heartbeat,observability=observability,live_default=live_default,draw_after=draw_after)
                 return (call,cave,state,clear),recs,{"code_bytes":n,"state_bytes":size,"clear_calls_per_present":2 if heartbeat else 1,
                     **({"presentation_hook_count":sum(r.id.endswith("-hook") and not r.id.endswith("-alloc-hook") for r in recs)} if observability else {}),**({"heartbeat_mailbox_va":state+heartbeat_offset(origin_x,origin_y,scale,mode)} if heartbeat else {}),"tracked_allocation_sites":int(allocator is not None),"framebuffer_estimate_mib":framebuffer_estimate(x,res,width,height) if mode=="advanced" else None}
             except (PatchError,ValueError):continue

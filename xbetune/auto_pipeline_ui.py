@@ -217,7 +217,9 @@ class AutomaticWindow(W.QMainWindow):
         if P.can_resume_development(s):P.resume_development(folder,s)
         settings().setValue("auto_last_session",str(self.folder));self.render()
         if s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
-        elif s.get("qualification_return") and s["phase"]=="test" and not s.get("qualification_overlay") and (s.get("current") or {}).get("sha256")==s["qualification_return"].get("sha256"):C.QTimer.singleShot(0,self.continue_qualification)
+        else:
+            from .qualification import waiting
+            if waiting(s):C.QTimer.singleShot(0,self.continue_qualification)
     def confirm_session(self):
         from .report_ui import choose_hardware
         h=choose_hardware(self,initial=self.session["hardware"],required=True)
@@ -308,19 +310,19 @@ class AutomaticWindow(W.QMainWindow):
             output=p/(c.get("disc") or ("changes" if c.get("incremental") else c.get("game_folder")) or "default.xbe")
             self.output.setText(tr("Local test prepared. Xbox transfer not yet recorded.") if s["hardware"].get("environment")=="original_xbox" else tr("Local test prepared."))
             self.description.setText(tr("Launch the current test on the same setup as the original, then choose what happened. XBETune saves the result locally and prepares the next step.")+"\n"+tr("Experimental patch — not hardware verified."))
+            from .qualification import waiting
+            if waiting(s):
+                self.output.hide();self.title.setText(tr("Clean patch passed"))
+                self.description.setText(tr("Preparing your separately selected diagnostics. Your working patch is preserved."))
+                self.button("Continue diagnostic preparation",self.continue_qualification,True)
+                self.button("Keep clean patch and skip diagnostics",self.skip_qualification)
+                return
             if c.get("media_pending"):
                 self.title.setText(tr("Finishing test preparation"));self.description.setText(tr("The game copy is not ready. Your original game and current patch are preserved. Retry preparation after correcting the problem."))
                 self.output.hide();self.retry_btn.setEnabled(not self.busy());self.retry_btn.show()
                 self.button("View preparation details…",lambda:self.preparation_details(c["media_note"]))
                 self.status.setText(tr("No result can be recorded until the complete test is ready."))
                 if s.get("overlay_parent"):self.button("Return to no-overlay test",self.restore_no_overlay)
-                return
-            from .qualification import waiting
-            if waiting(s):
-                self.title.setText(tr("Clean patch passed"))
-                self.description.setText(tr("Preparing your separately selected diagnostics. Your working patch is preserved."))
-                self.button("Continue diagnostic preparation",self.continue_qualification,True)
-                self.button("Keep clean patch and skip diagnostics",self.skip_qualification)
                 return
             # Full test guidance and media notes live under More test options.
             can_transfer=(c.get("incremental") or c.get("game_folder")=="game") and s["hardware"].get("environment")=="original_xbox"
@@ -331,9 +333,10 @@ class AutomaticWindow(W.QMainWindow):
             elif c.get("disc"):self.button("Launch test in xemu",self.launch_xemu,True)
             else:self.button("Open test output",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(output if output.is_dir() else p))),True)
             self.button("Open current patched files…",self.open_current_files)
-            if c["key"].startswith("overlay-storage:"):
-                self.title.setText(tr("Diagnostic storage compatibility test"))
-                self.description.setText(tr("This is the working patch with empty diagnostic storage only. No overlay hooks or drawing have been added. Check startup and gameplay again."))
+            if c["key"].startswith(("overlay-storage:","overlay-hook:")):
+                storage=c["key"].startswith("overlay-storage:")
+                self.title.setText(tr("Diagnostic storage compatibility test" if storage else "Diagnostic presentation hook test"))
+                self.description.setText(tr("This is the working patch with empty diagnostic storage only. No overlay hooks or drawing have been added. Check startup and gameplay again." if storage else "This test exercises one presentation hook without drawing or an allocation hook. The game should look the same as the working clean patch."))
                 self.result_controls();self.more_test_actions(output=output);return
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
@@ -718,7 +721,14 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not self.session:return
         from .qualification import waiting
         if not waiting(self.session):
-            self.status.setText(tr("Test the clean patch first. Optional diagnostics follow a successful result."));return
+            current=self.session.get("current") or {}
+            if str(current.get("key","")).startswith(("hd:","plan:")):
+                self.session["overlay_preference"]=mode;self.session["overlay_heartbeat"]=heartbeat
+                self.session["overlay_remote_when_hidden"]=mode=="none"
+                P.save(self.folder,self.session)
+                self.status.setText(tr("Diagnostic choice saved. Test the clean patch first."))
+            else:self.status.setText(tr("Test the clean patch first. Optional diagnostics follow a successful result."))
+            return
         if W.QMessageBox.question(self,tr("Optional testing overlay"),tr("Prepare a separate overlay copy? The rendering hook and overhead require hardware testing. The clean patch is preserved; you will return to it after reporting. If the game is unsupported no overlay is installed."))==W.QMessageBox.Yes:
             session=copy.deepcopy(self.session)
             if mode=="none":session["overlay_remote_when_hidden"]=True
@@ -728,7 +738,7 @@ class AutomaticWindow(W.QMainWindow):
     def continue_qualification(self):
         from .qualification import waiting
         if self.busy() or not self.session or not waiting(self.session):return
-        self.start_worker("qualified_overlay",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter")),self.advanced_result)
+        self.start_worker("qualified_overlay",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir),self.advanced_result)
 
     def skip_qualification(self):
         if self.busy() or not self.session:return
@@ -740,6 +750,8 @@ class AutomaticWindow(W.QMainWindow):
     def restore_no_overlay(self):
         if self.busy() or not self.session:return
         try:
+            if self.session.get("qualification_return"):
+                self.skip_qualification();return
             from .overlay_checkout import restore_clean
             restore_clean(self.folder,self.session);self.render()
             if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
@@ -874,6 +886,8 @@ class AutomaticWindow(W.QMainWindow):
         except Exception as e:self.error(str(e))
     def launch_xemu(self):
         if not self.session or self.session["phase"]!="test":return
+        from .qualification import waiting
+        if waiting(self.session):return
         try:
             P.current_manifest(self.folder,self.session);P.validate_test_media(self.folder,self.session)
             c=self.session["current"];disc=Path(self.folder)/c["directory"]/c["disc"]
@@ -892,6 +906,11 @@ class AutomaticWindow(W.QMainWindow):
             ram=self.session["hardware"].get("ram_mb")
             if ram not in (64,128):
                 W.QMessageBox.warning(self,tr("Unsupported emulator profile"),tr("Confirm a 64 or 128 MB test profile before launching xemu. Physical Xbox testing remains available."));return
+            from .qualification import waiting
+            if waiting(self.session):raise ValueError("Diagnostic controls are not yet qualified")
+            c=self.session["current"]
+            if disc!=Path(self.folder)/c["directory"]/c["disc"]:raise ValueError("Test changed before launch")
+            P.current_manifest(self.folder,self.session);P.validate_test_media(self.folder,self.session)
             self.render();launch_private(exe,disc,firmware,ram)
         except (OSError,ValueError) as exc:self.error(str(exc))
     def configure_hardware(self):

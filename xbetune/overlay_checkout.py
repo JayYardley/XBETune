@@ -53,6 +53,9 @@ def clean(v):
     result={k:v[k] for k in ("mode","parent_sha256","code_bytes","state_bytes","clear_calls_per_present")}
     if v.get("heartbeat") is True:result["heartbeat"]=True
     if "startup_mode" in v:result["startup_mode"]=v["startup_mode"]
+    if "draw_after_hook_entries" in v:
+        if type(v["draw_after_hook_entries"])!=int or not 1<=v["draw_after_hook_entries"]<=600 or "startup_mode" not in v:return None
+        result["draw_after_hook_entries"]=v["draw_after_hook_entries"]
     if "dimension_source" in v:
         if v["dimension_source"] not in ("linked_static_request","exact_ltcg_request_replay"):return None
         result["dimension_source"]=v["dimension_source"]
@@ -105,6 +108,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
         w,h=request;dimension_source="exact_ltcg_request_replay"
         progress("Both device creation requests verified at the requested dimensions; actual active surface remains unmeasured.")
     requested_mode=mode;live_default=C.MODES.index(mode)
+    draw_after=120 if s.get("qualification_return") else 0
     mode="advanced" # reserve both display modes in the same XBE
     overlay_base=x;workspace_journal=None
     # The geometry is a small top-left strip; use only the existing
@@ -119,12 +123,12 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if allocator is not None:
         progress("Allocating standard 32 KiB diagnostic workspace…")
         try:
-            overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=allocator,stopped=stopped,observability=True,live_default=live_default)
+            overlay_base,workspace_journal,placement,recs,budget=expanded(parent,x,res,width=w,height=h,mode=mode,heartbeat=heartbeat,helper=allocator,stopped=stopped,observability=True,live_default=live_default,draw_after=draw_after)
         except PatchError as exc:workspace_failure=str(exc)
     if workspace_journal is None:
         if stopped():raise PatchError("Cancelled")
         progress("Standard workspace unavailable; checking legacy verified padding fallback…")
-        try:placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,**({"heartbeat":True} if heartbeat else {}))
+        try:placement,recs,budget=C.suggest(x,res,width=w,height=h,mode=mode,observability=True,live_default=live_default,draw_after=draw_after,**({"heartbeat":True} if heartbeat else {}))
         except PatchError as exc:
             if workspace_failure:raise PatchError("Workspace: "+str(workspace_failure)+"; padding fallback: "+str(exc)) from exc
             raise
@@ -139,7 +143,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
     if local_review:
         from .overlay_status import verify_payload
         verify_payload(trial.xbe,recs,local_review,heartbeat=heartbeat,observability=True,live_default=live_default)
-    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,"dimension_source":dimension_source,**({"startup_mode":live_default} if local_review else {}),**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {})})
+    info=clean({"mode":mode,"parent_sha256":x.sha256(),**budget,"dimension_source":dimension_source,**({"startup_mode":live_default} if local_review else {}),**({"heartbeat":True} if heartbeat else {}),**({"workspace_bytes":32768} if workspace_journal else {}),**({"draw_after_hook_entries":draw_after} if draw_after else {})})
     if not info or stopped():raise PatchError("Overlay budget or preparation invalid")
     # Local verification descriptor uses only bounded equal-length changes.
     edits=[{"va":r.va,"expected":r.expected.hex(),"new":r.new.hex(),"id":r.id} for r in recs]
@@ -172,7 +176,7 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
                 from .diag_overlay_patcher import SCHEMA
                 hb={"schema":SCHEMA,"source_sha256":overlay_base.sha256(),"patched_sha256":trial.xbe.sha256(),
                     **({"expanded_clean_sha256":x.sha256()} if workspace_journal else {}),
-                    "overlay_review":local_review,"dimension_source":dimension_source,"active_backbuffer_verified":False,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live_default,
+                    "overlay_review":local_review,"dimension_source":dimension_source,"active_backbuffer_verified":False,"overlay_observability":True,"overlay_heartbeat":heartbeat,"live_default":live_default,"draw_after":draw_after,
                     **({"heartbeat_review":local_review,"heartbeat_reviewed":True} if heartbeat else {}),"mode":mode}
                 with Path(str(out)+".xbetune-overlay-tool.json").open("x",encoding="utf-8") as f:json.dump(hb,f,indent=2)
             if A.digest(out)!=overlay["patched_sha256"] or stopped():raise PatchError("Overlay export changed or cancelled")
@@ -191,6 +195,8 @@ def prepare(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             s["current"]["overlay_status"]["sdk_profile"]=label(profile(x))
         if workspace_journal:s["current"]["media_note"]+=" Includes a separate storage-only control for loader isolation; expansion is not guest verified."
         if configuration:s["current"].update(configuration=configuration,configuration_path=config_path)
+        # Seal pending status in the same save as the drawing variant.
+        if s.get("qualification_return"):s.pop("qualification_ready",None)
         A.save(folder,s)
         if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):A.prepare_media(folder,s,media,out,overlay,packer,progress,stopped)
     return s,None

@@ -278,3 +278,20 @@ def test_full_advanced_overlay_budget_matrix(live,heartbeat,allocator,preserve_f
 def test_budget_failure_reports_actual_sizes():
     with pytest.raises(PatchError,match="code 13000/12288 bytes, state 100/12288 bytes"):
         C.check_budget("advanced",13000,100)
+
+def test_guarded_live_overlay_never_draws_during_startup():
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import UC_X86_REG_ESP
+    cave,target,clear,state=0x11000,0x14000,0x15000,0x17000
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
+    code,_=C.blob(cave,target,clear,None,None,None,state,16,16,2,mode="advanced",heartbeat=True,observability=True,live_default=2,draw_after=4)
+    em.mem_write(cave,code);em.mem_write(state,C.initial_state(16,16,2,"advanced",heartbeat=True,observability=True,live_default=2));em.mem_write(clear,b"\xc2\x18\x00")
+    seen=[]
+    em.hook_add(u.UC_HOOK_CODE,lambda m,a,n,user:seen.append(a) if a==clear else None)
+    for i in range(4):
+        seen.clear();em.reg_write(UC_X86_REG_ESP,0x3f000);em.emu_start(cave,target,count=30000)
+        assert len(seen)==(2 if i==3 else 0)
+    live=state+C.live_offset(16,16,2,"advanced",True)
+    em.mem_write(live,struct.pack("<I",0))
+    seen.clear();em.reg_write(UC_X86_REG_ESP,0x3f000);em.emu_start(cave,target,count=30000)
+    assert not seen

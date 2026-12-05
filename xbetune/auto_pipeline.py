@@ -89,9 +89,9 @@ def current_manifest(folder,s):
         from .overlay_checkout import verify
         if m.get("stage")!="testing-overlay-control":raise PipelineError("Invalid overlay test stage")
         verify(folder,s,p,m)
-    if str(c.get("key","")).startswith("overlay-storage:"):
-        from .qualification import verify_storage
-        verify_storage(folder,s,p,m)
+    if str(c.get("key","")).startswith(("overlay-storage:","overlay-hook:")):
+        from .qualification import verify_control
+        verify_control(folder,s,p,m)
     return p,m
 
 def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="unknown",environment=None,symptom=None,overlay_visibility="unknown"):
@@ -103,6 +103,8 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         m={"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"baseline","target_resolution":[]}
         key="baseline"
     elif phase=="test":
+        from .qualification import waiting
+        if waiting(s):raise PipelineError("Finish diagnostic control preparation before recording a result.")
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
     obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
@@ -120,9 +122,9 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test" and m.get("stage")=="multi-executable-test":
         from .multi_game import record
         return record(folder,s,outcome,obs)
-    if phase=="test" and m.get("stage")=="diagnostic-overlay-storage-only":
-        from .qualification import record_storage
-        return record_storage(folder,s,report_dir,m,outcome,obs)
+    if phase=="test" and m.get("stage") in ("diagnostic-overlay-storage-only","diagnostic-overlay-hook-only"):
+        from .qualification import record_control
+        return record_control(folder,s,report_dir,m,outcome,obs)
     if phase=="test" and m.get("stage")=="testing-overlay-control":
         from .overlay_checkout import record
         return record(folder,s,report_dir,m,outcome,obs)
