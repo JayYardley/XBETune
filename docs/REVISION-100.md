@@ -1,0 +1,11 @@
+# Revision 100 — independent overlay telemetry channels
+
+A visible diagnostic overlay must not require every measurement. The compact/expanded drawing adapter now independently selects an existing validated counter/frequency pair or interrupt-time slot and the memory-statistics slot. If missing, display unknown rather than reject rendering; without a clock RAM can still be sampled on first and every 64th selected presentation call, FPS/time remain unknown, and the heartbeat cannot turn green. No null indirect calls, invented time, new kernel imports or new allocation. The combined startup INI/telemetry injector retains its stricter import requirements; this is not universal rendering.
+
+## Universal overlay design target
+
+1. Standard Xploder RX/RW workspace; bounded guest startup independent of a particular graphics API, preserve original entry and state, verify exact rollback and section layout. Keep 32 KiB target, no unbounded memory allocations.
+2. Separate linked kernel and XAPI versions from running kernel evidence. Prefer loader-resolved ordinal imports (including data export 324), then independently validated runtime export resolution when safe. Never assume fixed addresses or infer graphics ABI from kernel build. Missing export disables only the affected feature. Existing import extension/relocation is explicitly reviewed and not yet integrated with the workspace.
+3. Separate telemetry from drawing: time, memory, debugger heartbeat, configuration and per-backend availability; distinguish selected presentation count, vblank and verified displayed frames.
+4. Use proven game drawing ABI first; improve caller/callee optimized ABI reconstruction; investigate independent GPU rendering or scanout compositing only after ownership, surface format/pitch/tiling, synchronization, buffer lifetime and state restoration have been validated. Avoid hijacking video-overlay hardware used for FMV, racing GPU, or writing guessed framebuffers. Never claim a passive probe is visible.
+5. Independent guest execution, hardware and xemu matrix, including 64/128 MB, Conexant/Focus/Xcalibur, retail/debug kernels, multiple SDK revisions, LTCG, homebrew, multiple XBE titles, 480i/p and 720p, FMV and mode changes. Missing drawing route leaves clean game playable and diagnostics explicitly unavailable.

@@ -13,6 +13,15 @@ def kernel_slot(x,ordinal):
     if s is None or not s.flags&2 or x.read_va(a,4) is None:return None
     return a
 
+def overlay_slots(x):
+    """Optional, independently validated telemetry channels for drawing.
+    Never synthesize a kernel pointer or infer runtime version from SDK.
+    A missing clock disables FPS and heartbeat freshness, not rendering.
+    """
+    qpc,qpf,stats=(kernel_slot(x,o) for o in (126,127,181))
+    if qpc is not None and qpf is not None:return [qpc,qpf,stats]
+    return [kernel_slot(x,125),None,stats]
+
 def timing_slots(x):
     qpc,qpf,stats=(kernel_slot(x,o) for o in (126,127,181))
     if stats is None:raise PatchError("Requires unique preloaded memory-statistics import")

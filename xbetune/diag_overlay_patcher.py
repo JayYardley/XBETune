@@ -25,8 +25,9 @@ def header_review(x,mode):
     blockers=[];notes=[]
     if mode!="none":
         if x.build_type not in ("retail","debug"):blockers.append("Unsupported build identity")
-        try:C.imports(x)
-        except PatchError as e:blockers.append(str(e))
+        clock,frequency,stats=C.imports(x)
+        if clock is None:notes.append("No unique preloaded clock import; FPS and frame time unavailable, debugger indicator remains disconnected")
+        if stats is None:notes.append("No unique preloaded memory statistics import; RAM readings unavailable")
         if not code:blockers.append("No preloaded file-backed executable section")
         if not data:
             blockers.append("No existing writable non-executable section; use guided testing to prepare the 32 KiB expanded-storage overlay")

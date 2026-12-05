@@ -11,3 +11,12 @@ def test_sdk_builds_and_kernel_capability_are_independent():
     assert timing_slots(x)==[0x10000,None,0x10004]
     x.kernel_imports[0x10008]=125
     assert profile(x)["timing"]=="unavailable"
+
+def test_overlay_channels_are_independent():
+    from xbetune.sdk_profile import overlay_slots
+    x=N(kernel_imports={0x10000:126,0x10004:127},section_of_va=lambda a:N(flags=2),read_va=lambda a,n:bytes(n))
+    assert overlay_slots(x)==[0x10000,0x10004,None]
+    x.kernel_imports={0x10008:181}
+    assert overlay_slots(x)==[None,None,0x10008]
+    x.kernel_imports[0x1000c]=181
+    assert overlay_slots(x)==[None,None,None]

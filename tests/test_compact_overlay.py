@@ -221,3 +221,43 @@ def test_live_mode_switching_without_restart():
         assert em.reg_read(UC_X86_REG_ESP)==0x3f000
         assert bool(seen)==bool(expected);counts.append(seen[0] if seen else 0)
     assert counts[1]>counts[0]>0 and counts[2]==0 and counts[3]==counts[0]
+
+@pytest.mark.parametrize("mode",["basic","advanced"])
+@pytest.mark.parametrize("ram_available",[False,True])
+def test_missing_clock_still_draws_and_never_claims_connected(mode,ram_available):
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import UC_X86_REG_ESP,UC_X86_REG_EAX
+    cave,target,clear,thunk,state,stats=0x11000,0x14000,0x15000,0x16000,0x17000,0x1a200
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32)
+    em.mem_map(0x10000,0x10000);em.mem_map(0x30000,0x10000)
+    code,n=C.blob(cave,target,clear,None,None,thunk if ram_available else None,state,16,16,2,mode=mode,heartbeat=True,observability=True)
+    em.mem_write(cave,code);em.mem_write(state,C.initial_state(16,16,2,mode,heartbeat=True,observability=True))
+    em.mem_write(thunk,struct.pack("<I",stats));em.mem_write(stats,b"\xc2\x04\x00");em.mem_write(clear,b"\xc2\x18\x00")
+    mailbox=state+C.heartbeat_offset(16,16,2,mode)
+    em.mem_write(mailbox,struct.pack("<I",1))
+    colors=[];samples=[]
+    def hook(m,a,n,user):
+        sp=m.reg_read(UC_X86_REG_ESP)
+        if a==stats:
+            samples.append(a)
+            ptr=struct.unpack("<I",bytes(m.mem_read(sp+4,4)))[0]
+            m.mem_write(ptr,struct.pack("<9I",36,16384,2048,0,0,0,0,0,0))
+            m.reg_write(UC_X86_REG_EAX,0)
+        elif a==clear:
+            colors.append(struct.unpack("<I",bytes(m.mem_read(sp+16,4)))[0])
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    for _ in range(2):
+        em.reg_write(UC_X86_REG_ESP,0x3f000)
+        em.emu_start(cave,target,count=30000)
+        assert em.reg_read(UC_X86_REG_ESP)==0x3f000
+    assert colors==[C.COLOR,C.HEARTBEAT_OFFLINE]*2
+    assert len(samples)==int(ram_available)
+    assert struct.unpack("<II",bytes(em.mem_read(state+C.FPS,8)))==(0xffffffff,8 if ram_available else 0xffffffff)
+    assert struct.unpack("<I",bytes(em.mem_read(mailbox+C.HB_STATUS,4)))[0]==0
+
+def test_missing_ram_with_clock_emits_no_null_indirect_call():
+    cave=0x11000
+    code,n=C.blob(cave,0x14000,0x15000,0x16000,0x16004,None,0x17000,16,16,2)
+    ins=list(Cs(CS_ARCH_X86,CS_MODE_32).disasm(code[:n],cave))
+    assert sum(i.size for i in ins)==n
+    assert not any(i.mnemonic=="call" and i.op_str=="dword ptr [0]" for i in ins)

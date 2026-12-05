@@ -107,38 +107,42 @@ def emit_heartbeat(c,cave,clear,qpc,state,x,y,scale,flags,mode,metrics_va=None):
     base=state+heartbeat_offset(x,y,scale,mode)
     def a(k):return u32(base+k)
     def setword(k,n):c.emit(b"\xc7\x05"+a(k)+u32(n))
-    # Frequency was checked by the normal overlay initialization.
-    c.emit(b"\xa1"+u32(state+FREQ)+b"\x85\xc0")
-    c.jump(b"\x0f\x84","hb_invalid")
-    c.emit(b"\x3d"+u32(1000000000))
-    c.jump(b"\x0f\x87","hb_invalid")
-    c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7")
-    # Detect backward clock movement using all 64 bits.
-    c.emit(b"\x83\x3d"+a(HB_CLOCK)+b"\x00")
-    c.jump(b"\x0f\x84","hb_first")
-    c.emit(b"\x2b\x05"+a(HB_LAST_LO)+b"\x1b\x15"+a(HB_LAST_HI))
-    c.jump(b"\x0f\x82","hb_invalid")
-    c.emit(b"\x09\xd0") # equal/stalled tick is not an active clock
-    c.jump(b"\x0f\x84","hb_invalid")
-    c.jump(b"\xe9","hb_clock_ready")
-    c.label("hb_first");setword(HB_CLOCK,1)
-    c.label("hb_clock_ready")
-    c.emit(b"\x89\x35"+a(HB_LAST_LO)+b"\x89\x3d"+a(HB_LAST_HI))
-    c.emit(b"\xa1"+a(HB_SEQ)+b"\x85\xc0")
-    c.jump(b"\x0f\x84","hb_invalid")
-    c.emit(b"\x3b\x05"+a(HB_SEEN))
-    c.jump(b"\x0f\x84","hb_age")
-    c.emit(b"\xa3"+a(HB_SEEN)+b"\x89\x35"+a(HB_LO)+b"\x89\x3d"+a(HB_HI))
-    setword(HB_STATUS,1);c.jump(b"\xe9","hb_color")
-    c.label("hb_age")
-    c.emit(b"\x89\xf0\x89\xfa\x2b\x05"+a(HB_LO)+b"\x1b\x15"+a(HB_HI)+b"\x85\xd2")
-    c.jump(b"\x0f\x85","hb_expired")
-    c.emit(b"\x6b\x0d"+u32(state+FREQ)+b"\x03\x39\xc8")
-    c.jump(b"\x0f\x82","hb_color")
-    c.label("hb_expired");setword(HB_STATUS,0);c.jump(b"\xe9","hb_color")
-    c.label("hb_invalid")
-    c.emit(b"\xa1"+a(HB_SEQ)+b"\xa3"+a(HB_SEEN))
-    setword(HB_CLOCK,0);setword(HB_STATUS,0)
+    if qpc is not None:
+        # Frequency was checked by the normal overlay initialization.
+        c.emit(b"\xa1"+u32(state+FREQ)+b"\x85\xc0")
+        c.jump(b"\x0f\x84","hb_invalid")
+        c.emit(b"\x3d"+u32(1000000000))
+        c.jump(b"\x0f\x87","hb_invalid")
+        c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7")
+        # Detect backward clock movement using all 64 bits.
+        c.emit(b"\x83\x3d"+a(HB_CLOCK)+b"\x00")
+        c.jump(b"\x0f\x84","hb_first")
+        c.emit(b"\x2b\x05"+a(HB_LAST_LO)+b"\x1b\x15"+a(HB_LAST_HI))
+        c.jump(b"\x0f\x82","hb_invalid")
+        c.emit(b"\x09\xd0") # equal/stalled tick is not an active clock
+        c.jump(b"\x0f\x84","hb_invalid")
+        c.jump(b"\xe9","hb_clock_ready")
+        c.label("hb_first");setword(HB_CLOCK,1)
+        c.label("hb_clock_ready")
+        c.emit(b"\x89\x35"+a(HB_LAST_LO)+b"\x89\x3d"+a(HB_LAST_HI))
+        c.emit(b"\xa1"+a(HB_SEQ)+b"\x85\xc0")
+        c.jump(b"\x0f\x84","hb_invalid")
+        c.emit(b"\x3b\x05"+a(HB_SEEN))
+        c.jump(b"\x0f\x84","hb_age")
+        c.emit(b"\xa3"+a(HB_SEEN)+b"\x89\x35"+a(HB_LO)+b"\x89\x3d"+a(HB_HI))
+        setword(HB_STATUS,1);c.jump(b"\xe9","hb_color")
+        c.label("hb_age")
+        c.emit(b"\x89\xf0\x89\xfa\x2b\x05"+a(HB_LO)+b"\x1b\x15"+a(HB_HI)+b"\x85\xd2")
+        c.jump(b"\x0f\x85","hb_expired")
+        c.emit(b"\x6b\x0d"+u32(state+FREQ)+b"\x03\x39\xc8")
+        c.jump(b"\x0f\x82","hb_color")
+        c.label("hb_expired");setword(HB_STATUS,0);c.jump(b"\xe9","hb_color")
+        c.label("hb_invalid")
+        c.emit(b"\xa1"+a(HB_SEQ)+b"\xa3"+a(HB_SEEN))
+        setword(HB_CLOCK,0);setword(HB_STATUS,0)
+    else:
+        # No verified clock: never claim a fresh connection.
+        setword(HB_CLOCK,0);setword(HB_STATUS,0)
     c.label("hb_color")
     if metrics_va is not None:
         c.emit(b"\xf7\x05"+u32(metrics_va)+u32(32));c.jump(b"\x0f\x84","hb_hidden")
@@ -156,6 +160,7 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         live=state+live_offset(x,y,scale,mode,heartbeat);metrics_va=live+8
     if live_default is None and metrics_va is not None and (gate_va is None or metrics_va!=gate_va+4):raise PatchError("Invalid metric control location")
     if scale not in (1,2) or flags!=COLOR_FLAGS or min(x,y)<0 or x>1920 or y>1080:raise PatchError("Unsupported compact overlay configuration")
+    if qpc is None and qpf is not None:raise PatchError("Frequency without counter")
     sources=mode_sources(mode);h=header(mode)
     fixed=len(labels(x,y,scale,mode));c=Code(cave);tables=[];label_tables=[]
     def addr(k):return u32(state+k)
@@ -192,69 +197,77 @@ def blob(cave,target,clear,qpc,qpf,stats,state,x,y,scale,flags=COLOR_FLAGS,*,mod
         # Do not construct the first rectangle cache before the immutable
         # startup mask is published. Passive sampling continues afterward.
         c.emit(b"\x83\x3d"+u32(gate_va-48)+b"\x02");c.jump(b"\x0f\x85","unlock")
-    # Cache the validated frequency, or stop sampling if unavailable.
-    c.emit(b"\xa1"+addr(FREQ)+b"\x83\xf8\xff")
-    c.jump(b"\x0f\x84","draw")
-    c.emit(b"\x85\xc0");c.jump(b"\x0f\x85","running")
-    if qpf is None:
-        # KeQueryInterruptTime (125) returns 100 ns units, coarse tick
-        # resolution. Frame interval estimates may be quantized.
-        c.emit(b"\xb8"+u32(10000000)+b"\x31\xd2")
-    else:c.emit(b"\xff\x15"+u32(qpf)+b"\x85\xd2")
-    c.jump(b"\x0f\x85","bad_frequency")
-    c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","bad_frequency")
-    c.emit(b"\x3d"+u32(1000000000));c.jump(b"\x0f\x87","bad_frequency")
-    c.emit(b"\xa3"+addr(FREQ)+b"\xff\x15"+u32(qpc)+b"\xa3"+addr(LO)+b"\x89\x15"+addr(HI))
-    if mode=="advanced":c.emit(b"\xa3"+addr(PREV_LO)+b"\x89\x15"+addr(PREV_HI))
-    c.jump(b"\xe9","sample_ram")
-    c.label("bad_frequency");mov(FREQ,0xffffffff);c.jump(b"\xe9","rebuild")
-    c.label("running")
-    c.emit(b"\xff\x05"+addr(CALLS))
-    if mode=="basic":
-        c.emit(b"\xf6\x05"+addr(CALLS)+b"\x03")
+    if qpc is not None:
+        # Cache the validated frequency, or stop sampling if unavailable.
+        c.emit(b"\xa1"+addr(FREQ)+b"\x83\xf8\xff")
+        c.jump(b"\x0f\x84","draw")
+        c.emit(b"\x85\xc0");c.jump(b"\x0f\x85","running")
+        if qpf is None:
+            # KeQueryInterruptTime (125) returns 100 ns units, coarse tick
+            # resolution. Frame interval estimates may be quantized.
+            c.emit(b"\xb8"+u32(10000000)+b"\x31\xd2")
+        else:c.emit(b"\xff\x15"+u32(qpf)+b"\x85\xd2")
+        c.jump(b"\x0f\x85","bad_frequency")
+        c.emit(b"\x85\xc0");c.jump(b"\x0f\x84","bad_frequency")
+        c.emit(b"\x3d"+u32(1000000000));c.jump(b"\x0f\x87","bad_frequency")
+        c.emit(b"\xa3"+addr(FREQ)+b"\xff\x15"+u32(qpc)+b"\xa3"+addr(LO)+b"\x89\x15"+addr(HI))
+        if mode=="advanced":c.emit(b"\xa3"+addr(PREV_LO)+b"\x89\x15"+addr(PREV_HI))
+        c.jump(b"\xe9","sample_ram")
+        c.label("bad_frequency");mov(FREQ,0xffffffff);c.jump(b"\xe9","rebuild")
+        c.label("running")
+        c.emit(b"\xff\x05"+addr(CALLS))
+        if mode=="basic":
+            c.emit(b"\xf6\x05"+addr(CALLS)+b"\x03")
+            c.jump(b"\x0f\x85","draw")
+        c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7")
+        if mode=="advanced":
+            # Each interval uses the full counter delta, not the reciprocal
+            # of the averaged FPS. Clamp valid intervals to 999 ms; invalid
+            # counter movement inserts a missing sample. No per-frame allocation.
+            c.emit(b"\x2b\x05"+addr(PREV_LO)+b"\x1b\x15"+addr(PREV_HI)+b"\x89\x35"+addr(PREV_LO)+b"\x89\x3d"+addr(PREV_HI)+b"\x85\xd2")
+            c.jump(b"\x0f\x85","invalid_interval")
+            c.emit(b"\xb9"+u32(1000)+b"\xf7\xe1\x3b\x15"+addr(FREQ))
+            c.jump(b"\x0f\x83","invalid_interval")
+            c.emit(b"\xf7\x35"+addr(FREQ)+b"\x3d"+u32(999))
+            c.jump(b"\x0f\x86","record_interval")
+            c.emit(b"\xb8"+u32(999));c.jump(b"\xe9","record_interval")
+            c.label("invalid_interval");c.emit(b"\xb8"+u32(0xffffffff))
+            c.label("record_interval");c.emit(b"\xa3"+addr(FRAME_MS)+b"\x56\x57\xbe"+addr(HISTORY+4)+b"\xbf"+addr(HISTORY)+b"\xb9"+u32(HISTORY_COUNT-1)+b"\xfc\xf3\xa5\xab\x5f\x5e")
+            c.emit(b"\x89\xf0\x89\xfa")
+        c.emit(b"\x2b\x05"+addr(LO)+b"\x1b\x15"+addr(HI)+b"\x85\xd2")
+        c.jump(b"\x0f\x85","clock_reset")
+        c.emit(b"\x3b\x05"+addr(FREQ))
+        c.jump(b"\x0f\x82","draw")
+        c.emit(b"\x89\xc1\xa1"+addr(CALLS)+b"\xf7\x25"+addr(FREQ)+b"\x39\xca")
+        c.jump(b"\x0f\x83","clock_reset")
+        c.emit(b"\xf7\xf1\x3d"+u32(999));c.jump(b"\x0f\x87","clock_reset")
+        c.emit(b"\xa3"+addr(FPS));c.jump(b"\xe9","reset_window")
+        c.label("clock_reset");mov(FPS,0xffffffff)
+        c.label("reset_window")
+        c.emit(b"\x89\x35"+addr(LO)+b"\x89\x3d"+addr(HI));mov(CALLS,0)
+    else:
+        # No timing import: sample on first and every 64th selected call.
+        # Do not turn presentation counts into time or FPS.
+        mov(FREQ,0xffffffff)
+        c.emit(b"\xff\x05"+addr(CALLS)+b"\xa1"+addr(CALLS)+b"\x48\xa9"+u32(63))
         c.jump(b"\x0f\x85","draw")
-    c.emit(b"\xff\x15"+u32(qpc)+b"\x89\xc6\x89\xd7")
-    if mode=="advanced":
-        # Each interval uses the full counter delta, not the reciprocal
-        # of the averaged FPS. Clamp valid intervals to 999 ms; invalid
-        # counter movement inserts a missing sample. No per-frame allocation.
-        c.emit(b"\x2b\x05"+addr(PREV_LO)+b"\x1b\x15"+addr(PREV_HI)+b"\x89\x35"+addr(PREV_LO)+b"\x89\x3d"+addr(PREV_HI)+b"\x85\xd2")
-        c.jump(b"\x0f\x85","invalid_interval")
-        c.emit(b"\xb9"+u32(1000)+b"\xf7\xe1\x3b\x15"+addr(FREQ))
-        c.jump(b"\x0f\x83","invalid_interval")
-        c.emit(b"\xf7\x35"+addr(FREQ)+b"\x3d"+u32(999))
-        c.jump(b"\x0f\x86","record_interval")
-        c.emit(b"\xb8"+u32(999));c.jump(b"\xe9","record_interval")
-        c.label("invalid_interval");c.emit(b"\xb8"+u32(0xffffffff))
-        c.label("record_interval");c.emit(b"\xa3"+addr(FRAME_MS)+b"\x56\x57\xbe"+addr(HISTORY+4)+b"\xbf"+addr(HISTORY)+b"\xb9"+u32(HISTORY_COUNT-1)+b"\xfc\xf3\xa5\xab\x5f\x5e")
-        c.emit(b"\x89\xf0\x89\xfa")
-    c.emit(b"\x2b\x05"+addr(LO)+b"\x1b\x15"+addr(HI)+b"\x85\xd2")
-    c.jump(b"\x0f\x85","clock_reset")
-    c.emit(b"\x3b\x05"+addr(FREQ))
-    c.jump(b"\x0f\x82","draw")
-    c.emit(b"\x89\xc1\xa1"+addr(CALLS)+b"\xf7\x25"+addr(FREQ)+b"\x39\xca")
-    c.jump(b"\x0f\x83","clock_reset")
-    c.emit(b"\xf7\xf1\x3d"+u32(999));c.jump(b"\x0f\x87","clock_reset")
-    c.emit(b"\xa3"+addr(FPS));c.jump(b"\xe9","reset_window")
-    c.label("clock_reset");mov(FPS,0xffffffff)
-    c.label("reset_window")
-    c.emit(b"\x89\x35"+addr(LO)+b"\x89\x3d"+addr(HI));mov(CALLS,0)
     c.label("sample_ram")
     # Zeroed, fixed 36-byte stack structure; status and range checked.
     mov(FREE,0xffffffff)
     if mode=="advanced":mov(TOTAL,0xffffffff)
-    c.emit(b"\x83\xec\x24\x89\xe7\x31\xc0\xb9\x09\x00\x00\x00\xfc\xf3\xab\xc7\x04\x24\x24\x00\x00\x00\x54\xff\x15"+u32(stats)+b"\x85\xc0")
-    c.jump(b"\x0f\x85","ram_done")
-    c.emit(b"\x83\x3c\x24\x24");c.jump(b"\x0f\x85","ram_done")
-    c.emit(b"\x8b\x54\x24\x04\x85\xd2");c.jump(b"\x0f\x84","ram_done")
-    c.emit(b"\x81\xfa"+u32(65536));c.jump(b"\x0f\x87","ram_done")
-    c.emit(b"\x8b\x44\x24\x08\x39\xd0");c.jump(b"\x0f\x87","ram_done")
-    c.emit(b"\xc1\xe8\x08\xa3"+addr(FREE))
-    if mode=="advanced":
-        c.emit(b"\xc1\xea\x08\x89\x15"+addr(TOTAL)+b"\x3b\x05"+addr(MINIMUM))
-        c.jump(b"\x0f\x83","ram_done")
-        c.emit(b"\xa3"+addr(MINIMUM))
-    c.label("ram_done");c.emit(b"\x83\xc4\x24")
+    if stats is not None:
+        c.emit(b"\x83\xec\x24\x89\xe7\x31\xc0\xb9\x09\x00\x00\x00\xfc\xf3\xab\xc7\x04\x24\x24\x00\x00\x00\x54\xff\x15"+u32(stats)+b"\x85\xc0")
+        c.jump(b"\x0f\x85","ram_done")
+        c.emit(b"\x83\x3c\x24\x24");c.jump(b"\x0f\x85","ram_done")
+        c.emit(b"\x8b\x54\x24\x04\x85\xd2");c.jump(b"\x0f\x84","ram_done")
+        c.emit(b"\x81\xfa"+u32(65536));c.jump(b"\x0f\x87","ram_done")
+        c.emit(b"\x8b\x44\x24\x08\x39\xd0");c.jump(b"\x0f\x87","ram_done")
+        c.emit(b"\xc1\xe8\x08\xa3"+addr(FREE))
+        if mode=="advanced":
+            c.emit(b"\xc1\xea\x08\x89\x15"+addr(TOTAL)+b"\x3b\x05"+addr(MINIMUM))
+            c.jump(b"\x0f\x83","ram_done")
+            c.emit(b"\xa3"+addr(MINIMUM))
+        c.label("ram_done");c.emit(b"\x83\xc4\x24")
     c.label("rebuild")
     if mode=="advanced" and observe_alloc:
         # Selected allocator only. Don't show a zero count before a return.
@@ -372,8 +385,8 @@ def named_clear(res):
     return candidates[0]
 
 def imports(x):
-    from .sdk_profile import timing_slots
-    return timing_slots(x)
+    from .sdk_profile import overlay_slots
+    return overlay_slots(x)
 
 def identity(x,res,*,multiple=False):
     if res.xbe.sha256()!=x.sha256():raise PatchError("Scan the exact executable first")
