@@ -43,7 +43,7 @@ def pick(d,keys):
     return {k:safe(d[k]) for k in keys if k in d} if isinstance(d,dict) else {}
 
 def candidate(current):
-    c=pick(current,("directory","key","sha256","title","author","media_pending","media_note","disc","game_folder","overlay_status","isolation_target","diagnostic_recovery"))
+    c=pick(current,("directory","key","sha256","title","author","media_pending","media_note","disc","game_folder","overlay_status","isolation_target","diagnostic_recovery","heap_recovery_evidence"))
     if not c:return None
     cfg=current.get("configuration") or {}
     c["configuration"]=pick(cfg,("name","sha256","runtime_contract","hardware_defaults","hardware_overrides"))
@@ -53,7 +53,7 @@ def candidate(current):
     return c
 
 def state(s):
-    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","last_native_overlay_diagnostic","multi_result","details")),
+    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","memory_preparation","last_native_overlay_diagnostic","multi_result","details")),
             "current":candidate(s.get("current")),
             "history_count":len(s.get("history",[])),
             "report_count":len(s.get("reports",[])),

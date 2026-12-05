@@ -318,7 +318,7 @@ class AutomaticWindow(W.QMainWindow):
             self.button("Open another game",self.new_game);return
         if phase=="baseline":
             self.step.setText(tr("Stage 1 · Original game check"));self.title.setText(tr("Confirm the original game boots"))
-            self.description.setText(tr("This is the original game, not a 720p patch. Confirm that it boots and plays normally on your chosen setup. XBETune will then test the selected overlay at the original resolution before developing the 720p patch." if s.get("overlay_preference","none")!="none" or s.get("overlay_remote_when_hidden") else "This is the original game, not a 720p patch. Confirm normal gameplay on your chosen setup. XBETune will then prepare the 720p patch."))
+            self.description.setText(tr("This is the original game, not a 720p patch. Confirm that it boots and plays normally on your chosen setup. XBETune will then test the selected overlay, check memory at the original resolution and develop the 720p patch." if s.get("overlay_preference","none")!="none" or s.get("overlay_remote_when_hidden") else "This is the original game, not a 720p patch. Confirm normal gameplay on your chosen setup. XBETune will then check memory and prepare the 720p patch."))
             if s["hardware"].get("environment") in ("original_xbox","xemu"):
                 self.button("Game booted normally - Next step",lambda:self.record("works"),result=True)
             else:
@@ -328,15 +328,26 @@ class AutomaticWindow(W.QMainWindow):
             # Fallback preference is in preparation options above.
         elif phase=="prepare":
             from .qualification import requested
+            from . import memory_preparation as M
             overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
-            self.step.setText(tr("Stage 2 · Overlay preparation" if overlay_next else "Stage 3 · 720p patch development" if requested(s) else "Stage 2 · 720p patch development"));self.title.setText(tr("Preparing the next test"))
-            self.description.setText(tr("First, XBETune installs the diagnostic overlay at the original resolution. No 720p changes yet. After this test, XBETune develops the HD patch." if overlay_next else "XBETune now develops the 720p patch automatically. Each candidate is tested separately; actual output and gameplay must be confirmed."))
+            if M.awaiting(s):
+                self.step.setText(tr("Stage 3 · Memory recovery" if requested(s) else "Stage 2 · Memory recovery"))
+                self.title.setText(tr("Recover memory before 720p"))
+                self.description.setText(tr("XBETune found a supported heap observation candidate. Measure how much of that heap the game actually uses at original resolution, then test a bounded reduction before adding 720p. No HD changes yet."))
+                self.button("Measure and recover memory…",self.recover_memory,True)
+                self.button("Continue without heap changes",self.skip_memory_preparation)
+                return
+            memory_next=M.due(s)
+            self.step.setText(tr("Stage 2 · Overlay preparation" if overlay_next else ("Stage 3 · Memory analysis" if requested(s) else "Stage 2 · Memory analysis") if memory_next else "Stage 4 · 720p patch development" if requested(s) else "Stage 3 · 720p patch development"));self.title.setText(tr("Preparing the next test"))
+            self.description.setText(tr("First, XBETune installs the diagnostic overlay at the original resolution. Memory preparation and 720p development follow." if overlay_next else "Checking heaps and graphics memory before making resolution changes." if memory_next else "XBETune now develops the 720p patch automatically. Each candidate is tested separately; actual output and gameplay must be confirmed."))
+            m=s.get("memory_preparation") or {}
+            if m:self.description.setText(self.description.text()+"\n"+str(m.get("note","")))
             self.preparation_options();self.button("Continue automatic preparation",self.advance,True)
         elif phase=="test":
             c=s["current"];q=s.get("qualification_return") or {}
             from .qualification import requested
             original_overlay=q.get("scope")=="original"
-            self.step.setText(tr("Stage 2 · Overlay at original resolution" if original_overlay else "Stage 3 · 720p patch testing" if requested(s) else "Stage 2 · 720p patch testing")+"  ·  "+tr("Attempt")+" "+str(attempt));self.title.setText(tr("Your test is ready"))
+            self.step.setText(tr("Stage 2 · Overlay at original resolution" if original_overlay else "Stage 4 · 720p patch testing" if requested(s) else "Stage 3 · 720p patch testing")+"  ·  "+tr("Attempt")+" "+str(attempt));self.title.setText(tr("Your test is ready"))
             p=Path(self.folder)/c["directory"];self.output.show()
             output=p/(c.get("disc") or ("changes" if c.get("incremental") else c.get("game_folder")) or "default.xbe")
             self.output.setText(tr("Local test prepared. Xbox transfer not yet recorded.") if s["hardware"].get("environment")=="original_xbox" else tr("Local test prepared."))
@@ -379,7 +390,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Test the overlay — original resolution" if original_overlay else "Test the overlay on the HD patch"))
-                self.description.setText(tr("No 720p changes have been applied yet. This test checks the overlay at the game's original resolution. Launch the prepared XBE, check gameplay and confirm whether the overlay is visible. XBETune will then develop the 720p patch." if original_overlay else "Test the complete experimental overlay on this HD candidate. Confirm gameplay, output and overlay visibility. If the game fails, XBETune isolates the cause."))
+                self.description.setText(tr("No 720p changes have been applied yet. This test checks the overlay at the game's original resolution. Launch the prepared XBE, check gameplay and confirm whether the overlay is visible. XBETune will then check memory and develop the 720p patch." if original_overlay else "Test the complete experimental overlay on this HD candidate. Confirm gameplay, output and overlay visibility. If the game fails, XBETune isolates the cause."))
                 self.button("Something didn’t work",self.choose_failure,result=False)
                 self.button("Game booted normally - Next step" if original_overlay else "Something worked",self.choose_overlay_success,result=True)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
@@ -537,6 +548,11 @@ class AutomaticWindow(W.QMainWindow):
         if d.exec() and d.review_result:
             self.start_worker("promote_pacing",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir,d.pair,d.review_result),self.advanced_result)
 
+    def skip_memory_preparation(self):
+        if self.busy() or not self.session:return
+        from .memory_preparation import skip
+        skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
+
     def recover_memory(self):
         if self.busy() or not self.session:return
         from .recovery_workspace_ui import RecoveryDialog
@@ -576,7 +592,7 @@ class AutomaticWindow(W.QMainWindow):
             fallback.setChecked(s.get("allow_scaled_output") is True)
             fallback.toggled.connect(lambda on:P.set_scaled_fallback(self.folder,s,bool(on)))
             form.addRow("",fallback)
-        note=W.QLabel(tr("An overlay is optional. XBETune first tests the clean patch, then separately tests diagnostic storage and overlay if supported."))
+        note=W.QLabel(tr("An overlay is optional. XBETune tests it at the original resolution first, checks memory, then develops 720p. Unsupported memory changes are skipped."))
         note.setWordWrap(True);form.addRow(note)
         self.actions.addWidget(panel)
 
@@ -898,13 +914,17 @@ class AutomaticWindow(W.QMainWindow):
         self.session=None;self.folder=None;self.analysis=None;settings().remove("auto_last_session");self.render()
     def advance(self):
         if self.busy() or not self.session or self.session["phase"]!="prepare":return
+        from .memory_preparation import awaiting
+        if awaiting(self.session):return
         self.session["incremental_output"]=True;P.save(self.folder,self.session)
         args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),configured("xverter"))
         # Reuse analysis only inside this session; worker reopens and checks original hash.
         self.start_worker("advance",args,self.advanced_result)
     def advanced_result(self,result):
         self.session,self.analysis=result;self.render()
-        if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+        if self.session["phase"]=="prepare":
+            from .memory_preparation import awaiting
+            if not awaiting(self.session):C.QTimer.singleShot(0,self.advance)
         else:
             from .qualification import waiting
             if waiting(self.session):C.QTimer.singleShot(0,self.continue_qualification)

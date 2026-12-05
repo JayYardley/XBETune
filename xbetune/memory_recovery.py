@@ -1,4 +1,4 @@
-"""Targeted, original-byte memory recovery for failed resolution plans.
+"""Targeted, original-byte memory recovery for scoped resolution plans.
 
 Do not guess heap limits. Only reduce a recognized presentation structure's
 buffer count or documented multisample mode when the exact dimension edits
@@ -126,7 +126,7 @@ def variants(xbe,res,parent,*,graduated=True,validate=True):
                 estimate+=(f"Nominal automatic depth storage reduction: {depth} bytes (same depth/stencil format; excludes alignment and overhead).",)
             exp=replace(parent,key="research-memory-recovery-"+key[:16],
                 title="Experimental memory recovery · "+" + ".join(kinds),
-                description="Retest the exact failed resolution plan with identified memory-cost settings reduced.",
+                description="Test the exact resolution plan with identified memory-cost settings reduced.",
                 evidence=parent.evidence+("Matching original presentation structure; existing resolution changes preserved; "+" and ".join(kinds)+" reduced.",)+estimate,
                 estimated_color_savings_bytes=savings,estimated_depth_savings_bytes=depth,
                 warnings=parent.warnings+("Estimated reduction only; runtime memory availability and rendering behavior remain unverified.",),

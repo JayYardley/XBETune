@@ -11,6 +11,8 @@ from .runtime_graphics import checked_session
 from .xbe import Xbe
 
 def eligible(s):
+    from .memory_preparation import awaiting
+    if awaiting(s):return True
     h=s.get("hardware",{});history=s.get("history",[])
     return (s.get("phase") in ("exhausted","blocked") and s.get("hardware_confirmed") is True and
             h.get("environment")=="original_xbox" and h.get("ram_mb") in (64,128) and h.get("cable")=="component" and
@@ -110,7 +112,7 @@ def untested_arena(choices,visited):
 
 class Workspace:
     def __init__(self,folder,s,packer="",converter="",*,analysis=None,progress=lambda text:None,stopped=lambda:False):
-        if not eligible(s):raise ValueError("Requires a failed automatic HD test with a working original and confirmed compatible hardware")
+        if not eligible(s):raise ValueError("Requires original-mode memory preparation or a failed HD test with a working original and compatible hardware")
         self.root=Path(folder).resolve()/"memory-recovery"
         self.ram=s["hardware"]["ram_mb"]
         self.root.mkdir(exist_ok=True)
@@ -322,6 +324,11 @@ def promote(folder,s,session_path,packer="",converter="",*,refine=False,progress
     if not expected.is_file():raise A.PipelineError("Export the approved combined experiment first")
     with A.source_game(s["source"],packer,converter) as (x,media):
         A.checked_source(s,x)
+        from .game_scope import scope
+        from . import patch_config as C
+        inventory=scope(x,media)
+        if inventory.get("multi_executable"):raise A.PipelineError("Combined single-XBE recovery requires a single-executable game")
+        config_path=inventory["members"][0]["path"]
         progress("Revalidating memory recovery evidence…")
         res=Analyzer(x,symbols=False).run()
         exp,ram=combined_hd.prepare(x,res,manifest,pair_path,session_path)
@@ -356,11 +363,19 @@ def promote(folder,s,session_path,packer="",converter="",*,refine=False,progress
                 "nominal_reduction_bytes":comparison["nominal_reduction_bytes"],
                 "checkpoint_pairs":len(comparison["rows"])}
             A.atomic(mp,meta)
+            configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=C.choose_name(media),hardware=s["hardware"])
             if stopped():shutil.rmtree(directory);return s,res
         except Exception:
             shutil.rmtree(directory);raise
         s["current"]={"directory":directory.name,"key":key,"sha256":sha,"title":exp.title,"author":"XBETune","disc":"",
                       "media_pending":bool(media),"media_note":"XBE-only test: use an isolated copy of the complete original game."}
+        s["current"].update(configuration=configuration,configuration_path=config_path)
+        if not refine:
+            s["memory_preparation"]={**(s.get("memory_preparation") or {}),"source_sha256":s["source_sha256"],
+                "status":"combined_candidate_prepared","heap_recovery_verified":True,
+                "observed_reclaimed_bytes":comparison["minimum_observed_delta_bytes"],"heap_sha256":comparison["patched_sha256"],
+                "note":"Matched original-mode physical comparison passed; combined 720p candidate still untested."}
         s["phase"]="test";s["message"]="";A.save(folder,s)
-        if media:A.prepare_media(folder,s,media,out,meta,packer,progress,stopped)
+        if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):
+            A.prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return s,res

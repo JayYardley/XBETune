@@ -308,6 +308,19 @@ def generated_candidates(xbe,res,s,evidence):
     # Community reports remain separate compatibility-ranking evidence.
     by_report={r.get("report_id"):r for r in evidence if not r.get("issue")}
     memory={}
+    # On constrained hardware proactively reduce positively identified
+    # native presentation allocations. No speculative heap capacity edits.
+    from .memory_preparation import prefer_lean
+    if prefer_lean(s):
+        for c in [v for v in candidates if v.key.startswith(("research-native-mode-","research-ltcg-display-"))][:8]:
+            for strength,recovery in recovery_variants(xbe,res,c):
+                k=R.plan_hash(recovery.recipes)
+                savings=(recovery.estimated_color_savings_bytes or 0)+(recovery.estimated_depth_savings_bytes or 0)
+                if not savings or k in memory or len(memory)>=12:continue
+                # Prefer independent settings before combined reductions;
+                # choose larger savings only among equally scoped trials.
+                scores[k]=150-strength*10+min(9,savings//(1024*1024))
+                memory[k]=recovery
     # Traverse the actual failed attempts newest first, not discovery order.
     # Retain the best score for duplicate variants, without spending extra slots.
     parents={}
@@ -426,6 +439,9 @@ def select_next(candidates,s,diagnosis=None):
     from .failure_diagnosis import ISOLATION_HINTS
     isolate_first=bool(parent and diagnosis and diagnosis.get("code") in ISOLATION_HINTS and not diagnosis.get("memory_priority"))
     def priority(c):
+        from .memory_preparation import prefer_lean
+        if not last and prefer_lean(s) and c.stage.startswith("research-memory-recovery-") and c.score>=120:
+            return (5,c.score,0)
         if c.stage.startswith("research-sd-composite-"):return (0,-10000,c.score)
         if c.stage.startswith(("research-native-mode-","research-native-composite-")) and (not last or last["outcome"]=="no_improvement"):return (1 if not last else 4,0,c.score)
         if c.stage.startswith("research-ltcg-display-"):
@@ -511,6 +527,25 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         E.save(folder,target_record)
         if not target_record["analysis"]:
             target_record["analysis"]=E.describe(xbe,None);E.save(folder,target_record)
+        from . import memory_preparation as M
+        if M.awaiting(s):return s,analysis
+        if M.due(s):
+            progress("Checking heaps, arena capacities and allocation lifetimes before 720p…")
+            if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
+                from .analysis import Analyzer
+                from .kb import KnowledgeBase
+                kb=KnowledgeBase(kb_path)
+                try:analysis=Analyzer(xbe,kb,False,lambda stage,fraction:progress("Memory analysis: "+stage+" "+str(int(fraction*100))+"%"),cancel=stopped).run()
+                finally:kb.close()
+            if stopped():return s,analysis
+            memory=M.scan(xbe,analysis,s)
+            if stopped():return s,analysis
+            s["memory_preparation"]=memory
+            atomic(folder/"memory-preparation.json",memory)
+            from .session_log import append
+            append(folder,"memory_preparation",result=memory)
+            save(folder,s)
+            if M.awaiting(s):return s,analysis
         progress("Developing a resolution patch for this game…")
         if sync_reports and not stopped():refresh_evidence(report_dir,progress)
         evidence=R.combined_reports(R.read_reports(report_dir),R.load_shared_cache(report_dir))

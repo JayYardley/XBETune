@@ -1,0 +1,64 @@
+"""Original-resolution memory preparation before HD development.
+
+Static heap recognition is not evidence of unused or reclaimable memory.
+Only the existing exact arena/checkpoint/paired-comparison gate authorizes
+a heap experiment. No arbitrary free calls or blind heap-size reductions.
+"""
+from .patch import PatchError
+
+def supported(s):
+    h=s.get("hardware",{})
+    return (s.get("hardware_confirmed") is True and h.get("ram_mb") in (64,128)
+            and h.get("cable")=="component" and h.get("environment") in ("original_xbox","xemu")
+            and not s.get("executable_scope",{}).get("multi_executable")
+            and any(r.get("key")=="baseline" and r.get("outcome")=="works" for r in s.get("history",[])))
+
+def first_hd(s):
+    return supported(s) and not any(r.get("key")!="baseline" for r in s.get("history",[]))
+
+def due(s):
+    from .qualification import requested
+    return (s.get("phase")=="prepare" and first_hd(s) and not s.get("qualification_return")
+            and (not requested(s) or bool(s.get("baseline_overlay_result")))
+            and not s.get("memory_preparation"))
+
+def awaiting(s):
+    m=s.get("memory_preparation") or {}
+    return (s.get("phase")=="prepare" and first_hd(s) and m.get("source_sha256")==s.get("source_sha256")
+            and m.get("status")=="awaiting_measurement")
+
+def scan(x,res,s):
+    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace
+    out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
+         "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
+         "observed_reclaimed_bytes":None,"nominal_color_depth_increase_bytes":(1280*720-640*480)*8,
+         "note":"No verified heap reduction available; retain original capacities."}
+    errors=[]
+    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary)):
+        try:out[name]=fn(x,res)
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(name+": "+str(exc)[:160])
+    try:choices=recovery_workspace.ranked_arena_choices(x,res,out["ram_mib"])
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        choices=[];errors.append("arena measurement: "+str(exc)[:160])
+    out["eligible_arena_count"]=len(choices)
+    # Current guided capture is supported on real hardware with an XBDM
+    # monitor. No new mandatory test if no verifiable probe can be placed.
+    if choices:
+        if s["hardware"].get("environment")=="original_xbox" and s["hardware"].get("bios")=="Cerbios debug":
+            out.update(status="awaiting_measurement",note="Recognized arena measurement available. Test original-mode memory use before authorizing reduction.")
+        else:
+            out.update(status="measurement_requires_debugger",note="Recognized arena leads, but verified physical memory comparison requires a compatible debug monitor.")
+    if errors:out["analysis_limits"]=errors
+    return out
+
+def skip(folder,s):
+    from . import auto_pipeline as A
+    if not awaiting(s):raise A.PipelineError("No original-mode memory measurement awaiting a decision")
+    s["memory_preparation"].update(status="continued_without_heap_change",note="Original heap capacities retained; measurement was not completed.")
+    A.save(folder,s)
+
+def prefer_lean(s):
+    m=s.get("memory_preparation") or {}
+    return (first_hd(s) and s["hardware"]["ram_mb"]==64 and
+            m.get("source_sha256")==s.get("source_sha256") and m.get("status")!="awaiting_measurement"
+            and not m.get("heap_recovery_verified"))
