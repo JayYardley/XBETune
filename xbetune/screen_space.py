@@ -146,3 +146,35 @@ def automatic_ratio_blocker(findings,backbuffer=None,viewport=None):
             if isinstance(origin,(list,tuple)) and len(origin)==2 and any(origin):
                 return "Nonzero viewport origin requires coherent projection and inverse mapping."
     return ""
+
+def compare_ui_alignment(source_canvas,target_canvas,sprite_rect,reference_rect,*,tolerance_px=2.0):
+    """Single-frame diagnostic of independently scaled co-located layers.
+
+    Rectangles are in target screenshot pixels. The operator supplies an
+    expected common center; no image recognition or patch authority.
+    Test whether the misplaced sprite's current center, treated as a
+    source-canvas coordinate, maps to the reference center. Size is separate
+    and only a prediction. Center-origin, letterbox, anchor and texture
+    transforms are unknown. Never treat a match as proof of a code site.
+    """
+    sw,sh=_size(source_canvas);tw,th=_size(target_canvas)
+    if isinstance(tolerance_px,bool) or not math.isfinite(tolerance_px) or not 0<=tolerance_px<=16:
+        raise ValueError("Invalid screenshot tolerance")
+    x,y,w,h=_rect(sprite_rect);rx,ry,rw,rh=_rect(reference_rect)
+    if min(w,h,rw,rh)<=0 or min(x,y,rx,ry)<0 or x+w>tw or y+h>th or rx+rw>tw or ry+rh>th:
+        raise ValueError("Invalid target screenshot rectangles")
+    a=(x+w/2,y+h/2);b=(rx+rw/2,ry+rh/2)
+    sx,sy=tw/sw,th/sh
+    mapped=(a[0]*sx,a[1]*sy)
+    original_error=math.hypot(a[0]-b[0],a[1]-b[1])
+    mapped_error=math.hypot(mapped[0]-b[0],mapped[1]-b[1])
+    compatible=(sx!=1 or sy!=1) and original_error>tolerance_px and mapped_error<=tolerance_px
+    return {"source_canvas":[sw,sh],"target_canvas":[tw,th],"scale":[sx,sy],
+            "sprite_center":list(a),"reference_center":list(b),
+            "mapped_center":list(mapped),"original_error_px":original_error,"mapped_error_px":mapped_error,
+            "compatible_with_unscaled_position":compatible,
+            "sprite_aspect":w/h,"reference_aspect":rw/rh,
+            "canvas_scaled_sprite_size":[w*sx,h*sy],
+            "square_pixel_height_scaled_size":[w*sy,h*sy],
+            "patch_eligible":False,"runtime_coordinate_source_verified":False,
+            "note":"Geometric lead only. Compare matched original and target screenshots; preserve position, pivot, and size/aspect as independent policies."}

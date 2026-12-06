@@ -76,3 +76,17 @@ def test_first_release_matches_pointer_and_flags_not_a_live_ledger():
     assert not out["physical_bytes_verified"]
     for e in events[2:]:e["stack_words"]=[0x40000,13]
     assert F.trace_requests({"events":events},sites)["matched_first_release_count"]==0
+
+def test_first_request_totals_are_not_live_bytes():
+    sites=[{"kind":"allocation","argument":0,"flags_argument":1,"return_type":"pointer"},
+           {"kind":"release","argument":0,"flags_argument":1},
+           {"kind":"allocation","argument":0,"flags_argument":1,"return_type":"pointer"}]
+    rows=[]
+    for i,args,ptr in [(0,[4096,12],0x10000),(1,[0x10000,12],0),(2,[65536,12],0x10000)]:
+        row=dict(site=i,phase="entry",sequence=len(rows),entered=1,stack_words=args)
+        rows.extend((row,{**row,"phase":"return","sequence":len(rows)+1,"eax":ptr}))
+    out=F.trace_requests({"events":rows},sites)
+    assert out["first_requested_bytes_sum"]==69632
+    assert out["first_nonnull_requested_bytes_sum"]==69632
+    assert out["first_matched_release_requested_bytes_sum"]==4096
+    assert not out["lifetime_complete"] and not out["physical_bytes_verified"]

@@ -11,6 +11,7 @@ MAX_SECTION=4*1024*1024
 MAX_LEADS=64
 VIDEO_SECTIONS={"XMV","WMADEC","WMVDEC","BINK","BINKXBOX"}
 # First buffer size, flags and decoded allocator call.
+HEADER_RELEASE=re.compile(rb"\x8b\x46\x04\x8b\x7e\x08\x68(.{4})\x56\x89\x45\x08\xe8(.{4})",re.S)
 HEADER=re.compile(rb"\x68(.{4})\xbf(.{4})\x57\xe8(.{4})\x8b\xf0\x3b\xf3",re.S)
 # File-provided half extent in EDI, flag selector, 2*extent allocation,
 # NULL check and subsequent recording of extent/base/second-half pointers.
@@ -97,7 +98,21 @@ def summary(x,res):
                     row={"kind":kind,"allocation_call_va":hc,"allocator_va":dest,
                          "size_argument":0,"flags_argument":1,"flags":word(h.group(1)),
                          "runtime_verified":False,"patch_eligible":False}
-                    if pattern is HEADER:row["nominal_requested_bytes"]=word(h.group(2))
+                    if pattern is HEADER:
+                        row["nominal_requested_bytes"]=word(h.group(2))
+                        # The successful open path reads header fields from
+                        # ESI, passes ESI to the matching free wrapper, then
+                        # computes the streaming extent. Do not infer error
+                        # path cleanup or actual runtime free from this lead.
+                        early=[]
+                        for hm in HEADER_RELEASE.finditer(raw,h.end(),m.start()) if h.end()<m.start() else ():
+                            hc2=sec.vaddr+hm.end()-5
+                            hd=target(hc2,hm.group(2))
+                            if hm.group(1)==h.group(1) and unwrap(x,hd)==unwrap(x,free) and decoded_call(x,res,hc2,hd):
+                                early.append(hc2)
+                        if len(early)==1:
+                            row["early_release_call_va"]=early[0]
+                            row["release_before_streaming_static_lead"]=True
                     if row not in leads:leads.append(row)
     return {"decoder_sections":sections,"allocation_leads":leads,"truncated":truncated,
             "reclaimed_bytes_verified":False,"patch_eligible":False,
@@ -145,7 +160,14 @@ def trace_requests(trace,sites):
                 row.update(matched_first_allocation_site=prior[0],matched_requested_bytes=prior[1])
                 del live[value]
         rows.append(row)
-    return {"observations":rows,"allocation_request_count":sum(v["kind"]=="allocation" for v in rows),
+    # Sum *requests*, not simultaneously live bytes. An early header free
+    # may be absent from the selected sites and the same pointer may recur.
+    allocations=[v for v in rows if v["kind"]=="allocation"]
+    releases=[v for v in rows if "matched_first_allocation_site" in v]
+    return {"observations":rows,"allocation_request_count":len(allocations),
+            "first_requested_bytes_sum":sum(v["requested_bytes"] for v in allocations),
+            "first_nonnull_requested_bytes_sum":sum(v["requested_bytes"] for v in allocations if v["returned_nonnull"]),
+            "first_matched_release_requested_bytes_sum":sum(v["matched_requested_bytes"] for v in releases),
             "matched_first_release_count":sum("matched_first_allocation_site" in v for v in rows),
             "physical_bytes_verified":False,"lifetime_complete":False,
             "note":"First persisted call-site observations only. Not a live-byte sum; allocator overhead, reuse and later calls are unknown."}

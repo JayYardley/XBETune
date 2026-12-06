@@ -52,3 +52,17 @@ def test_automatic_ratio_held_but_manual_research_remains(category):
 def test_explicit_non_full_viewport_does_not_use_full_output_aspect():
     assert S.automatic_ratio_blocker([], (1280,720),(960,720))
     assert not S.automatic_ratio_blocker([], (1280,720),(1280,720))
+
+def test_mixed_ui_coordinate_canvas_is_a_lead_not_patch():
+    # Separate sprite and background rectangles, synthetic UI fixture.
+    r=S.compare_ui_alignment((640,480),(1280,720),(80,370,40,40),(120,535,160,100))
+    assert r["compatible_with_unscaled_position"]
+    assert r["mapped_center"]==[200,585]
+    assert r["canvas_scaled_sprite_size"]==[80,60]
+    assert r["square_pixel_height_scaled_size"]==[60,60]
+    assert not r["patch_eligible"] and not r["runtime_coordinate_source_verified"]
+    assert not S.compare_ui_alignment((720,480),(1280,720),(80,370,40,40),(120,535,160,100))["compatible_with_unscaled_position"]
+    assert not S.compare_ui_alignment((640,480),(1280,720),(180,565,40,40),(120,535,160,100))["compatible_with_unscaled_position"]
+
+def test_mixed_ui_coordinate_rejects_invalid_bounds():
+    with pytest.raises(ValueError):S.compare_ui_alignment((640,480),(1280,720),(1200,700,100,100),(120,535,160,100))
