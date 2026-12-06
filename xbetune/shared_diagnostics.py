@@ -230,7 +230,6 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
         if stopped() or Xbe.load(str(src)).sha256()!=x.sha256() or out.exists():raise PatchError("Cancelled or source/output changed")
         # Copy only the actual guest files into a deployable tree. Keep all
         # host metadata and isolation controls in the original bundle.
-        from .runtime_config import descriptor
         d=m["configuration"];rel=Path(*d["path"].split("/"));ini=Path(d["ini_name"])
         transfer=root/"copy-to-xbox";transfer.mkdir()
         dest=transfer/rel;dest.parent.mkdir(parents=True,exist_ok=True)

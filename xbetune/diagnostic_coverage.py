@@ -32,7 +32,7 @@ class Coverage:
             if self.signatures.get(i)!=signature:self.changed=now;self.changed_by[i]=now;self.signatures[i]=signature
             self.latest[i]=row
     def ready(self,now):
-        return self.first is not None and now-self.first>=MIN_SECONDS and now-self.changed>=QUIET_SECONDS and all(self.counts.get(i,0)>=MIN_SAMPLES and now-self.recent[i]<=20 for i in self.expected)
+        return self.first is not None and not self.reset and not self.faults and now-self.first>=MIN_SECONDS and now-self.changed>=QUIET_SECONDS and all(self.counts.get(i,0)>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.recent[i]<=20 for i in self.expected)
     def expired(self,now):return now-self.started>=MAX_SECONDS
     def results(self,now,completed):
         return [{**row,"sample_count":self.counts[i],"sample_window_complete":bool(completed and not self.reset and self.counts[i]>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 and i not in self.faults),

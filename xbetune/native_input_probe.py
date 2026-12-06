@@ -36,7 +36,7 @@ def sites(x,res):
             if len(found)>MAX_SITES:return []
     return [list(p) for p in sorted(found)]
 
-def blob(cave,target,state):
+def blob(cave,target,state,*,poll_only=False):
     c=Code(cave)
     def inc(i):c.emit(b"\xf0\xff\x05"+u32(state+4*i))
     def j(op,label):c.jump(bytes.fromhex(op),label)
@@ -44,6 +44,11 @@ def blob(cave,target,state):
     inc(0)
     c.emit(b"\x83\x7c\x24\x1c\x00");j("0f85","done")
     inc(1)
+    if poll_only:
+        # XInputGetState is shared by controller types. Without a verified
+        # device-specific layout, never dereference the output buffer.
+        c.label("done");c.emit(b"\x61\x9d\xc2\x08\x00")
+        return c.finish()
     # Original argument 2 after pushfd/pushad, and only after API success.
     c.emit(b"\x8b\x54\x24\x2c\x81\xfa"+u32(0x10000));j("0f82","bad")
     c.emit(b"\x81\xfa"+u32(0x7fffffe8));j("0f87","bad")
@@ -65,20 +70,21 @@ def blob(cave,target,state):
     c.label("done");c.emit(b"\x61\x9d\xc2\x08\x00")
     return c.finish()
 
-def append(x,res,cave,state,code,hooks,rows):
+def append(x,res,cave,state,code,hooks,rows,*,poll_only=False):
     if not rows:return code,hooks
     if rows!=sites(x,res) or state%4:raise PatchError("Input call identity differs")
     payload=bytearray(code);links=list(hooks)
     for call,target in rows:
         if any(call<v+len(raw) and v<call+5 for v,raw in links):raise PatchError("Input hook overlaps probe")
         va=cave+len(payload)
-        payload.extend(blob(va,target,state))
+        payload.extend(blob(va,target,state,poll_only=poll_only))
         links.append((call,b"\xe8"+_rel32(call,va)))
     return bytes(payload),links
 
-def decode(raw):
+def decode(raw,*,poll_only=False):
     if len(raw)!=SIZE:raise DebugError("Incomplete input sample")
     out=dict(zip(FIELDS,struct.unpack("<"+"I"*len(FIELDS),raw)))
     if out["successful_polls"]>out["polls"] or any(out[k]>out["successful_polls"] for k in FIELDS[2:]):
         raise DebugError("Inconsistent input poll counters")
-    return {**out,"standard_layout_assumed":True,"gameplay_verified":False}
+    if poll_only and any(out[k] for k in FIELDS[2:]):raise DebugError("Unexpected device-specific input counters")
+    return {**out,"standard_layout_assumed":not poll_only,"poll_only":poll_only,"gameplay_verified":False}

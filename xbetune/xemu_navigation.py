@@ -73,7 +73,7 @@ class Navigation:
             if self.adaptive:
                 if self.pending_action is not None:
                     old=self.pending_action
-                    if self.input_last is not None and self.input_last.get("successful_polls",0)>old["polls"]:
+                    if self.input_last is not None and not self.input_last.get("poll_only") and self.input_last.get("successful_polls",0)>old["polls"]:
                         if not old["matched"]:self.misses+=1
                         else:self.misses=0
                     self.pending_action=None
@@ -108,6 +108,7 @@ class Navigation:
             self.pending_action=None;self.misses=0
         self.input_last=dict(obs)
         p=self.pending_action
+        if obs.get("poll_only"):return
         if p is not None and not p["matched"] and obs["successful_polls"]>p["polls"] and obs.get(p["key"],0)>p["baseline"]:
             p["matched"]=True
             self.feedback.append({"action":p["action"],"status":"matching poll activity after sent action"})

@@ -64,7 +64,7 @@ class QMP:
                 with QMP(self.port,self.sha,self.size) as retry:retry.cmd("cont")
     def readable_regions(self):return None
     def read_probe_bytes(self,va,n,regions):return self.read(va,n)
-    probe_read_chunk=256
+    probe_read_chunk=1024
 
 def needs_full_game(source):
     p=Path(source)
@@ -276,7 +276,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                             else:
                                 progress("Collecting "+row["kind"].replace("_"," ")+" · "+str(min(seconds,int(elapsed-first)))+"/"+str(seconds)+" sampled seconds · "+str(count)+" useful samples")
                             next_progress=time.monotonic()+5
-                        time.sleep(.5)
+                        time.sleep(1.0 if unified else .5)
                     visual=evidence.finish(log,unattended_display_args()[-1],proc.poll()) if evidence is not None else {"screen_capture_status":"unavailable"}
                     progress("Emulator display evidence: "+visual["screen_capture_status"].replace("_"," "))
                     quality={"user_finished":bool(finish()),"runtime_fault_observed":runtime_fault or bool(coverage and coverage.reset),"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}

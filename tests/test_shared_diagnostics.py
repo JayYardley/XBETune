@@ -76,6 +76,9 @@ def test_export_control_bundle_preserves_clean_and_binds_heartbeat_parent(tmp_pa
                               runner=fake,reviewed=True,heartbeat=True)
     assert p.read_bytes()==(out/"clean/default.xbe").read_bytes()==raw
     assert result["mapped_bytes"]==32768 and not result["guest_verified"]
+    transfer=out/"copy-to-xbox"
+    assert {p.name for p in transfer.iterdir()}=={"default.xbe","xbetune.ini"}
+    for name in ("default.xbe","xbetune.ini"):assert (transfer/name).read_bytes()==(out/"combined"/name).read_bytes()
     e=json.loads((out/"composition.json").read_text())
     assert X.restore((out/"storage-only/default.xbe").read_bytes(),e["workspace_journal"])==raw
     m,_,_=load(out/"combined/runtime-probe.json")

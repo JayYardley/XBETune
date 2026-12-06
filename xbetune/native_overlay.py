@@ -389,7 +389,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         if monitor.hash_running_xbe(running,local.stat().st_size,stopped=stopped)!=candidate.sha256():raise DebugError("Running executable disk identity differs")
         regions=monitor.readable_regions()
         def read(va,n):
-            chunk=min(256,max(64,getattr(monitor,"probe_read_chunk",64)))
+            chunk=min(1024,max(64,getattr(monitor,"probe_read_chunk",64)))
             return b"".join(monitor.read_probe_bytes(va+i,min(chunk,n-i),regions) for i in range(0,n,chunk))
         def verify():
             if stopped():raise DebugError("Cancelled")
@@ -397,7 +397,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation","arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation","unified_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
         verify()
         if kind=="unified_observation":
-            result=U.decode(parent,parts,read)
+            result=U.decode(parent,parts,read,coherent=getattr(monitor,"coherent_read",None))
             verify()
             return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),"kind":kind,"source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
         if kind=="allocation_lifetime_observation":

@@ -81,7 +81,7 @@ def build(x,res):
     except (PatchError,ValueError):inputs=[]
     if inputs:
         try:
-            code,hooks=I.append(x,res,c,d,b"",[],inputs)
+            code,hooks=I.append(x,res,c,d,b"",[],inputs,poll_only=True)
             if not fits(pair,c,d,len(code),I.SIZE):raise PatchError("Input workspace exhausted")
             from .engine_experiments import storage_check
             storage_check(x,res,c,len(code),exec=True);storage_check(x,res,d,I.SIZE,write=True)
@@ -89,7 +89,7 @@ def build(x,res):
             recs.extend(Recipe(f"unified-input-{i}","Observe controller poll",v,x.read_va(v,len(b)),b,category="diagnostics") for i,(v,b) in enumerate(hooks))
             if any(overlaps(r,q) for r in recs for q in recipes):raise PatchError("Input hook overlaps")
             recipes.extend(recs);links.extend(hooks)
-            parts.append({"kind":"input_observation","code_va":c,"code_bytes":len(code),"state_va":d,"state_bytes":I.SIZE,"input_sites":inputs});c=align(c+len(code))
+            parts.append({"kind":"input_observation","code_va":c,"code_bytes":len(code),"state_va":d,"state_bytes":I.SIZE,"input_sites":inputs,"poll_only":True});c=align(c+len(code))
         except (PatchError,ValueError) as exc:blocked.append({"kind":"input_observation","reason":str(exc)})
     if len([v for v in parts if v["kind"]!="input_observation"])<2:raise PatchError("Fewer than two independent diagnostic components")
     session=checked_session(x,recipes)
@@ -98,7 +98,7 @@ def build(x,res):
     if parsed.thunk_addr!=x.thunk_addr:raise PatchError("Unified thunk moved")
     return session,session.xbe.read_va(code0,c-code0),links,parts,blocked
 
-def decode(x,parts,read):
+def decode(x,parts,read,*,coherent=None):
     results=[];errors=[];input_result=None
     for i,p in enumerate(parts):
         k=p["kind"];va=p["state_va"];n=p["state_bytes"]
@@ -116,10 +116,12 @@ def decode(x,parts,read):
                     v=S.decode(last)
                 elif k=="allocation_observation":v=A.decode(x,p["allocation_calls"],first,last,av_calls=p["combined_av_calls"])
                 else:
-                    if first!=last:raise DebugError("Component changing")
+                    if first!=last and coherent is not None and k!="input_observation":
+                        with coherent():first=read(va,n);last=read(va,n)
+                    if first!=last and k!="input_observation":raise DebugError("Component changing")
                     if k=="arena_highwater_observation":v=R.arena_decode(last,p["arena_spec"])
                     elif k=="surface_graph_observation":v=R.surface_decode(last,p["surface_sites"])
-                    elif k=="input_observation":input_result=I.decode(last);continue
+                    elif k=="input_observation":input_result=I.decode(last,poll_only=True);continue
                     else:raise DebugError("Unknown unified component")
             results.append({"component":i,"kind":k,**v})
         except (DebugError,PatchError,ValueError,OSError) as exc:errors.append({"component":i,"kind":k,"reason":str(exc)[:120]})

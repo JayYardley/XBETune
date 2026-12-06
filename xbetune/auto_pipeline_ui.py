@@ -837,6 +837,7 @@ class AutomaticWindow(W.QMainWindow):
             source=getattr(self,"_native_media",(None,self.session["source"]))[1] if getattr(self,"_native_media",(None,None))[0]==self.session["id"] else self.session["source"]
             from .xemu_firmware_ui import firmware_mode
             if firmware_mode()=="automatic" and TM.supported():
+                state=self.session.setdefault("native_continuation",{});state.pop("emulator_paused",None);state["manual_retry"]=True;P.save(self.folder,self.session)
                 if not self.launch_native_emulator():self.render()
                 return
             if not configured("xemu") or not configured("xdvdfs") or (Path(source).suffix.casefold()==".cci" and not configured("xverter")):
