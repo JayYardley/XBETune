@@ -172,7 +172,7 @@ def record_emulation(folder,s,result):
     # Emulator observations are separate from physical measurements. Do not
     # pass them through record() or claim real console RAM/FPS.
     row=pending(folder,s)
-    if row and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True:
+    if row and result.get("environment")=="xemu" and result.get("disc_readback_verified") is True and result.get("source_sha256")==row.get("source_sha256") and result.get("kind")==row.get("kind") and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True:
         state["completed"]=True
     append(folder,"native_emulator_result",result=result)
     save(folder,s)

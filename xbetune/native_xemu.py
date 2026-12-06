@@ -86,10 +86,10 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
                                 # Avoid replaying the expensive analyzer before the title starts.
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
-                                obs=capture(str(row["path"])+".xbetune-native.json",monitor,stopped=stopped)
+                                obs=capture(str(row["path"])+".xbetune-native.json",monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 if useful(obs):
                                     obs.pop("running_disk_identity_verified",None)
-                                    return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False}
+                                    return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
                         except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
                         time.sleep(.5)
                     return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"physical_hardware_verified":False}

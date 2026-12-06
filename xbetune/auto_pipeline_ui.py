@@ -423,7 +423,7 @@ class AutomaticWindow(W.QMainWindow):
             if pending(self.folder,s):
                 self.step.setText(tr("Original-resolution memory and graphics test"))
                 self.title.setText(tr("Your diagnostic test is ready"))
-                self.description.setText(tr("No visible overlay could be prepared. This test collects information at the original resolution. Play a familiar level and keep the game running when reporting success."))
+                self.description.setText(tr("No visible overlay could be prepared. This test collects information at the original resolution. Play a familiar level and keep the game running when reporting success." if s.get("baseline_overlay_result",{}).get("outcome")=="not_qualified" else "This test collects memory and graphics information at the original resolution. Play a familiar level and keep the game running. No overlay will appear."))
                 self._center_actions=True
                 self.section_heading("Step 1: Send files for testing")
                 self.button("Auto-transfer patch",self.deploy_native_continuation,True)
@@ -707,7 +707,8 @@ class AutomaticWindow(W.QMainWindow):
     def native_emulated(self,result):
         from .native_continuation import record_emulation
         record_emulation(self.folder,self.session,result)
-        self.render();C.QTimer.singleShot(0,self.advance)
+        self.render()
+        if result.get("status")!="cancelled":C.QTimer.singleShot(0,self.advance)
 
     def skip_memory_preparation(self):
         if self.busy() or not self.session:return

@@ -56,8 +56,15 @@ def test_headless_memory_budget_uses_pages_not_rounded_mebibytes():
 def test_emulator_result_not_physical_evidence(tmp_path,monkeypatch):
     from xbetune import auto_pipeline as A
     monkeypatch.setattr(A,"save",lambda *a:None)
-    monkeypatch.setattr(N,"pending",lambda *a:{"patched_sha256":"a"*64})
+    monkeypatch.setattr(N,"pending",lambda *a:{"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation"})
     s={}
-    N.record_emulation(tmp_path,s,{"patched_sha256":"a"*64,"live_hook_and_payload_verified":True,"useful":True})
+    N.record_emulation(tmp_path,s,{"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation","environment":"xemu","disc_readback_verified":True,"live_hook_and_payload_verified":True,"useful":True})
     assert s["native_continuation"]["completed"]
     assert N.baseline_metrics(s)=={}
+
+def test_no_engineering_controls_in_normal_workflow(tmp_path):
+    import json
+    root=tmp_path/"xbetune-native-overlay-test";root.mkdir()
+    (root/"native-overlay-report.json").write_text(json.dumps({"source_sha256":"a"*64,"controls":[{"kind":"loader_entry"},{"kind":"private_live_panel"}]}))
+    s={"phase":"prepare","source_sha256":"a"*64,"hardware":{"environment":"original_xbox","bios":"Cerbios debug"},"baseline_overlay_result":{"outcome":"not_qualified"},"last_native_overlay_diagnostic":{"directory":root.name},"history":[{"key":"baseline"}]}
+    assert N.pending(tmp_path,s) is None
