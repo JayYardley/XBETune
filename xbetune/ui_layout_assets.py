@@ -18,6 +18,8 @@ LOADER=re.compile(rb"\x56\x6a\x00\x6a\x00\x68.{4}\x50\xe8.{4}\x8b\xf0\x83\xc4\x1
 # FILD width and height, normalize four vertex pairs via independent
 # x87 multiplications of interleaved stack fields.
 QUAD=re.compile(rb"\xdb\x05(.{4})\x53\xdb\x05(.{4})\x33\xdb.{0,100}?\x33\xc0\xd9\xc1\x40\x83\xf8\x04\xd8\x4c\xc4\xfc\xd9\x5c\xc4\xfc\xd9\xc0\xd8\x0c\xc4\xd9\x1c\xc4\x7c\xe8\xdd\xd8",re.S)
+# Key comparison, value at token+0x84, integer conversion, global store.
+CANVAS_FIELD=re.compile(rb"\x68(.{4})\x56\xe8(.{4})\x83\xc4\x08\x85\xc0\x75\x16\x81\xc6\x84\x00\x00\x00\x56\xe8(.{4})\x83\xc4\x04\xa3(.{4})\x5e\xc3",re.S)
 def u(raw):return struct.unpack("<I",raw)[0]
 def read(x,va,n):
     sec=x.section_of_va(va)
@@ -39,7 +41,7 @@ def path_at(x,va):
 def inspect(x,res,*,cancel=lambda:False):
     result={"schema":"xbetune-ui-layout-assets-v1","external_layout_paths":[],"indexed_layout_tables":[],
             "normalized_quad_leads":[],"truncated":False,"patch_eligible":False}
-    total=0;paths={}
+    total=0;paths={};buffers=[];fields=[]
     for sec in getattr(x,"sections",()):
         if cancel():result["truncated"]=True;break
         if not sec.flags&2:continue
@@ -55,6 +57,21 @@ def inspect(x,res,*,cancel=lambda:False):
             paths[va]={"path":path,"string_va":va,"required_loose_file":False,
                        "alias_or_archive_possible":True}
         if not sec.executable:continue
+        buffers.append((sec.vaddr,raw))
+        for m in CANVAS_FIELD.finditer(raw):
+            va=sec.vaddr+m.start();ptr=u(m.group(1));global_va=u(m.group(4))
+            key=read(x,ptr,13)
+            if key is None:continue
+            key=key.split(b"\0",1)[0]
+            if key not in (b"screenwidth",b"screenheight"):continue
+            dest=x.section_of_va(global_va)
+            if not dest or not dest.writable or not dest.flags&2 or global_va%4:continue
+            cmp=va+6+5+struct.unpack("<i",m.group(2))[0]
+            cv=va+25+5+struct.unpack("<i",m.group(3))[0]
+            store=va+m.end()-m.start()-7
+            if not decoded(res,va+6,5,"call") or not decoded(res,va+25,5,"call") or not decoded(res,store,5,"mov"):continue
+            fields.append({"key":key.decode(),"parser_branch_va":va,"global_va":global_va,
+                           "comparison_va":cmp,"conversion_va":cv,"store_va":store})
         for m in TABLE.finditer(raw):
             if cancel():result["truncated"]=True;break
             count=u(m.group(1))+1;base=u(m.group(2));call=sec.vaddr+m.end()-5
@@ -84,6 +101,66 @@ def inspect(x,res,*,cancel=lambda:False):
             result["normalized_quad_leads"].append({"instruction_va":va,"width_global_va":w,"height_global_va":h,
                 "vertex_count":4,"coordinate_pair_stride":8,"runtime_ui_owner_verified":False,
                 "patch_eligible":False})
+    result["declared_canvas_leads"]=[]
+    # Adjacent branches of the same parser with matching callees. Literal
+    # reference counts are not a complete alias or indirect-consumer graph.
+    for h in fields:
+        if h["key"]!="screenheight":continue
+        for w in fields:
+            if w["key"]!="screenwidth" or w["global_va"]==h["global_va"]:continue
+            if w["parser_branch_va"]!=h["parser_branch_va"]+40:continue
+            if (h["comparison_va"],h["conversion_va"])!=(w["comparison_va"],w["conversion_va"]):continue
+            pair=[]
+            for row in (w,h):
+                needle=struct.pack("<I",row["global_va"])
+                refs=[]
+                for base,raw in buffers:
+                    at=0
+                    while (i:=raw.find(needle,at))>=0:
+                        at=i+1;refs.append(base+i)
+                        if len(refs)>=128:break
+                    if len(refs)>=128:break
+                pair.append({**row,"literal_reference_vas":refs,
+                    "other_literal_reference_count":sum(v!=row["store_va"]+1 for v in refs)})
+            result["declared_canvas_leads"].append({"fields":pair,"active_canvas_verified":False,
+                    "patch_eligible":False,"note":"Parsed canvas fields are not automatically a rendering coordinate source."})
     result["external_layout_paths"]=list(paths.values())
     result["note"]="Layout names and normalized geometry are distinct leads. Inspect original assets and runtime consumers before editing a sprite. Unresolved aliases are advisory only."
     return result
+
+
+def locate_layouts(root,paths):
+    """Find loose assets by full relative suffix after an unresolved alias.
+    No archive extraction, writes, or requirement to have loose assets.
+    """
+    from pathlib import Path
+    import os
+    root=Path(root)
+    if root.is_symlink() or not root.is_dir():raise ValueError("Expected ordinary extracted game directory")
+    wanted={}
+    for value in paths[:MAX_PATHS]:
+        if not isinstance(value,str):continue
+        value=value.replace("\\","/")
+        m=re.match(r"^\$\([A-Za-z0-9_]+\)/",value)
+        suffix=value[m.end():] if m else value
+        parts=suffix.casefold().split("/")
+        if len(parts)<2 or any(not q or q in (".","..") or ":" in q for q in parts):continue
+        wanted[value]=("/".join(parts),[])
+    count=0;truncated=False
+    for base,dirs,names in os.walk(root,followlinks=False):
+        dirs[:]=sorted(d for d in dirs if not (Path(base)/d).is_symlink())
+        for name in sorted(names):
+            count+=1
+            if count>200000:truncated=True;break
+            p=Path(base)/name
+            if p.is_symlink() or not p.is_file():continue
+            rel=p.relative_to(root).as_posix()
+            low=rel.casefold()
+            for suffix,matches in wanted.values():
+                if len(matches)<8 and (low==suffix or low.endswith("/"+suffix)):
+                    matches.append(rel)
+        if truncated:break
+    return {"paths":[{"reference":k,"matches":v[1],
+                "status":"inventory_incomplete" if truncated else "unique_loose_suffix" if len(v[1])==1 else "ambiguous" if v[1] else "unresolved_or_archived"}
+                for k,v in wanted.items()],
+            "truncated":truncated,"patch_eligible":False}

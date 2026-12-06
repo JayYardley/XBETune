@@ -38,3 +38,34 @@ def test_relocated_indexed_layout_table():
 def test_inventory_cancel_is_bounded():
     out=U.inspect(NS(sections=[None]),None,cancel=lambda:True)
     assert out["truncated"] and not out["patch_eligible"]
+
+def test_full_suffix_locator_not_basename(tmp_path):
+    path=tmp_path/"data"/"ui"/"layouts"/"loading1.slf"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"synthetic")
+    (tmp_path/"loading1.slf").write_bytes(b"unrelated")
+    out=U.locate_layouts(tmp_path,["$(UI)/layouts/loading1.slf","$(UI)/layouts/loading2.slf"])
+    assert out["paths"][0]["matches"]==["data/ui/layouts/loading1.slf"]
+    assert out["paths"][1]["status"]=="unresolved_or_archived"
+    assert not out["patch_eligible"]
+
+def test_declared_canvas_fields_are_not_runtime_source():
+    start,base=0x10000,0x20000
+    code=bytearray(0x100);data=bytearray(0x200)
+    def d(v):return struct.pack("<I",v)
+    for i,key in enumerate((b"screenheight\0",b"screenwidth\0")):
+        ptr=base+i*32;g=base+0x100+i*4
+        data[ptr-base:ptr-base+len(key)]=key
+        va=start+i*40
+        raw=b"\x68"+d(ptr)+b"\x56\xe8"+struct.pack("<i",0x10200-va-11)+bytes.fromhex("83c40885c0751681c68400000056e8")+struct.pack("<i",0x10300-va-30)+bytes.fromhex("83c404a3")+d(g)+b"\x5e\xc3"
+        assert len(raw)==40
+        code[i*40:i*40+40]=raw
+    s=NS(vaddr=start,vsize=len(code),raw_size=len(code),flags=6,executable=True,writable=False)
+    ds=NS(vaddr=base,vsize=len(data),raw_size=len(data),flags=3,executable=False,writable=True)
+    x=NS(sections=[s,ds],section_of_va=lambda v:s if start<=v<start+len(code) else ds if base<=v<base+len(data) else None,
+         read_va=lambda v,n:bytes(code[v-start:v-start+n]) if v<base else bytes(data[v-base:v-base+n]))
+    res=NS(disasm_function=lambda v:[(start+i*40+j,n,m,"") for i in range(2) for j,n,m in [(6,5,"call"),(25,5,"call"),(33,5,"mov")]])
+    out=U.inspect(x,res)
+    assert len(out["declared_canvas_leads"])==1
+    assert all(f["other_literal_reference_count"]==0 for f in out["declared_canvas_leads"][0]["fields"])
+    assert not out["declared_canvas_leads"][0]["active_canvas_verified"]
