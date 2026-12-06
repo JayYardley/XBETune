@@ -54,7 +54,7 @@ def _prepare(x,res,descriptor_path,samples,*,reviewed=False,attested=False,**set
         b=res.disasm_function(bump)
         j=next((j for j,v in enumerate(b) if v[0]==bump),-1)
         if j<0 or j+1>=len(b):raise PatchError("Writer size no longer decodes")
-        step=arena_capacity.absolute(x.read_va(b[j+1][0],b[j+1][1]),b"\x05")
+        step=arena_capacity.bump_increment(x.read_va(b[j+1][0],b[j+1][1]))
         if step is None or not 0<step<=plan["proposed_test_capacity_bytes"]:
             raise PatchError("Reduced capacity cannot fit a recognized writer increment")
     key=f"arena-reduction-{a.call:x}"

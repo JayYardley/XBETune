@@ -33,6 +33,11 @@ def arena_sites(x,res,a):
     i=next((i for i,v in enumerate(ins) if v[0]==a.call),-1)
     if i<1 or i+4>=len(ins):return None
     init=ins[i-1:i+5]
+    # Automatic capacity mutation is intentionally limited to a one-argument
+    # contiguous allocator. Multi-argument physical windows and pool tags
+    # remain observation-only until separately validated.
+    from .allocation_lifetime import exact_call
+    if not exact_call(x,init[1],165):return None
     old=struct.pack("<I",a.capacity)
     if x.read_va(init[0][0],5)!=b"\x68"+old or x.read_va(init[4][0],6)!=b"\x8d\x88"+old:return None
     # Every known absolute reference must belong to this exact initializer
@@ -44,7 +49,7 @@ def arena_sites(x,res,a):
         j=next((j for j,v in enumerate(code) if v[0]==bump),-1)
         if j<0 or j+5>=len(code):return None
         p=code[j:j+6]
-        step=AC.absolute(x.read_va(p[1][0],p[1][1]),b"\x05")
+        step=AC.bump_increment(x.read_va(p[1][0],p[1][1]))
         if not step:return None
         largest=max(largest,step)
         allowed[a.cursor].update((p[0][0],p[5][0]));allowed[a.end].add(p[3][0])

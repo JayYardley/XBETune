@@ -30,6 +30,15 @@ def absolute(raw,prefix):
         return struct.unpack_from("<I",raw,len(prefix))[0]
     return None
 
+def bump_increment(raw):
+    # The accumulator and generic ModRM forms are equivalent unsigned adds
+    # for positive immediates; reject sign-extended negatives and zero.
+    n=absolute(raw,b"\x05")
+    if n is None:n=absolute(raw,b"\x81\xc0")
+    if n is None and raw and len(raw)==3 and raw[:2]==b"\x83\xc0":
+        n=raw[2] if raw[2]<128 else None
+    return n if n and n<=0x7fffffff else None
+
 def adjacent(ins,branches,*,allow_first=False):
     return all(a+n==b for (a,n,_,_), (b,_,_,_) in zip(ins,ins[1:])) and not any(
         a+j in branches for i,(a,n,_,_) in enumerate(ins) for j in range(n)
@@ -82,7 +91,7 @@ def scan(x,res):
             raw=[x.read_va(p[0],p[1]) for p in seq]
             cursor=absolute(raw[0],b"\xa1")
             if cursor not in by_cursor:continue
-            size=absolute(raw[1],b"\x05")
+            size=bump_increment(raw[1])
             end=absolute(raw[3],b"\x3b\x05")
             if not size or absolute(raw[5],b"\xa3")!=cursor:continue
             fail=branch_target(seq[2][2],seq[2][3])

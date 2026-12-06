@@ -65,6 +65,10 @@ APIS={"D3DSurface_GetDesc":2,"D3DDevice_SetRenderTarget":2,
       "D3DDevice_GetRenderTarget2":0,"D3DDevice_GetDepthStencilSurface2":0,
       "D3DResource_Release":1,"D3DDevice_SetViewport":1,
       "Direct3D_CreateDevice":6,"D3DDevice_Reset":1,"D3DDevice_CopyRects":5}
+# Explicit public ABI adapters, not arbitrary fastcall inference.
+# https://github.com/Cxbx-Reloaded/Cxbx-Reloaded/blob/master/src/core/hle/D3D8/Direct3D9/Direct3D9.h
+REG_APIS={"D3DDevice_GetBackBuffer2_0__LTCG_eax1":("D3DDevice_GetBackBuffer2",("eax",)),
+          "D3DDevice_SetRenderTarget_0__LTCG_ecx1_eax2":("D3DDevice_SetRenderTarget",("ecx","eax"))}
 MAX_SITES=12
 HEADER=12
 ROW=48
@@ -75,11 +79,20 @@ def surface_sites(x,res):
         for va,target in getattr(f,"calls",()):
             sy=getattr(res,"symbols",{}).get(target)
             name=getattr(sy,"base",None);sig=getattr(sy,"sig",None)
-            if name not in APIS or getattr(sy,"ltcg",True) or not sig or sig.get("conv")!="stdcall" or len(sig.get("params",()))!=APIS[name]:continue
+            if getattr(sy,"ltcg",False):
+                from .optimized_abi import infer
+                exact=getattr(sy,"name",None)
+                if exact not in REG_APIS or REG_APIS[exact][0]!=name:continue
+                proof=infer(res,target)
+                if proof.get("status")!="signature_correlated" or proof.get("stack_bytes")!=0 or set(proof.get("register_live_ins",()))!=set(REG_APIS[exact][1]):continue
+                name=exact;cleanup=0
+            else:
+                if name not in APIS or not sig or sig.get("conv")!="stdcall" or len(sig.get("params",()))!=APIS[name]:continue
+                cleanup=4*APIS[name]
             try:
                 _,actual=direct_target(x,res,va)
                 if actual!=target:continue
-                stack_abi(res,target,4*APIS[name])
+                stack_abi(res,target,cleanup)
                 sec=x.section_of_va(va)
                 if not sec or not sec.flags&2 or va+5>sec.vaddr+min(sec.vsize,sec.raw_size):continue
                 if any(va+i in res.branch_destinations or va+i in res.xrefs for i in range(1,5)):continue
@@ -88,7 +101,7 @@ def surface_sites(x,res):
     # Cover distinct roles before adding more call sites. Never imply full coverage.
     chosen=[]
     for depth in range(MAX_SITES):
-        for name in APIS:
+        for name in (*APIS,*REG_APIS):
             values=sorted(by.get(name,()))
             if depth<len(values):chosen.append([*values[depth],name])
             if len(chosen)==MAX_SITES:return chosen
@@ -97,9 +110,17 @@ def surface_sites(x,res):
 def surface_size(rows):return HEADER+ROW*len(rows)
 
 def surface_blob(va,target,state,row,name):
+    regs=REG_APIS.get(name)
+    if regs:name,registers=regs
     argc=APIS[name];c=Code(va)
-    # Copy original stack arguments for a genuine stdcall, preserve return state.
-    for _ in range(argc):c.emit(b"\xff\x74\x24"+bytes([argc*4]))
+    if regs:
+        # Zero-stack-argument callee: save original register arguments as
+        # local DWORDs below the nested return address; don't change GPRs
+        # or flags before calling it. Restore stack with LEA after POPFD.
+        for reg in reversed(registers):c.emit({"eax":b"\x50","ecx":b"\x51"}[reg])
+    else:
+        for _ in range(argc):c.emit(b"\xff\x74\x24"+bytes([argc*4]))
+    offset=36 if regs else 40
     c.emit(b"\xe8"+_rel32(va+len(c.data),target)+b"\x9c\x60")
     c.emit(b"\xb8"+u32(1)+b"\x87\x05"+u32(state)+b"\x85\xc0")
     c.jump(b"\x0f\x85","contended")
@@ -107,11 +128,11 @@ def surface_blob(va,target,state,row,name):
     c.emit(b"\x83\x3d"+u32(state+8)+b"\xff");c.jump(b"\x0f\x84","fault")
     def save(off):c.emit(b"\xa3"+u32(row+off))
     def arg(i,off):
-        c.emit(b"\x8b\x44\x24"+bytes([40+4*i]));save(off)
+        c.emit(b"\x8b\x44\x24"+bytes([offset+4*i]));save(off)
     def ret(off):
         c.emit(b"\x8b\x44\x24\x1c");save(off)
     def ptr(i):
-        c.emit(b"\x8b\x54\x24"+bytes([40+4*i]))
+        c.emit(b"\x8b\x54\x24"+bytes([offset+4*i]))
         c.emit(b"\x81\xfa"+u32(0x10000));c.jump(b"\x0f\x82","fault")
         c.emit(b"\x81\xfa"+u32(0x7fffffe0));c.jump(b"\x0f\x87","fault")
         c.emit(b"\xf7\xc2"+u32(3));c.jump(b"\x0f\x85","fault")
@@ -146,7 +167,10 @@ def surface_blob(va,target,state,row,name):
     c.label("fault");c.emit(b"\xf0\x83\x0d"+u32(state+4)+b"\x02")
     c.label("unlock");c.emit(b"\xc7\x05"+u32(state)+u32(0));c.jump(b"\xe9","done")
     c.label("contended");c.emit(b"\xf0\x83\x0d"+u32(state+4)+b"\x01")
-    c.label("done");c.emit(b"\x61\x9d"+(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3"))
+    c.label("done")
+    c.emit(b"\x61\x9d")
+    if regs:c.emit(b"\x8d\x64\x24"+bytes([4*len(registers)])+b"\xc3")
+    else:c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
     return c.finish()
 
 def surface_session(x,res,cave,state,rows,input_sites=None):
@@ -179,7 +203,8 @@ def surface_decode(raw,rows):
         stamp,count,a,b,w,h,fmt,size,msaa,result,x,y=struct.unpack_from("<12I",raw,HEADER+i*ROW)
         if not count:continue
         if not 0<count<=stamp<=seq:raise DebugError("Invalid surface counters")
-        events.append(dict(call=call,name=name,stamp=stamp,count=count,a=a,b=b,w=w,h=h,fmt=fmt,size=size,msaa=msaa,result=result,x=x,y=y))
+        canonical=REG_APIS[name][0] if name in REG_APIS else name
+        events.append(dict(call=call,name=canonical,abi=name if name in REG_APIS else "stdcall",stamp=stamp,count=count,a=a,b=b,w=w,h=h,fmt=fmt,size=size,msaa=msaa,result=result,x=x,y=y))
     if sum(e["count"] for e in events)!=seq:raise DebugError("Inconsistent surface sequence")
     valid=lambda p:0x10000<=p<0x80000000 and p%4==0
     targets=[];viewports=[]
@@ -204,6 +229,6 @@ def surface_decode(raw,rows):
     for e in events:
         if e["name"]=="D3DDevice_SetViewport" and e["stamp"]>boundary and 1<=e["w"]<=4096 and 1<=e["h"]<=4096:
             viewports.append({"call_va":e["call"],"dimensions":[e["w"],e["h"]],"origin":[e["x"],e["y"]]})
-    return {"surface_sites":[{"call_va":e["call"],"api":e["name"],"completed_calls":e["count"]} for e in events],
+    return {"surface_sites":[{"call_va":e["call"],"api":e["name"],"abi":e["abi"],"completed_calls":e["count"]} for e in events],
             "render_targets":targets,"runtime_viewports":viewports,"surface_event_count":seq,"fault_flags":fault,
             "observed_site_count":len(events),"scope":"Latest completed call per selected site; partial pointer correlation, no lifetime, raster or resize proof"}

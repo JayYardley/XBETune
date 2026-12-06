@@ -34,3 +34,6 @@ The unattended diagnostic suite instruments up to four independently recognized 
 
 ## Revision 167: feedback-based navigation and primary-probe fallback
 Navigation adapts to matching poll activity and repeated unchanged nonblack screenshots, and stops blind exploration when advancing guest polls repeatedly fail to show matching input. Visual change does not certify gameplay. Frame features remain local. Optional input hooks no longer block the primary arena or surface probe if the combined payload does not fit. Surface sampling keeps the latest coherent useful graph rather than selecting an older graph solely for a greater number of matches.
+
+## Revision 168: additional exact allocator and optimized graphics contracts
+Automatic ledgers can additionally observe unique static ownership anchors across functions, with runtime fault checks retained. The arena scanner accepts equivalent positive ADD EAX immediate encodings; automatic capacity changes are narrowed to exact one-argument contiguous allocator calls to avoid altering unvalidated physical-window or tag contracts. Graphics observation supports two published zero-stack LTCG register conventions (GetBackBuffer2 EAX, SetRenderTarget ECX/EAX) only when decoded register liveness and cleanup independently agree. This extends observation, not universal optimized-ABI patch authorization.

@@ -35,6 +35,25 @@ def specs(x,res):
         if any(p.allocation==v["allocation_call_va"] or p.release==v["release_call_va"] for v in chosen):continue
         chosen.append({"allocation_call_va":p.allocation,"release_call_va":p.release,"ordinal":p.ordinal})
         if len(chosen)>=MAX_PAIRS:break
+    # Also recognize one-to-one ownership anchors across functions. This
+    # is still observational; pointer collisions/unknown releases fault the
+    # scoped ledger rather than authorizing a free.
+    if len(chosen)<MAX_PAIRS:
+        from .heap_inventory import scan
+        anchors,_,truncated=scan(x,res)
+        if not truncated:
+            for anchor in anchors:
+                if anchor.ambiguous or not anchor.matched_release or len(anchor.allocation_sites)!=1 or len(anchor.release_sites)!=1:continue
+                alloc,free=anchor.allocation_sites[0],anchor.release_sites[0]
+                if any(alloc==v["allocation_call_va"] or free==v["release_call_va"] for v in chosen):continue
+                raw=x.read_va(alloc,6)
+                if not raw or len(raw)!=6 or raw[:2]!=b"\xff\x15":continue
+                n=x.kernel_imports.get(struct.unpack_from("<I",raw,2)[0])
+                if n not in ORDINAL_ARGS:continue
+                try:at(x,res,alloc,n);at(x,res,free,L.ALLOC[n])
+                except PatchError:continue
+                chosen.append({"allocation_call_va":alloc,"release_call_va":free,"ordinal":n})
+                if len(chosen)>=MAX_PAIRS:break
     return chosen
 
 def size(rows):return M.SAMPLE_BYTES*len(rows)

@@ -15,3 +15,17 @@ def test_surface_graph_correlates_without_exporting_pointers():
     assert v["render_targets"][0]["creation_call_va"]==0x11000
     assert v["render_targets"][0]["ownership_verified"] is False
     assert "pointer" not in v["surface_sites"][0]
+
+def test_zero_stack_register_adapter_preserves_arguments_and_stack():
+    from xbetune.native_runtime_probe import surface_blob
+    va,target=0x20000,0x30000
+    data=surface_blob(va,target,0x40000,0x4000c,"D3DDevice_SetRenderTarget_0__LTCG_ecx1_eax2")
+    assert data[:3]==b"\x50\x51\xe8"
+    assert va+7+struct.unpack_from("<i",data,3)[0]==target
+    assert data.endswith(b"\x61\x9d\x8d\x64\x24\x08\xc3")
+def test_bump_increment_encodings():
+    from xbetune.arena_capacity import bump_increment
+    assert bump_increment(b"\x05\x20\x00\x00\x00")==32
+    assert bump_increment(b"\x81\xc0\x20\x00\x00\x00")==32
+    assert bump_increment(b"\x83\xc0\x20")==32
+    assert bump_increment(b"\x83\xc0\xff") is None
