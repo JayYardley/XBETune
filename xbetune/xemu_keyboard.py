@@ -41,6 +41,7 @@ class WindowsKeyboard:
         self.user.GetWindowThreadProcessId.restype=W.DWORD
         self.user.IsWindowVisible.argtypes=[W.HWND];self.user.IsWindowVisible.restype=W.BOOL
         self.user.GetClassNameW.argtypes=[W.HWND,W.LPWSTR,ctypes.c_int];self.user.GetClassNameW.restype=ctypes.c_int
+        self.user.GetForegroundWindow.restype=W.HWND
         self.user.GetWindow.argtypes=[W.HWND,W.UINT];self.user.GetWindow.restype=W.HWND
         self.user.PostMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM];self.user.PostMessageW.restype=W.BOOL
         self.W=W;self.ctypes=ctypes;self.lock=RLock();self.held=None;self.timer=None;self.closed=False;self.generation=0
@@ -61,6 +62,10 @@ class WindowsKeyboard:
         self.user.EnumWindows(visit,0)
         if len(found)!=1:raise OSError("No unique owned SDL xemu window")
         return found[0]
+
+    def foreground(self):
+        hwnd=self.user.GetForegroundWindow()
+        return bool(hwnd and self.owned(hwnd))
 
     def post(self,hwnd,key,down):
         if not self.owned(hwnd):raise OSError("Emulator window identity changed")

@@ -220,13 +220,20 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                 enabled=row["kind"] not in ("loader_entry","private_scratch_selftest","display_mode_entry_observation")
                 proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,env=environment())
                 nav=Navigation(enabled=enabled,process=proc,keyboard=True)
+                unified=row["kind"]=="unified_observation"
+                manual=s.get("diagnostic_route")=="xemu_manual"
                 if nav.pad is not None:
                     seconds=max(seconds,70)
-                    progress("Player 1 keyboard exploration enabled (background, no driver)")
+                    progress("Player 1 keyboard ready — play the game yourself" if manual else "Player 1 keyboard exploration enabled (background, no driver)")
                 elif nav.reason:progress("Controller exploration: "+nav.reason)
                 try:
                     background_windows(proc)
                     started=time.monotonic();until=started+seconds+45;last="No diagnostic counters observed"
+                    from .diagnostic_coverage import Coverage,MAX_SECONDS,MIN_SECONDS
+                    coverage=Coverage(row.get("components",[]),started) if unified else None
+                    if coverage is not None:
+                        until=started+MAX_SECONDS;seconds=MIN_SECONDS
+                        progress("Unified diagnostics: explore menus, gameplay, pause, effects and level transitions. Automatic coverage remains limited.")
                     hard_deadline=until
                     best=None;count=0;first=None;last_sample=None;next_progress=started+5;runtime_fault=False
                     errors=Counter();identity_reads=0;verified_reads=0;guest_status="unknown"
@@ -242,24 +249,29 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                     nav.observe_frame(evidence.capture(monitor,time.monotonic()-started,native=nav.pad if getattr(nav.pad,"name","")=="xemu-keyboard-win32" else None,native_folder=shotdir))
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
                                 identity_reads+=1
-                                if guest_status=="running":nav.tick(time.monotonic())
+                                if guest_status=="running" and not manual and not getattr(nav.pad,"foreground",lambda:False)():nav.tick(time.monotonic())
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 verified_reads+=1
                                 nav.observe(obs.get("input_observation"))
                                 if obs.get("fault_flags"):runtime_fault=True
+                                if coverage is not None:coverage.observe(time.monotonic(),obs.get("components",[]),useful)
                                 if row["kind"]=="surface_graph_observation":obs["surface_graph_stable_samples"]=consensus.observe(obs)
                                 if useful(obs,row["kind"]):
                                     obs.pop("running_disk_identity_verified",None)
                                     count+=1;last_sample=time.monotonic()-started
                                     if first is None:
                                         first=last_sample
-                                        until=min(hard_deadline,started+first+seconds)
-                                    if row["kind"]=="surface_graph_observation" or best is None or sample_quality(obs)>=sample_quality(best):best=obs
+                                        if coverage is None:until=min(hard_deadline,started+first+seconds)
+                                    if unified or row["kind"]=="surface_graph_observation" or best is None or sample_quality(obs)>=sample_quality(best):best=obs
                         except (OSError,ValueError,KeyError,TypeError) as exc:
                             last=str(exc)[:240];errors[last]+=1
+                        if coverage is not None and coverage.ready(time.monotonic()):break
                         if time.monotonic()>=next_progress:
                             elapsed=time.monotonic()-started
-                            if first is None:
+                            if coverage is not None:
+                                stats=coverage.report(time.monotonic())
+                                progress(f'Unified diagnostics · {stats["observed_components"]}/{stats["planned_components"]} components observed · {int(elapsed)} s · play, pause, use effects and change areas')
+                            elif first is None:
                                 progress("Waiting for "+row["kind"].replace("_"," ")+" · "+str(int(elapsed))+" seconds · "+str(verified_reads)+" verified reads")
                             else:
                                 progress("Collecting "+row["kind"].replace("_"," ")+" · "+str(min(seconds,int(elapsed-first)))+"/"+str(seconds)+" sampled seconds · "+str(count)+" useful samples")
@@ -270,9 +282,14 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     quality={"runtime_fault_observed":runtime_fault,"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
+                        if coverage is not None:
+                            now=time.monotonic()
+                            complete=coverage.ready(now) and proc.poll() is None and not runtime_fault
+                            best["components"]=coverage.results(now,complete)
+                            best["coverage"]=coverage.report(now)
                         if row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation"):
                             complete=complete and last_sample is not None and time.monotonic()-started-last_sample<=10
-                        return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                        return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"user-directed play requested; gameplay coverage unverified" if manual else "automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
                     if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last
