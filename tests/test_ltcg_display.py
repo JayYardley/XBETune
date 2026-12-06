@@ -40,3 +40,19 @@ def test_exact_request_requires_identical_replay(monkeypatch):
     assert L.reviewed_request(original,c,{**m,"target_resolution":[640,480]}) is None
     c.data=b"altered"
     assert L.reviewed_request(original,c,m) is None
+
+def test_isolated_ltcg_groups_reconstruct_exactly():
+    x=Fake()
+    a,b=L.isolation_experiments(x,L.TARGET)
+    assert len(a.recipes)==3 and len(b.recipes)==7
+    assert {r.va for r in a.recipes}=={0x119e17,0x119e1c,0x119e84}
+    assert {r.va for r in a.recipes} < {r.va for r in b.recipes}
+    assert not L.preflight(x,a) and not L.preflight(x,b)
+    a.recipes=a.recipes[:-1]
+    assert L.preflight(x,a)
+
+def test_conditional_caller_annotation_is_not_order():
+    fn=0x4000
+    ins=[(0x1000,2,"jne","0x1007"),(0x1002,5,"call","0x4000"),(0x1007,1,"ret","")]
+    res=SimpleNamespace(xrefs={fn:[0x1002]},disasm_function=lambda va:ins)
+    assert L.caller_roles(res,fn)==[{"caller_va":0x1002,"locally_bypassed_by_branch":True}]

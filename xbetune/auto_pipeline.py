@@ -268,9 +268,13 @@ def generated_candidates(xbe,res,s,evidence):
     candidates=[c for c,_ in ready]+lean
     from .research_patch import discover
     hypotheses=discover(xbe,res,target,ram_mb=config['ram'])
-    from .ltcg_display import exact_experiment
+    from .ltcg_display import exact_experiment,isolation_experiments
     coordinated=exact_experiment(xbe,target)
-    if coordinated is not None:hypotheses.insert(0,(125,coordinated))
+    if coordinated is not None:
+        hypotheses.insert(0,(125,coordinated))
+        if any(h.get("outcome") in STARTUP_FAILURES and
+               h.get("stage","").endswith(coordinated.key) for h in s.get("history",[])):
+            hypotheses.extend((145-i,e) for i,e in enumerate(isolation_experiments(xbe,target)))
     from .native_mode_candidate import candidate as native_candidate
     from .patch import PatchError
     try:native=native_candidate(xbe,res,target=target,ram_mb=config["ram"])

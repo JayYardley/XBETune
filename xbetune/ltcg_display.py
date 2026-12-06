@@ -1,11 +1,29 @@
 """Conservative LTCG presentation recovery; never claim measured native raster."""
 import struct
+from dataclasses import replace
 from .disasm import parse_imm,branch_target
 from .patch import Recipe
 
 PREFIX="research-ltcg-display-"
 SHA="aac8f90c32365543517ba368eff820b838af4c3d15e95ab123a9cc874f7ee928"
 TARGET=(1280,720)
+
+def caller_roles(res,fn):
+    """Classify direct caller sites, never infer execution order from VA."""
+    out=[]
+    for site in sorted(set(getattr(res,"xrefs",{}).get(fn,())))[:32]:
+        ins=res.disasm_function(site)
+        i=next((i for i,v in enumerate(ins) if v[0]==site and v[2]=="call" and branch_target(v[2],v[3])==fn),None)
+        if i is None:continue
+        guarded=False
+        for j in range(max(0,i-12),i):
+            va,n,m,ops=ins[j]
+            dest=branch_target(m,ops)
+            if m.startswith("j") and m!="jmp" and dest is not None and site<dest<=site+64:
+                if all(v[0]+v[1]==w[0] for v,w in zip(ins[j:i],ins[j+1:i+1])) and not any(v[2] in ("jmp","ret","retn") for v in ins[j+1:i]):
+                    guarded=True;break
+        out.append({"caller_va":site,"locally_bypassed_by_branch":guarded})
+    return out
 
 def discover(a):
     from .analysis import compute_sp,resolve_pointer
@@ -36,7 +54,7 @@ def discover(a):
                 if a._struct_key(f.data["struct"])!=key:continue
                 # A matched pointer is useful evidence, but does not establish
                 # all optimized register arguments or every structure field.
-                f.data.setdefault("ltcg_display_leads",[]).append({"call_va":va,"target_va":dest,"symbol_confirmed":known})
+                f.data.setdefault("ltcg_display_leads",[]).append({"call_va":va,"target_va":dest,"symbol_confirmed":known,"caller_roles":caller_roles(res,fn)})
                 f.evidence.append("LTCG candidate: normalized stack fill reaches a one-stack-argument D3D call.")
                 leads+=1
                 if known:linked+=1
@@ -76,11 +94,32 @@ def exact_experiment(x,target):
         ("Not verified on hardware. Other runtime writers, viewport, memory pressure, aspect and native scene raster remain unresolved.",),
         tuple(rs),"speculative",("ltcg-display","coordinated"),TARGET)
 
+def isolation_experiments(x,target):
+    """Reviewed subsets of the existing exact-coordinated regression fixture.
+    Not generalized recovery of arbitrary global dimension writers.
+    """
+    base=exact_experiment(x,target)
+    if base is None:return []
+    out=[]
+    for suffix,include_globals in (("engine-request",False),("engine-and-defaults",True)):
+        key=base.key+"-"+suffix
+        selected=[r for r in base.recipes if r.description.startswith("Second ") or (include_globals and r.description.startswith(("Initial game ","Alternate game ")))]
+        if len(selected)!=(7 if include_globals else 3):continue
+        ids=[key+":"+format(r.va,"x") for r in selected]
+        recipes=tuple(replace(r,id=rid,group=key,depends_on=[v for v in ids if v!=rid]) for r,rid in zip(selected,ids))
+        out.append(replace(base,key=key,title="Diagnostic 720p: "+suffix.replace("-"," "),
+                   description="Isolate engine device request; preserve the conditional fixed-size path.",
+                   recipes=recipes,touched=("ltcg-display","isolated-device"),
+                   evidence=("Reviewed original bytes; conditional fixed-size device left unchanged.",
+                             "Global defaults changed." if include_globals else "Original global defaults retained."),
+                   warnings=("Diagnostic only. Check actual scanout, menus, gameplay and transitions; native raster is not established.",)))
+    return out
+
 def preflight(x,e):
     if not (e.key.startswith(PREFIX) or any((r.group or "").startswith(PREFIX) or r.id.startswith(PREFIX) for r in e.recipes)):return []
-    want=exact_experiment(x,e.target)
+    choices=[exact_experiment(x,e.target)]+isolation_experiments(x,e.target)
     def key(r):return (r.id,r.va,r.expected,r.new,r.group,r.category,tuple(sorted(r.depends_on)))
-    if want and e.key==want.key and sorted(map(key,e.recipes))==sorted(map(key,want.recipes)):return []
+    if any(want and e.key==want.key and sorted(map(key,e.recipes))==sorted(map(key,want.recipes)) for want in choices):return []
     return ["LTCG coordinated experiment must retain every verified original byte and group member."]
 
 
