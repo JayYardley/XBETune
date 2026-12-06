@@ -119,6 +119,8 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None,suite
                     if suite.candidate!=row["patched_sha256"]:
                         D.swap(disc,packer,row["path"],suite.candidate,row["patched_sha256"],stopped)
                     else:D.readback(disc,packer,row["patched_sha256"])
+                    # Stale packer manifests describe the previous executable.
+                    for name in ("test.iso.xbetune-xiso.json","manifest.json"):(suite.work/name).unlink(missing_ok=True)
                     st=disc.stat();suite.stat=(st.st_size,st.st_mtime_ns);suite.candidate=row["patched_sha256"]
                     if cache is not None:cache.update(identity=key,disc=disc,stat=suite.stat)
                     progress("Reusing game assets; verified diagnostic XBE is ready")

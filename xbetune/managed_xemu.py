@@ -96,7 +96,8 @@ def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda 
     identity is validated by native_xemu.run on each attempt.
     """
     # One private disc survives both firmware attempts; process/config/logs do not.
-    with tempfile.TemporaryDirectory(prefix="xbt-native-media-",dir=folder) as temp:
+    from .diagnostic_disc_cache import scope
+    with scope(folder,session), tempfile.TemporaryDirectory(prefix="xbt-native-media-",dir=folder) as temp:
         return _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,{"work":Path(temp)})
 
 def _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,media_cache):

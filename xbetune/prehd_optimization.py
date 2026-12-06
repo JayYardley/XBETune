@@ -58,7 +58,7 @@ def isolate(x,res,base,variant):
     if lab.preflight(x,res,exp)[0]:return None
     return exp
 
-def proposals(x,res,ram):
+def proposals(x,res,ram,s=None):
     from .native_mode_candidate import candidate
     from .memory_recovery import variants
     pairs=[]
@@ -75,7 +75,11 @@ def proposals(x,res,ram):
         if h not in row["hd_plans"]:row["hd_plans"].append(h)
     for exp in original_mode_candidates(x,res):
         result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
-    return sorted(result.values(),key=lambda v:(len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
+    if s is not None:
+        from .runtime_refinement import arena_trials
+        for exp in arena_trials(x,res,s):
+            result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
+    return sorted(result.values(),key=lambda v:(0 if "arena_capacity" in v["experiment"].touched else 1,len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
 
 def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     from . import auto_pipeline as A,patch_config as C
@@ -86,7 +90,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     if len(tried)>=MAX_TRIALS:
         m["optimization_status"]="trials_exhausted";A.save(folder,s);return False
     progress("Preparing original-resolution memory and GPU optimization…")
-    try:rows=proposals(x,res,s["hardware"]["ram_mb"])
+    try:rows=proposals(x,res,s["hardware"]["ram_mb"],s)
     except (PatchError,ValueError,AttributeError,KeyError,TypeError,RuntimeError) as exc:
         rows=[];m["optimization_blocker"]=str(exc)[:240]
     m["optimization_candidate_count"]=len(rows)
@@ -121,7 +125,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
             A.prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return True
     m["optimization_status"]="trials_exhausted" if tried else "no_supported_optimization"
-    if not tried:m.setdefault("optimization_blocker","No fully validated original-mode buffer/MSAA reduction could be isolated.")
+    if not tried:m.setdefault("optimization_blocker","No structurally eligible original-mode arena or graphics-memory reduction could be isolated.")
     A.save(folder,s)
     return False
 

@@ -298,6 +298,9 @@ def generated_candidates(xbe,res,s,evidence):
     if enhanced_fallback_eligible(native_composites,s["history"]):
         try:hypotheses.extend((80-i,c) for i,c in enumerate(enhanced_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])))
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
+    from .runtime_refinement import render_trials
+    try:hypotheses[:0]=[(145,c) for c in render_trials(xbe,res,s,target=target,ram=config["ram"],cable=cable)]
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     from .strategy_knowledge import Index,rank_hint
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}
@@ -398,6 +401,11 @@ def generated_candidates(xbe,res,s,evidence):
             scores[k]=104-min(9,saving//(512*1024))
             candidates.append(recovery)
         break
+    from .runtime_refinement import compose_working_arena
+    try:
+        for c in compose_working_arena(xbe,res,s,candidates):
+            candidates.append(c);scores[R.plan_hash(c.recipes)]=155
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
