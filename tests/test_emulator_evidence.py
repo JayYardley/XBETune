@@ -35,3 +35,17 @@ def test_display_mode_keeps_windows_rendering(monkeypatch):
     assert P.unattended_display_args()==["-display","xemu"]
     monkeypatch.setattr(P,"os",SimpleNamespace(name="posix"))
     assert P.unattended_display_args()==["-display","none"]
+
+def test_legacy_screenshot_fallback(tmp_path):
+    e=Evidence(tmp_path,"a"*64,{})
+    calls=[]
+    class Monitor:
+        def cmd(self,name,args):
+            calls.append(name)
+            if name=="screendump":raise ValueError("unsupported QMP screenshot")
+            import json
+            filename=json.loads(args["command-line"].split(" ",1)[1])
+            Image.new("RGB",(640,480),(50,20,10)).save(filename)
+    e.capture(Monitor(),15)
+    assert calls==["screendump","screendump","human-monitor-command"]
+    assert len(e.screens)==1 and not e.screens[0]["near_black"]

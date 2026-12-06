@@ -58,3 +58,10 @@ def test_partial_suite_rebuild_keeps_original_results():
     assert s["previous_native_continuation"]["emulator_trials"]==old["emulator_trials"]
     assert "last_native_overlay_diagnostic" not in s
     assert not N.refresh_partial_suite(s)
+
+def test_requested_probe_requires_its_own_evidence():
+    from xbetune.native_xemu import useful
+    assert not useful({"last_completed_request":{"mode":1}},"scanout_observation")
+    assert not useful({"observed_site_count":2},"memory_timing_observation")
+    assert useful({"memory_sample_valid":True},"memory_timing_observation")
+    assert useful({"scanout_observed":True},"scanout_observation")

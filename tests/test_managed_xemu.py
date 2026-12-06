@@ -64,3 +64,31 @@ def test_emulator_diagnostics_do_not_require_cerbios(tmp_path):
     assert diagnostic_supported(s) and not physical_supported(s)
     s["source"]=str(game/"default.xbe")
     assert not diagnostic_supported(s)
+
+def test_retry_reuses_one_verified_disc(tmp_path,monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from xbetune.native_xemu import prepare_disc
+    original=tmp_path/"original";original.mkdir()
+    candidate=tmp_path/"probe.xbe";candidate.write_bytes(b"probe")
+    custom=SimpleNamespace(kind="custom");custom.validated=lambda:custom
+    monkeypatch.setattr(M,"managed_firmware",lambda **kw:"managed")
+    builds=[];discs=[];reused=[]
+    @contextmanager
+    def source(*a):yield original/"default.xbe",original
+    monkeypatch.setattr("xbetune.auto_pipeline.source_game",source)
+    monkeypatch.setattr("xbetune.auto_pipeline.checked_source",lambda *a:None)
+    def build(media,xbe,disc,*a,**kw):
+        builds.append(disc);disc.write_bytes(b"verified")
+        return {"xbe_readback_verified":True}
+    monkeypatch.setattr("xbetune.bridge_xemu.build_test_xiso",build)
+    def run(folder,s,exe,firmware,packer,converter,**kw):
+        disc,hit=prepare_disc(tmp_path,s,{"path":candidate,"patched_sha256":"b"*64},packer,converter,progress=kw["progress"],stopped=kw["stopped"],cache=kw["media_cache"])
+        discs.append(disc);reused.append(hit)
+        assert disc.read_bytes()==b"verified"
+        return {"status":"inconclusive" if firmware=="managed" else "observed","media_reused":hit}
+    monkeypatch.setattr("xbetune.native_xemu.run",run)
+    result=M.run_preferred(tmp_path,{"source":str(original),"source_sha256":"a"*64},"exe",M.Request(custom),"pack","")
+    assert len(builds)==1 and discs[0]==discs[1] and reused==[False,True]
+    assert result["firmware_attempts"][1]["media_reused"] is True
+    assert not discs[0].exists()

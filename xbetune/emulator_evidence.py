@@ -29,7 +29,21 @@ class Evidence:
         # It is an optional observation and must not abort counter collection.
         output=self.folder/("screen-"+str(self.attempts)+".ppm")
         try:
-            monitor.cmd("screendump",{"filename":str(output.resolve()),"format":"ppm"})
+            filename=str(output.resolve())
+            # Older QEMU/xemu builds may reject the optional format argument.
+            failures=[]
+            for name,args in (
+                ("screendump",{"filename":filename}),
+                ("screendump",{"filename":filename,"format":"ppm"}),
+                ("human-monitor-command",{"command-line":"screendump "+json.dumps(filename,ensure_ascii=False)}),
+            ):
+                output.unlink(missing_ok=True)
+                try:
+                    monitor.cmd(name,args)
+                    if output.is_file():break
+                    failures.append(name+": no output")
+                except Exception as exc:failures.append(str(exc)[:240])
+            else:raise ValueError("; ".join(failures)[:720])
             if not output.is_file() or output.stat().st_size>MAX_SCREEN:raise ValueError("Missing or oversized screen dump")
             with Image.open(output) as image:
                 width,height=image.size

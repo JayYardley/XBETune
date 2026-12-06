@@ -95,6 +95,11 @@ def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda 
     Never combine measurements across kernels. The original diagnostic/media
     identity is validated by native_xemu.run on each attempt.
     """
+    # One private disc survives both firmware attempts; process/config/logs do not.
+    with tempfile.TemporaryDirectory(prefix="xbt-native-media-",dir=folder) as temp:
+        return _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,{"work":Path(temp)})
+
+def _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,media_cache):
     from .native_xemu import run
     attempts=[]
     def attempt(kind,fn):
@@ -102,16 +107,16 @@ def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda 
         try:result=fn()
         except Exception as exc:result={"status":"cancelled" if stopped() else "unavailable","reason":str(exc)[:320]}
         result.setdefault("firmware_profile",{"kind":"oxos","version":VERSION,"release_sha256":SHA256,"retail_kernel_equivalent":False} if kind=="oxos-"+VERSION else {"kind":"custom","retail_kernel_equivalent":False})
-        attempts.append({k:result[k] for k in ("status","reason","firmware_profile","useful","candidate_kind","candidate_sha256","identity_reads","verified_reads","guest_status","sample_errors","run_seconds","emulator_exit_code","visual_evidence") if k in result})
+        attempts.append({k:result[k] for k in ("status","reason","firmware_profile","useful","candidate_kind","candidate_sha256","identity_reads","verified_reads","guest_status","sample_errors","run_seconds","emulator_exit_code","visual_evidence","media_reused","media_candidate_sha256") if k in result})
         return result
     def managed():
         firmware=managed_firmware(progress=progress,stopped=stopped)
-        return run(folder,session,exe,firmware,packer,converter,progress=progress,stopped=stopped)
+        return run(folder,session,exe,firmware,packer,converter,progress=progress,stopped=stopped,media_cache=media_cache)
     result=attempt("oxos-"+VERSION,managed)
     if result.get("status") in ("unavailable","inconclusive") and not stopped() and request.custom is not None:
         try:custom=request.custom.validated()
         except (OSError,ValueError):custom=None
         if custom is not None and custom.kind=="custom":
             progress("Managed OXOS test inconclusive; retrying with your configured compatibility firmware…")
-            result=attempt("custom",lambda:run(folder,session,exe,custom,packer,converter,progress=progress,stopped=stopped))
+            result=attempt("custom",lambda:run(folder,session,exe,custom,packer,converter,progress=progress,stopped=stopped,media_cache=media_cache))
     return {**result,"firmware_attempts":attempts,"physical_hardware_verified":False}
