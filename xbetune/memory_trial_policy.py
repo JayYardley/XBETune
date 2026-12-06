@@ -24,7 +24,7 @@ def eligible(rows,tried,plan_hash):
     pending=[r for r in rows if plan_hash(r["experiment"].recipes) not in done and r.get("family") not in good]
     # Independent savings before repeated attempts, but preserve arena-first
     # ordering within each pass. Never repeat a known working family.
-    return sorted(pending,key=lambda r:(r.get("family") in failed,0 if "arena_capacity" in r["experiment"].touched else 1,r.get("retry_rank",0)))
+    return sorted(pending,key=lambda r:(r.get("family") in failed,0 if set(r["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,r.get("retry_rank",0)))
 
 def terminal(tried):
     if any(t.get("outcome")=="works" for t in tried):return "tested_working"

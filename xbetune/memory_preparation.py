@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=189
+MEMORY_SCAN_REVISION=190
 
 def supported(s):
     h=s.get("hardware",{})
@@ -43,13 +43,13 @@ def awaiting(s):
             and m.get("status")=="awaiting_measurement")
 
 def scan(x,res,s):
-    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool,pushbuffer_recovery
+    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool,pushbuffer_recovery,tagged_pool_recovery
     out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
          "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
          "observed_reclaimed_bytes":None,"nominal_color_depth_increase_bytes":(1280*720-640*480)*8,
          "note":"No supported heap reduction established; no physical RAM recovered yet."}
     errors=[]
-    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary),("tagged_pool_inventory",tagged_pool.summary),("pushbuffer_inventory",pushbuffer_recovery.summary)):
+    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary),("tagged_pool_inventory",tagged_pool.summary),("pushbuffer_inventory",pushbuffer_recovery.summary),("tagged_pool_backing_inventory",tagged_pool_recovery.summary)):
         try:out[name]=fn(x,res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(name+": "+str(exc)[:160])
     try:choices=recovery_workspace.ranked_arena_choices(x,res,out["ram_mib"],include_expanded=True)
@@ -111,9 +111,12 @@ def scan(x,res,s):
     try:
         from .runtime_refinement import arena_trials
         eligible=arena_trials(x,res,s)
-        out["runtime_arena_trial_count"]=len(eligible)
+        pools=tagged_pool_recovery.candidates(x,res,s)
+        out["runtime_tagged_pool_trial_count"]=len(pools)
+        eligible+=pools
+        out["runtime_arena_trial_count"]=len(eligible)-len(pools)
         if eligible:
-            out.update(status="runtime_trial_ready",note="Measured checked arena supports an isolated original-mode capacity experiment. Physical savings not established.")
+            out.update(status="runtime_trial_ready",note="Measured checked arena or tagged root pool supports an isolated original-mode capacity experiment. Physical savings not established.")
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         out["runtime_arena_trial_blocker"]=str(exc)[:240]
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.

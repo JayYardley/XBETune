@@ -385,9 +385,10 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         session=checked_session(parent,recs)
     else:raise DebugError("Unknown native qualification kind")
     if len(code)!=m.get("code_bytes") or len(code)>pair[0].raw_size or session.xbe.sha256()!=candidate.sha256():raise DebugError("Native candidate reconstruction differs")
-    pool_cache=[];pool_last=0.0
+    from .tagged_pool import Tracker
+    pool_tracker=Tracker();pool_last=0.0
     def sample(monitor,*,stopped=lambda:False):
-        nonlocal pool_cache,pool_last
+        nonlocal pool_last
         running=monitor.running_image()
         # Deployment can rename the candidate to default.xbe. Compare bytes
         # rather than requiring the local descriptive filename.
@@ -410,8 +411,8 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
                     pool_last=now
                     from . import tagged_pool as TP
                     observed=TP.capture(read,pool_specs)
-                    if observed:pool_cache=observed
-                result["tagged_pool_observations"]=pool_cache
+                    pool_tracker.observe(now,observed)
+                result["tagged_pool_observations"]=pool_tracker.results(now)
             verify()
             return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),"kind":kind,"source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
         if kind=="allocation_lifetime_observation":

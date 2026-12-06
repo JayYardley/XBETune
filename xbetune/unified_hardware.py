@@ -71,5 +71,8 @@ def capture(folder,s,monitor,*,stopped=lambda:False):
         return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
     def verify():
         if read(start[0],len(code))!=code or any(read(v,len(b))!=b for v,b in hooks) or any(read(v,len(b))!=b for v,b in signatures) or monitor.running_image()!=running:raise DebugError("Live combined probe differs")
-    verify();result=decode(storage,parts,read);verify()
+    verify();result=decode(storage,parts,read)
+    from .tagged_pool import discover,capture as capture_pools
+    result["tagged_pool_observations"]=capture_pools(read,discover(original,res))
+    verify()
     return {"schema":"xbetune-native-overlay-observation-v1","kind":"unified_observation","environment":"original_xbox","source_sha256":original.sha256(),"patched_sha256":m["patched_sha256"],"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,"combined_hardware_overlay":True,"sample_window_complete":False,**result}

@@ -78,16 +78,17 @@ def proposals(x,res,ram,s=None):
         result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
     if s is not None:
         from .runtime_refinement import arena_trials
-        for exp in arena_trials(x,res,s):
+        from .tagged_pool_recovery import candidates as pool_candidates
+        for exp in arena_trials(x,res,s)+pool_candidates(x,res,s):
             result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
     for row in result.values():
         e=row["experiment"]
         # Exact original-relative edit addresses identify the same mutation
         # family across smaller trials, independent of generated group IDs.
         row["family"]="sites:"+",".join(f"{r.va:x}:{len(r.new)}" for r in sorted(e.recipes,key=lambda r:r.va))
-        if "arena_capacity" in e.touched:
-            row["retry_rank"]=-max(struct.unpack("<I",r.expected)[0]-struct.unpack("<I",r.new)[0] for r in e.recipes)
-    return sorted(result.values(),key=lambda v:(0 if "arena_capacity" in v["experiment"].touched else 1,v.get("retry_rank",0),len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
+        if "arena_capacity" in e.touched or "tagged_pool_capacity" in e.touched:
+            row["retry_rank"]=-max(struct.unpack("<I",r.expected[-4:])[0]-struct.unpack("<I",r.new[-4:])[0] for r in e.recipes)
+    return sorted(result.values(),key=lambda v:(0 if set(v["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,v.get("retry_rank",0),len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
 
 def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     from . import auto_pipeline as A,patch_config as C

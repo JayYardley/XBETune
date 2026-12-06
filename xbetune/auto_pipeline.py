@@ -417,6 +417,12 @@ def generated_candidates(xbe,res,s,evidence):
         for c in compose_pushbuffer(xbe,res,s,candidates):
             candidates.append(c);scores[R.plan_hash(c.recipes)]=156
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
+    from .tagged_pool_recovery import compose as compose_pool
+    try:
+        for c in compose_pool(xbe,res,s,candidates):
+            candidates.append(c);scores[R.plan_hash(c.recipes)]=170
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        blocked.append("Tagged root pool composition: "+str(exc)[:180])
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
@@ -496,7 +502,7 @@ def select_next(candidates,s,diagnosis=None):
     def priority(c):
         from .memory_preparation import prefer_lean
         if not last and c.key in preferred:return (6,c.score,0)
-        if not last and c.stage.startswith("research-runtime-heap-"):return (5,c.score,0)
+        if c.stage.startswith(("research-prehd-pool-","research-prehd-pushbuffer-","research-runtime-heap-")):return (5,c.score,0)
         if not last and c.stage=="research-runtime-targets":return (3,c.score,0)
         if not last and prefer_lean(s) and c.stage.startswith("research-memory-recovery-") and c.score>=120:
             return (5,c.score,0)
@@ -639,7 +645,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         in_generated=any(h["key"].startswith("plan:") for h in s["history"])
         preferred,_=O.hd_preferences(s)
         from .runtime_refinement import has_working_arena
-        if preferred or has_working_arena(s) or not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
+        memory_worked=any(t.get("outcome")=="works" for t in (s.get("memory_preparation") or {}).get("optimization_trials",[]))
+        if preferred or memory_worked or has_working_arena(s) or not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
                 from .kb import KnowledgeBase

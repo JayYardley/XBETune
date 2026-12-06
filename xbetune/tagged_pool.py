@@ -110,11 +110,11 @@ def snapshot(read,spec):
     first=walk()
     if first!=walk():raise DebugError("Pool list changed during capture")
     # No guest pointers exported. Do not add nested pool totals together.
-    return {"head_va":spec["head_va"],"pool_count":len(first),
-            "pools":[{"ordinal":i,"configured_extent_bytes":r[2],"current_requested_bytes":r[3],
-                      "current_accounted_bytes":r[4],"internal_free_bytes":r[5],
-                      "peak_requested_bytes":r[6],"peak_accounted_bytes":r[7]}
-                     for i,r in enumerate(first)],"physical_recovery_verified":False}
+    pools=[{"ordinal":i,"configured_extent_bytes":r[2],"current_requested_bytes":r[3],
+            "current_accounted_bytes":r[4],"internal_free_bytes":r[5],
+            "peak_requested_bytes":r[6],"peak_accounted_bytes":r[7]} for i,r in enumerate(first)]
+    return {"head_va":spec["head_va"],"pool_count":len(first),"pools":pools,
+            "root_pool":pools[-1] if pools else None,"physical_recovery_verified":False}
 
 def capture(read,specs):
     rows=[]
@@ -124,3 +124,24 @@ def capture(read,specs):
             if row["pool_count"]:rows.append(row)
         except (DebugError,OSError,ValueError,TypeError,struct.error):continue
     return rows
+
+class Tracker:
+    """Aggregate independent reads of the same root in one diagnostic boot."""
+    def __init__(self):
+        self.rows={};self.stats={}
+    def observe(self,now,rows):
+        for row in rows:
+            root=row.get("root_pool") or {}
+            cap=root.get("configured_extent_bytes");peak=root.get("peak_accounted_bytes");free=root.get("internal_free_bytes")
+            if any(type(v)!=int for v in (cap,peak,free)) or not 0<=peak<=cap or not 0<=free<=cap:continue
+            head=row["head_va"];st=self.stats.get(head)
+            if st is None:
+                st=self.stats[head]={"first":now,"last":now,"count":0,"cap":cap,"peak":peak,"free":free,"invalid":False}
+            if cap!=st["cap"] or peak<st["peak"]:st["invalid"]=True
+            st["count"]+=1;st["last"]=now;st["peak"]=max(st["peak"],peak);st["free"]=min(st["free"],free)
+            self.rows[head]=row
+    def results(self,now):
+        return [{**row,"root_sample_count":st["count"],"root_sample_span_seconds":max(0,round(st["last"]-st["first"],2)),
+                 "root_sample_age_seconds":max(0,round(now-st["last"],2)),"root_max_peak_bytes":st["peak"],
+                 "root_min_free_bytes":st["free"],"root_sample_invalid":st["invalid"]}
+                for head,row in self.rows.items() for st in (self.stats[head],)]
