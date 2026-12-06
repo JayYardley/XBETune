@@ -149,6 +149,8 @@ def inspect(x,res,*,cancel=lambda:False):
                     "patch_eligible":False,"note":"Parsed canvas fields are not automatically a rendering coordinate source."})
     from .pixel_quad import inspect as fixed_quad_inspect
     result["fixed_pixel_quad_leads"]=fixed_quad_inspect(x,res,cancel=cancel)
+    from .float_extent import inspect as float_extent_inspect
+    result["literal_float_extent_leads"]=float_extent_inspect(x,res,cancel=cancel)
     result["external_layout_paths"]=list(paths.values())
     result["note"]="Layout names and normalized geometry are distinct leads. Inspect original assets and runtime consumers before editing a sprite. Unresolved aliases are advisory only."
     return result
