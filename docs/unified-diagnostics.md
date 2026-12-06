@@ -1,0 +1,2 @@
+# Unified original-resolution diagnostics — development hold
+Revisions 176–177 add an optional 64 KiB diagnostic workspace (24 KiB RX and remaining RW), deterministic original-relative probe composition, and a shared scanout → timing → original presentation tail chain. Individual observers are preserved; overlapping sites are rejected rather than hooked twice. The unified candidate is prioritized, but fallback suppression, adaptive coverage, result projection and hardware-only UX still need integration. No hardware or emulator validation yet.

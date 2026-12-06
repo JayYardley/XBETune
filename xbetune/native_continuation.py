@@ -7,8 +7,8 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=174
+ORDER=("unified_observation","memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
+SUITE_REVISION=177
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -44,7 +44,8 @@ def pending(folder,s,*,automatic=False):
         if kind not in ORDER or row.get("patched_sha256") in observed or row.get("patched_sha256") in blocked:continue
         if automatic and row.get("patched_sha256") in attempted:continue
         if not automatic and row.get("patched_sha256") in successful:continue
-        if kind=="memory_timing_observation":
+        if kind=="unified_observation":rank=-1
+        elif kind=="memory_timing_observation":
             rank=0 if row.get("memory_imports_present") is True or row.get("runtime_resolve") is True else 3 if row.get("clock_import_present") is True else 99
         elif kind=="allocation_metrics_observation":
             if any(v.get("verified_observation") and v.get("result",{}).get("memory_sample_valid") is True for v in attempts):continue
@@ -139,7 +140,7 @@ def prepare_if_needed(folder,s,xbe,analysis,*,helper=None,progress=lambda _:None
     if stopped():return False
     progress("Preparing original-resolution memory and timing diagnostic (no visible overlay)…")
     try:
-        result=prepare(xbe.path,folder,helper=helper,progress=progress,stopped=stopped,analysis_cache={"analysis":analysis})
+        result=prepare(xbe.path,folder,unified=True,helper=helper,progress=progress,stopped=stopped,analysis_cache={"analysis":analysis})
         s["last_native_overlay_diagnostic"]={"directory":Path(result["folder"]).name,"status":result["status"],"controls":len(result.get("controls",[]))}
         s["headless_diagnostic_prepared"]=True
     except ScanCancelled:raise

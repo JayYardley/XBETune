@@ -56,7 +56,7 @@ def payload(cave,state,target):
     if len(wrapper)>WRAPPER_BYTES:raise PatchError("Native self-test wrapper exceeds reservation")
     return wrapper+bytes(WRAPPER_BYTES-len(wrapper))+body
 
-def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,analysis_cache=None):
+def prepare(path,root,*,unified=False,helper=None,progress=lambda t:None,stopped=lambda:False,analysis_cache=None):
     from . import native_bootstrap as B
     from .analysis import ScanCancelled
     path=Path(path);root=Path(root)
@@ -96,7 +96,11 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
             if min(pair[0].raw_size,pair[1].raw_size)<4096 or STATE_BYTES>pair[1].raw_size:raise PatchError("Existing workspace too small for native raster self-test")
             cave,state=pair[0].vaddr,pair[1].vaddr
         else:
-            parent,e,journal=allocate(path,original,[("native-renderer","code",size),("native-state","data",data_size)],helper,stopped=stopped)
+            parts=[("native-renderer","code",max(size,24576) if unified else size),("native-state","data",data_size)]
+            try:parent,e,journal=allocate(path,original,parts,helper,stopped=stopped,capacity=65536 if unified else 32768)
+            except PatchError:
+                if not unified or stopped():raise
+                parent,e,journal=allocate(path,original,[("native-renderer","code",size),("native-state","data",data_size)],helper,stopped=stopped)
             loc={v["name"]:v["va"] for v in e["layout"]["components"]}
             cave,state=loc["native-renderer"],loc["native-state"]
         report["workspace"]=describe(parent,reservation(parent))
@@ -255,6 +259,14 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                     export(trial,code,"native-selftest-memory-ledger.xbe",pairs[0]["allocation_call_va"],"allocation_lifetime_observation",ledger_pairs=pairs)
                 else:report["memory_ledger_blocker"]="No exact local allocator/release pair recognized"
             except (PatchError,ValueError) as exc:report["memory_ledger_blocker"]=str(exc)
+        if unified and res is not None:
+            from . import unified_diagnostics as U
+            try:
+                exact=rebase_analysis(Analyzer(original,learn=False,cancel=stopped).run(),original,parent)
+                trial,code,hooks,parts,blocked=U.build(parent,exact)
+                export(trial,code,"native-selftest-unified.xbe",hooks[0][0],U.KIND,components=parts)
+                report["unified_components"]=parts;report["unified_blockers"]=blocked
+            except (PatchError,ValueError,TypeError,KeyError) as exc:report["unified_blocker"]=str(exc)
         report["backend_selection"]=P.select(clear_recognized=clear_recognized)
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
@@ -300,7 +312,12 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         return rebase_analysis(Analyzer(original,learn=False,cancel=stopped).run(),original,parent)
     from . import native_bootstrap as B
     kind=m.get("kind")
-    if kind=="loader_entry":
+    if kind=="unified_observation":
+        from . import unified_diagnostics as U
+        session,code,hooks,parts,_=U.build(parent,original_analysis())
+        if m.get("components")!=parts or call!=hooks[0][0]:raise DebugError("Unified component identity differs")
+        hook=None
+    elif kind=="loader_entry":
         if call!=parent.base+B.ENTRY_OFF:raise DebugError("Loader entry descriptor differs")
         session,code=B.entry_session(parent,cave,state);hook=None
     elif kind=="display_mode_observation":
@@ -377,8 +394,12 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         def verify():
             if stopped():raise DebugError("Cancelled")
             if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation","arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation","arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation","unified_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
         verify()
+        if kind=="unified_observation":
+            result=U.decode(parent,parts,read)
+            verify()
+            return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),"kind":kind,"source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
         if kind=="allocation_lifetime_observation":
             result=ML.sample(read,state,pairs)
             result["kind"]=kind;verify()
