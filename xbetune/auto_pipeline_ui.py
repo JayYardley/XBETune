@@ -104,6 +104,15 @@ class PipelineWorker(C.QThread):
             if self.action=="passive_overlay_probe":
                 from .passive_overlay_probe import prepare
                 self.done.emit(prepare(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
+            if self.action in ("native_deploy","native_capture","native_xemu"):
+                from . import native_continuation as N
+                try:
+                    if self.action=="native_xemu":
+                        from .native_xemu import run
+                        result=run(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                    else:result=(N.deploy if self.action=="native_deploy" else N.capture)(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                except Exception as exc:result={"status":"unavailable","reason":str(exc)[:500]}
+                self.done.emit(result);return
             if self.action=="deploy":
                 from .xbox_deploy import deploy_current
                 result=deploy_current(*args,approved=True,progress=self.progress.emit,stopped=self.isInterruptionRequested)
@@ -261,7 +270,7 @@ class AutomaticWindow(W.QMainWindow):
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
         self.action_host=W.QWidget(body);self.action_host.setObjectName("automaticActionHost");self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9);self.body.addWidget(self.action_host)
         self.body.addStretch()
-        self.body.addWidget(credits_panel(body))
+        self.credits=credits_panel(body);self.body.addWidget(self.credits)
         self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
         footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
@@ -352,7 +361,7 @@ class AutomaticWindow(W.QMainWindow):
         self.refresh_activity(snapshot=True)
 
     def _render_page(self):
-        self.clear_actions();self.busy_bar.hide();self.output.hide();self.retry_btn.hide()
+        self.clear_actions();self.busy_bar.hide();self.output.hide();self.retry_btn.hide();self.credits.setVisible(self.session is None)
         self.online_warning.setVisible(bool(self.session and self.session.get("phase") in ("prepare","test","complete","blocked","exhausted")))
         from .cpu_compat import plan,status_text
         hw=self.session["hardware"] if self.session else self.profile
@@ -412,12 +421,18 @@ class AutomaticWindow(W.QMainWindow):
             overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
             from .native_continuation import pending
             if pending(self.folder,s):
-                self.title.setText(tr("Original-resolution diagnostic investigation"))
-                row=pending(self.folder,s)
-                self.description.setText(tr("Run the suggested isolated original-resolution diagnostic and read its result with the debugger before HD development. No visible overlay is required.")+"\n"+tr("Next file: ")+row["path"].name+"\n"+tr("First confirm storage-only.xbe boots in the separate test copy. If it does not, continue without diagnostic evidence. None of these tests draw a visible overlay."))
-                self.button("Open next diagnostic test",self.open_native_continuation,True)
-                self.button("Read running diagnostic",self.read_native_continuation)
-                self.button("Continue without diagnostic evidence",self.skip_native_continuation)
+                self.step.setText(tr("Original-resolution memory and graphics test"))
+                self.title.setText(tr("Your diagnostic test is ready"))
+                self.description.setText(tr("No visible overlay could be prepared. This test collects information at the original resolution. Play a familiar level and keep the game running when reporting success."))
+                self._center_actions=True
+                self.section_heading("Step 1: Send files for testing")
+                self.button("Auto-transfer patch",self.deploy_native_continuation,True)
+                label=W.QLabel(tr("or"));label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label,0,C.Qt.AlignHCenter)
+                self.button("Manually transfer patch",self.open_native_continuation)
+                self.section_heading("Step 2: Report findings")
+                self.button("Something didn’t work",self.failed_native_continuation,result=False)
+                self.button("Game works — collect results",self.read_native_continuation,result=True)
+                self.button("Continue without measurements",self.skip_native_continuation)
                 return
             if M.awaiting(s):
                 self.step.setText(tr("Stage 3 · Memory recovery" if requested(s) else "Stage 2 · Memory recovery"))
@@ -639,36 +654,60 @@ class AutomaticWindow(W.QMainWindow):
             self.start_worker("promote_pacing",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter"),self.report_dir,d.pair,d.review_result),self.advanced_result)
 
     def open_native_continuation(self):
-        from .native_continuation import pending
-        row=pending(self.folder,self.session)
-        if not row:return
-        path=row["path"]
-        G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(path.parent)))
-        self.status.setText(tr("Use a separate offline copy of the original game and launch ")+path.name)
+        from .native_continuation import manual_payload
+        try:
+            path,name=manual_payload(self.folder,self.session)
+            W.QMessageBox.information(self,tr("Manually transfer patch"),tr("Close the game, back up the original if desired, copy the supplied file into the matching game folder, and launch ")+name+tr(". No overlay will appear."))
+            G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(path)))
+        except Exception as exc:self.error(str(exc))
+
+    def deploy_native_continuation(self):
+        if self.busy():return
+        from .xbox_deploy_ui import DeployDialog
+        d=DeployDialog(self,incremental=True)
+        if not d.exec() or not d.values:return
+        host,user,password,path,*_=d.values;d.values=None
+        self._native_connection=(self.session["id"],host)
+        self.start_worker("native_deploy",(self.folder,copy.deepcopy(self.session),host,user,password,path),self.native_deployed)
+
+    def native_deployed(self,result):
+        self.render()
+        self.status.setText(tr("Transfer verified. Launch the game and play a familiar level.") if result.get("files_verified") else str(result.get("reason","Transfer not verified")))
 
     def read_native_continuation(self):
         if self.busy():return
-        from .native_continuation import pending
-        row=pending(self.folder,self.session)
-        if not row:return
-        self.open_hardware_debugger()
-        if not self.hardware_debugger.host.text().strip():
-            host,ok=W.QInputDialog.getText(self,tr("Xbox debugger"),tr("Enter the local Xbox IPv4 address"))
-            if not ok or not host.strip():return
-            self.hardware_debugger.host.setText(host.strip())
-        self.hardware_debugger.read_native_path(str(row["path"])+".xbetune-native.json")
+        connection=getattr(self,"_native_connection",None)
+        host=connection[1] if connection and connection[0]==self.session["id"] else str(settings().value("deploy_host",""))
+        if not host:
+            host,ok=W.QInputDialog.getText(self,tr("Connect to your Xbox"),tr("Enter your Xbox IP address:"))
+            if not ok:return
+        self._native_connection=(self.session["id"],host)
+        self.start_worker("native_capture",(self.folder,copy.deepcopy(self.session),host),self.native_continuation_result)
 
     def native_continuation_result(self,result):
         if self.busy() or not self.session:return
         from .native_continuation import record
         if record(self.folder,self.session,result):
-            self.render()
-            C.QTimer.singleShot(0,self.advance)
+            self.render();C.QTimer.singleShot(0,self.advance)
+        else:
+            from .session_log import append
+            append(self.folder,"native_capture_unavailable",reason=result.get("reason","No useful verified measurements yet"))
+            self.render();self.status.setText(tr("Could not collect measurements. Keep the game running, check the connection and retry."))
+
+    def failed_native_continuation(self):
+        from .session_log import append
+        append(self.folder,"native_diagnostic_game_failed")
+        self.skip_native_continuation()
 
     def skip_native_continuation(self):
         if self.busy():return
         from .native_continuation import skip
         skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
+
+    def native_emulated(self,result):
+        from .native_continuation import record_emulation
+        record_emulation(self.folder,self.session,result)
+        self.render();C.QTimer.singleShot(0,self.advance)
 
     def skip_memory_preparation(self):
         if self.busy() or not self.session:return
@@ -1054,7 +1093,7 @@ class AutomaticWindow(W.QMainWindow):
         elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
+        self.loading("Running automatic xemu diagnostics" if action=="native_xemu" else "Collecting game measurements" if action=="native_capture" else "Transferring diagnostic patch" if action=="native_deploy" else "Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media","qualified_overlay") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
         from .session_log import append
@@ -1129,7 +1168,17 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy() or not self.session or self.session["phase"]!="prepare":return
         from .memory_preparation import awaiting
         from .native_continuation import pending
-        if awaiting(self.session) or pending(self.folder,self.session):return
+        if awaiting(self.session):return
+        if pending(self.folder,self.session):
+            from .native_continuation import emulation_due
+            if emulation_due(self.folder,self.session):
+                from .xemu_firmware_ui import current_firmware
+                exe=configured("xemu");packer=configured("xdvdfs");converter=configured("xverter")
+                try:firmware=current_firmware().validated()
+                except ValueError:firmware=None
+                if exe and packer and firmware and Path(self.session["source"]).suffix.lower()!=".xbe":
+                    self.start_worker("native_xemu",(self.folder,copy.deepcopy(self.session),exe,firmware,packer,converter),self.native_emulated)
+            return
         self.session["incremental_output"]=True;P.save(self.folder,self.session)
         args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),configured("xverter"))
         # Reuse analysis only inside this session; worker reopens and checks original hash.
@@ -1139,7 +1188,7 @@ class AutomaticWindow(W.QMainWindow):
         if self.session["phase"]=="prepare":
             from .memory_preparation import awaiting
             from .native_continuation import pending
-            if not awaiting(self.session) and not pending(self.folder,self.session):C.QTimer.singleShot(0,self.advance)
+            if not awaiting(self.session):C.QTimer.singleShot(0,self.advance)
         else:
             from .qualification import waiting
             if waiting(self.session):C.QTimer.singleShot(0,self.continue_qualification)

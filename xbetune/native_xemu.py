@@ -1,0 +1,100 @@
+"""Run a selected original-resolution diagnostic in a private xemu instance.
+
+QMP binds only to loopback; no guest networking. Evidence is emulator-only.
+"""
+import json,socket,subprocess,tempfile,time
+from pathlib import Path
+from .process_utils import quiet_process_kwargs
+from .guest_observer import observe,parse_hmp_bytes
+from .xbdm_reader import DebugError
+
+class QMP:
+    def __init__(self,port,sha,size):
+        self.port=port;self.sha=sha;self.size=size
+    def __enter__(self):
+        self.sock=socket.create_connection(("127.0.0.1",self.port),timeout=1)
+        try:
+            self.stream=self.sock.makefile("rwb")
+            if "QMP" not in self.recv():raise DebugError("Invalid xemu monitor greeting")
+            self.cmd("qmp_capabilities");return self
+        except BaseException:
+            self.__exit__();raise
+    def __exit__(self,*_):
+        if hasattr(self,"stream"):self.stream.close()
+        self.sock.close()
+    def recv(self):
+        return json.loads(self.stream.readline(65536))
+    def cmd(self,name,args=None):
+        message={"execute":name}
+        if args is not None:message["arguments"]=args
+        self.stream.write(json.dumps(message).encode()+b"\n");self.stream.flush()
+        for _ in range(16):
+            reply=self.recv()
+            if "error" in reply:raise DebugError("xemu monitor command unavailable")
+            if "return" in reply:return reply["return"]
+        raise DebugError("No xemu monitor response")
+    def read(self,va,n):
+        return parse_hmp_bytes(self.cmd("human-monitor-command",{"command-line":f"x /{n}bx 0x{va:08x}"}),va,n)
+    def running_image(self):
+        return observe(self.read)
+    def hash_running_xbe(self,path,size,*,stopped=lambda:False):
+        # Disc readback was checked before launch. This is not a physical
+        # monitor disk read; require the live CD boot path AND payload below.
+        if path.casefold().replace(";","\\")!="\\device\\cdrom0\\default.xbe" or size!=self.size or stopped():raise DebugError("Diagnostic disc executable not running")
+        return self.sha
+    def readable_regions(self):return None
+    def read_probe_bytes(self,va,n,regions):return self.read(va,n)
+
+def useful(result):
+    return bool(result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("scanout_observed") is True)
+
+def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=lambda:False,seconds=45):
+    from .native_continuation import selected
+    from .auto_pipeline import source_game,checked_source
+    from .bridge_xemu import build_test_xiso
+    from .native_overlay import capture
+    from .xemu_firmware import private_config
+    row=selected(folder,s)
+    if not exe or not packer:return {"status":"unavailable","reason":"xemu or XISO tool not configured"}
+    if s.get("hardware",{}).get("ram_mb") not in (64,128):return {"status":"unavailable","reason":"Unsupported emulator RAM profile"}
+    firmware=firmware.validated()
+    with tempfile.TemporaryDirectory(prefix="xbt-native-",dir=folder) as temp:
+        work=Path(temp);disc=work/"test.iso"
+        with source_game(s["source"],packer,converter) as (original,media):
+            checked_source(s,original)
+            if media is None:return {"status":"unavailable","reason":"Complete game folder or disc image required"}
+            manifest=work/"manifest.json"
+            manifest.write_text(json.dumps({"schema":"xbetune-lab-v1","source_sha256":s["source_sha256"],"patched_sha256":row["patched_sha256"],"output_filename":row["path"].name}))
+            def status(stage,n,total):
+                if stopped():raise DebugError("Cancelled")
+                progress(stage)
+            result=build_test_xiso(media,row["path"],disc,packer,manifest_path=manifest,progress=status,baseline_confirmed=True)
+            if not result.get("xbe_readback_verified"):raise DebugError("Diagnostic disc readback failed")
+        if stopped():return {"status":"cancelled"}
+        with private_config(firmware,disc,s["hardware"]["ram_mb"]) as config:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1",0));port=listener.getsockname()[1]
+            args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none","-display","none","-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
+            progress("Running original-resolution diagnostics in xemu…")
+            log=work/"emulator.log"
+            with log.open("wb") as stream:
+                proc=subprocess.Popen(args,**quiet_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
+                try:
+                    until=time.monotonic()+seconds;last="No diagnostic counters observed"
+                    while time.monotonic()<until and proc.poll() is None and not stopped() and log.stat().st_size<32*1024*1024:
+                        try:
+                            with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
+                                # Avoid replaying the expensive analyzer before the title starts.
+                                monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
+                                obs=capture(str(row["path"])+".xbetune-native.json",monitor,stopped=stopped)
+                                if useful(obs):
+                                    obs.pop("running_disk_identity_verified",None)
+                                    return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False}
+                        except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
+                        time.sleep(.5)
+                    return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"physical_hardware_verified":False}
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:proc.wait(timeout=4)
+                        except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=4)

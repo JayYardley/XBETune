@@ -7,14 +7,14 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("loader_entry","memory_timing_observation","allocation_observation","display_mode_observation","scanout_observation","private_live_panel")
+ORDER=("memory_timing_observation","allocation_observation","display_mode_observation","scanout_observation")
 
 def pending(folder,s):
     if not folder or s.get("phase")!="prepare" or s.get("hardware",{}).get("environment")!="original_xbox" or s.get("hardware",{}).get("bios")!="Cerbios debug":return None
     if s.get("baseline_overlay_result",{}).get("outcome")!="not_qualified" and not s.get("headless_diagnostic_prepared"):return None
     if any(h.get("key")!="baseline" for h in s.get("history",[])):return None
     state=s.get("native_continuation") or {}
-    if state.get("skipped"):return None
+    if state.get("skipped") or state.get("completed"):return None
     name=(s.get("last_native_overlay_diagnostic") or {}).get("directory","")
     if not isinstance(name,str) or not name.startswith("xbetune-native-overlay-") or Path(name).name!=name:return None
     root=Path(folder)/name
@@ -22,20 +22,21 @@ def pending(folder,s):
     report=read_json(root/"native-overlay-report.json")
     if not report or report.get("source_sha256")!=s.get("source_sha256"):return None
     observed={v.get("patched_sha256") for v in state.get("observations",[])}
-    kinds=ORDER if not s.get("headless_diagnostic_prepared") else ORDER[:4]
-    # One completed AV request is an initial clue, not proof of every mode transition.
-    if any(v.get("kind")=="display_mode_observation" or v.get("display_mode_observations") for v in state.get("observations",[])):kinds=tuple(k for k in kinds if k!="display_mode_observation")
-    if any(r.get("kind")=="memory_timing_observation" for r in report.get("controls",[])):kinds=tuple(k for k in kinds if k!="private_live_panel")
-    for kind in kinds:
-        for row in report.get("controls",[]):
-            if row.get("kind")!=kind or row.get("patched_sha256") in observed:continue
-            if kind=="memory_timing_observation" and row.get("clock_import_present") is False and row.get("memory_imports_present") is False and any(v.get("kind")=="allocation_observation" for v in report.get("controls",[])):continue
-            file=row.get("file","")
-            if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue
-            path=root/file
-            descriptor=Path(str(path)+".xbetune-native.json")
-            if not path.is_file() or path.is_symlink() or not descriptor.is_file() or descriptor.is_symlink():continue
-            return {**row,"path":path}
+    choices=[]
+    for row in report.get("controls",[]):
+        kind=row.get("kind")
+        if kind not in ORDER or row.get("patched_sha256") in observed:continue
+        if kind=="memory_timing_observation":
+            rank=0 if row.get("memory_imports_present") is True else 3 if row.get("clock_import_present") is True else 99
+        elif kind=="allocation_observation":rank=1 if row.get("combined_av_calls") else 2
+        else:rank=4 if kind=="display_mode_observation" else 5
+        if rank==99:continue
+        file=row.get("file","")
+        if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue
+        path=root/file;descriptor=Path(str(path)+".xbetune-native.json")
+        if not path.is_file() or path.is_symlink() or not descriptor.is_file() or descriptor.is_symlink():continue
+        choices.append((rank,file,{**row,"path":path}))
+    if choices:return min(choices,key=lambda v:(v[0],v[1]))[2]
     return None
 
 def record(folder,s,result):
@@ -52,7 +53,9 @@ def record(folder,s,result):
     if row["kind"] in ("private_live_panel","memory_timing_observation"):
         evidence["clock_import_present"]=row.get("clock_import_present") is True
         evidence["memory_imports_present"]=row.get("memory_imports_present") is True
-    s.setdefault("native_continuation",{}).setdefault("observations",[]).append(evidence)
+    state=s.setdefault("native_continuation",{})
+    state.setdefault("observations",[]).append(evidence)
+    state["completed"]=True
     append(folder,"native_continuation_observed",observation=evidence)
     save(folder,s)
     return True
@@ -106,3 +109,70 @@ def prepare_if_needed(folder,s,xbe,analysis,*,helper=None,progress=lambda _:None
     s["headless_diagnostic_attempted"]=True
     save(folder,s)
     return bool(pending(folder,s))
+
+def selected(folder,s):
+    from .auto_pipeline import digest
+    from .patch import PatchError
+    row=pending(folder,s)
+    if not row or digest(row["path"])!=row["patched_sha256"]:raise PatchError("Diagnostic identity changed")
+    descriptor=read_json(Path(str(row["path"])+".xbetune-native.json")) or {}
+    if any(descriptor.get(k)!=row.get(k) for k in ("kind","file","source_sha256","patched_sha256")):raise PatchError("Diagnostic descriptor changed")
+    return row
+
+def original_name(folder,s):
+    from .replacement_deploy import relpath
+    from .patch import PatchError
+    scope=read_json(Path(folder)/"executable-scope.json") or {}
+    members=[v for v in scope.get("members",[]) if v.get("valid")]
+    if len(members)!=1 or members[0].get("sha256")!=s.get("source_sha256"):raise PatchError("Original executable identity unresolved")
+    parts=relpath(members[0]["path"])
+    if len(parts)!=1 or not parts[0].lower().endswith(".xbe"):raise PatchError("Unsupported executable path")
+    return parts[0]
+
+def manual_payload(folder,s):
+    import shutil,tempfile
+    from .auto_pipeline import digest
+    from .patch import PatchError
+    row=selected(folder,s);name=original_name(folder,s)
+    dest=row["path"].parent/("manual-"+row["patched_sha256"][:16])
+    if not dest.exists() and not dest.is_symlink():
+        tmp=Path(tempfile.mkdtemp(prefix=".manual-",dir=dest.parent))
+        try:
+            shutil.copy2(row["path"],tmp/name)
+            if digest(tmp/name)!=row["patched_sha256"]:raise PatchError("Diagnostic copy differs")
+            tmp.rename(dest)
+        finally:
+            if tmp.exists():shutil.rmtree(tmp)
+    if dest.is_symlink() or not dest.is_dir() or {p.name for p in dest.iterdir()}!={name} or (dest/name).is_symlink() or digest(dest/name)!=row["patched_sha256"]:raise PatchError("Diagnostic transfer files changed")
+    return dest,name
+
+def deploy(folder,s,host,user,password,path,*,progress=lambda _:None,stopped=lambda:False):
+    from .replacement_deploy import replace,history_location
+    row=selected(folder,s);name=original_name(folder,s)
+    sessions,history=history_location(folder)
+    return replace([{"path":name,"file":row["path"],"source_sha256":s["source_sha256"],"sha256":row["patched_sha256"]}],Path(folder)/"deployment-backups",s["source_sha256"],row["patched_sha256"],name,host,user,password,path,approved=True,allow_unknown_space=True,progress=progress,stopped=stopped,sessions=sessions,history=history)
+
+def capture(folder,s,host,*,progress=lambda _:None,stopped=lambda:False):
+    from .native_overlay import capture as read
+    from .xbdm_reader import Monitor
+    from .xbox_deploy import local_address
+    row=selected(folder,s)
+    with Monitor(local_address(host)) as monitor:
+        return read(str(row["path"])+".xbetune-native.json",monitor,stopped=stopped)
+
+def emulation_due(folder,s):
+    return bool(pending(folder,s) and not (s.get("native_continuation") or {}).get("emulator_attempted"))
+
+def record_emulation(folder,s,result):
+    from .auto_pipeline import save
+    from .session_log import safe
+    state=s.setdefault("native_continuation",{})
+    state["emulator_attempted"]=True
+    state["emulator_result"]=safe(result)
+    # Emulator observations are separate from physical measurements. Do not
+    # pass them through record() or claim real console RAM/FPS.
+    row=pending(folder,s)
+    if row and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True:
+        state["completed"]=True
+    append(folder,"native_emulator_result",result=result)
+    save(folder,s)
