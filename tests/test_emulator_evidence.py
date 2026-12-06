@@ -82,3 +82,15 @@ def test_owned_window_is_not_framebuffer_evidence(tmp_path,monkeypatch):
     result=e.finish(log,"xemu",None)
     assert result["screen_capture_status"]=="window_only"
     assert result["qmp_capture_errors"] and not result["gameplay_verified"]
+
+def test_window_fallback_when_screenshot_key_is_rejected(tmp_path):
+    e=Evidence(tmp_path,"a"*64,{})
+    private=tmp_path/"native";private.mkdir()
+    class Monitor:
+        def cmd(self,*a):raise ValueError("CommandNotFound")
+    class Pad:
+        def send(self,action):raise OSError("No key delivery")
+        def capture_window(self):return Image.new("RGB",(32,32),(50,20,10))
+    e.capture(Monitor(),3,native=Pad(),native_folder=private)
+    assert e.screens[0]["capture_method"]=="owned-xemu-window"
+    assert any("No key delivery" in v for v in e.errors)

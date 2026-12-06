@@ -263,7 +263,9 @@ def prepare(path,root,*,unified=False,helper=None,progress=lambda t:None,stopped
         if unified and res is not None:
             from . import unified_diagnostics as U
             try:
-                trial,code,hooks,parts,blocked=U.build(parent,r)
+                # Replay the same independent analysis used by prepare_capture.
+                exact=rebase_analysis(Analyzer(original,learn=False,cancel=stopped).run(),original,parent)
+                trial,code,hooks,parts,blocked=U.build(parent,exact)
                 export(trial,code,"native-selftest-unified.xbe",hooks[0][0],U.KIND,components=parts)
                 report["unified_components"]=parts;report["unified_blockers"]=blocked
             except (PatchError,ValueError,TypeError,KeyError) as exc:report["unified_blocker"]=str(exc)

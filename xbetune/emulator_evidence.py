@@ -58,8 +58,12 @@ class Evidence:
                 # capture desktop pixels or another window.
                 directory=Path(native_folder)
                 before={p.name for p in directory.glob("*.png")}
-                native.send("screenshot")
-                deadline=time.monotonic()+1.5
+                try:
+                    native.send("screenshot")
+                    deadline=time.monotonic()+1.5
+                except (OSError,ValueError) as exc:
+                    self.errors.append("Native screenshot key: "+str(exc)[:180])
+                    deadline=time.monotonic()
                 while time.monotonic()<deadline:
                     found=[p for p in directory.glob("*.png") if p.name not in before and p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=MAX_SCREEN]
                     if len(found)==1:
