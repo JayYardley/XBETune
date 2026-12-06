@@ -9,7 +9,7 @@ from .runtime_graphics import checked_session
 
 STAGE="original-mode-memory-optimization"
 PREFIX="memory-opt:"
-MAX_TRIALS=2
+from .memory_trial_policy import MAX_TRIALS,eligible,terminal
 
 def edits(recipes):
     return {(r.va,r.expected,r.new) for r in recipes}
@@ -79,7 +79,14 @@ def proposals(x,res,ram,s=None):
         from .runtime_refinement import arena_trials
         for exp in arena_trials(x,res,s):
             result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
-    return sorted(result.values(),key=lambda v:(0 if "arena_capacity" in v["experiment"].touched else 1,len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
+    for row in result.values():
+        e=row["experiment"]
+        # Exact original-relative edit addresses identify the same mutation
+        # family across smaller trials, independent of generated group IDs.
+        row["family"]="sites:"+",".join(f"{r.va:x}:{len(r.new)}" for r in sorted(e.recipes,key=lambda r:r.va))
+        if "arena_capacity" in e.touched:
+            row["retry_rank"]=-max(struct.unpack("<I",r.expected)[0]-struct.unpack("<I",r.new)[0] for r in e.recipes)
+    return sorted(result.values(),key=lambda v:(0 if "arena_capacity" in v["experiment"].touched else 1,v.get("retry_rank",0),len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
 
 def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     from . import auto_pipeline as A,patch_config as C
@@ -88,26 +95,31 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     if m.get("optimization_status") in ("tested_working","no_supported_optimization","trials_exhausted"):return False
     tried=m.setdefault("optimization_trials",[])
     if len(tried)>=MAX_TRIALS:
-        m["optimization_status"]="trials_exhausted";A.save(folder,s);return False
+        m["optimization_status"]=terminal(tried);A.save(folder,s);return False
     progress("Preparing original-resolution memory and GPU optimization…")
     try:rows=proposals(x,res,s["hardware"]["ram_mb"],s)
     except (PatchError,ValueError,AttributeError,KeyError,TypeError,RuntimeError) as exc:
         rows=[];m["optimization_blocker"]=str(exc)[:240]
     m["optimization_candidate_count"]=len(rows)
-    for row in rows:
+    for row in eligible(rows,tried,R.plan_hash):
         exp=row["experiment"];key=R.plan_hash(exp.recipes)
         if any(t["plan_sha256"]==key for t in tried):continue
         if stopped():return False
         directory=Path(tempfile.mkdtemp(prefix="test-prehd-memory-",dir=folder));out=directory/"default.xbe"
         try:
+            errors,_=lab.preflight(x,res,exp)
+            if errors:raise PatchError("; ".join(errors))
             trial=checked_session(x,exp.recipes);sha=trial.xbe.sha256()
+            if "arena_capacity" in exp.touched:
+                from .runtime_refinement import verify_reduced_arenas
+                verify_reduced_arenas(x,res,trial.xbe,exp.recipes,stopped=stopped)
             meta={"schema":"xbetune-lab-v1","stage":STAGE,"stage_title":exp.title,
                   "source_sha256":x.sha256(),"patched_sha256":sha,"output_filename":out.name,
                   "target_resolution":[],"quality":"UNVERIFIED","tests":[],"plan_sha256":key,
                   "source_revision":"development-revision-"+str(A.DEVELOPMENT_REVISION),
                   "patch_ids":[r.id for r in exp.recipes],"patch_groups":[{"id":r.id,"category":r.category,"group":r.group} for r in exp.recipes],
                   "evidence":list(exp.evidence),"warnings":list(exp.warnings),
-                  "original_mode_optimization":{"settings":list(exp.touched),"matching_hd_plans":row["hd_plans"],"physical_recovery_verified":False}}
+                  "original_mode_optimization":{"settings":list(exp.touched),"matching_hd_plans":row["hd_plans"],"family":row["family"],"physical_recovery_verified":False}}
             out.write_bytes(trial.xbe.data)
             A.atomic(Path(str(out)+".xbetune-patch.json"),trial.journal())
             A.atomic(Path(str(out)+".xbetune-lab.json"),meta)
@@ -124,7 +136,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
         if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):
             A.prepare_media(folder,s,media,out,meta,packer,progress,stopped)
         return True
-    m["optimization_status"]="trials_exhausted" if tried else "no_supported_optimization"
+    m["optimization_status"]=terminal(tried)
     if not tried:m.setdefault("optimization_blocker","No structurally eligible original-mode arena or graphics-memory reduction could be isolated.")
     A.save(folder,s)
     return False
@@ -145,10 +157,11 @@ def record(folder,s,report_dir,meta,obs):
     else:R.store(report_dir,r)
     info=meta["original_mode_optimization"]
     row={"plan_sha256":key,"patched_sha256":c["sha256"],"directory":c["directory"],"outcome":obs["outcome"],
-         "report_id":r["report_id"],"matching_hd_plans":info["matching_hd_plans"],"settings":info["settings"]}
+         "report_id":r["report_id"],"matching_hd_plans":info["matching_hd_plans"],"settings":info["settings"],"family":info.get("family")}
     if not any(t["plan_sha256"]==key for t in m["optimization_trials"]):m["optimization_trials"].append(row)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
-    m["optimization_status"]="tested_working" if obs["outcome"]=="works" else "trial_failed"
+    m["optimization_status"]="continue_trials" if len(m["optimization_trials"])<MAX_TRIALS else terminal(m["optimization_trials"])
+    m["working_optimization_count"]=sum(t.get("outcome")=="works" for t in m["optimization_trials"])
     m["optimization_note"]=("Original-resolution graphics-memory optimization reported working; physical RAM gain and FPS improvement are not measured." if obs["outcome"]=="works" else "Original-resolution optimization failed; retain original settings or test another supported variant.")
     s["current"]=None;s["phase"]="prepare";A.save(folder,s)
     return r

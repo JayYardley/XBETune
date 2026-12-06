@@ -76,19 +76,21 @@ def arena_trials(x,res,s):
         peak=max(peaks);new=capacity_trial(a.capacity,peak)
         sites=arena_sites(x,res,a)
         if not sites or new is None or new<peak+sites[2]:continue
-        # Only exact original immediate size and matching exclusive end.
-        old=struct.pack("<I",a.capacity);replacement=struct.pack("<I",new)
-        group=f"runtime-arena-{a.call:x}-{new:x}"
-        ids=[group+"-size",group+"-end"]
-        recs=tuple(Recipe(ids[i],desc,va,old,replacement,category="original-mode heap capacity",group=group,
-                          depends_on=[ids[1-i]],confidence="probable",rationale="Matched observed checked arena and original immediate bounds.")
-                   for i,(desc,va) in enumerate(zip(("Reduce backing allocation","Coordinate exclusive end"),sites[:2])))
-        exp=lab.Experiment("original-mode-memory-optimization",f"Measured arena trial: {(a.capacity-new)//1024} KiB smaller",
-            "Reduce only the observed linear arena at original resolution.","ready",
-            (f"Peak {peak} bytes of {a.capacity}; all recognized writers observed; proposed capacity {new}.",),
-            ("Emulator sampling is not exhaustive gameplay coverage. Physical RAM gain is unmeasured; verify transitions and extended gameplay.",),
-            recs,"probable",("arena_capacity",),(640,480))
-        if not lab.preflight(x,res,exp)[0]:out.append(exp)
+        from .memory_trial_policy import capacities
+        for new in capacities(a.capacity,new):
+            # Only exact original immediate size and matching exclusive end.
+            old=struct.pack("<I",a.capacity);replacement=struct.pack("<I",new)
+            group=f"runtime-arena-{a.call:x}-{new:x}"
+            ids=[group+"-size",group+"-end"]
+            recs=tuple(Recipe(ids[i],desc,va,old,replacement,category="original-mode heap capacity",group=group,
+                              depends_on=[ids[1-i]],confidence="probable",rationale="Matched observed checked arena and original immediate bounds.")
+                       for i,(desc,va) in enumerate(zip(("Reduce backing allocation","Coordinate exclusive end"),sites[:2])))
+            exp=lab.Experiment("original-mode-memory-optimization",f"Measured arena trial: {(a.capacity-new)//1024} KiB smaller",
+                "Reduce only the observed linear arena at original resolution.","ready",
+                (f"Peak {peak} bytes of {a.capacity}; all recognized writers observed; proposed capacity {new}.",),
+                ("Emulator sampling is not exhaustive gameplay coverage. Physical RAM gain is unmeasured; verify transitions and extended gameplay.",),
+                recs,"probable",("arena_capacity",),(640,480))
+            if not lab.preflight(x,res,exp)[0]:out.append(exp)
     return out
 
 def pair_edits(x,f,target,group):
@@ -231,3 +233,26 @@ def compose_working_arena(x,res,s,candidates):
             if not lab.preflight(x,res,exp)[0]:out.append(exp)
             if len(out)>=4:return out
     return out
+
+def verify_reduced_arenas(original,res,patched,recipes,*,stopped=lambda:False):
+    """Independently rediscover all edited arena contracts in the output."""
+    from .analysis import Analyzer
+    before,cut=AC.scan(original,res)
+    if cut:raise PatchError("Original arena discovery incomplete")
+    groups={}
+    for r in recipes:
+        if r.category==HEAP_CATEGORY:groups.setdefault(r.group,[]).append(r)
+    if not groups:return
+    if stopped():raise PatchError("Cancelled")
+    checked=Analyzer(patched,symbols=False,learn=False,cancel=stopped).run()
+    after,cut=AC.scan(patched,checked)
+    if cut:raise PatchError("Reduced arena discovery incomplete")
+    for rows in groups.values():
+        matched=[]
+        for a in before:
+            sites=arena_sites(original,res,a)
+            if sites and {r.va for r in rows}==set(sites[:2]):matched.append(a)
+        if len(matched)!=1 or len(rows)!=2:raise PatchError("Reduced arena source identity differs")
+        a=matched[0];cap=struct.unpack("<I",rows[0].new)[0]
+        found=[v for v in after if v.call==a.call and (v.base,v.cursor,v.end)==(a.base,a.cursor,a.end) and v.capacity==cap and not v.ambiguous and set(v.checked_bumps)==set(a.checked_bumps)]
+        if len(found)!=1:raise PatchError("Reduced arena not independently rediscovered")
