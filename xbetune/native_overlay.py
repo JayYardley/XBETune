@@ -292,6 +292,12 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
     pair=reservation(parent)
     call,cave,state=(m[k] for k in ("call_va","code_va","state_va"))
     if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr) or STATE_BYTES>pair[1].raw_size:raise DebugError("Invalid native workspace placement")
+    def original_analysis():
+        # Reconstruct the exact original via its allocator rollback journal.
+        # Scanning appended zero-filled RX pages invents workspace functions.
+        original,_=verified_parent(storage,parent)
+        if original is None:raise DebugError("Diagnostic original identity unavailable")
+        return rebase_analysis(Analyzer(original,learn=False,cancel=stopped).run(),original,parent)
     from . import native_bootstrap as B
     kind=m.get("kind")
     if kind=="loader_entry":
@@ -304,7 +310,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
     elif kind=="allocation_metrics_observation":
         from . import native_live as L
         if m.get("metrics_state_bytes")!=L.METRICS_BYTES or type(m.get("added_imports"))!=bool:raise DebugError("Invalid allocator metrics descriptor")
-        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        analysis=original_analysis()
         session,code,hook=L.allocator_metrics_session(parent,analysis,cave,state,call,add_imports=m["added_imports"],runtime_resolve=m.get("runtime_resolve") is True)
     elif kind=="scanout_observation":
         from . import native_scanout as S
@@ -314,13 +320,13 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         from . import native_allocations as A
         calls=m.get("allocation_calls")
         if not isinstance(calls,list) or not calls or call!=calls[0]:raise DebugError("Invalid allocation observation descriptor")
-        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        analysis=original_analysis()
         av_calls=m.get("combined_av_calls",[])
         session,code,hooks=A.session(parent,analysis,cave,state,calls,av_calls=av_calls);hook=None
     elif kind=="memory_timing_observation":
         from . import native_live as L
         if m.get("metrics_state_bytes")!=L.METRICS_BYTES or type(m.get("added_imports"))!=bool or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid headless telemetry descriptor")
-        analysis=Analyzer(parent,learn=False,cancel=stopped).run() if m["added_imports"] else None
+        analysis=original_analysis() if m["added_imports"] else None
         session,code,hooks=L.session(parent,cave,state,m["present_calls"],metrics_only=True,analysis=analysis,add_imports=m["added_imports"],runtime_resolve=m.get("runtime_resolve") is True);hook=None
     elif kind=="private_live_panel":
         from . import native_live as L
@@ -330,7 +336,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         from . import native_runtime_probe as RP,native_input_probe as I
         input_sites=m.get("input_sites",[])
         if not isinstance(input_sites,list):raise DebugError("Invalid input probe sites")
-        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        analysis=original_analysis()
         if kind=="arena_highwater_observation":
             spec=m.get("arena_spec")
             if not isinstance(spec,dict) or not spec.get("stores") or call!=spec["stores"][0][0]:raise DebugError("Invalid arena descriptor")
@@ -346,7 +352,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         from . import native_memory_ledger as ML
         pairs=m.get("ledger_pairs")
         if not isinstance(pairs,list) or not pairs or call!=pairs[0].get("allocation_call_va"):raise DebugError("Invalid allocation ledger descriptor")
-        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        analysis=original_analysis()
         session,code,hooks=ML.session(parent,analysis,cave,state,pairs);hook=None
     elif kind=="private_scratch_selftest":
         old=parent.read_va(call,5)

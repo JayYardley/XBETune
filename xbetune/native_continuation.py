@@ -8,7 +8,7 @@ from .session_log import read_json,append
 from .reports import hashval
 
 ORDER=("memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=172
+SUITE_REVISION=174
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -36,11 +36,12 @@ def pending(folder,s,*,automatic=False):
     observed={v.get("patched_sha256") for v in state.get("observations",[])}
     attempts=state.get("emulator_trials",[])
     attempted={v.get("candidate_sha256") for v in attempts}
+    blocked={v.get("candidate_sha256") for v in attempts if v.get("result",{}).get("status")=="probe_blocked"}
     successful={v.get("candidate_sha256") for v in attempts if v.get("verified_observation") is True}
     choices=[]
     for row in report.get("controls",[]):
         kind=row.get("kind")
-        if kind not in ORDER or row.get("patched_sha256") in observed:continue
+        if kind not in ORDER or row.get("patched_sha256") in observed or row.get("patched_sha256") in blocked:continue
         if automatic and row.get("patched_sha256") in attempted:continue
         if not automatic and row.get("patched_sha256") in successful:continue
         if kind=="memory_timing_observation":
@@ -224,6 +225,16 @@ def refresh_legacy_suite(s):
         return True
     return False
 
+def resume_fixed_validation(s):
+    """Retry only a previously paused local workspace validation after upgrade."""
+    state=s.get("native_continuation") or {}
+    if state.get("suite_revision",0)>=SUITE_REVISION or not state.get("emulator_paused") or state.get("skipped"):return False
+    result=state.get("emulator_result") or {}
+    if result.get("status")!="unavailable" or result.get("reason")!="Storage intersects a discovered function":return False
+    state.pop("emulator_paused",None)
+    state["suite_revision"]=SUITE_REVISION;state["suite_status"]="in_progress"
+    return True
+
 def refresh_partial_suite(s):
     """Rebuild probes once after upgrade; retain previous observations."""
     state=s.get("native_continuation") or {}
@@ -260,6 +271,9 @@ def record_emulation(folder,s,result):
     elif any(v.get("verified_observation") and v.get("kind") not in ("loader_entry","private_scratch_selftest") for v in trials):
         state["completed"]=True
         state["suite_status"]="sampled" if all(v.get("verified_observation") and v["result"].get("sample_window_complete") is True for v in trials) else "partial"
+    elif result.get("status")=="probe_blocked":
+        state["completed"]=True
+        state["suite_status"]="no_observations"
     else:
         state["emulator_paused"]=True
         state["suite_status"]="no_observations"

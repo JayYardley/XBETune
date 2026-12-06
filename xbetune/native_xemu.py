@@ -190,13 +190,19 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
     profile=firmware.evidence()
     with tempfile.TemporaryDirectory(prefix="xbt-native-",dir=folder) as temp:
         work=Path(temp)
+        from .patch import PatchError
+        progress("Validating diagnostic code before starting xemu…")
+        try:sample=prepare_capture(str(row["path"])+".xbetune-native.json",stopped=stopped)
+        except (PatchError,ValueError,OSError,KeyError,TypeError) as exc:
+            if stopped():return {"status":"cancelled"}
+            return {"status":"probe_blocked","reason":str(exc)[:320],"failure_stage":"local_probe_validation","candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"firmware_profile":profile,"emulator_launched":False}
         disc,reused=prepare_disc(work,s,row,packer,converter,progress=progress,stopped=stopped,cache=media_cache,suite=suite)
         if disc is None:return {"status":"unavailable","reason":"Complete game folder or disc image required"}
         if stopped():return {"status":"cancelled"}
-        progress("Validating diagnostic code before starting xemu…")
-        sample=prepare_capture(str(row["path"])+".xbetune-native.json",stopped=stopped)
         if stopped():return {"status":"cancelled"}
         with private_config(firmware,disc,s["hardware"]["ram_mb"],executable=exe,hd_profile=True,stopped=stopped,progress=progress) as config:
+            shotdir=work/"native-screens";shotdir.mkdir()
+            config.write_text(config.read_text(encoding="utf-8").replace("[general]\n","[general]\nscreenshot_dir = "+json.dumps(str(shotdir))+"\n",1),encoding="utf-8")
             from .xemu_eeprom import video_profile
             video=video_profile((config.parent/"eeprom.bin").read_bytes())
             video.update(avpack="hdtv",surface_scale=1)
@@ -232,7 +238,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                 guest_status=str(monitor.cmd("query-status").get("status","unknown"))
                                 if evidence is not None and evidence.capture_due(time.monotonic()-started):
                                     # Use the current monitor connection; screenshot failure is optional.
-                                    nav.observe_frame(evidence.capture(monitor,time.monotonic()-started))
+                                    nav.observe_frame(evidence.capture(monitor,time.monotonic()-started,native=nav.pad if getattr(nav.pad,"name","")=="xemu-keyboard-win32" else None,native_folder=shotdir))
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
                                 identity_reads+=1
                                 if guest_status=="running":nav.tick(time.monotonic())

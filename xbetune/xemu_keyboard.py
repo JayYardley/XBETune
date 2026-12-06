@@ -10,7 +10,7 @@ from threading import RLock,Timer
 
 # Use xemu's default SDL keyboard mapping. Win32 VK + hardware scan codes
 # for non-extended keys, independent of host keyboard layout.
-KEYS={"start":(0x0d,0x1c),"a":(0x41,0x1e),"b":(0x42,0x30),
+KEYS={"screenshot":(0x7b,0x58),"start":(0x0d,0x1c),"a":(0x41,0x1e),"b":(0x42,0x30),
       "forward":(0x45,0x12),"left":(0x53,0x1f),"right":(0x46,0x21),
       "backward":(0x44,0x20),"look_left":(0x4a,0x24),"look_right":(0x4c,0x26)}
 SCANCODES={"start":40,"a":4,"b":5,"lstick_up":8,"lstick_left":22,

@@ -2,7 +2,7 @@
 from pathlib import Path
 from uuid import uuid4
 from collections import Counter
-import json
+import json,time,shutil
 from PIL import Image
 
 MAX_SCREEN=24*1024*1024
@@ -18,12 +18,13 @@ class Evidence:
         self.candidate=candidate
         self.profile=profile
         self.screens=[];self.errors=[];self.attempts=0
+        self.qmp_missing=False
         self.capture_times=(3,15,25,35,45,55,65,80,95) if exploration else CAPTURE_TIMES
 
     def capture_due(self,elapsed):
         return self.attempts<len(self.capture_times) and elapsed>=self.capture_times[self.attempts]
 
-    def capture(self,monitor,elapsed):
+    def capture(self,monitor,elapsed,*,native=None,native_folder=None):
         if not self.capture_due(elapsed):return
         self.attempts+=1
         # QMP screenshot may not be implemented by the display backend.
@@ -33,18 +34,40 @@ class Evidence:
             filename=str(output.resolve())
             # Older QEMU/xemu builds may reject the optional format argument.
             failures=[]
-            for name,args in (
-                ("screendump",{"filename":filename}),
-                ("screendump",{"filename":filename,"format":"ppm"}),
-                ("human-monitor-command",{"command-line":"screendump "+json.dumps(filename,ensure_ascii=False)}),
-            ):
-                output.unlink(missing_ok=True)
-                try:
-                    monitor.cmd(name,args)
-                    if output.is_file():break
-                    failures.append(name+": no output")
-                except Exception as exc:failures.append(str(exc)[:240])
-            else:raise ValueError("; ".join(failures)[:720])
+            method="qmp"
+            if not self.qmp_missing:
+                for name,args in (
+                    ("screendump",{"filename":filename}),
+                    ("screendump",{"filename":filename,"format":"ppm"}),
+                    ("human-monitor-command",{"command-line":"screendump "+json.dumps(filename,ensure_ascii=False)}),
+                ):
+                    output.unlink(missing_ok=True)
+                    try:
+                        monitor.cmd(name,args)
+                        if output.is_file():break
+                        failures.append(name+": no output")
+                    except Exception as exc:
+                        failures.append(str(exc)[:240])
+                        if name=="screendump" and "CommandNotFound" in str(exc):
+                            self.qmp_missing=True;break
+            if not output.is_file():
+                if native is None or native_folder is None:raise ValueError("Screenshot command unavailable; "+ "; ".join(failures)[:200])
+                # F12 invokes xemu's actual GPU screenshot action; never
+                # capture desktop pixels or another window.
+                directory=Path(native_folder)
+                before={p.name for p in directory.glob("*.png")}
+                native.send("screenshot")
+                deadline=time.monotonic()+1.5
+                while time.monotonic()<deadline:
+                    found=[p for p in directory.glob("*.png") if p.name not in before and p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=MAX_SCREEN]
+                    if len(found)==1:
+                        try:
+                            with Image.open(found[0]) as im:im.verify()
+                            shutil.copyfile(found[0],output);break
+                        except (OSError,ValueError):pass
+                    time.sleep(.05)
+                if not output.is_file():raise ValueError("xemu native screenshot not received; runtime counters remain usable")
+                method="xemu-native-f12"
             if not output.is_file() or output.stat().st_size>MAX_SCREEN:raise ValueError("Missing or oversized screen dump")
             with Image.open(output) as image:
                 width,height=image.size
@@ -55,7 +78,7 @@ class Evidence:
                 name=output.with_suffix(".png")
                 rgb.save(name)
                 grid=list(rgb.convert("L").resize((16,9),Image.Resampling.BOX).getdata())
-            self.screens.append({"file":name.name,"seconds":round(elapsed,2),"dimensions":[width,height],"near_black":peak<=8,"max_channel":peak})
+            self.screens.append({"file":name.name,"seconds":round(elapsed,2),"dimensions":[width,height],"near_black":peak<=8,"max_channel":peak,"capture_method":method})
             return {"near_black":peak<=8,"luma_grid":grid}
         except Exception as exc:
             self.errors.append(str(exc)[:240])

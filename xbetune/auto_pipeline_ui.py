@@ -326,6 +326,8 @@ class AutomaticWindow(W.QMainWindow):
         from .qualification import promote_pending
         promote_pending(folder,s)
         if P.can_resume_development(s):P.resume_development(folder,s)
+        from .native_continuation import resume_fixed_validation
+        if resume_fixed_validation(s):P.save(folder,s)
         settings().setValue("auto_last_session",str(self.folder));self.render()
         if s["phase"]=="baseline" and s.get("prerequisites_started") and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.begin_analysis)
         elif s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
@@ -422,19 +424,23 @@ class AutomaticWindow(W.QMainWindow):
             from .native_continuation import pending
             if pending(self.folder,s):
                 self.step.setText(tr("Original-resolution memory and graphics test"))
-                self.title.setText(tr("Your diagnostic test is ready"))
+                state=s.get("native_continuation") or {}
+                paused=state.get("emulator_paused")
+                self.title.setText(tr("Diagnostics paused — results retained" if paused else "Collecting original-resolution diagnostics"))
                 self.description.setText(tr("XBETune collects original-resolution memory and graphics evidence automatically. No visible overlay is required. Physical testing is a fallback, not a prerequisite."))
                 self._center_actions=True
+                self.diagnostic_results_panel()
                 self.section_heading("Automatic xemu diagnostics")
                 _,reason=self.native_emulator_inputs()
                 previous=(s.get("native_continuation") or {}).get("emulator_result") or {}
                 note=WrappingNote(tr(reason) if reason else tr("XBETune prepares any missing tools and the selected firmware automatically, then runs silently."))
                 if previous.get("status") in ("unavailable","inconclusive","cancelled"):
-                    note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"])+"\n"+tr("Try custom firmware if the replacement kernel cannot run this title."))
+                    note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"]))
                 trials=(s.get("native_continuation") or {}).get("emulator_trials",[])
                 if trials:note.setText(note.text()+"\n"+str(len(trials))+" "+tr("diagnostic attempts recorded. Remaining available probes run automatically."))
                 note.setMaximumWidth(560);self.actions.addWidget(note,0,C.Qt.AlignHCenter);note.schedule_height()
-                self.button("Run diagnostic in xemu",self.configure_and_run_native,True)
+                self.button("Retry remaining diagnostic" if paused else "Run diagnostic in xemu",self.configure_and_run_native,not paused)
+                if paused:self.button("Continue using collected results",self.skip_native_continuation,True)
                 self.button("Use custom emulator firmware…",self.use_custom_emulator)
                 line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setFixedWidth(260);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
                 from .native_continuation import physical_supported
@@ -447,7 +453,7 @@ class AutomaticWindow(W.QMainWindow):
                     self.section_heading("Step 2: Report findings")
                     self.button("Something didn’t work",self.failed_native_continuation,result=False)
                     self.button("Game works — collect results",self.read_native_continuation,result=True)
-                self.button("Continue without measurements",self.skip_native_continuation)
+                if not paused:self.button("Continue with available measurements",self.skip_native_continuation)
                 return
             if M.awaiting(s):
                 self.step.setText(tr("Stage 3 · Memory recovery" if requested(s) else "Stage 2 · Memory recovery"))
@@ -456,6 +462,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("Measure and recover memory…",self.recover_memory,True)
                 self.button("Continue without heap changes",self.skip_memory_preparation)
                 return
+            self.diagnostic_results_panel()
             memory_next=M.due(s)
             self.step.setText(tr("Stage 2 · Overlay preparation" if overlay_next else ("Stage 3 · Memory analysis" if requested(s) else "Stage 2 · Memory analysis") if memory_next else "Stage 4 · 720p patch development" if requested(s) else "Stage 3 · 720p patch development"));self.title.setText(tr("Preparing the next test"))
             self.description.setText(tr("First, XBETune installs the diagnostic overlay at the original resolution. Memory preparation and 720p development follow." if overlay_next else "Checking heaps and graphics memory before making resolution changes." if memory_next else "XBETune now develops the 720p patch automatically. Each candidate is tested separately; actual output and gameplay must be confirmed."))
@@ -865,6 +872,26 @@ class AutomaticWindow(W.QMainWindow):
                 widget.setMaximumWidth(420);widget.setMinimumWidth(260);self.actions.addWidget(widget,0,C.Qt.AlignHCenter)
         except (OSError,ValueError,KeyError,TypeError):
             note=W.QLabel("Patch details unavailable for this saved test.");note.setAlignment(C.Qt.AlignCenter);note.setWordWrap(True);self.actions.addWidget(note)
+    def diagnostic_results_panel(self):
+        from .diagnostic_summary import summary
+        v=summary(self.session)
+        if not v["rows"]:return
+        panel=W.QGroupBox(tr("Diagnostic results — original resolution"))
+        layout=W.QFormLayout(panel)
+        layout.addRow(tr("Verified runs"),W.QLabel(str(v["verified"])))
+        layout.addRow(tr("Runtime samples"),W.QLabel(str(v["samples"])))
+        layout.addRow(tr("Game asset reuses"),W.QLabel(str(v["reused"])))
+        if "minimum_mib" in v:
+            layout.addRow(tr("Lowest available RAM"),W.QLabel(f'{v["minimum_mib"]:.2f} / {v["total_mib"]:.0f} MiB'))
+            layout.addRow(tr("Last sampled free RAM"),W.QLabel(f'{v["free_mib"]:.2f} MiB'))
+        for name,status in v["rows"]:
+            label=W.QLabel(tr(status));label.setWordWrap(True)
+            layout.addRow(tr(name),label)
+        layout.addRow(tr("Optimization trials tested"),W.QLabel(str(v["optimization_trials"])))
+        note=WrappingNote(tr("Emulator evidence collected; no physical RAM savings or HD improvement established. Missing screen capture does not mean the game failed."))
+        layout.addRow(note);panel.setMaximumWidth(760)
+        self.actions.addWidget(panel,0,C.Qt.AlignHCenter);note.schedule_height()
+
     def section_heading(self,text):
         label=W.QLabel(tr(text));label.setStyleSheet("font-size:16px;font-weight:650");label.setWordWrap(True);label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label)
 
@@ -1248,6 +1275,8 @@ class AutomaticWindow(W.QMainWindow):
         from .memory_preparation import awaiting
         from .native_continuation import pending
         if awaiting(self.session):return
+        from .native_continuation import resume_fixed_validation
+        if resume_fixed_validation(self.session):P.save(self.folder,self.session)
         if pending(self.folder,self.session):
             from .native_continuation import emulation_due
             if emulation_due(self.folder,self.session):self.launch_native_emulator()
