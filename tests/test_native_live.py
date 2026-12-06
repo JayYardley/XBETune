@@ -104,3 +104,9 @@ def test_runtime_resolver_uses_exact_anchor_and_bounded_exports():
     assert call(RAM,0,base+0x4200,0)==1
     d=L.decode_metrics(bytes(vm.mem_read(RAM,L.METRICS_BYTES)))
     assert d["memory_sample_valid"] and d["available_pages"]==2345
+
+def test_allocator_memory_result_is_not_presentation_rate():
+    values=[0]*50;values[0]=7;values[6]=1;values[9]=60;values[39:44]=[1,16384,2345,2300,1]
+    row=L.decode_allocator_metrics(struct.pack("<50I",*values))
+    assert row["memory_sample_valid"] and row["allocator_entries"]==7
+    assert "presentation_calls_per_second" not in row

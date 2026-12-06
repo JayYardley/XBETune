@@ -7,8 +7,8 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("memory_timing_observation","allocation_observation","display_mode_observation","scanout_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=155
+ORDER=("memory_timing_observation","allocation_metrics_observation","allocation_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","loader_entry","private_scratch_selftest")
+SUITE_REVISION=156
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -45,11 +45,17 @@ def pending(folder,s,*,automatic=False):
         if not automatic and row.get("patched_sha256") in successful:continue
         if kind=="memory_timing_observation":
             rank=0 if row.get("memory_imports_present") is True or row.get("runtime_resolve") is True else 3 if row.get("clock_import_present") is True else 99
-        elif kind=="allocation_observation":rank=1 if row.get("combined_av_calls") else 2
+        elif kind=="allocation_metrics_observation":
+            if any(v.get("verified_observation") and v.get("result",{}).get("memory_sample_valid") is True for v in attempts):continue
+            rank=1
+        elif kind=="allocation_observation":rank=2 if row.get("combined_av_calls") else 3
         elif kind=="display_mode_observation":rank=4
-        elif kind=="scanout_observation":rank=5
-        elif kind=="loader_entry":rank=6
-        else:rank=7
+        elif kind=="display_mode_entry_observation":
+            if any(v.get("verified_observation") and v.get("result",{}).get("last_completed_request") for v in attempts):continue
+            rank=5
+        elif kind=="scanout_observation":rank=6
+        elif kind=="loader_entry":rank=7
+        else:rank=8
         if kind in ("loader_entry","private_scratch_selftest"):
             if not any(v.get("kind") in ("display_mode_observation","scanout_observation","memory_timing_observation") and not v.get("verified_observation") for v in attempts):continue
             if kind=="private_scratch_selftest" and any(v.get("kind")==kind for v in attempts):continue
@@ -67,7 +73,9 @@ def record(folder,s,result):
     row=pending(folder,s)
     if not row or result.get("schema")!="xbetune-native-overlay-observation-v1" or result.get("kind")!=row["kind"] or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True:return False
     # A successful debugger read is not proof that the hook has executed.
-    if row["kind"]=="memory_timing_observation" and result.get("metrics_sampled") is not True:return False
+    if row["kind"] in ("memory_timing_observation","allocation_metrics_observation") and result.get("metrics_sampled") is not True:return False
+    if row["kind"]=="allocation_metrics_observation" and result.get("memory_sample_valid") is not True:return False
+    if row["kind"]=="display_mode_entry_observation" and not isinstance(result.get("last_entered_request"),dict):return False
     if row["kind"]=="allocation_observation" and not (type(result.get("observed_site_count"))==int and result["observed_site_count"]>0):return False
     if row["kind"]=="display_mode_observation" and not isinstance(result.get("last_completed_request"),dict):return False
     if row["kind"]=="loader_entry" and result.get("bootstrap_execution_observed") is not True and "bootstrap_execution_observed" in result:return False

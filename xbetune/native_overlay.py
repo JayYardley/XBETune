@@ -134,6 +134,8 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                 for i,(call,old,slot) in enumerate(av,1):
                     trial,code,hook=B.av_session(parent,call,cave,state)
                     export(trial,code,f"native-selftest-av-{i:02d}.xbe",call,"display_mode_observation")
+                    entry,entry_code,_=B.av_entry_session(parent,call,cave,state)
+                    export(entry,entry_code,f"native-selftest-av-entry-{i:02d}.xbe",call,"display_mode_entry_observation")
             except PatchError as exc:report["display_mode_blocker"]=str(exc)
             try:group=presentation_group(original,res,multiple=True)
             except PatchError as exc:
@@ -198,6 +200,18 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
             try:
                 calls=A.candidates(parent,r)
                 if calls:
+                    try:
+                        # Alternate metrics path: no presentation hook dependency.
+                        extended=False;runtime_resolve=False
+                        try:
+                            effective,_=L.telemetry_imports(parent,r)
+                            extended=effective.kernel_imports!=parent.kernel_imports
+                        except PatchError:
+                            effective=parent;runtime_resolve=L.slots(parent)[1] is not None
+                        if runtime_resolve or all(v is not None for v in L.slots(effective)[1:]):
+                            trial,code,_=L.allocator_metrics_session(parent,r,cave,state,calls[0],add_imports=extended,runtime_resolve=runtime_resolve)
+                            export(trial,code,"native-selftest-allocator-metrics.xbe",calls[0],"allocation_metrics_observation",metrics_state_bytes=L.METRICS_BYTES,added_imports=extended,runtime_resolve=runtime_resolve)
+                    except (PatchError,ValueError) as exc:report["allocator_metrics_blocker"]=str(exc)
                     try:av_calls=[v[0] for v in B.av_sites(parent,r)][:A.MAX_AV]
                     except PatchError:av_calls=[]
                     try:trial,code,hooks=A.session(parent,r,cave,state,calls,av_calls=av_calls)
@@ -250,6 +264,13 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         session,code=B.entry_session(parent,cave,state);hook=None
     elif kind=="display_mode_observation":
         session,code,hook=B.av_session(parent,call,cave,state)
+    elif kind=="display_mode_entry_observation":
+        session,code,hook=B.av_entry_session(parent,call,cave,state)
+    elif kind=="allocation_metrics_observation":
+        from . import native_live as L
+        if m.get("metrics_state_bytes")!=L.METRICS_BYTES or type(m.get("added_imports"))!=bool:raise DebugError("Invalid allocator metrics descriptor")
+        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        session,code,hook=L.allocator_metrics_session(parent,analysis,cave,state,call,add_imports=m["added_imports"],runtime_resolve=m.get("runtime_resolve") is True)
     elif kind=="scanout_observation":
         from . import native_scanout as S
         if not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid scanout descriptor")
@@ -294,13 +315,13 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
             if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
         verify()
-        n=A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind=="memory_timing_observation" else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
+        n=A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind in ("memory_timing_observation","allocation_metrics_observation") else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind in ("display_mode_observation","display_mode_entry_observation") else 16
         raw=read(state,n);again=read(state,n)
         if kind=="scanout_observation":
             # Recurring counts can legitimately change. Require AV mode words
             # and the scanout sample's address/flags to remain stable.
             if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
-        elif kind=="memory_timing_observation":
+        elif kind in ("memory_timing_observation","allocation_metrics_observation"):
             # Frame-history words can change on each presentation. Compare only the
             # published update generation, rate/memory sample and both lock words.
             for attempt in range(4):
@@ -317,6 +338,8 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             count=struct.unpack_from("<I",again)[0]
             result={"bootstrap_entries":count,"bootstrap_execution_observed":True if count else None,"visible_pixels_verified":False}
         elif kind=="display_mode_observation":result=B.decode_av(again)
+        elif kind=="display_mode_entry_observation":result=B.decode_av_entry(again)
+        elif kind=="allocation_metrics_observation":result=L.decode_allocator_metrics(again)
         elif kind=="scanout_observation":
             from . import native_backend_policy as P
             result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)

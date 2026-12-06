@@ -62,7 +62,7 @@ def readiness(source,exe,firmware,packer,converter):
     return (str(source),exe,profile,packer,converter),""
 
 def useful(result):
-    return bool(result.get("bootstrap_execution_observed") is True or result.get("selftest_passed") is True or result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("scanout_observed") is True)
+    return bool(result.get("bootstrap_execution_observed") is True or result.get("selftest_passed") is True or result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("last_entered_request") or result.get("scanout_observed") is True)
 
 def sample_quality(result):
     # Compare coherent snapshots; never merge counters from separate boots.

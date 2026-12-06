@@ -50,3 +50,11 @@ def test_later_display_evidence_preferred_over_first_two_allocations():
     a={"observed_site_count":2,"allocation_sites":[{"returns":1},{"returns":1}]}
     b={"observed_site_count":2,"display_mode_observations":[{"last_completed_request":{"mode":1}}]}
     assert sample_quality(b)>sample_quality(a)
+
+def test_partial_suite_rebuild_keeps_original_results():
+    old={"suite_status":"partial","completed":True,"emulator_trials":[{"verified_observation":True,"kind":"allocation_observation"}]}
+    s={"native_continuation":old,"last_native_overlay_diagnostic":{"directory":"old"},"history":[{"key":"baseline"}]}
+    assert N.refresh_partial_suite(s)
+    assert s["previous_native_continuation"]["emulator_trials"]==old["emulator_trials"]
+    assert "last_native_overlay_diagnostic" not in s
+    assert not N.refresh_partial_suite(s)

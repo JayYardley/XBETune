@@ -119,3 +119,33 @@ def decode_av(raw):
     return {"mode_calls":entries,"completed_observations":returns,
             "last_completed_request":({"step":step,"mode":mode,"format":fmt,"pitch":pitch,"framebuffer_value":fb,"return_value":result} if returns and lock==0 else None),
             "surface_binding_verified":False,"synchronization_verified":False,"visible_pixels_verified":False}
+
+def av_entry_payload(cave,state,slot):
+    """Record entry arguments only, then tail-jump to the real AV import."""
+    c=Code(cave)
+    c.emit(b"\x9c\x60\xf0\xff\x05"+u32(state))
+    c.emit(b"\x31\xc0\xba\x01\x00\x00\x00\xf0\x0f\xb1\x15"+u32(state+4))
+    c.jump(b"\x0f\x85","done")
+    for i in range(6):
+        c.emit(b"\x8b\x44\x24"+bytes([40+4*i])+b"\xa3"+u32(state+16+4*i))
+    c.emit(b"\xf0\xff\x05"+u32(state+8))
+    c.emit(b"\xc7\x05"+u32(state+4)+u32(0))
+    c.label("done");c.emit(b"\x61\x9d\xff\x25"+u32(slot))
+    return c.finish()
+
+def av_entry_session(parent,call,cave,state):
+    pair=reservation(parent)
+    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr):raise PatchError("AV entry observer requires dedicated workspace")
+    old,slot=av_site(parent,call);code=av_entry_payload(cave,state,slot)
+    if len(code)>pair[0].raw_size or AV_STATE_BYTES>pair[1].raw_size or parent.section_of_va(call) in pair:raise PatchError("Invalid AV entry extent")
+    hook=b"\xe8"+_rel32(call,cave)+(b"\x90" if len(old)==6 else b"")
+    return checked_session(parent,[Recipe("native-av-entry-code","Record AV request then tail transfer",cave,bytes(len(code)),code,category="diagnostics"),Recipe("native-av-entry-hook","Redirect exact AV import entry",call,old,hook,category="diagnostics")]),code,hook
+
+def decode_av_entry(raw):
+    if len(raw)!=AV_STATE_BYTES:raise PatchError("Incomplete AV entry observation")
+    entries,lock,captured,_,register,step,mode,fmt,pitch,fb=struct.unpack("<10I",raw)
+    valid=bool(captured and captured<=entries and lock==0)
+    return {"mode_calls":entries,"captured_requests":captured,
+            "last_entered_request":{"step":step,"mode":mode,"format":fmt,"pitch":pitch} if valid else None,
+            "last_completed_request":None,"surface_binding_verified":False,"visible_pixels_verified":False,
+            "scope":"Entry arguments only; original kernel return, mode acceptance and framebuffer ownership unverified."}

@@ -154,4 +154,10 @@ def report(res,s):
             if isinstance(request,dict) and type(request.get("mode"))==int:
                 mode=request["mode"]
                 emulated.append({"mode":mode,"known":WORDS.get(mode),"pitch":request.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"]),"firmware_profile":row.get("firmware_profile"),"patched_sha256":row.get("patched_sha256"),"active_row_verified":False,"physical_hardware_verified":False})
-    return {"emulated_observations":emulated,"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}
+    entry_leads=[]
+    for row in emulated_observations(s):
+        request=row.get("last_entered_request")
+        if isinstance(request,dict) and type(request.get("mode"))==int:
+            mode=request["mode"]
+            entry_leads.append({"mode":mode,"known":WORDS.get(mode),"pitch":request.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"]),"firmware_profile":row.get("firmware_profile"),"mode_accepted":False,"active_row_verified":False})
+    return {"entry_request_leads":entry_leads,"emulated_observations":emulated,"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}

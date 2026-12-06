@@ -18,7 +18,7 @@ WRAP=256
 def slots(x):
     return tuple(kernel_slot(x,o) for o in (125,181,103))
 
-def payload(cave,state,target,imports,*,metrics_only=False,runtime_resolve=False):
+def payload(cave,state,target,imports,*,metrics_only=False,runtime_resolve=False,indirect_slot=None):
     body,entry=compile_payload(cave+WRAP,entry_name="xbt_native_metrics_resolved_tick" if runtime_resolve else "xbt_native_metrics_tick" if metrics_only else "xbt_native_live_tick")
     c=Code(cave)
     c.emit(b"\x9c\x60\xfc\xf0\xff\x05"+u32(state))
@@ -28,7 +28,9 @@ def payload(cave,state,target,imports,*,metrics_only=False,runtime_resolve=False
     for slot in reversed(imports):c.emit(b"\xff\x35"+u32(slot) if slot is not None else b"\x6a\x00")
     c.emit(b"\x68"+u32(state)+b"\xe8"+_rel32(cave+len(c.data)+5,entry)+b"\x83\xc4\x10")
     c.emit(b"\x0f\xae\x0c\x24\x89\xec\xc7\x05"+u32(state+4)+bytes(4))
-    c.label("done");c.emit(b"\x61\x9d\xe9"+_rel32(cave+len(c.data)+2,target))
+    c.label("done")
+    if indirect_slot is None:c.emit(b"\x61\x9d\xe9"+_rel32(cave+len(c.data)+2,target))
+    else:c.emit(b"\x61\x9d\xff\x25"+u32(indirect_slot))
     wrapper=c.finish()
     if len(wrapper)>WRAP:raise PatchError("Native live wrapper exceeds reservation")
     return wrapper+bytes(WRAP-len(wrapper))+body
@@ -113,3 +115,38 @@ def decode_metrics(raw):
     if d["memory_sample_valid"]:
         d.update(total_physical_pages=total,available_pages=free,minimum_available_pages=minimum,memory_samples=samples,committed_pages=committed,reserved_pages=reserved,cache_pages=cache,pool_pages=pool,stack_pages=stack,image_pages=image)
     return d
+
+def allocator_metrics_session(parent,analysis,cave,state,call,*,add_imports=False,runtime_resolve=False):
+    """Independent memory checkpoint at a decoded allocation call.
+    Preserve the exact allocator ABI using an indirect tail transfer.
+    Presentation rate is NOT meaningful for this probe.
+    """
+    from .native_allocations import import_at
+    from .xbe import Xbe
+    pair=reservation(parent)
+    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr) or METRICS_BYTES>pair[1].raw_size:
+        raise PatchError("Allocator metrics require dedicated workspace")
+    old,slot,ordinal=import_at(parent,analysis,call)
+    if parent.section_of_va(call) in pair:raise PatchError("Allocator hook is not original code")
+    effective,imports=telemetry_imports(parent,analysis) if add_imports else (parent,[])
+    if runtime_resolve and (add_imports or slots(parent)[1] is None):raise PatchError("Missing runtime resolver anchor")
+    if not runtime_resolve and not all(v is not None for v in slots(effective)[1:]):raise PatchError("No supported memory statistics import path")
+    code=payload(cave,state,0,slots(effective),metrics_only=True,runtime_resolve=runtime_resolve,indirect_slot=slot)
+    if len(code)>pair[0].raw_size or parent.read_va(cave,len(code))!=bytes(len(code)) or parent.read_va(state,METRICS_BYTES)!=bytes(METRICS_BYTES):raise PatchError("Allocator metrics workspace unavailable")
+    hook=b"\xe8"+_rel32(call,cave)+(b"\x90" if len(old)==6 else b"")
+    recs=imports+[Recipe("native-allocator-metrics-code","Sample original memory before allocator",cave,bytes(len(code)),code,category="diagnostics"),
+          Recipe("native-allocator-metrics-hook","Tail transfer to exact original allocator",call,old,hook,category="diagnostics")]
+    trial=checked_session(parent,recs)
+    parsed=Xbe(trial.xbe.data)
+    if parsed.kernel_imports!=effective.kernel_imports or parsed.thunk_addr!=parent.thunk_addr:raise PatchError("Allocator metrics imports differ")
+    return trial,code,hook
+
+def decode_allocator_metrics(raw):
+    value=decode_metrics(raw)
+    # Do not promote allocator invocations to frames or presentation timing.
+    for key in ("presentation_calls_per_second","last_presentation_interval_ms","history_ms","presentation_entries"):
+        if key in value:
+            entry=value.pop(key)
+            if key=="presentation_entries":value["allocator_entries"]=entry
+    value["scope"]="Memory checkpoints before one allocator call; not presentation timing, allocation lifetime or reclaimed memory."
+    return value
