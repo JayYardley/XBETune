@@ -135,7 +135,7 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None,suite
                     st=disc.stat()
                     if disc.is_symlink() or (st.st_size,st.st_mtime_ns)!=suite.stat:raise ValueError("Cached disc changed")
                     if suite.candidate!=row["patched_sha256"]:
-                        D.swap(disc,packer,row["path"],suite.candidate,row["patched_sha256"],stopped)
+                        D.swap(disc,packer,row["path"],suite.candidate,row["patched_sha256"],stopped,base_size=suite.base_size)
                     else:D.readback(disc,packer,row["patched_sha256"])
                     # Stale packer manifests describe the previous executable.
                     for name in ("test.iso.xbetune-xiso.json","manifest.json"):(suite.work/name).unlink(missing_ok=True)
@@ -162,7 +162,7 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None,suite
         if not result.get("xbe_readback_verified"):raise DebugError("Diagnostic disc readback failed")
     st=disc.stat()
     if suite is not None:
-        suite.identity=identity;suite.candidate=row["patched_sha256"];suite.stat=(st.st_size,st.st_mtime_ns)
+        suite.identity=identity;suite.candidate=row["patched_sha256"];suite.stat=(st.st_size,st.st_mtime_ns);suite.base_size=st.st_size
     if cache is not None:
         cache.update(identity=key,disc=disc,stat=(st.st_size,st.st_mtime_ns))
     return disc,False

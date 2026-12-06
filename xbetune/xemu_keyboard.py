@@ -43,7 +43,7 @@ class WindowsKeyboard:
         self.user.GetClassNameW.argtypes=[W.HWND,W.LPWSTR,ctypes.c_int];self.user.GetClassNameW.restype=ctypes.c_int
         self.user.GetWindow.argtypes=[W.HWND,W.UINT];self.user.GetWindow.restype=W.HWND
         self.user.PostMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM];self.user.PostMessageW.restype=W.BOOL
-        self.W=W;self.ctypes=ctypes;self.lock=RLock();self.held=None;self.timer=None;self.closed=False
+        self.W=W;self.ctypes=ctypes;self.lock=RLock();self.held=None;self.timer=None;self.closed=False;self.generation=0
 
     def owned(self,hwnd):
         pid=self.W.DWORD()
@@ -68,8 +68,10 @@ class WindowsKeyboard:
         if not self.user.PostMessageW(hwnd,0x100 if down else 0x101,vk,message(scan,down)):
             raise OSError("xemu key message rejected")
 
-    def release(self):
+    def release(self,generation=None):
         with self.lock:
+            if generation is not None and generation!=self.generation:return
+            self.generation+=1
             if self.timer is not None:self.timer.cancel();self.timer=None
             if self.held is not None:
                 hwnd,key=self.held
@@ -85,7 +87,7 @@ class WindowsKeyboard:
             hwnd=self.window();self.post(hwnd,action,True);self.held=(hwnd,action)
             # Release independently of slow QMP memory reads. A timer never
             # presses another key and is cancelled during process cleanup.
-            self.timer=Timer(1.8 if action in ("forward","left","right","backward","look_left","look_right") else .35,self.release)
+            self.timer=Timer(1.8 if action in ("forward","left","right","backward","look_left","look_right") else .35,self.release,args=(self.generation,))
             self.timer.daemon=True;self.timer.start()
 
     def close(self):

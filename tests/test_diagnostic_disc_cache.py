@@ -43,3 +43,24 @@ def test_source_changes_invalidate(tmp_path):
     before=D.fingerprint(game)
     asset.write_bytes(b"more")
     assert before!=D.fingerprint(game)
+
+def test_different_length_reuses_single_tail_and_preserves_assets(tmp_path,monkeypatch):
+    p=image(tmp_path);before=p.read_bytes();base=len(before)
+    x=tmp_path/"candidate.xbe";old=tmp_path/"old.xbe";old.write_bytes(b"old!")
+    def readback(disc,packer,expected):
+        import hashlib
+        off,n=D.extent(disc)
+        assert hashlib.sha256(disc.read_bytes()[off:off+n]).hexdigest()==expected
+    monkeypatch.setattr(D,"readback",readback)
+    previous=D.digest(old)
+    for raw in (b"larger"*1000,b"tiny",b"another"*1000):
+        x.write_bytes(raw)
+        wanted=D.digest(x)
+        D.swap(p,"packer",x,previous,wanted,lambda:False,base_size=base)
+        assert D.extent(p)==(base,len(raw))
+        after=p.read_bytes()
+        entry=33*D.SECTOR+4
+        assert after[:entry]==before[:entry]
+        assert after[entry+8:base]==before[entry+8:base]
+        assert len(after)==base+((len(raw)+D.SECTOR-1)//D.SECTOR)*D.SECTOR
+        previous=wanted
