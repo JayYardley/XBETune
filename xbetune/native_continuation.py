@@ -8,7 +8,7 @@ from .session_log import read_json,append
 from .reports import hashval
 
 ORDER=("unified_observation","memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=188
+SUITE_REVISION=189
 
 def physical_supported(s):
     h=s.get("hardware",{})

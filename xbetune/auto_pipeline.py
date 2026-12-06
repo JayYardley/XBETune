@@ -412,6 +412,11 @@ def generated_candidates(xbe,res,s,evidence):
         for c in compose_working_arena(xbe,res,s,candidates):
             candidates.append(c);scores[R.plan_hash(c.recipes)]=155
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
+    from .pushbuffer_recovery import compose as compose_pushbuffer
+    try:
+        for c in compose_pushbuffer(xbe,res,s,candidates):
+            candidates.append(c);scores[R.plan_hash(c.recipes)]=156
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue

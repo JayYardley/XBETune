@@ -208,8 +208,9 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     # Validate independent heap edits on the full plan before running the
     # existing strict native/composite reconstruction against its HD subset.
     from .runtime_refinement import split_heap
-    try:graphics_experiment=split_heap(xbe,res,experiment)
-    except PatchError as exc:
+    from .pushbuffer_recovery import split as split_pushbuffer
+    try:graphics_experiment=split_heap(xbe,res,split_pushbuffer(xbe,res,experiment))
+    except (PatchError,ValueError) as exc:
         problems.append(str(exc));graphics_experiment=experiment
     from .internal_composite_experiment import preflight as composite_preflight
     problems.extend(composite_preflight(xbe,res,graphics_experiment))

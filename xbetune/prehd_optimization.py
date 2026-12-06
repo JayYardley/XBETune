@@ -73,7 +73,8 @@ def proposals(x,res,ram,s=None):
         row=result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
         h=R.plan_hash(variant.recipes)
         if h not in row["hd_plans"]:row["hd_plans"].append(h)
-    for exp in original_mode_candidates(x,res):
+    from .pushbuffer_recovery import candidates as pushbuffer_candidates
+    for exp in original_mode_candidates(x,res)+pushbuffer_candidates(x,res):
         result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
     if s is not None:
         from .runtime_refinement import arena_trials

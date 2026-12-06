@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=188
+MEMORY_SCAN_REVISION=189
 
 def supported(s):
     h=s.get("hardware",{})
@@ -43,13 +43,13 @@ def awaiting(s):
             and m.get("status")=="awaiting_measurement")
 
 def scan(x,res,s):
-    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool
+    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool,pushbuffer_recovery
     out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
          "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
          "observed_reclaimed_bytes":None,"nominal_color_depth_increase_bytes":(1280*720-640*480)*8,
          "note":"No supported heap reduction established; no physical RAM recovered yet."}
     errors=[]
-    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary),("tagged_pool_inventory",tagged_pool.summary)):
+    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary),("tagged_pool_inventory",tagged_pool.summary),("pushbuffer_inventory",pushbuffer_recovery.summary)):
         try:out[name]=fn(x,res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(name+": "+str(exc)[:160])
     try:choices=recovery_workspace.ranked_arena_choices(x,res,out["ram_mib"],include_expanded=True)
