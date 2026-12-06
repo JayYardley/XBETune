@@ -18,6 +18,10 @@ def summary(s):
             continue
         out["rows"].append((NAMES.get(v.get("kind"),str(v.get("kind","Diagnostic")).replace("_"," ")),
                             "Observed" if v in good else "Blocked before launch" if r.get("status")=="probe_blocked" else "Not verified"))
+    physical=state.get("physical_unified_result") or {}
+    if physical.get("running_disk_identity_verified") and physical.get("live_hook_and_payload_verified"):
+        out["verified"]+=1
+        for v in projected(physical):out["rows"].append((NAMES.get(v.get("kind"),v.get("kind","Diagnostic")),"Physical snapshot"))
     if out["status"]=="interrupted" and out["reason"]:
         out["rows"].append(("Pending diagnostic","Interrupted"))
     for r in reversed(results):

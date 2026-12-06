@@ -698,7 +698,7 @@ class AutomaticWindow(W.QMainWindow):
         from .native_continuation import manual_payload
         try:
             path,name=manual_payload(self.folder,self.session)
-            W.QMessageBox.information(self,tr("Manually transfer patch"),tr("Close the game, back up the original if desired, copy the supplied file into the matching game folder, and launch ")+name+tr(". No overlay will appear."))
+            W.QMessageBox.information(self,tr("Manually transfer patch"),tr("Close the game, back up the original, copy the supplied files into the matching game folder, and launch ")+name+("." if self.session.get("hardware_overlay_bundle") else tr(". No overlay will appear.")))
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(path)))
         except Exception as exc:self.error(str(exc))
 
@@ -770,7 +770,12 @@ class AutomaticWindow(W.QMainWindow):
         self.diagnostic_results_panel()
         self.button("Prepare diagnostic overlay + INI…",self.independent_overlay,True)
         from .native_continuation import physical_supported
-        if physical_supported(self.session):
+        bundle=self.session.get("hardware_overlay_bundle") or {}
+        if bundle:
+            self.button("FTP diagnostic XBE + INI",self.deploy_native_continuation)
+            self.button("Open files to copy to Xbox",self.open_native_continuation)
+            if bundle.get("unified") and physical_supported(self.session):self.button("Read combined Xbox measurements",self.read_native_continuation)
+        elif physical_supported(self.session):
             if has_probe:
                 self.button("FTP combined diagnostic XBE",self.deploy_native_continuation)
                 self.button("Open diagnostic XBE for manual copy",self.open_native_continuation)
@@ -1458,6 +1463,9 @@ class AutomaticWindow(W.QMainWindow):
     def independent_overlay_ready(self,result):
         from .session_log import append
         append(self.folder,"independent_overlay_ready",mode=result.get("mode"),guest_verified=False)
+        if self.session and self.session.get("diagnostic_route")=="hardware" and result.get("source_sha256")==self.session.get("source_sha256"):
+            self.session["hardware_overlay_bundle"]={"directory":Path(result["output_directory"]).name,"patched_sha256":result["patched_sha256"],"unified":bool(result.get("unified"))}
+            P.save(self.folder,self.session)
         self.render()
         if self.session and self.session.get("diagnostic_route")=="hardware" and result.get("transfer_directory"):
             self.status.setText(tr("Xbox transfer files ready. Back up the original XBE, copy both files to the game folder, and play. Experimental; controls retained separately."))

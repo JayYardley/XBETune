@@ -81,6 +81,21 @@ def pending(folder,s,*,automatic=False):
 
 def record(folder,s,result):
     if not physical_supported(s):return False
+    if result.get("combined_hardware_overlay") is True:
+        from .unified_hardware import bundle
+        from .native_xemu import useful
+        from .diagnostic_coverage import projected
+        from .auto_pipeline import save
+        from .session_log import safe
+        _,m,*_=bundle(folder,s)
+        if result.get("source_sha256")!=s["source_sha256"] or result.get("patched_sha256")!=m["patched_sha256"] or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True or not useful(result,"unified_observation"):return False
+        state=s.setdefault("native_continuation",{})
+        state["physical_unified_result"]=safe(result)
+        state.setdefault("observations",[]).extend(safe({**v,"original_game_sha256":s["source_sha256"],"sample_window_complete":False}) for v in projected(result) if useful(v,v.get("kind")))
+        state.update(completed=True,suite_status="physical_sampled")
+        s["hardware_diagnostic_reviewed"]=True
+        append(folder,"native_continuation_observed",observation=result);save(folder,s)
+        return True
     row=pending(folder,s)
     if not row or result.get("schema")!="xbetune-native-overlay-observation-v1" or result.get("kind")!=row["kind"] or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True:return False
     # A successful debugger read is not proof that the hook has executed.
@@ -190,6 +205,9 @@ def manual_payload(folder,s):
     import shutil,tempfile
     from .auto_pipeline import digest
     from .patch import PatchError
+    if s.get("diagnostic_route")=="hardware" and s.get("hardware_overlay_bundle"):
+        from .unified_hardware import bundle
+        _,_,transfer,rel,_=bundle(folder,s);return transfer,rel
     row=selected(folder,s);name=original_name(folder,s)
     dest=row["path"].parent/("manual-"+row["patched_sha256"][:16])
     if not dest.exists() and not dest.is_symlink():
@@ -205,6 +223,11 @@ def manual_payload(folder,s):
 
 def deploy(folder,s,host,user,password,path,*,progress=lambda _:None,stopped=lambda:False):
     from .replacement_deploy import replace,history_location
+    if s.get("diagnostic_route")=="hardware" and s.get("hardware_overlay_bundle"):
+        from .unified_hardware import bundle
+        root,m,transfer,name,ini=bundle(folder,s)
+        sessions,history=history_location(folder)
+        return replace([{"path":name,"file":transfer/name,"source_sha256":s["source_sha256"],"sha256":m["patched_sha256"]},{"path":ini,"file":transfer/ini,"source_sha256":None,"sha256":m["ini_sha256"]}],Path(folder)/"deployment-backups",s["source_sha256"],m["patched_sha256"],name,host,user,password,path,approved=True,allow_unknown_space=True,progress=progress,stopped=stopped,sessions=sessions,history=history)
     if not physical_supported(s):raise ValueError("Physical diagnostic transfer requires a compatible debug console")
     row=selected(folder,s);name=original_name(folder,s)
     sessions,history=history_location(folder)
@@ -215,6 +238,9 @@ def capture(folder,s,host,*,progress=lambda _:None,stopped=lambda:False):
     from .xbdm_reader import Monitor
     from .xbox_deploy import local_address
     if not physical_supported(s):raise ValueError("Physical diagnostic capture requires a compatible debug console")
+    if s.get("diagnostic_route")=="hardware" and s.get("hardware_overlay_bundle",{}).get("unified"):
+        from .unified_hardware import capture
+        with Monitor(local_address(host)) as monitor:return capture(folder,s,monitor,stopped=stopped)
     row=selected(folder,s)
     with Monitor(local_address(host)) as monitor:
         return read(str(row["path"])+".xbetune-native.json",monitor,stopped=stopped)

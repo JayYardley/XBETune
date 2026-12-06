@@ -22,7 +22,7 @@ class OptionalLedgerUnavailable(PatchError):
 def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
             mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
             width=640,height=480,scale=2,origin_x=16,origin_y=16,
-            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False,mode_controls=False,unified=False):
+            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False,mode_controls=False,unified=False,base_sink=None):
     if mode_controls and (not ini_overlay or metric_controls):raise PatchError("Three-mode controls require separate startup ABI")
     if metric_controls and not ini_overlay:raise PatchError("Metric controls need startup INI support")
     if reviewed is not True:raise PatchError("Explicit initialization, presentation ABI and loader review required")
@@ -126,6 +126,7 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
         from .diagnostic_workspace import rebase_analysis
         combined,_,hooks,components,blockers=build(expanded,rebase_analysis(res,x,expanded),start=(va("unified-code"),va("unified-state")),protected=trial.xbe,overlay_entry=va("overlay-code"),overlay_calls=[v[0] for v in present_group])
         trial=combined
+        if base_sink is not None:base_sink.append(base_overlay)
         unified_info={"components":components,"blockers":blockers,"overlay_base_sha256":X.sha(base_overlay),"start":[va("unified-code"),va("unified-state")],"present_calls":[v[0] for v in present_group]}
     final=bytes(trial.xbe.data)
     if (len(final)!=len(workspace) or src.read_bytes()!=original or stopped() or
@@ -193,10 +194,11 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     progress("Preparing shared diagnostic controls…")
     from .compact_overlay import COMPACT_GEOMETRY
     ox,oy,scale=COMPACT_GEOMETRY
+    base_sink=[]
     def build_selected(with_ledger):
         return compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
             source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=with_ledger,helper=helper,
-            reviewed=True,width=width,height=height,scale=scale,origin_x=ox,origin_y=oy,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls,unified=unified)
+            reviewed=True,width=width,height=height,scale=scale,origin_x=ox,origin_y=oy,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls,unified=unified,base_sink=base_sink)
     ledger_note=None
     try:final,m,e,storage,runtime=build_selected(ledger)
     except OptionalLedgerUnavailable as exc:
@@ -216,10 +218,14 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
         runtime_m["patched_sha256"]=e["runtime_only_sha256"]
         J.export(root/"runtime-only",runtime,runtime_m,hardware=hardware,enabled=e.get("live_default",1))
         J.export(root/"combined",final,m,hardware=hardware,enabled=e.get("live_default",1))
+        if e.get("unified"):
+            base=base_sink[0]
+            J.export(root/"overlay-control",base,{**m,"patched_sha256":e["unified"]["overlay_base_sha256"]},hardware=hardware,enabled=e.get("live_default",1))
+            load(root/"overlay-control/runtime-probe.json")
         for name,expected in (("runtime-only",e["runtime_only_sha256"]),("combined",e["patched_sha256"])):
             manifest,_,_=load(root/name/"runtime-probe.json")
             if manifest["patched_sha256"]!=expected:raise PatchError("Runtime control readback differs")
-        if heartbeat or ini_overlay:
+        if (heartbeat or ini_overlay) and not e.get("unified"):
             exe=root/"combined"/Path(*relative_xbe.split("/"))
             # The immediate overlay parent is the runtime-only control.
             local={"schema":SCHEMA,"source_sha256":e["runtime_only_sha256"],
