@@ -819,6 +819,8 @@ class Analyzer:
         report["viewport_layouts"]=viewport_inspect(self.res,report["computed_camera"]["guarded_ratios"])
         from .screen_space import inspect as screen_space_inspect
         report["screen_space"]=screen_space_inspect(self.res,report["viewport_layouts"]["layouts"])
+        from .ui_layout_assets import inspect as ui_assets_inspect
+        report["ui_layout_assets"]=ui_assets_inspect(self.xbe,self.res,cancel=self.cancel)
         from .float_layout_records import inspect as float_layout_inspect
         report["float_layout_records"]=float_layout_inspect(self.res,cancel=self.cancel)
         self._check_cancel()
