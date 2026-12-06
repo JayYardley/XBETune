@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=172
+MEMORY_SCAN_REVISION=175
 
 def supported(s):
     h=s.get("hardware",{})

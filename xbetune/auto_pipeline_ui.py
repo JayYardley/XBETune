@@ -271,13 +271,15 @@ class AutomaticWindow(W.QMainWindow):
         self.description=W.QLabel();self.description.setWordWrap(True);self.description.setTextFormat(C.Qt.PlainText);self.description.setStyleSheet("font-size:15px");self.body.addWidget(self.description)
         self.activity_box=W.QGroupBox(tr("Session activity"));activity=W.QVBoxLayout(self.activity_box)
         self.activity=W.QPlainTextEdit();self.activity.setReadOnly(True);self.activity.setMinimumHeight(120);self.activity.setMaximumHeight(225);self.activity.setMaximumBlockCount(2500);activity.addWidget(self.activity)
-        self.body.addWidget(self.activity_box)
+        self.activity_box.setCheckable(True);self.activity_box.setChecked(False)
+        self.activity.hide();self.activity_box.toggled.connect(self.activity.setVisible)
         from .online_safety import WARNING
         self.online_warning=W.QLabel(tr("Offline testing only — do not use experimental patches in online multiplayer."));self.online_warning.setToolTip(tr(WARNING));self.online_warning.setObjectName("onlineSafetyWarning");self.online_warning.setTextFormat(C.Qt.PlainText);self.online_warning.setWordWrap(True);self.online_warning.setStyleSheet("font-weight:600;");self.body.addWidget(self.online_warning)
         self.cpu_note=W.QLabel();self.cpu_note.setObjectName("cpuCompatibilityNote");self.cpu_note.setWordWrap(True);self.cpu_note.setTextFormat(C.Qt.PlainText);self.body.addWidget(self.cpu_note)
         self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
         self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
         self.action_host=W.QWidget(body);self.action_host.setObjectName("automaticActionHost");self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9);self.body.addWidget(self.action_host)
+        self.body.addWidget(self.activity_box)
         self.body.addStretch()
         self.credits=credits_panel(body);self.body.addWidget(self.credits)
         self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
@@ -456,6 +458,7 @@ class AutomaticWindow(W.QMainWindow):
                 if not paused:self.button("Continue with available measurements",self.skip_native_continuation)
                 return
             if M.awaiting(s):
+                self.diagnostic_results_panel()
                 self.step.setText(tr("Stage 3 · Memory recovery" if requested(s) else "Stage 2 · Memory recovery"))
                 self.title.setText(tr("Recover memory and prepare performance before 720p"))
                 self.description.setText(tr("XBETune found a supported heap observation candidate. Measure how much of that heap the game actually uses at original resolution, then test a bounded reduction before adding 720p. No HD changes yet."))
@@ -515,6 +518,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
             if c["key"].startswith("memory-opt:"):
+                self.diagnostic_results_panel()
                 self.step.setText(tr("Memory and performance preparation — original resolution"))
                 self.title.setText(tr("Test the memory-saving changes"))
                 self.description.setText(tr("This test reduces recognized graphics-memory costs at the game's original resolution. It contains no 720p or overlay edits. Check menus, video playback, gameplay and transitions before reporting. XBETune will prefer working settings for a matching HD candidate. Actual free RAM and speed are not yet measured."))
@@ -532,6 +536,7 @@ class AutomaticWindow(W.QMainWindow):
         else:
             self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
             self.description.setText(s.get("message",""))
+            self.diagnostic_results_panel()
             good=next((h for h in reversed(s["history"]) if h["key"]!="baseline" and h["outcome"]=="works"),None)
             if good and good.get("directory"):
                 self.button("Open last working test",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/good["directory"]))),True)
@@ -888,6 +893,9 @@ class AutomaticWindow(W.QMainWindow):
             label=W.QLabel(tr(status));label.setWordWrap(True)
             layout.addRow(tr(name),label)
         layout.addRow(tr("Optimization trials tested"),W.QLabel(str(v["optimization_trials"])))
+        layout.addRow(tr("Screen capture"),W.QLabel(tr("Image collected" if v["screen_captured"] else "No non-black image recorded")))
+        if v["reason"] and v["status"] in ("interrupted","partial","no_observations"):
+            reason=WrappingNote(tr("Diagnostic limitation: ")+str(v["reason"]));layout.addRow(reason)
         note=WrappingNote(tr("Emulator evidence collected; no physical RAM savings or HD improvement established. Missing screen capture does not mean the game failed."))
         layout.addRow(note);panel.setMaximumWidth(760)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter);note.schedule_height()
@@ -1180,15 +1188,14 @@ class AutomaticWindow(W.QMainWindow):
             self.activity.setPlainText(text)
             if at_end or snapshot:self.activity.moveCursor(G.QTextCursor.End)
             else:scroll.setValue(min(old,scroll.maximum()))
-        if snapshot and self.session.get("phase")=="test" and self.title.text() not in (tr("Finishing test preparation"),tr("Preparing original-resolution overlay"),tr("Clean patch passed")):
-            self.description.setText(tr("Use the steps below to test the current build. Original files are preserved."))
-            self.output.hide()
-        # Keep a compact warning on screen; full guidance is retained in activity.
+        # Keep the stage-specific explanation and output status visible.
+        # The activity log is supplementary rather than the main result.
 
     def loading(self,title):
         self.activity_box.show();self.overlay_btn.setEnabled(False);self.hardware_ini_action.setEnabled(False)
         self.clear_actions();self.retry_btn.hide();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.log_btn.setEnabled(False)
+        if self.session:self.diagnostic_results_panel()
         self.button("Stop after current operation",self.stop)
     def stop(self):
         if self.worker is not None:

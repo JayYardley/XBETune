@@ -93,6 +93,7 @@ def event_text(row,*,has_local_inventory=False):
     if event=="native_emulator_blocked":return prefix+tr("Automatic xemu diagnostic not started: ")+str(row.get("reason",""))
     if event=="native_emulator_result":
         result=row.get("result") or {}
+        if result.get("status")=="probe_blocked":return prefix+tr("Diagnostic blocked before xemu launch: ")+str(result.get("candidate_kind","")).replace("_"," ")+" — "+str(result.get("reason",""))
         profile=result.get("firmware_profile") or {}
         name=("OXOS "+str(profile.get("version",""))) if isinstance(profile,dict) and profile.get("kind")=="oxos" else "custom firmware" if isinstance(profile,dict) and profile.get("kind")=="custom" else "firmware unspecified"
         visual=result.get("visual_evidence") or {}
@@ -100,6 +101,6 @@ def event_text(row,*,has_local_inventory=False):
         description={"all_near_black":"Captured display is near-black; gameplay not verified.","nonblack_surface_observed":"Non-black display captured; gameplay not verified.","not_captured":"Display capture unavailable; gameplay not verified.","unavailable":"Display evidence unavailable."}.get(capture,"")
         return prefix+tr("Automatic xemu diagnostic: ")+name+" · "+str(result.get("status","unknown"))+(" · "+str(result["reason"]) if result.get("reason") else " · "+tr("Emulator evidence only; physical Xbox not verified."))+("\n"+tr(description) if description else "")
     if event=="native_capture_unavailable":return prefix+tr("Diagnostic measurements unavailable: ")+str(row.get("reason",""))
-    if event=="native_continuation_skipped":return prefix+tr("Original-mode diagnostic skipped; runtime evidence unavailable.")
+    if event=="native_continuation_skipped":return prefix+tr("Remaining original-mode diagnostics skipped; existing verified measurements retained.")
     if event=="independent_overlay_ready":return prefix+tr("Separate overlay and INI prepared; hardware verification pending.")
     return prefix+event.replace("_"," ").capitalize()

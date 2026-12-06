@@ -98,7 +98,10 @@ def record(folder,s,result):
 
 def skip(folder,s):
     from .auto_pipeline import save
-    s.setdefault("native_continuation",{})["skipped"]=True
+    state=s.setdefault("native_continuation",{})
+    state["skipped"]=True
+    if any(v.get("verified_observation") for v in state.get("emulator_trials",[])):
+        state["suite_status"]="partial";state["completed"]=True;state.pop("emulator_paused",None)
     from .diagnostic_disc_cache import release
     release(folder,s)
     append(folder,"native_continuation_skipped")

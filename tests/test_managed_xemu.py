@@ -92,3 +92,16 @@ def test_retry_reuses_one_verified_disc(tmp_path,monkeypatch):
     assert len(builds)==1 and discs[0]==discs[1] and reused==[False,True]
     assert result["firmware_attempts"][1]["media_reused"] is True
     assert not discs[0].exists()
+
+def test_local_probe_rejection_does_not_retry_firmware(monkeypatch):
+    from types import SimpleNamespace
+    custom=SimpleNamespace(kind="custom");custom.validated=lambda:custom
+    monkeypatch.setattr(M,"managed_firmware",lambda **kw:"managed")
+    calls=[]
+    def run(folder,s,exe,firmware,*args,**kw):
+        calls.append(firmware)
+        return {"status":"probe_blocked","failure_stage":"local_probe_validation","emulator_launched":False}
+    monkeypatch.setattr("xbetune.native_xemu.run",run)
+    r=M.run_preferred(None,{},"exe",M.Request(custom),"pack","")
+    assert calls==["managed"]
+    assert r["firmware_attempts"][0]["emulator_launched"] is False

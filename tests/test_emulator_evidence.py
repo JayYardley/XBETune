@@ -49,3 +49,19 @@ def test_legacy_screenshot_fallback(tmp_path):
     e.capture(Monitor(),15)
     assert calls==["screendump","screendump","human-monitor-command"]
     assert len(e.screens)==1 and not e.screens[0]["near_black"]
+
+def test_missing_qmp_uses_private_native_capture(tmp_path):
+    e=Evidence(tmp_path,"a"*64,{})
+    private=tmp_path/"native";private.mkdir()
+    calls=[]
+    class Monitor:
+        def cmd(self,*a):
+            calls.append(a);raise ValueError("CommandNotFound")
+    class Pad:
+        def send(self,action):
+            assert action=="screenshot"
+            Image.new("RGB",(320,240),(50,20,10)).save(private/(str(e.attempts)+".png"))
+    e.capture(Monitor(),3,native=Pad(),native_folder=private)
+    e.capture(Monitor(),15,native=Pad(),native_folder=private)
+    assert len(calls)==1 and len(e.screens)==2
+    assert all(v["capture_method"]=="xemu-native-f12" for v in e.screens)
