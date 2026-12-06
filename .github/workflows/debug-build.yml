@@ -365,9 +365,13 @@ jobs:
             echo 'RELEASE_TAG=v0.6.2-beta.11.2' >> "$GITHUB_ENV"
             exit 0
           fi
-          # An explicit release commit can request a tag without a second build.
-          # User-supplied workflow dispatch tags take precedence.
-          SUBJECT="${COMMIT_MESSAGE%%
+          # Explicit release commit subjects select the requested tag.
+          SUBJECT="$(printf '%s\n' "$COMMIT_MESSAGE" | head -n 1)"
+          if [[ -z "$USER_TAG" && "$SUBJECT" == 'Release XBETune v0.7.0-debug.700' ]]; then
+            USER_TAG='v0.7.0-debug.700'
+          fi
+          VERSION="$(python3 -c 'from xbetune import __version__; print(__version__.split("-")[0])')"
+          TAG="${USER_TAG:-v$VERSION-debug.$RUN_NUMBER}"
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-debug\.[0-9]+$ ]]; then
             echo 'Use a tag like v0.6.2-debug.1'; exit 1
           fi
@@ -430,72 +434,6 @@ jobs:
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-700.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","XBETune-Debug-windows-x64.zip","XBETune-updates.json","diag-overlay-patcher-windows-x64.zip","xbetune-ini-editor-windows-x64.zip"])'
-            exit 0
-          fi
-          gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" \
-            --notes "Windows x64 portable debug build. Three independent portable application ZIPs with in-app update support and a verified release index. Download only the tools you need. Credits: Mulzoffh, Grimdoomer, XbSymbolDatabase/Cxbx-Reloaded, xemu, xdvdfs, xverter, nxdk; see bundled THIRD-PARTY-NOTICES.md. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
-            --prerelease
-\n'*}"
-          if [[ -z "$USER_TAG" && "$SUBJECT" =~ ^Release\ XBETune\ (v[0-9]+\.[0-9]+\.[0-9]+-debug\.[0-9]+)$ ]]; then
-            USER_TAG="${BASH_REMATCH[1]}"
-          fi
-          VERSION="$(python3 -c 'from xbetune import __version__; print(__version__.split("-")[0])')"
-          TAG="${USER_TAG:-v$VERSION-debug.$RUN_NUMBER}"
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-debug\.[0-9]+$ ]]; then
-            echo 'Use a tag like v0.6.2-debug.1'; exit 1
-          fi
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v5
-        with:
-          name: XBETune-Debug-windows-x64
-          path: ${{ runner.temp }}/xbetune-release
-      - uses: actions/download-artifact@v5
-        with:
-          name: diag-overlay-patcher-windows-x64
-          path: ${{ runner.temp }}/xbetune-release
-      - uses: actions/download-artifact@v5
-        with:
-          name: xbetune-ini-editor-windows-x64
-          path: ${{ runner.temp }}/xbetune-release
-      - name: Publish prerelease
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ASSET="$RUNNER_TEMP/xbetune-release/XBETune-Debug-windows-x64.zip"
-          set -euo pipefail
-          DIR="$(dirname "$ASSET")"
-          DIAG="$DIR/diag-overlay-patcher-windows-x64.zip"
-          INI="$DIR/xbetune-ini-editor-windows-x64.zip"
-          python3 scripts/package_portable.py --release-index "$DIR" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
-          # The updater compares packaged revisions, not release tags.
-          # Reject an invisible update before publishing any release assets.
-          PREVIOUS="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft == false and any(.assets[]; .name == "XBETune-updates.json"))][0].tag_name // ""')"
-          if [[ -n "$PREVIOUS" ]]; then
-            PRIOR="$(mktemp -d)"
-            gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern XBETune-updates.json --dir "$PRIOR"
-            python3 - "$PRIOR/XBETune-updates.json" "$DIR/XBETune-updates.json" <<'PY'
-          import json, sys
-          from pathlib import Path
-          previous, current = [json.loads(Path(p).read_text(encoding="utf-8"))["applications"] for p in sys.argv[1:]]
-          for app, row in current.items():
-              if app in previous and row["revision"] <= previous[app]["revision"]:
-                  raise SystemExit(f"{app}: revision {row['revision']} is not newer than {previous[app]['revision']}; increment xbetune/revision.py before releasing.")
-          PY
-          fi
-          (cd "$DIR" && sha256sum *-windows-x64.zip XBETune-updates.json > SHA256SUMS.txt)
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite."; exit 1
-          fi
-          if [[ "$RELEASE_TAG" == 'v0.6.2-beta.11.2' ]]; then
-            grep -Fx '__version__ = "0.6.2-beta.11.2"' xbetune/__init__.py
-            test -s docs/BETA-11.2.md
-            gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune Beta 11.2 — Revision $RELEASE_REVISION — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
-            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi
           gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
