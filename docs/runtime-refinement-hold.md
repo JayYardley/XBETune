@@ -19,3 +19,6 @@ This branch is not a release and has no build authorization.
 - Inspect Ultimate Spider-Man with the upgraded suite. Its previous report is not proof that its allocator or render-target layout matches these supported contracts.
 
 No build, release, physical RAM saving, gameplay success or native 720p claim is authorized by source implementation alone.
+
+## Revision 163: keyboard-first input
+Player 1 is explicitly bound to keyboard in a disposable xemu TOML. Windows automatic exploration uses only messages to a unique SDL window belonging to the child PID, with the SDL3 raw keyboard hint disabled for that process. Physical keyboard input remains usable when manually focusing the emulator. No system-wide keyboard injection or driver installation. Actual SDL reception and guest input are not yet qualified. Non-Windows background keyboard transport remains unsupported; manual input can use the keyboard binding.

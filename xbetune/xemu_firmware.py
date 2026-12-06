@@ -61,7 +61,7 @@ class Firmware:
 
 
 @contextmanager
-def private_config(firmware, disc, ram=64, *, executable=None, hd_profile=False, stopped=lambda:False, progress=lambda _:None):
+def private_config(firmware, disc, ram=64, *, executable=None, hd_profile=False, keyboard=True, stopped=lambda:False, progress=lambda _:None):
     """Disposable config/firmware/EEPROM; HDD protected by the caller's -snapshot."""
     profile = firmware.validated()
     with tempfile.TemporaryDirectory(prefix="xbetune-firmware-") as folder:
@@ -77,6 +77,11 @@ def private_config(firmware, disc, ram=64, *, executable=None, hd_profile=False,
         if hd_profile:
             from .xemu_eeprom import prepare_private
             prepare_private(ee,config,executable,stopped=stopped,progress=progress)
+        if keyboard:
+            from .xemu_keyboard import config as keyboard_config
+            # EEPROM setup may rewrite the TOML; restore our own known config.
+            config.write_text(config_text(boot if profile.mcpx else "", flash, profile.hdd, ee, disc, ram)
+                              + "\n[net]\nenable = false\n"+keyboard_config(),encoding="utf-8")
         yield config
 
 

@@ -200,14 +200,14 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
             except OSError:evidence=None
             with log.open("wb") as stream:
                 from .xemu_navigation import Navigation
-                nav=Navigation(enabled=row["kind"] not in ("loader_entry","private_scratch_selftest","display_mode_entry_observation"))
+                from .xemu_keyboard import environment
+                enabled=row["kind"] not in ("loader_entry","private_scratch_selftest","display_mode_entry_observation")
+                proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,env=environment())
+                nav=Navigation(enabled=enabled,process=proc,keyboard=True)
                 if nav.pad is not None:
                     seconds=max(seconds,70)
-                    progress("Private virtual controller exploration enabled")
+                    progress("Player 1 keyboard exploration enabled (background, no driver)")
                 elif nav.reason:progress("Controller exploration: "+nav.reason)
-                try:proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
-                except BaseException:
-                    nav.close();raise
                 try:
                     background_windows(proc)
                     started=time.monotonic();until=started+seconds+45;last="No diagnostic counters observed"

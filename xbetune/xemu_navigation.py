@@ -1,7 +1,6 @@
 """Bounded controller exploration for private offline xemu sessions.
-Only an owned virtual pad is driven; never send system-wide keyboard events.
-Stock xemu uses SDL gamepads: https://xemu.app/docs/controller/
-Existing optional ViGEm/vgamepad or evdev/uinput required; no driver install.
+Owned xemu keyboard messages on Windows; optional virtual pad backends.
+Never send system-wide keyboard events.
 """
 import sys
 
@@ -46,13 +45,18 @@ class LinuxPad:
         finally:self.pad.close()
 
 class Navigation:
-    def __init__(self,backend=None,*,enabled=True):
+    def __init__(self,backend=None,*,enabled=True,process=None,keyboard=False):
         self.pad=None;self.reason="";self.actions=[];self.index=0;self.started=None;self.release_at=None;self.backend=None
         if not enabled:self.reason="not requested for this diagnostic";return
         try:
-            self.pad=backend() if backend else WindowsPad() if sys.platform=="win32" else LinuxPad() if sys.platform.startswith("linux") else None
-            if self.pad is None:self.reason="No supported virtual controller backend"
-            else:self.backend=self.pad.name
+            if backend:self.pad=backend()
+            elif keyboard and process is not None and sys.platform=="win32":
+                from .xemu_keyboard import WindowsKeyboard
+                self.pad=WindowsKeyboard(process)
+            elif keyboard:self.reason="Keyboard configured for Player 1; background transport unavailable on this host"
+            else:self.pad=WindowsPad() if sys.platform=="win32" else LinuxPad() if sys.platform.startswith("linux") else None
+            if self.pad is None and not self.reason:self.reason="No supported input backend"
+            if self.pad is not None:self.backend=self.pad.name
         except Exception as exc:self.reason="Virtual controller unavailable: "+type(exc).__name__
     def tick(self,now):
         if self.pad is None:return
