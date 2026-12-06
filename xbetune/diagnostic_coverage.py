@@ -10,7 +10,7 @@ class Coverage:
     def __init__(self,parts,started):
         self.expected={i:p["kind"] for i,p in enumerate(parts) if p["kind"]!="input_observation"}
         self.started=started;self.first=None;self.changed=started;self.latest={}
-        self.counts={};self.recent={};self.faults=set();self.signatures={};self.graphs={}
+        self.counts={};self.recent={};self.faults=set();self.signatures={};self.graphs={};self.first_by={};self.changed_by={};self.counters={};self.reset=False
     def observe(self,now,rows,useful):
         for row in rows:
             i=row.get("component");k=self.expected.get(i)
@@ -20,19 +20,23 @@ class Coverage:
                 row={**row,"surface_graph_stable_samples":self.graphs.setdefault(i,Consensus()).observe(row)}
             if not useful(row,k):continue
             if self.first is None:self.first=now
+            self.first_by.setdefault(i,now)
+            counters={k:row[k] for k in ("panel_updates","presentation_entries","observations","surface_event_count") if type(row.get(k))==int}
+            if any(v<self.counters.get(i,{}).get(k,0) for k,v in counters.items()):self.reset=True
+            self.counters[i]=counters
             self.counts[i]=self.counts.get(i,0)+1;self.recent[i]=now
             signature=json.dumps([row.get("minimum_available_pages"),row.get("peak_observed_bytes"),
                 [v.get("call_va") for v in row.get("allocation_sites",[]) if v.get("entries")],
                 row.get("last_completed_request"),row.get("render_targets"),row.get("runtime_viewports"),
                 [(v.get("allocation_call_va"),v.get("observed_peak_requested_bytes")) for v in row.get("allocation_lifetime_ledgers",[])]],sort_keys=True)
-            if self.signatures.get(i)!=signature:self.changed=now;self.signatures[i]=signature
+            if self.signatures.get(i)!=signature:self.changed=now;self.changed_by[i]=now;self.signatures[i]=signature
             self.latest[i]=row
     def ready(self,now):
         return self.first is not None and now-self.first>=MIN_SECONDS and now-self.changed>=QUIET_SECONDS and all(self.counts.get(i,0)>=MIN_SAMPLES and now-self.recent[i]<=20 for i in self.expected)
     def expired(self,now):return now-self.started>=MAX_SECONDS
     def results(self,now,completed):
-        return [{**row,"sample_count":self.counts[i],"sample_window_complete":bool(completed and self.counts[i]>=MIN_SAMPLES and now-self.recent[i]<=20 and i not in self.faults),
-                 "component_runtime_fault":i in self.faults} for i,row in sorted(self.latest.items())]
+        return [{**row,"sample_count":self.counts[i],"sample_window_complete":bool(completed and not self.reset and self.counts[i]>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 and i not in self.faults),
+                 "component_runtime_fault":i in self.faults or self.reset} for i,row in sorted(self.latest.items())]
     def report(self,now):
         return {"planned_components":len(self.expected),"observed_components":len(self.latest),"missing_components":[k for i,k in self.expected.items() if i not in self.latest],
                 "elapsed_seconds":round(now-self.started,2),"quiet_seconds":round(now-self.changed,2),"gameplay_coverage_verified":False}
@@ -49,7 +53,7 @@ def covered(result,row):
     if result.get("kind")!="unified_observation":return False
     for v in projected(result):
         k=row["kind"];vk=v.get("kind")
-        if v.get("component_runtime_fault") or v.get("fault_flags") or v.get("sample_count",0)<MIN_SAMPLES:continue
+        if result.get("runtime_fault_observed") or v.get("component_runtime_fault") or v.get("fault_flags") or v.get("sample_count",0)<MIN_SAMPLES:continue
         if k=="allocation_metrics_observation" and v.get("memory_sample_valid") is True:return True
         if k in ("display_mode_observation","display_mode_entry_observation") and v.get("last_completed_request"):return True
         if k!=vk or not useful(v,k):continue

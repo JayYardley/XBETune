@@ -597,6 +597,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             if stopped():return s,analysis
             from .native_continuation import prepare_if_needed
             if prepare_if_needed(folder,s,xbe,analysis,helper=diagnostic_helper,progress=progress,stopped=stopped):return s,analysis
+            if s.get("diagnostic_route")=="hardware" and not s.get("hardware_diagnostic_reviewed"):
+                s.pop("hardware_probe_requested",None);save(folder,s);return s,analysis
             if stopped():return s,analysis
             memory=M.scan(xbe,analysis,s)
             if stopped():return s,analysis

@@ -175,12 +175,12 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None,suite
         cache.update(identity=key,disc=disc,stat=(st.st_size,st.st_mtime_ns))
     return disc,False
 
-def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=lambda:False,seconds=45,media_cache=None):
+def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=lambda:False,seconds=45,media_cache=None,finish=lambda:False):
     from .diagnostic_disc_cache import scope
     with scope(folder,s) as suite:
-        return _run(folder,s,exe,firmware,packer,converter,progress=progress,stopped=stopped,seconds=seconds,media_cache=media_cache,suite=suite)
+        return _run(folder,s,exe,firmware,packer,converter,progress=progress,stopped=stopped,seconds=seconds,media_cache=media_cache,suite=suite,finish=finish)
 
-def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media_cache,suite):
+def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media_cache,suite,finish):
     from .native_continuation import selected
     from .native_overlay import prepare_capture
     from .xemu_firmware import private_config
@@ -227,7 +227,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     progress("Player 1 keyboard ready — play the game yourself" if manual else "Player 1 keyboard exploration enabled (background, no driver)")
                 elif nav.reason:progress("Controller exploration: "+nav.reason)
                 try:
-                    background_windows(proc)
+                    if not manual:background_windows(proc)
                     started=time.monotonic();until=started+seconds+45;last="No diagnostic counters observed"
                     from .diagnostic_coverage import Coverage,MAX_SECONDS,MIN_SECONDS
                     coverage=Coverage(row.get("components",[]),started) if unified else None
@@ -239,7 +239,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     errors=Counter();identity_reads=0;verified_reads=0;guest_status="unknown"
                     from .surface_sample_consensus import Consensus
                     consensus=Consensus()
-                    while time.monotonic()<until and proc.poll() is None and not stopped() and log.stat().st_size<32*1024*1024:
+                    while time.monotonic()<until and proc.poll() is None and not stopped() and not finish() and log.stat().st_size<32*1024*1024:
                         try:
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
                                 # Avoid replaying the expensive analyzer before the title starts.
@@ -279,13 +279,14 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                         time.sleep(.5)
                     visual=evidence.finish(log,unattended_display_args()[-1],proc.poll()) if evidence is not None else {"screen_capture_status":"unavailable"}
                     progress("Emulator display evidence: "+visual["screen_capture_status"].replace("_"," "))
-                    quality={"runtime_fault_observed":runtime_fault,"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                    quality={"user_finished":bool(finish()),"runtime_fault_observed":runtime_fault or bool(coverage and coverage.reset),"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
                         if coverage is not None:
                             now=time.monotonic()
-                            complete=coverage.ready(now) and proc.poll() is None and not runtime_fault
-                            best["components"]=coverage.results(now,complete)
+                            normal_end=(coverage.ready(now) or coverage.expired(now)) and proc.poll() is None and not runtime_fault and not finish()
+                            complete=coverage.ready(now) and normal_end and not coverage.reset
+                            best["components"]=coverage.results(now,normal_end)
                             best["coverage"]=coverage.report(now)
                         if row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation"):
                             complete=complete and last_sample is not None and time.monotonic()-started-last_sample<=10

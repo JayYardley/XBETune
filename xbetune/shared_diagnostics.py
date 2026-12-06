@@ -228,13 +228,22 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
             if Xbe.load(str(root/name/Path(*relative_xbe.split("/")))).sha256()!=expected:
                 raise PatchError("Control executable readback differs")
         if stopped() or Xbe.load(str(src)).sha256()!=x.sha256() or out.exists():raise PatchError("Cancelled or source/output changed")
+        # Copy only the actual guest files into a deployable tree. Keep all
+        # host metadata and isolation controls in the original bundle.
+        from .runtime_config import descriptor
+        d=m["configuration"];rel=Path(*d["path"].split("/"));ini=Path(d["ini_name"])
+        transfer=root/"copy-to-xbox";transfer.mkdir()
+        dest=transfer/rel;dest.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(root/"combined"/rel,dest)
+        shutil.copyfile(root/"combined"/ini,transfer/ini)
+        if hashlib.sha256(dest.read_bytes()).hexdigest()!=e["patched_sha256"] or (transfer/ini).read_bytes()!=(root/"combined"/ini).read_bytes():raise PatchError("Xbox transfer readback differs")
         # Reserve destination without overwriting another directory.
         out.mkdir()
         try:
             for child in root.iterdir():shutil.move(str(child),str(out/child.name))
         except BaseException:
             shutil.rmtree(out);raise
-    return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),
+    return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),"transfer_directory":str(out/"copy-to-xbox"),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
             "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
             "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,"metric_controls":metric_controls,"mode_controls":mode_controls,

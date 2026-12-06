@@ -89,7 +89,7 @@ def cached_firmware():
 class Request:
     custom:object=None
 
-def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda _:None,stopped=lambda:False):
+def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda _:None,stopped=lambda:False,finish=lambda:False):
     """One managed attempt; one explicitly configured custom fallback.
 
     Never combine measurements across kernels. The original diagnostic/media
@@ -98,9 +98,9 @@ def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda 
     # One private disc survives both firmware attempts; process/config/logs do not.
     from .diagnostic_disc_cache import scope
     with scope(folder,session), tempfile.TemporaryDirectory(prefix="xbt-native-media-",dir=folder) as temp:
-        return _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,{"work":Path(temp)})
+        return _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,{"work":Path(temp)},finish)
 
-def _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,media_cache):
+def _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,media_cache,finish):
     from .native_xemu import run
     attempts=[]
     def attempt(kind,fn):
@@ -112,12 +112,12 @@ def _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,
         return result
     def managed():
         firmware=managed_firmware(progress=progress,stopped=stopped)
-        return run(folder,session,exe,firmware,packer,converter,progress=progress,stopped=stopped,media_cache=media_cache)
+        return run(folder,session,exe,firmware,packer,converter,progress=progress,stopped=stopped,media_cache=media_cache,finish=finish)
     result=attempt("oxos-"+VERSION,managed)
-    if result.get("status") in ("unavailable","inconclusive") and not stopped() and request.custom is not None:
+    if result.get("status") in ("unavailable","inconclusive") and not stopped() and not finish() and not result.get("user_finished") and request.custom is not None:
         try:custom=request.custom.validated()
         except (OSError,ValueError):custom=None
         if custom is not None and custom.kind=="custom":
             progress("Managed OXOS test inconclusive; retrying with your configured compatibility firmware…")
-            result=attempt("custom",lambda:run(folder,session,exe,custom,packer,converter,progress=progress,stopped=stopped,media_cache=media_cache))
+            result=attempt("custom",lambda:run(folder,session,exe,custom,packer,converter,progress=progress,stopped=stopped,media_cache=media_cache,finish=finish))
     return {**result,"firmware_attempts":attempts,"physical_hardware_verified":False}

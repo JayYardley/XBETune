@@ -286,6 +286,9 @@ def record_emulation(folder,s,result):
     if result.get("status") in ("cancelled","unavailable"):
         state["emulator_paused"]=True
         state["suite_status"]="interrupted"
+    elif result.get("user_finished"):
+        state.pop("emulator_paused",None);state["completed"]=True
+        state["suite_status"]="partial" if any(v.get("verified_observation") for v in trials) else "no_observations"
     elif remaining:
         state.pop("emulator_paused",None)
         state["suite_status"]="in_progress"

@@ -50,6 +50,8 @@ class PipelineWorker(C.QThread):
     failed=C.Signal(str)
     def __init__(self,action,args,parent=None,analysis=None,sync_reports=False):
         super().__init__(parent);self.action=action;self.args=args;self.analysis=analysis;self.sync_reports=sync_reports
+        from threading import Event
+        self.finish_sampling=Event()
     def tool(self,key):
         path=configured(key)
         if path:return path
@@ -114,8 +116,8 @@ class PipelineWorker(C.QThread):
                             args[2]=args[2] or self.tool("xemu")
                             args[4]=args[4] or self.tool("xdvdfs")
                             if Path(args[1]["source"]).suffix.casefold()==".cci":args[5]=args[5] or self.tool("xverter")
-                            result=run_preferred(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
-                        else:result=run(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                            result=run_preferred(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,finish=self.finish_sampling.is_set)
+                        else:result=run(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested,finish=self.finish_sampling.is_set)
                     else:result=(N.deploy if self.action=="native_deploy" else N.capture)(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
                 except Exception as exc:result={"status":"cancelled" if self.isInterruptionRequested() else "unavailable","reason":str(exc)[:500]}
                 self.done.emit(result);return
@@ -766,7 +768,7 @@ class AutomaticWindow(W.QMainWindow):
                 self.button("FTP combined diagnostic XBE",self.deploy_native_continuation)
                 self.button("Open diagnostic XBE for manual copy",self.open_native_continuation)
                 self.button("Read Xbox measurements",self.read_native_continuation)
-            else:self.button("Prepare combined debugger diagnostic",self.prepare_hardware_probe)
+            elif not self.session.get("headless_diagnostic_attempted"):self.button("Prepare combined debugger diagnostic",self.prepare_hardware_probe)
         self.button("Report gameplay and continue",self.report_hardware_diagnostic)
         self.button("Change diagnostic method…",self.choose_diagnostic_route)
     def prepare_hardware_probe(self):
@@ -1252,6 +1254,9 @@ class AutomaticWindow(W.QMainWindow):
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.log_btn.setEnabled(False)
         if self.session:self.diagnostic_results_panel()
         self.button("Stop after current operation",self.stop)
+    def finish_diagnostic(self):
+        if self.worker is not None and self.worker.action=="native_xemu":
+            self.worker.finish_sampling.set();self.status.setText(tr("Finishing collection and retaining verified measurements. No further emulator runs requested."))
     def stop(self):
         if self.worker is not None:
             from .session_log import append
@@ -1264,6 +1269,7 @@ class AutomaticWindow(W.QMainWindow):
         if action=="native_xemu":self.description.setText(tr("While xemu runs, you can play normally. Navigate menus, load a level, pause, use effects and change areas. Collection ends when observations settle or the bounded window expires. No HD changes yet."))
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media","qualified_overlay") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
+        if action=="native_xemu":self.button("Finish gameplay and retain results",self.finish_diagnostic,True)
         from .session_log import append
         append(worker.log_folder,"operation_started",operation=action)
         if worker.log_folder:self.refresh_activity()
@@ -1445,8 +1451,12 @@ class AutomaticWindow(W.QMainWindow):
         from .session_log import append
         append(self.folder,"independent_overlay_ready",mode=result.get("mode"),guest_verified=False)
         self.render()
-        self.status.setText(tr("Separate overlay and INI prepared. Test clean, storage-only, runtime-only, then combined. Active test unchanged."))
-        G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(result["output_directory"]))
+        if self.session and self.session.get("diagnostic_route")=="hardware" and result.get("transfer_directory"):
+            self.status.setText(tr("Xbox transfer files ready. Back up the original XBE, copy both files to the game folder, and play. Experimental; controls retained separately."))
+            G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(result["transfer_directory"]))
+        else:
+            self.status.setText(tr("Separate overlay and INI prepared. Test clean, storage-only, runtime-only, then combined. Active test unchanged."))
+            G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(result["output_directory"]))
 
     def open_overlay_only(self):
         if self.busy():return
