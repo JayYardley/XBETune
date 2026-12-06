@@ -146,4 +146,12 @@ def report(res,s):
         for v in requests:
             if isinstance(v,dict) and type(v.get("mode"))==int:
                 mode=v["mode"];obs.append({"mode":mode,"known":WORDS.get(mode),"pitch":v.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"])})
-    return {"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}
+    from .native_continuation import emulated_observations
+    emulated=[]
+    for row in emulated_observations(s):
+        requests=[row.get("last_completed_request")] if row.get("kind") in ("display_mode_observation","scanout_observation") else [v.get("last_completed_request") for v in row.get("display_mode_observations",[]) if isinstance(v,dict)]
+        for request in requests:
+            if isinstance(request,dict) and type(request.get("mode"))==int:
+                mode=request["mode"]
+                emulated.append({"mode":mode,"known":WORDS.get(mode),"pitch":request.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"]),"firmware_profile":row.get("firmware_profile"),"patched_sha256":row.get("patched_sha256"),"active_row_verified":False,"physical_hardware_verified":False})
+    return {"emulated_observations":emulated,"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}

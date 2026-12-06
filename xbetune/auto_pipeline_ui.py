@@ -431,7 +431,7 @@ class AutomaticWindow(W.QMainWindow):
             if pending(self.folder,s):
                 self.step.setText(tr("Original-resolution memory and graphics test"))
                 self.title.setText(tr("Your diagnostic test is ready"))
-                self.description.setText(tr("No visible overlay could be prepared. This test collects information at the original resolution. Play a familiar level and keep the game running when reporting success." if s.get("baseline_overlay_result",{}).get("outcome")=="not_qualified" else "This test collects memory and graphics information at the original resolution. Play a familiar level and keep the game running. No overlay will appear."))
+                self.description.setText(tr("XBETune collects original-resolution memory and graphics evidence automatically. No visible overlay is required. Physical testing is a fallback, not a prerequisite."))
                 self._center_actions=True
                 self.section_heading("Automatic xemu diagnostics")
                 _,reason=self.native_emulator_inputs()
@@ -439,6 +439,8 @@ class AutomaticWindow(W.QMainWindow):
                 note=WrappingNote(tr(reason) if reason else tr("XBETune prepares any missing tools and the selected firmware automatically, then runs silently."))
                 if previous.get("status") in ("unavailable","inconclusive","cancelled"):
                     note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"])+"\n"+tr("Try custom firmware if the replacement kernel cannot run this title."))
+                trials=(s.get("native_continuation") or {}).get("emulator_trials",[])
+                if trials:note.setText(note.text()+"\n"+str(len(trials))+" "+tr("diagnostic attempts recorded. Remaining available probes run automatically."))
                 note.setMaximumWidth(560);self.actions.addWidget(note,0,C.Qt.AlignHCenter);note.schedule_height()
                 self.button("Run diagnostic in xemu",self.configure_and_run_native,True)
                 self.button("Use custom emulator firmware…",self.use_custom_emulator)
@@ -784,6 +786,7 @@ class AutomaticWindow(W.QMainWindow):
                 if not configured("xemu") or not configured("xdvdfs"):self.render();return
             from .xemu_firmware_ui import require_firmware
             if require_firmware(self) is None:self.render();return
+        self.session.setdefault("native_continuation",{}).pop("emulator_paused",None)
         if not self.launch_native_emulator():self.render()
 
     def native_emulated(self,result):

@@ -63,6 +63,15 @@ def readiness(source,exe,firmware,packer,converter):
 def useful(result):
     return bool(result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("scanout_observed") is True)
 
+def sample_quality(result):
+    # Compare coherent snapshots; never merge counters from separate boots.
+    av=result.get("display_mode_observations") or []
+    return (int(bool(result.get("last_completed_request") or any(isinstance(v,dict) and v.get("last_completed_request") for v in av))),
+            int(result.get("scanout_observed") is True),int(result.get("memory_sample_valid") is True),
+            result.get("observed_site_count") or 0,
+            sum(v.get("returns",0) for v in result.get("allocation_sites",[]) if isinstance(v,dict)),
+            result.get("memory_samples") or 0)
+
 def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=lambda:False,seconds=45):
     from .native_continuation import selected
     from .auto_pipeline import source_game,checked_source
@@ -102,7 +111,8 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
             with log.open("wb") as stream:
                 proc=subprocess.Popen(args,**quiet_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
                 try:
-                    until=time.monotonic()+seconds;last="No diagnostic counters observed"
+                    started=time.monotonic();until=started+seconds;last="No diagnostic counters observed"
+                    best=None;count=0;first=None;last_sample=None;next_progress=started+5
                     while time.monotonic()<until and proc.poll() is None and not stopped() and log.stat().st_size<32*1024*1024:
                         try:
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
@@ -111,9 +121,17 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 if useful(obs):
                                     obs.pop("running_disk_identity_verified",None)
-                                    return {**obs,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
+                                    count+=1;last_sample=time.monotonic()-started
+                                    if first is None:first=last_sample
+                                    if best is None or sample_quality(obs)>=sample_quality(best):best=obs
                         except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
+                        if time.monotonic()>=next_progress:
+                            progress("Collecting "+row["kind"].replace("_"," ")+" · "+str(min(seconds,int(time.monotonic()-started)))+"/"+str(seconds)+" seconds · "+str(count)+" useful samples")
+                            next_progress=time.monotonic()+5
                         time.sleep(.5)
+                    if not stopped() and best is not None:
+                        complete=time.monotonic()>=until and proc.poll() is None and log.stat().st_size<32*1024*1024
+                        return {**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
                     if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last

@@ -522,6 +522,8 @@ def can_resume_development(s):
 
 def resume_development(folder,s):
     if not can_resume_development(s):raise PipelineError("No new development methods are available for this session.")
+    from .native_continuation import refresh_legacy_suite
+    refresh_legacy_suite(s)
     s["phase"]="prepare";s["message"]="";s["current"]=None;save(folder,s)
 
 def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda text:None,stopped=lambda:False,analysis=None,sync_reports=False,diagnostic_helper=None):

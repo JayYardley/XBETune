@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=150
+MEMORY_SCAN_REVISION=152
 
 def supported(s):
     h=s.get("hardware",{})
@@ -79,10 +79,16 @@ def scan(x,res,s):
     for observation in (s.get("native_continuation") or {}).get("observations",[]):
         if observation.get("kind")=="allocation_observation" and observation.get("running_disk_identity_verified") is True and observation.get("live_hook_and_payload_verified") is True:
             out["runtime_allocation_observations"]={k:observation[k] for k in ("allocation_sites","observed_site_count","scope") if k in observation}
-    emulator=(s.get("native_continuation") or {}).get("emulator_result") or {}
-    if emulator.get("environment")=="xemu" and emulator.get("disc_readback_verified") is True and emulator.get("live_hook_and_payload_verified") is True:
-        out["emulated_original_diagnostics"]={k:emulator[k] for k in ("kind","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile") if k in emulator}
-        out["emulated_original_diagnostics"].update(physical_hardware_verified=False,reclaimed_bytes_verified=False)
+    from .native_continuation import emulated_observations
+    emulated=[]
+    for emulator in emulated_observations(s):
+        entry={k:emulator[k] for k in ("kind","source_sha256","patched_sha256","original_game_sha256","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","scanout_observed","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile","sample_window_complete","sample_count","run_seconds") if k in emulator}
+        entry.update(physical_hardware_verified=False,reclaimed_bytes_verified=False)
+        emulated.append(entry)
+    if emulated:
+        out["emulated_original_diagnostics"]=emulated[0]
+        out["emulated_diagnostic_trials"]=emulated
+        out["emulated_diagnostic_suite_status"]=(s.get("native_continuation") or {}).get("suite_status","legacy_single_sample")
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

@@ -20,7 +20,7 @@ def diagnostic_supported(s):
     source=s.get("source")
     return bool(source and not needs_full_game(source) and Path(source).exists() and s.get("hardware",{}).get("ram_mb") in (64,128))
 
-def pending(folder,s):
+def pending(folder,s,*,automatic=False):
     if not folder or s.get("phase")!="prepare" or not diagnostic_supported(s):return None
     if s.get("baseline_overlay_result",{}).get("outcome")!="not_qualified" and not s.get("headless_diagnostic_prepared"):return None
     if any(h.get("key")!="baseline" for h in s.get("history",[])):return None
@@ -33,10 +33,15 @@ def pending(folder,s):
     report=read_json(root/"native-overlay-report.json")
     if not report or report.get("source_sha256")!=s.get("source_sha256"):return None
     observed={v.get("patched_sha256") for v in state.get("observations",[])}
+    attempts=state.get("emulator_trials",[])
+    attempted={v.get("candidate_sha256") for v in attempts}
+    successful={v.get("candidate_sha256") for v in attempts if v.get("verified_observation") is True}
     choices=[]
     for row in report.get("controls",[]):
         kind=row.get("kind")
         if kind not in ORDER or row.get("patched_sha256") in observed:continue
+        if automatic and row.get("patched_sha256") in attempted:continue
+        if not automatic and row.get("patched_sha256") in successful:continue
         if kind=="memory_timing_observation":
             rank=0 if row.get("memory_imports_present") is True else 3 if row.get("clock_import_present") is True else 99
         elif kind=="allocation_observation":rank=1 if row.get("combined_av_calls") else 2
@@ -46,7 +51,7 @@ def pending(folder,s):
         if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue
         path=root/file;descriptor=Path(str(path)+".xbetune-native.json")
         if not path.is_file() or path.is_symlink() or not descriptor.is_file() or descriptor.is_symlink():continue
-        choices.append((rank,file,{**row,"path":path}))
+        choices.append((rank+(100 if row.get("patched_sha256") in attempted else 0),file,{**row,"path":path}))
     if choices:return min(choices,key=lambda v:(v[0],v[1]))[2]
     return None
 
@@ -175,19 +180,56 @@ def capture(folder,s,host,*,progress=lambda _:None,stopped=lambda:False):
         return read(str(row["path"])+".xbetune-native.json",monitor,stopped=stopped)
 
 def emulation_due(folder,s):
-    return bool(pending(folder,s) and not (s.get("native_continuation") or {}).get("emulator_attempted"))
+    state=s.get("native_continuation") or {}
+    if state.get("emulator_paused"):return False
+    if state.get("emulator_attempted") and "emulator_trials" not in state:return False
+    return bool(pending(folder,s,automatic=True))
+
+def emulated_observations(s):
+    """Per-candidate observations, not a merged cross-kernel measurement."""
+    state=s.get("native_continuation") or {}
+    if "emulator_trials" in state:
+        return [v["result"] for v in state["emulator_trials"] if v.get("verified_observation") is True]
+    row=state.get("emulator_result") or {}
+    if row.get("environment")=="xemu" and row.get("disc_readback_verified") is True and row.get("live_hook_and_payload_verified") is True:
+        return [row]
+    return []
+
+def refresh_legacy_suite(s):
+    state=s.get("native_continuation") or {}
+    if state.get("emulator_attempted") and "emulator_trials" not in state and not state.get("observations") and not state.get("skipped"):
+        state["legacy_emulator_result"]=state.pop("emulator_result",{})
+        for key in ("completed","emulator_attempted","emulator_paused","emulator_readiness_reason"):state.pop(key,None)
+        state["emulator_trials"]=[]
+        return True
+    return False
 
 def record_emulation(folder,s,result):
     from .auto_pipeline import save
     from .session_log import safe
     state=s.setdefault("native_continuation",{})
+    row=pending(folder,s)
     state["emulator_attempted"]=True
     state.pop("emulator_readiness_reason",None)
     state["emulator_result"]=safe(result)
-    # Emulator observations are separate from physical measurements. Do not
-    # pass them through record() or claim real console RAM/FPS.
-    row=pending(folder,s)
-    if row and result.get("environment")=="xemu" and result.get("disc_readback_verified") is True and result.get("source_sha256")==row.get("source_sha256") and result.get("kind")==row.get("kind") and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True:
+    trials=state.setdefault("emulator_trials",[])
+    verified=bool(row and result.get("environment")=="xemu" and result.get("disc_readback_verified") is True and result.get("source_sha256")==row.get("source_sha256") and result.get("kind")==row.get("kind") and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True)
+    # Source SHA in a descriptor is the expanded diagnostic storage parent,
+    # not the original game. Keep both identities explicit.
+    if row and result.get("status") not in ("cancelled","unavailable"):
+        trials.append({"candidate_sha256":row["patched_sha256"],"kind":row["kind"],"verified_observation":verified,"result":safe({**result,"original_game_sha256":s.get("source_sha256")})})
+    remaining=pending(folder,s,automatic=True)
+    if result.get("status") in ("cancelled","unavailable"):
+        state["emulator_paused"]=True
+        state["suite_status"]="interrupted"
+    elif remaining:
+        state.pop("emulator_paused",None)
+        state["suite_status"]="in_progress"
+    elif any(v.get("verified_observation") for v in trials):
         state["completed"]=True
+        state["suite_status"]="sampled" if all(v.get("verified_observation") and v["result"].get("sample_window_complete") is True for v in trials) else "partial"
+    else:
+        state["emulator_paused"]=True
+        state["suite_status"]="no_observations"
     append(folder,"native_emulator_result",result=result)
     save(folder,s)

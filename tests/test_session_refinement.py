@@ -56,9 +56,9 @@ def test_headless_memory_budget_uses_pages_not_rounded_mebibytes():
 def test_emulator_result_not_physical_evidence(tmp_path,monkeypatch):
     from xbetune import auto_pipeline as A
     monkeypatch.setattr(A,"save",lambda *a:None)
-    monkeypatch.setattr(N,"pending",lambda *a:{"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation"})
+    monkeypatch.setattr(N,"pending",lambda *a,**kw:None if kw.get("automatic") else {"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation"})
     s={}
-    N.record_emulation(tmp_path,s,{"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation","environment":"xemu","disc_readback_verified":True,"live_hook_and_payload_verified":True,"useful":True})
+    N.record_emulation(tmp_path,s,{"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation","environment":"xemu","disc_readback_verified":True,"live_hook_and_payload_verified":True,"useful":True,"status":"observed"})
     assert s["native_continuation"]["completed"]
     assert N.baseline_metrics(s)=={}
 
