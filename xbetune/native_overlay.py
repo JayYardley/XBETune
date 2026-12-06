@@ -420,7 +420,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
                     "source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),
                     "running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
-        n=runtime_size if kind in ("arena_highwater_observation","surface_graph_observation") else A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind in ("memory_timing_observation","allocation_metrics_observation") else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind in ("display_mode_observation","display_mode_entry_observation") else 16
+        n=runtime_size if kind in ("arena_highwater_observation","surface_graph_observation") else A.record_size(calls,av_calls,extended=True) if kind=="allocation_observation" else L.METRICS_BYTES if kind in ("memory_timing_observation","allocation_metrics_observation") else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind in ("display_mode_observation","display_mode_entry_observation") else 16
         raw=read(state,n);again=read(state,n)
         if kind=="scanout_observation":
             # Recurring counts can legitimately change. Require AV mode words

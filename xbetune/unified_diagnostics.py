@@ -81,7 +81,7 @@ def build(x,res,*,start=None,protected=None,overlay_entry=None,overlay_calls=())
     except (PatchError,ValueError):calls=[]
     if calls:
         combined=[] if any(v["kind"]=="scanout_observation" for v in parts) else av[:A.MAX_AV]
-        add("allocation_observation",{"allocation_calls":calls,"combined_av_calls":combined},A.record_size(calls,combined),lambda c,d:A.session(x,res,c,d,calls,av_calls=combined,sub=True))
+        add("allocation_observation",{"allocation_calls":calls,"combined_av_calls":combined},A.record_size(calls,combined,extended=True),lambda c,d:A.session(x,res,c,d,calls,av_calls=combined,sub=True))
     try:arenas=R.arena_specs(x,res)[:3]
     except (PatchError,ValueError):arenas=[]
     for spec in arenas:

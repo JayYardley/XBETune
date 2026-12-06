@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=187
+MEMORY_SCAN_REVISION=188
 
 def supported(s):
     h=s.get("hardware",{})
@@ -24,9 +24,10 @@ def revisit(s):
     m=s.get("memory_preparation") or {}
     rows=[r for r in s.get("history",[]) if r.get("key")!="baseline"]
     return bool(rows and s.get("hardware",{}).get("ram_mb")==64 and m and
-                not m.get("heap_recovery_verified") and not m.get("optimization_trials") and
+                not m.get("heap_recovery_verified") and
                 all(r.get("outcome") not in (None,"works") for r in rows) and
-                (s.get("memory_revisit_revision")==MEMORY_SCAN_REVISION or m.get("memory_scan_revision",0)<MEMORY_SCAN_REVISION))
+                (s.get("memory_revisit_revision")==MEMORY_SCAN_REVISION or
+                 (not m.get("optimization_trials") and m.get("memory_scan_revision",0)<MEMORY_SCAN_REVISION)))
 
 def due(s):
     from .qualification import requested
