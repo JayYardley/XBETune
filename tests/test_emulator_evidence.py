@@ -65,3 +65,20 @@ def test_missing_qmp_uses_private_native_capture(tmp_path):
     e.capture(Monitor(),15,native=Pad(),native_folder=private)
     assert len(calls)==1 and len(e.screens)==2
     assert all(v["capture_method"]=="xemu-native-f12" for v in e.screens)
+
+def test_owned_window_is_not_framebuffer_evidence(tmp_path,monkeypatch):
+    e=Evidence(tmp_path,"a"*64,{})
+    private=tmp_path/"native";private.mkdir()
+    class Monitor:
+        def cmd(self,*a):raise ValueError("CommandNotFound")
+    class Pad:
+        def send(self,action):pass
+        def capture_window(self):return Image.new("RGB",(320,240),(50,20,10))
+    import xbetune.emulator_evidence as E
+    ticks=iter((0,2))
+    monkeypatch.setattr(E.time,"monotonic",lambda:next(ticks))
+    assert e.capture(Monitor(),3,native=Pad(),native_folder=private) is None
+    log=tmp_path/"raw.log";log.touch()
+    result=e.finish(log,"xemu",None)
+    assert result["screen_capture_status"]=="window_only"
+    assert result["qmp_capture_errors"] and not result["gameplay_verified"]

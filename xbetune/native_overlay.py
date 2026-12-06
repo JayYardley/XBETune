@@ -67,7 +67,7 @@ def prepare(path,root,*,unified=False,helper=None,progress=lambda t:None,stopped
     if D.metadata(path,selected):raise PatchError("Select an uninstrumented XBE")
     if stopped():raise PatchError("Cancelled")
     report={"schema":SCHEMA,"revision":DEVELOPMENT_REVISION,"title":original.cert.title_name if original.cert else "Unknown title",
-            "source_sha256":original.sha256(),"status":"surface_binding_unverified","native_renderer":"self_contained_i386",
+            "source_sha256":original.sha256(),"unified_requested":bool(unified),"status":"surface_binding_unverified","native_renderer":"self_contained_i386",
             "notes":["Test storage-only first, then the loader-entry candidate. Neither changes the game's visible rendering.",
                      "The loader-entry test requires no graphics symbols or game call-site discovery. AV probes observe mode requests, not framebuffer ownership.",
                      "Presentation self-tests render only into private workspace memory. No HD, FOV or frame-limit changes."]}
@@ -98,8 +98,9 @@ def prepare(path,root,*,unified=False,helper=None,progress=lambda t:None,stopped
         else:
             parts=[("native-renderer","code",max(size,24576) if unified else size),("native-state","data",data_size)]
             try:parent,e,journal=allocate(path,original,parts,helper,stopped=stopped,capacity=65536 if unified else 32768)
-            except PatchError:
+            except PatchError as exc:
                 if not unified or stopped():raise
+                report["unified_workspace_fallback_reason"]=str(exc)[:240]
                 parent,e,journal=allocate(path,original,[("native-renderer","code",size),("native-state","data",data_size)],helper,stopped=stopped)
             loc={v["name"]:v["va"] for v in e["layout"]["components"]}
             cave,state=loc["native-renderer"],loc["native-state"]
@@ -262,8 +263,7 @@ def prepare(path,root,*,unified=False,helper=None,progress=lambda t:None,stopped
         if unified and res is not None:
             from . import unified_diagnostics as U
             try:
-                exact=rebase_analysis(Analyzer(original,learn=False,cancel=stopped).run(),original,parent)
-                trial,code,hooks,parts,blocked=U.build(parent,exact)
+                trial,code,hooks,parts,blocked=U.build(parent,r)
                 export(trial,code,"native-selftest-unified.xbe",hooks[0][0],U.KIND,components=parts)
                 report["unified_components"]=parts;report["unified_blockers"]=blocked
             except (PatchError,ValueError,TypeError,KeyError) as exc:report["unified_blocker"]=str(exc)

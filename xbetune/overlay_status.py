@@ -109,7 +109,7 @@ def attempt(folder,s,packer="",converter="",mode="none",heartbeat=False,*,review
             from .native_overlay import prepare as native
             from pathlib import Path
             parent,_=A.current_manifest(folder,s)
-            result=native(parent,folder,progress=progress,stopped=stopped,helper=helper,analysis_cache=analysis_cache)
+            result=native(parent,folder,unified=True,progress=progress,stopped=stopped,helper=helper,analysis_cache=analysis_cache)
             s["current"]["overlay_status"]["native_diagnostic"]={"directory":Path(result["folder"]).name,"status":result["status"],"controls":len(result.get("controls",[]))}
             s["last_native_overlay_diagnostic"]=dict(s["current"]["overlay_status"]["native_diagnostic"])
         except (PatchError,ScanCancelled,ValueError,RuntimeError,OSError,KeyError) as exc:

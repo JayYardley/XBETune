@@ -963,7 +963,7 @@ class AutomaticWindow(W.QMainWindow):
             label=W.QLabel(tr(status));label.setWordWrap(True)
             layout.addRow(tr(name),label)
         layout.addRow(tr("Optimization trials tested"),W.QLabel(str(v["optimization_trials"])))
-        layout.addRow(tr("Screen capture"),W.QLabel(tr("Image collected" if v["screen_captured"] else "No non-black image recorded")))
+        layout.addRow(tr("Screen capture"),W.QLabel(tr(v["screen_status"])))
         if v["reason"] and v["status"] in ("interrupted","partial","no_observations"):
             reason=WrappingNote(tr("Diagnostic limitation: ")+str(v["reason"]));layout.addRow(reason)
         note=WrappingNote(tr("Emulator evidence collected; no physical RAM savings or HD improvement established. Missing screen capture does not mean the game failed."))
@@ -1279,7 +1279,7 @@ class AutomaticWindow(W.QMainWindow):
     def start_worker(self,action,args,callback):
         if self.busy():return
         self.loading("Running automatic xemu diagnostics" if action=="native_xemu" else "Collecting game measurements" if action=="native_capture" else "Transferring diagnostic patch" if action=="native_deploy" else "Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
-        if action=="native_xemu":self.description.setText(tr("While xemu runs, you can play normally. Navigate menus, load a level, pause, use effects and change areas. Collection ends when observations settle or the bounded window expires. No HD changes yet."))
+        if action=="native_xemu":self.description.setText(tr("While xemu runs, you can play normally. Navigate menus, load a level, pause, use effects and change areas. Automatic collection is bounded. Bring xemu forward to take over gameplay; manual collection stays open until you finish. No HD changes yet."))
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media","qualified_overlay") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
         if action=="native_xemu":self.button("Finish gameplay and retain results",self.finish_diagnostic,True)

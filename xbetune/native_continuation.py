@@ -8,7 +8,7 @@ from .session_log import read_json,append
 from .reports import hashval
 
 ORDER=("unified_observation","memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=184
+SUITE_REVISION=186
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -314,7 +314,7 @@ def record_emulation(folder,s,result):
     verified=bool(row and result.get("environment")=="xemu" and result.get("disc_readback_verified") is True and result.get("source_sha256")==row.get("source_sha256") and result.get("kind")==row.get("kind") and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True)
     # Source SHA in a descriptor is the expanded diagnostic storage parent,
     # not the original game. Keep both identities explicit.
-    if row and result.get("status") not in ("cancelled","unavailable"):
+    if row and result.get("status") not in ("cancelled","unavailable","not_started"):
         trials.append({"candidate_sha256":row["patched_sha256"],"kind":row["kind"],"verified_observation":verified,"result":safe({**result,"original_game_sha256":s.get("source_sha256")})})
     remaining=pending(folder,s,automatic=True)
     if result.get("status") in ("cancelled","unavailable"):

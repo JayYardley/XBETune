@@ -200,7 +200,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
         disc,reused=prepare_disc(work,s,row,packer,converter,progress=progress,stopped=stopped,cache=media_cache,suite=suite)
         if disc is None:return {"status":"unavailable","reason":"Complete game folder or disc image required"}
         if stopped():return {"status":"cancelled"}
-        if stopped():return {"status":"cancelled"}
+        if finish():return {"status":"not_started","user_finished":True,"reason":"Collection finished before next emulator launch","candidate_sha256":row["patched_sha256"],"emulator_launched":False}
         with private_config(firmware,disc,s["hardware"]["ram_mb"],executable=exe,hd_profile=True,stopped=stopped,progress=progress) as config:
             shotdir=work/"native-screens";shotdir.mkdir()
             config.write_text(config.read_text(encoding="utf-8").replace("[general]\n","[general]\nscreenshot_dir = "+json.dumps(str(shotdir))+"\n",1),encoding="utf-8")
@@ -210,6 +210,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1",0));port=listener.getsockname()[1]
             args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none",*unattended_display_args(),"-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
+            if finish():return {"status":"not_started","user_finished":True,"reason":"Collection finished before next emulator launch","candidate_sha256":row["patched_sha256"],"emulator_launched":False}
             progress("Running original-resolution diagnostics in xemu…")
             log=work/"emulator.log"
             try:evidence=Evidence(folder,row["patched_sha256"],profile,exploration=row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation","unified_observation"))
@@ -221,7 +222,9 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                 proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,env=environment())
                 nav=Navigation(enabled=enabled,process=proc,keyboard=True)
                 unified=row["kind"]=="unified_observation"
-                manual=s.get("diagnostic_route")=="xemu_manual"
+                from .sampling_policy import SamplingPolicy
+                policy=SamplingPolicy(s.get("diagnostic_route")=="xemu_manual")
+                manual=policy.manual
                 if nav.pad is not None:
                     seconds=max(seconds,70)
                     progress("Player 1 keyboard ready — play the game yourself" if manual else "Player 1 keyboard exploration enabled (background, no driver)")
@@ -234,12 +237,13 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     if coverage is not None:
                         until=started+MAX_SECONDS;seconds=MIN_SECONDS
                         progress("Unified diagnostics: explore menus, gameplay, pause, effects and level transitions. Automatic coverage remains limited.")
+                    if manual:progress("Manual gameplay: no countdown. Finish gameplay when ready.")
                     hard_deadline=until
                     best=None;count=0;first=None;last_sample=None;next_progress=started+5;runtime_fault=False
                     errors=Counter();identity_reads=0;verified_reads=0;guest_status="unknown"
                     from .surface_sample_consensus import Consensus
                     consensus=Consensus()
-                    while time.monotonic()<until and proc.poll() is None and not stopped() and not finish() and log.stat().st_size<32*1024*1024:
+                    while not policy.expired(time.monotonic(),until) and proc.poll() is None and not stopped() and not finish() and log.stat().st_size<32*1024*1024:
                         try:
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
                                 # Avoid replaying the expensive analyzer before the title starts.
@@ -249,8 +253,13 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                     nav.observe_frame(evidence.capture(monitor,time.monotonic()-started,native=nav.pad if getattr(nav.pad,"name","")=="xemu-keyboard-win32" else None,native_folder=shotdir))
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
                                 identity_reads+=1
-                                if guest_status=="running" and not manual and not getattr(nav.pad,"foreground",lambda:False)():nav.tick(time.monotonic())
-                                obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
+                                foreground=getattr(nav.pad,"foreground",lambda:False)()
+                                if policy.observe(time.monotonic(),foreground,guest_status=="running"):
+                                    manual=True
+                                    if nav.pad is not None:nav.pad.send(None)
+                                    progress("Manual gameplay detected: countdown disabled. Finish gameplay when ready.")
+                                if guest_status=="running" and not manual and not foreground:nav.tick(time.monotonic())
+                                obs=sample(monitor,stopped=lambda:stopped() or policy.expired(time.monotonic(),until) or proc.poll() is not None)
                                 verified_reads+=1
                                 nav.observe(obs.get("input_observation"))
                                 if obs.get("fault_flags"):runtime_fault=True
@@ -265,12 +274,14 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                     if unified or row["kind"]=="surface_graph_observation" or best is None or sample_quality(obs)>=sample_quality(best):best=obs
                         except (OSError,ValueError,KeyError,TypeError) as exc:
                             last=str(exc)[:240];errors[last]+=1
-                        if coverage is not None and coverage.ready(time.monotonic()):break
+                        if coverage is not None and policy.auto_complete(coverage.ready(time.monotonic())):break
                         if time.monotonic()>=next_progress:
                             elapsed=time.monotonic()-started
                             if coverage is not None:
                                 stats=coverage.report(time.monotonic())
                                 progress(f'Unified diagnostics · {stats["observed_components"]}/{stats["planned_components"]} components observed · {int(elapsed)} s · play, pause, use effects and change areas')
+                            elif manual:
+                                progress(f"Manual gameplay · {int(elapsed)} s · {count} useful samples · finish when ready")
                             elif first is None:
                                 progress("Waiting for "+row["kind"].replace("_"," ")+" · "+str(int(elapsed))+" seconds · "+str(verified_reads)+" verified reads")
                             else:
@@ -279,12 +290,12 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                         time.sleep(1.0 if unified else .5)
                     visual=evidence.finish(log,unattended_display_args()[-1],proc.poll()) if evidence is not None else {"screen_capture_status":"unavailable"}
                     progress("Emulator display evidence: "+visual["screen_capture_status"].replace("_"," "))
-                    quality={"user_finished":bool(finish()),"runtime_fault_observed":runtime_fault or bool(coverage and coverage.reset),"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                    quality={"user_finished":bool(finish()),"manual_gameplay":manual,"emulator_launched":True,"runtime_fault_observed":runtime_fault or bool(coverage and coverage.reset),"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
-                        complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
+                        complete=(policy.expired(time.monotonic(),until) or (manual and finish())) and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
                         if coverage is not None:
                             now=time.monotonic()
-                            normal_end=(coverage.ready(now) or coverage.expired(now)) and proc.poll() is None and not runtime_fault and not finish()
+                            normal_end=(manual and finish() or not manual and (coverage.ready(now) or coverage.expired(now)) and not finish()) and proc.poll() is None and not runtime_fault
                             complete=coverage.ready(now) and normal_end and not coverage.reset
                             best["components"]=coverage.results(now,normal_end)
                             best["coverage"]=coverage.report(now)
@@ -293,7 +304,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                         return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"user-directed play requested; gameplay coverage unverified" if manual else "automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
-                    if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last
+                    if not stopped() and policy.expired(time.monotonic(),until):last="Diagnostic sampling window expired. "+last
                     return {**quality,"status":"cancelled" if stopped() else "inconclusive","reason":last,"firmware_profile":profile,"video_profile":video,"physical_hardware_verified":False}
                 finally:
                     nav.close()

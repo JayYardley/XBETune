@@ -66,7 +66,7 @@ def create(path,root,mode,*,helper=None,heartbeat=False,progress=lambda _:None,s
         if any(v in detail.lower() for v in ("xploder","allocator","workspace","reservation","section extent","header capacity","source changed","cancelled")):raise PatchError("Workspace preparation failed: "+detail) from exc
         progress("Drawing path unavailable; preparing independent native diagnostics…")
         from . import native_overlay as N
-        result=N.prepare(path,root,helper=helper,progress=progress,stopped=stopped)
+        result=N.prepare(path,root,unified=True,helper=helper,progress=progress,stopped=stopped)
         result["drawing_path_blocker"]=detail
         result["requested_mode"]=mode
         result["overlay_installed"]=False

@@ -28,6 +28,9 @@ def summary(s):
         total,free,low=(r.get(k) for k in ("total_physical_pages","available_pages","minimum_available_pages"))
         if r.get("memory_sample_valid") is True and all(type(x)==int for x in (total,free,low)) and total==s.get("hardware",{}).get("ram_mb",0)*256 and 0<=low<=free<=total:
             out.update(free_mib=free/256,minimum_mib=low/256,total_mib=total/256);break
-    out["screen_captured"]=any((r.get("visual_evidence") or {}).get("screen_capture_status")=="nonblack_surface_observed" for r in results)
+    visuals=[(v.get("result") or {}).get("visual_evidence") or {} for v in trials]
+    states={v.get("screen_capture_status") for v in visuals}
+    out["screen_captured"]="nonblack_surface_observed" in states
+    out["screen_status"]="Image collected" if out["screen_captured"] else "Emulator window only (not framebuffer proof)" if "window_only" in states else "Captured surface near-black" if "all_near_black" in states else "Capture unavailable — game output unknown"
     out["optimization_trials"]=len((s.get("memory_preparation") or {}).get("optimization_trials") or [])
     return out

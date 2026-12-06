@@ -63,6 +63,17 @@ class WindowsKeyboard:
         if len(found)!=1:raise OSError("No unique owned SDL xemu window")
         return found[0]
 
+    def capture_window(self):
+        # Pillow's HWND-specific capture must be supported; never substitute
+        # a whole-screen capture or infer the game raster from the window.
+        from PIL import ImageGrab
+        hwnd=self.window()
+        try:image=ImageGrab.grab(window=int(hwnd))
+        except (TypeError,OSError) as exc:raise OSError("Owned xemu window capture unavailable") from exc
+        if not self.owned(hwnd):
+            image.close();raise OSError("Emulator window identity changed")
+        return image
+
     def foreground(self):
         hwnd=self.user.GetForegroundWindow()
         return bool(hwnd and self.owned(hwnd))
