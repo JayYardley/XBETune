@@ -22,7 +22,7 @@ class OptionalLedgerUnavailable(PatchError):
 def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
             mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
             width=640,height=480,scale=2,origin_x=16,origin_y=16,
-            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False,mode_controls=False):
+            runner=None,stopped=lambda:False,ini_overlay=False,metric_controls=False,mode_controls=False,unified=False):
     if mode_controls and (not ini_overlay or metric_controls):raise PatchError("Three-mode controls require separate startup ABI")
     if metric_controls and not ini_overlay:raise PatchError("Metric controls need startup INI support")
     if reviewed is not True:raise PatchError("Explicit initialization, presentation ABI and loader review required")
@@ -80,7 +80,10 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
         parts.extend([("ledger-code","code",n),("ledger-data","data",G.SIZE)])
         try:X.shared_plan(parts)
         except PatchError as exc:raise OptionalLedgerUnavailable("Ledger cannot fit shared allocation: "+str(exc)) from exc
-    workspace,layout,journal=X.shared_workspace(src,parts,helper,runner=runner,stopped=stopped)
+    if unified:
+        if not mode_controls or ledger:raise PatchError("Unified overlay requires mode controls without separate ledger")
+        parts.extend([("unified-code","code",16384),("unified-state","data",8192)])
+    workspace,layout,journal=X.shared_workspace(src,parts,helper,runner=runner,stopped=stopped,capacity=65536 if unified else 32768)
     locations={r["name"]:r for r in layout["layout"]["components"]}
     expanded=Xbe(workspace)
     if X.restore(workspace,journal)!=original:raise PatchError("Workspace parent differs")
@@ -116,6 +119,14 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
         L.validate(trial.xbe,{**ledger_review,"mode":"surface_ledger"})
         for r in recs:
             if trial.xbe.read_va(r.va,len(r.new))!=r.new:raise PatchError("Ledger changed overlay bytes")
+    base_overlay=bytes(trial.xbe.data)
+    unified_info=None
+    if unified:
+        from .unified_diagnostics import build
+        from .diagnostic_workspace import rebase_analysis
+        combined,_,hooks,components,blockers=build(expanded,rebase_analysis(res,x,expanded),start=(va("unified-code"),va("unified-state")),protected=trial.xbe,overlay_entry=va("overlay-code"),overlay_calls=[v[0] for v in present_group])
+        trial=combined
+        unified_info={"components":components,"blockers":blockers,"overlay_base_sha256":X.sha(base_overlay),"start":[va("unified-code"),va("unified-state")],"present_calls":[v[0] for v in present_group]}
     final=bytes(trial.xbe.data)
     if (len(final)!=len(workspace) or src.read_bytes()!=original or stopped() or
         trial.xbe.read_va(m["code_va"],m["code_bytes"])!=rx.read_va(m["code_va"],m["code_bytes"]) or
@@ -126,7 +137,8 @@ def compose(path,*,relative_xbe,ini_name,source_sha256,init_call,
        "shared_workspace":layout,"combined_overlay":True,"guest_verified":False}
     evidence={"schema":"xbetune-reviewed-composition-v1","source_sha256":source_sha256,
               "storage_sha256":X.sha(workspace),"runtime_only_sha256":X.sha(runtime),
-              "patched_sha256":X.sha(final),"mapped_bytes":32768,"guest_verified":False,
+              "patched_sha256":X.sha(final),"mapped_bytes":len(workspace)-len(original),"guest_verified":False,
+              **({"unified":unified_info} if unified_info else {}),
               "heartbeat":heartbeat,"mode":mode,"workspace_journal":journal,
               **({"ini_overlay_control":True,"overlay_gate_va":m["overlay_enabled_va"]} if ini_overlay else {}),
               **({"overlay_metrics_va":m["overlay_metrics_va"]} if metric_controls else {}),
@@ -161,7 +173,7 @@ def initialization_candidate(x,res):
 
 def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=None,reviewed=False,
                     relative_xbe=None,ini_name="xbetune.ini",hardware=None,progress=lambda t:None,
-                    stopped=lambda:False,runner=None,ini_overlay=False,metric_controls=False,mode_controls=False):
+                    stopped=lambda:False,runner=None,ini_overlay=False,metric_controls=False,mode_controls=False,unified=False):
     """Separate portable research bundle with source, storage-only,
     runtime-only and combined controls. Never replace an active clean test.
     Each runtime-bearing control has its own manifest and INI."""
@@ -178,13 +190,13 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
     init_call=initialization_candidate(x,res)
     width,height=dimensions(x,res)
     if stopped():raise PatchError("Cancelled")
-    progress("Preparing shared 32 KiB diagnostic controls…")
+    progress("Preparing shared diagnostic controls…")
     from .compact_overlay import COMPACT_GEOMETRY
     ox,oy,scale=COMPACT_GEOMETRY
     def build_selected(with_ledger):
         return compose(src,relative_xbe=relative_xbe,ini_name=ini_name,
             source_sha256=x.sha256(),init_call=init_call,mode=mode,heartbeat=heartbeat,ledger=with_ledger,helper=helper,
-            reviewed=True,width=width,height=height,scale=scale,origin_x=ox,origin_y=oy,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls)
+            reviewed=True,width=width,height=height,scale=scale,origin_x=ox,origin_y=oy,runner=runner,stopped=stopped,ini_overlay=ini_overlay,metric_controls=metric_controls,mode_controls=mode_controls,unified=unified)
     ledger_note=None
     try:final,m,e,storage,runtime=build_selected(ledger)
     except OptionalLedgerUnavailable as exc:
@@ -244,6 +256,6 @@ def export_reviewed(path,out,*,mode="basic",heartbeat=False,ledger=False,helper=
             shutil.rmtree(out);raise
     return {"schema":"xbetune-shared-diagnostics-export-v1","output_directory":str(out),"transfer_directory":str(out/"copy-to-xbox"),
             "source_sha256":e["source_sha256"],"patched_sha256":e["patched_sha256"],
-            "mapped_bytes":32768,"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
+            "mapped_bytes":e["mapped_bytes"],"unified":e.get("unified"),"mode":mode,"heartbeat":heartbeat,"ledger":ledger,"guest_verified":False,
             "ledger_unavailable_reason":ledger_note,"ini_overlay_control":ini_overlay,"metric_controls":metric_controls,"mode_controls":mode_controls,
             "controls":["clean","storage-only","runtime-only","combined"]}

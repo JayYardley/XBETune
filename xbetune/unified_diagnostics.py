@@ -14,11 +14,12 @@ KIND="unified_observation"
 def align(n):return (n+15)&~15
 def overlaps(a,b):return a.va<b.va+len(b.new) and b.va<a.va+len(a.new)
 
-def build(x,res):
+def build(x,res,*,start=None,protected=None,overlay_entry=None,overlay_calls=()):
     pair=reservation(x)
     if not pair or res.xbe.sha256()!=x.sha256():raise PatchError("Unified workspace identity differs")
     code0,state0=pair[0].vaddr,pair[1].vaddr
-    c,d=code0,state0;parts=[];recipes=[];links=[];blocked=[]
+    c,d=start or (code0,state0);parts=[];recipes=[];links=[];blocked=[]
+    if not fits(pair,c,d,1,1):raise PatchError("Invalid unified component start")
     def add(kind,meta,n,fn,*,chain=None):
         nonlocal c,d
         try:
@@ -26,6 +27,16 @@ def build(x,res):
             if not fits(pair,c,d,len(code),n):raise PatchError("Unified workspace exhausted")
             recs=[a["recipe"] for a in trial.applied.values() if a["recipe"].category!="section integrity"]
             prev=set()
+            if overlay_entry is not None and kind=="memory_timing_observation":
+                effective=L.telemetry_imports(x,res)[0] if meta["added_imports"] else x
+                code=L.payload(c,d,overlay_entry,L.slots(effective),metrics_only=True,runtime_resolve=meta["runtime_resolve"])
+                recs=[replace(r,new=code) if r.va==c else r for r in recs]
+            elif overlay_entry is not None and kind=="scanout_observation" and chain is None:
+                first=B.av_payload(c,d,B.av_site(x,meta["av_calls"][0])[1])
+                code=first+bytes(S.WRAP-len(first))+S.present_blob(c+S.WRAP,d,overlay_entry)
+                recs=[replace(r,new=code) if r.va==c else r for r in recs]
+            if not fits(pair,c,d,len(code),n):raise PatchError("Unified chained region exhausted")
+            if protected is not None and any(r.va not in overlay_calls and protected.read_va(r.va,len(r.expected))!=r.expected for r in recs):raise PatchError("Component conflicts with existing INI or overlay hook")
             if chain is not None:
                 # Both wrappers restore flags/GPRs and tail-jump. Execute
                 # scanout, then metrics, then the original callee once.
@@ -54,6 +65,7 @@ def build(x,res):
     except PatchError:present=[]
     try:av=[v[0] for v in B.av_sites(x,res)]
     except PatchError:av=[]
+    if overlay_entry is not None and tuple(present)!=tuple(overlay_calls):raise PatchError("Overlay presentation group differs")
     if present:
         ext=False;resolve=False
         try:effective,_=L.telemetry_imports(x,res);ext=effective.kernel_imports!=x.kernel_imports
@@ -87,16 +99,16 @@ def build(x,res):
             storage_check(x,res,c,len(code),exec=True);storage_check(x,res,d,I.SIZE,write=True)
             recs=[Recipe("unified-input-code","Observe controller input",c,bytes(len(code)),code,category="diagnostics")]
             recs.extend(Recipe(f"unified-input-{i}","Observe controller poll",v,x.read_va(v,len(b)),b,category="diagnostics") for i,(v,b) in enumerate(hooks))
-            if any(overlaps(r,q) for r in recs for q in recipes):raise PatchError("Input hook overlaps")
+            if any(overlaps(r,q) for r in recs for q in recipes) or (protected is not None and any(protected.read_va(r.va,len(r.expected))!=r.expected for r in recs)):raise PatchError("Input hook overlaps")
             recipes.extend(recs);links.extend(hooks)
             parts.append({"kind":"input_observation","code_va":c,"code_bytes":len(code),"state_va":d,"state_bytes":I.SIZE,"input_sites":inputs,"poll_only":True});c=align(c+len(code))
         except (PatchError,ValueError) as exc:blocked.append({"kind":"input_observation","reason":str(exc)})
     if len([v for v in parts if v["kind"]!="input_observation"])<2:raise PatchError("Fewer than two independent diagnostic components")
-    session=checked_session(x,recipes)
+    session=checked_session(x,recipes) if protected is None else checked_session(protected,[replace(r,expected=protected.read_va(r.va,len(r.new))) if r.va in overlay_calls else r for r in recipes])
     from .xbe import Xbe
     parsed=Xbe(session.xbe.data)
     if parsed.thunk_addr!=x.thunk_addr:raise PatchError("Unified thunk moved")
-    return session,session.xbe.read_va(code0,c-code0),links,parts,blocked
+    return session,session.xbe.read_va((start or (code0,state0))[0],c-(start or (code0,state0))[0]),links,parts,blocked
 
 def decode(x,parts,read,*,coherent=None):
     results=[];errors=[];input_result=None

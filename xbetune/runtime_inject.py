@@ -115,13 +115,13 @@ def build(xbe,analysis,*,path,ini_name,call_va,cave_va,reviewed=False,source=Non
     if workspace_journal is not None:
         # Preserve the original identity when an independently verified
         # Xploder workspace was allocated before this reviewed injection.
-        from .xploder_adapter import restore as undo,validate,WORKSPACE_SECTION_BYTES
+        from .xploder_adapter import restore as undo,validate,WORKSPACE_SECTION_BYTES,WORKSPACE_BYTES
         if not standard_debug or any((extend_kernel,relocate_headers,import_review is not None,data_header is not None,timing_va is not None)) or cave_va is None or data_va is None:
             raise PatchError("Shared workspace requires separate reviewed passive code and data placements")
         original=Xbe(undo(bytes(xbe.data),workspace_journal));validate(xbe)
-        if (len(xbe.data)-len(original.data)!=WORKSPACE_SECTION_BYTES or xbe.num_sections!=original.num_sections+2
+        if (len(xbe.data)-len(original.data) not in (WORKSPACE_SECTION_BYTES,WORKSPACE_BYTES) or xbe.num_sections!=original.num_sections+2
             or [(v.name,v.flags) for v in xbe.sections[-2:]]!=[(".xbtcod",6),(".xbtdat",3)]
-            or sum(v.vsize for v in xbe.sections[-2:])!=WORKSPACE_SECTION_BYTES
+            or sum(v.vsize for v in xbe.sections[-2:])!=len(xbe.data)-len(original.data)
             or xbe.section_of_va(cave_va)!=xbe.sections[-2] or xbe.section_of_va(data_va)!=xbe.sections[-1]):
             raise PatchError("Shared workspace mapping differs")
         if any(xbe.section_bytes(v)!=original.section_bytes(w) for v,w in zip(xbe.sections,original.sections)):

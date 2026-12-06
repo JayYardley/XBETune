@@ -143,7 +143,14 @@ class PipelineWorker(C.QThread):
                 from .patch_config import choose_name
                 from .hardware_config import scoped_values
                 def export(path,relative,ini_name):
-                    return export_reviewed(path,out,mode=mode,heartbeat=True,helper=str(settings().value("xploder_path","")),reviewed=True,relative_xbe=relative,ini_name=ini_name,hardware=scoped_values(None,relative,P.digest(path),session["hardware"]),ini_overlay=True,mode_controls=True,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                    kw=dict(mode=mode,heartbeat=True,helper=str(settings().value("xploder_path","")),reviewed=True,relative_xbe=relative,ini_name=ini_name,hardware=scoped_values(None,relative,P.digest(path),session["hardware"]),ini_overlay=True,mode_controls=True,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                    if choice=="original" and session.get("diagnostic_route")=="hardware":
+                        from .patch import PatchError
+                        try:return export_reviewed(path,out,unified=True,**kw)
+                        except (PatchError,ValueError) as exc:
+                            if self.isInterruptionRequested() or out.exists():raise
+                            self.progress.emit("Combined instrumentation unavailable; preserving overlay + INI fallback: "+str(exc))
+                    return export_reviewed(path,out,**kw)
                 if choice=="current":
                     path,meta=P.current_manifest(folder,session)
                     c=session["current"];relative=c.get("configuration_path") or "default.xbe"
