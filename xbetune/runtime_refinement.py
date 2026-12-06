@@ -217,7 +217,8 @@ def has_working_arena(s):
 
 def compose_working_arena(x,res,s,candidates):
     from .reports import plan_hash
-    good={v.get("plan_sha256") for v in (s.get("memory_preparation") or {}).get("optimization_trials",[]) if v.get("outcome")=="works"}
+    from .refinement_policy import working_hashes
+    good=working_hashes(s)
     if not good:return []
     from .quality_selection import hypothesis
     quality={"native_mode":0,"native_composite":0,"unclassified":1,"hybrid":2,"enhanced_internal_scaled":3,"scale_factor_experiment":4,"scaled_output":5}

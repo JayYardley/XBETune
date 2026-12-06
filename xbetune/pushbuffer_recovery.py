@@ -113,7 +113,8 @@ def split(x,res,experiment):
 def compose(x,res,s,hd):
     from .reports import plan_hash
     from .test_lab import preflight
-    good={v.get("plan_sha256") for v in (s.get("memory_preparation") or {}).get("optimization_trials",[]) if v.get("outcome")=="works"}
+    from .refinement_policy import working_hashes
+    good=working_hashes(s)
     if not good:return []
     out=[]
     for mem in candidates(x,res):

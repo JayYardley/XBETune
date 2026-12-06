@@ -477,14 +477,16 @@ def select_next(candidates,s,diagnosis=None):
     from .prehd_optimization import hd_preferences
     preferred,rejected=hd_preferences(s)
     from .research_patch import weak_automatic_candidate
-    pending=[c for c in candidates if c.key not in tried and c.key not in rejected and allowed(c,s) and not weak_automatic_candidate(c)]
+    from . import refinement_policy as RP
+    pending=[c for c in candidates if c.key not in tried and c.key not in rejected and allowed(c,s) and not weak_automatic_candidate(c) and not RP.rejection(c,s)]
+    retained=RP.retained_parent(candidates,s)
     last=history[-1] if history else None
     if last and last["outcome"] in ("works","no_improvement") and last["stage"] in ("projection","surfaces","display"):
         stages=["display","surfaces","projection"]
         pending=[c for c in pending if c.kind=="generated" and c.stage in stages and stages.index(c.stage)>stages.index(last["stage"])]
         if not pending:
             if last["outcome"]=="works":return None,"complete","The last test passed. No further linked improvement is available; native resolution is not independently verified."
-            pending=[c for c in candidates if c.key not in tried and c.key not in rejected and c.stage.startswith("research-") and allowed(c,s) and not weak_automatic_candidate(c)]
+            pending=[c for c in candidates if c.key not in tried and c.key not in rejected and c.stage.startswith("research-") and allowed(c,s) and not weak_automatic_candidate(c) and not RP.rejection(c,s)]
     elif last and last["outcome"]=="works":
         return None,"complete","The diagnostic variant passed your test. Keep it for further gameplay checks; it may not be a complete HD patch."
     if not pending:return None,"exhausted" if history else "blocked","No further structurally valid experiment could be generated. Your reports include the recognition results for developer investigation."
@@ -540,7 +542,12 @@ def select_next(candidates,s,diagnosis=None):
         if not pending:return None,"exhausted","The tested patch failed and no further isolated or memory-reduced experiment is available."
     if not pending:return None,"exhausted" if history else "blocked","No additional eligible isolated experiment is available."
     from .quality_selection import fallback_tier
-    return max(pending,key=lambda c:(-fallback_tier(c),priority(c))),"test",""
+    # A useful prior edit is a preference, not a hard dependency. Keep the
+    # diagnostic/quality tier ahead of retention so rollback remains possible.
+    def ranked(c):
+        rank=priority(c)
+        return (-fallback_tier(c),rank[0],RP.retention(c,retained),rank[1:])
+    return max(pending,key=ranked),"test",""
 
 def set_scaled_fallback(folder,s,enabled):
     """Explicit per-session opt-in; never change an awaiting test."""
@@ -666,13 +673,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             atomic(folder/"memory-preparation.json",s["memory_preparation"])
         target_record["planning"]=[{"key":c.key,"stage":c.stage,"kind":c.kind,"title":c.title,"score":c.score} for c in candidates[:512]]
         E.save(folder,target_record)
-        # After a working display test, retain its changes when recovering a later failure.
-        good=next((h for h in reversed(s["history"]) if h["key"].startswith("plan:") and h["outcome"]=="works"),None)
-        if good and s["history"][-1]["outcome"]!="works" and not s["history"][-1]["stage"].startswith("research-"):
-            previous=next((c for c in candidates if c.key==good["key"]),None)
-            if previous:
-                required={(v.va,v.expected,v.new) for v in previous.value.recipes}
-                candidates=[c for c in candidates if c.kind!="generated" or required.issubset({(v.va,v.expected,v.new) for v in c.value.recipes})]
+        # A prior working result is a preference in select_next, not a
+        # mandatory subset: a later transition may require reverting one edit.
         from .failure_diagnosis import session_diagnosis
         diagnosis=session_diagnosis(s,evidence)
         candidate,phase,message=select_next(candidates,s,diagnosis)
@@ -683,7 +685,10 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 reason="Unlinked dimension arguments or zero supporting presentation fields; retain as research lead, not automatic HD test."
                 blocked.append(rejected.title+": "+reason)
                 append(folder,"candidate_rejected",candidate=plan(rejected),reason=reason)
-        append(folder,"candidate_selection",diagnosis=diagnosis,available_count=len(candidates),selected=plan(candidate) if candidate else None,phase=phase,reason=message)
+        from .refinement_policy import audit
+        refinement=audit(candidates,s,candidate)
+        atomic(folder/"refinement-selection.json",refinement)
+        append(folder,"candidate_selection",diagnosis=diagnosis,available_count=len(candidates),selected=plan(candidate) if candidate else None,phase=phase,reason=message,refinement=refinement)
         # Do not ask users to test a byte-identical output twice. Failed writer
         # validation is a candidate rejection, not a gameplay observation.
         from .patch import PatchError
@@ -700,6 +705,16 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                     meta=json.loads(Path(str(out)+".xbetune-lab.json").read_text(encoding="utf-8"))
                 if meta["patched_sha256"] in ({s["source_sha256"]}|{h["sha256"] for h in s["history"]}):raise PatchError("Output duplicates an earlier test or the original")
                 E.note_candidate(folder,target_record,meta,candidate.key)
+                # Verified binary-only patch is optional: an invalid section
+                # digest or unsupported reference format must not block testing.
+                from .jmp_export import export as export_jmp
+                try:
+                    patch_path=directory/"default.JMP"
+                    jmp_info=export_jmp(xbe, __import__("xbetune.xbe",fromlist=["Xbe"]).Xbe(out.read_bytes()), patch_path,
+                        recipes=getattr(candidate.value,"recipes",()),author=meta.get("author","XBETune"))
+                    atomic(directory/"jmp-export.json",jmp_info)
+                except (OSError,ValueError,PatchError) as exc:
+                    append(folder,"jmp_export_unavailable",reason=str(exc)[:240])
                 config_path=inventory["members"][0]["path"]
                 configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name,hardware=s["hardware"])
                 debug_coverage=E.note_debug_coverage(folder,target_record,meta,ini_name)

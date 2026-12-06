@@ -184,9 +184,12 @@ def record(folder,s,report_dir,meta,obs):
     return r
 
 def hd_preferences(s):
-    rows=(s.get("memory_preparation") or {}).get("optimization_trials",[])
-    good={h for t in rows if t.get("outcome")=="works" for h in t.get("matching_hd_plans",[]) if R.hashval(h)}
-    bad={h for t in rows if t.get("outcome")!="works" for h in t.get("matching_hd_plans",[]) if R.hashval(h)}
+    from .refinement_policy import trials
+    from .memory_trial_policy import retained_working
+    rows=trials(s)
+    retained=retained_working(rows)
+    good={h for t in retained for h in t.get("matching_hd_plans",[]) if R.hashval(h)}
+    bad={h for t in rows if t not in retained for h in t.get("matching_hd_plans",[]) if R.hashval(h)}
     return {"plan:"+h for h in good},{"plan:"+h for h in bad-good}
 
 

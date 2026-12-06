@@ -573,6 +573,11 @@ def cmd_gui(a):
     main(a.kb or default_kb_path(), a.xbe)
 
 
+def cmd_jmp_export(a):
+    from .jmp_export import export
+    from .xbe import Xbe
+    print(json.dumps(export(Xbe.load(a.xbe),Xbe.load(a.patched),a.out,mode=a.mode,padding=a.padding,author=a.author),indent=2))
+
 def build_parser():
     p = argparse.ArgumentParser(prog="xbetune", description=f"xbetune {__version__} - Xbox XBE video analysis & patching workbench")
     p.add_argument("--kb", default=None, help="knowledge base file (default: $XBETUNE_KB, ./xbetune-kb.json, else ~/.xbetune/xbetune-kb.json)")
@@ -593,6 +598,10 @@ def build_parser():
     s.add_argument("--match", metavar="GAME.XBE", help="list matching patches without applying them")
     s.set_defaults(fn=cmd_catalog)
     add("info", cmd_info)
+    s = add("jmp-export",cmd_jmp_export,help="export verified binary-only JMP including APPEND")
+    s.add_argument("patched");s.add_argument("--out",required=True)
+    s.add_argument("--mode",choices=("offset","search"),default="offset")
+    s.add_argument("--padding",type=int,default=10);s.add_argument("--author",default="XBETune")
     s = add("pair-study",cmd_pair_study,help="read-only same-layout stock/candidate XBE or IPS comparison")
     s.add_argument("candidate");s.add_argument("--report");s.add_argument("--mode-table-va",type=lambda v:int(v,0));s.add_argument("--mode-table-count",type=int)
     s = add("case-study", cmd_case_study, help="analyse a JMP against a clean XBE and optional INI (read-only)")
