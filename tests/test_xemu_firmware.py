@@ -41,3 +41,55 @@ class FirmwareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_private_hd_eeprom_copy(tmp_path):
+    import struct
+    from xbetune.xemu_eeprom import checksum,video_profile
+    raw=bytearray(256)
+    raw[:48]=bytes(range(48))
+    struct.pack_into("<I",raw,0x58,0x00400100)
+    struct.pack_into("<I",raw,0x94,0x00040001)
+    struct.pack_into("<I",raw,0x30,checksum(raw[0x34:0x60]))
+    struct.pack_into("<I",raw,0x60,checksum(raw[0x64:0xc0]))
+    paths=[tmp_path/n for n in ("boot","flash","hdd","eeprom")]
+    for p,size in zip(paths,(512,262144,32)):p.write_bytes(bytes(size))
+    paths[3].write_bytes(raw)
+    with private_config(Firmware(*(str(p) for p in paths)),tmp_path/"test.iso",64,hd_profile=True) as cfg:
+        out=(cfg.parent/"eeprom.bin").read_bytes()
+        profile=video_profile(out)
+        assert profile["720p"] and profile["480p"] and not profile["1080i"]
+        assert out[:0x60]==raw[:0x60] and out[0x98:]==raw[0x98:]
+        assert struct.unpack_from("<I",out,0x94)[0]==0x000a0001
+    assert paths[3].read_bytes()==raw
+
+def test_eeprom_invalid_and_pal_rejected():
+    import struct,pytest
+    from xbetune.xemu_eeprom import checksum,enable_hd
+    raw=bytearray(256)
+    with pytest.raises(ValueError,match="checksum"):enable_hd(raw)
+    struct.pack_into("<I",raw,0x58,0x00800300)
+    struct.pack_into("<I",raw,0x30,checksum(raw[0x34:0x60]))
+    struct.pack_into("<I",raw,0x60,checksum(raw[0x64:0xc0]))
+    with pytest.raises(ValueError,match="NTSC"):enable_hd(raw)
+
+def test_auto_eeprom_generation_precedes_configuration(tmp_path,monkeypatch):
+    import struct
+    from xbetune import xemu_eeprom as E
+    ee=tmp_path/"eeprom.bin";cfg=tmp_path/"xemu.toml";cfg.touch()
+    raw=bytearray(256)
+    struct.pack_into("<I",raw,0x58,0x00400100)
+    struct.pack_into("<I",raw,0x30,E.checksum(raw[0x34:0x60]))
+    struct.pack_into("<I",raw,0x60,E.checksum(raw[0x64:0xc0]))
+    class Fake:
+        returncode=None
+        def __init__(self,args,**kw):
+            assert "-S" in args and "-snapshot" in args and "-nic" in args
+            ee.write_bytes(raw)
+        def poll(self):return self.returncode
+        def terminate(self):self.returncode=0
+        def wait(self,timeout):return self.returncode
+    monkeypatch.setattr(E.subprocess,"Popen",Fake)
+    profile=E.prepare_private(ee,cfg,tmp_path/"xemu.exe")
+    assert profile["source"]=="xemu_generated" and profile["720p"]
+    assert E.video_profile(ee.read_bytes())["720p"]

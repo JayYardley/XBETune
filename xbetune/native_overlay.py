@@ -221,8 +221,8 @@ def decode(raw):
             "visible_pixels_verified":False}
 
 
-def capture(descriptor,monitor,*,stopped=lambda:False):
-    """Read only the known self-test words after exact local/live replay."""
+def prepare_capture(descriptor,*,stopped=lambda:False):
+    """Reconstruct and verify the diagnostic locally once, before starting the guest."""
     from .xbe import Xbe
     from .xbdm_reader import DebugError
     from datetime import datetime,timezone
@@ -278,49 +278,57 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         session=checked_session(parent,recs)
     else:raise DebugError("Unknown native qualification kind")
     if len(code)!=m.get("code_bytes") or len(code)>pair[0].raw_size or session.xbe.sha256()!=candidate.sha256():raise DebugError("Native candidate reconstruction differs")
-    running=monitor.running_image()
-    # Deployment can rename the candidate to default.xbe. Compare bytes
-    # rather than requiring the local descriptive filename.
-    if monitor.hash_running_xbe(running,local.stat().st_size,stopped=stopped)!=candidate.sha256():raise DebugError("Running executable disk identity differs")
-    regions=monitor.readable_regions()
-    def read(va,n):
-        return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
-    def verify():
-        if stopped():raise DebugError("Cancelled")
-        if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-        if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
-    verify()
-    n=A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind=="memory_timing_observation" else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
-    raw=read(state,n);again=read(state,n)
-    if kind=="scanout_observation":
-        # Recurring counts can legitimately change. Require AV mode words
-        # and the scanout sample's address/flags to remain stable.
-        if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
-    elif kind=="memory_timing_observation":
-        # Frame-history words can change on each presentation. Compare only the
-        # published update generation, rate/memory sample and both lock words.
-        for attempt in range(4):
-            if raw[24:28]==again[24:28] and raw[36:52]==again[36:52] and raw[156:]==again[156:] and not struct.unpack_from("<I",raw,4)[0] and not struct.unpack_from("<I",again,4)[0]:break
+    def sample(monitor,*,stopped=lambda:False):
+        running=monitor.running_image()
+        # Deployment can rename the candidate to default.xbe. Compare bytes
+        # rather than requiring the local descriptive filename.
+        if monitor.hash_running_xbe(running,local.stat().st_size,stopped=stopped)!=candidate.sha256():raise DebugError("Running executable disk identity differs")
+        regions=monitor.readable_regions()
+        def read(va,n):
+            return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
+        def verify():
             if stopped():raise DebugError("Cancelled")
-            raw=read(state,n);again=read(state,n)
-        else:raise DebugError("Headless telemetry changing; read again")
-    elif kind=="private_live_panel":
-        # Published metrics may change between refreshes; accept only a
-        # coherent unlocked pair with identical update and memory values.
-        if raw[24:28]!=again[24:28] or raw[68:84]!=again[68:84] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Native panel updating; read again")
-    elif kind!="allocation_observation" and raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
-    if kind=="loader_entry":
-        count=struct.unpack_from("<I",again)[0]
-        result={"bootstrap_entries":count,"bootstrap_execution_observed":True if count else None,"visible_pixels_verified":False}
-    elif kind=="display_mode_observation":result=B.decode_av(again)
-    elif kind=="scanout_observation":
-        from . import native_backend_policy as P
-        result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)
-    elif kind=="allocation_observation":result=A.decode(parent,calls,raw,again,av_calls=av_calls)
-    elif kind=="memory_timing_observation":result=L.decode_metrics(again)
-    elif kind=="private_live_panel":result=L.decode(again)
-    else:result=decode(again)
-    result["kind"]=kind;verify()
-    return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
-            "source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),
-            "running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
+            if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
+            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+        verify()
+        n=A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind=="memory_timing_observation" else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
+        raw=read(state,n);again=read(state,n)
+        if kind=="scanout_observation":
+            # Recurring counts can legitimately change. Require AV mode words
+            # and the scanout sample's address/flags to remain stable.
+            if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
+        elif kind=="memory_timing_observation":
+            # Frame-history words can change on each presentation. Compare only the
+            # published update generation, rate/memory sample and both lock words.
+            for attempt in range(4):
+                if raw[24:28]==again[24:28] and raw[36:52]==again[36:52] and raw[156:]==again[156:] and not struct.unpack_from("<I",raw,4)[0] and not struct.unpack_from("<I",again,4)[0]:break
+                if stopped():raise DebugError("Cancelled")
+                raw=read(state,n);again=read(state,n)
+            else:raise DebugError("Headless telemetry changing; read again")
+        elif kind=="private_live_panel":
+            # Published metrics may change between refreshes; accept only a
+            # coherent unlocked pair with identical update and memory values.
+            if raw[24:28]!=again[24:28] or raw[68:84]!=again[68:84] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Native panel updating; read again")
+        elif kind!="allocation_observation" and raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
+        if kind=="loader_entry":
+            count=struct.unpack_from("<I",again)[0]
+            result={"bootstrap_entries":count,"bootstrap_execution_observed":True if count else None,"visible_pixels_verified":False}
+        elif kind=="display_mode_observation":result=B.decode_av(again)
+        elif kind=="scanout_observation":
+            from . import native_backend_policy as P
+            result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)
+        elif kind=="allocation_observation":result=A.decode(parent,calls,raw,again,av_calls=av_calls)
+        elif kind=="memory_timing_observation":result=L.decode_metrics(again)
+        elif kind=="private_live_panel":result=L.decode(again)
+        else:result=decode(again)
+        result["kind"]=kind;verify()
+        return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
+                "source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),
+                "running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
+
+    return sample
+
+
+def capture(descriptor,monitor,*,stopped=lambda:False):
+    """Read only the known self-test words after exact local/live replay."""
+    return prepare_capture(descriptor,stopped=stopped)(monitor,stopped=stopped)

@@ -93,7 +93,7 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
     except (ValueError,OSError) as exc:raise XemuTraceError(str(exc)) from exc
     from contextlib import nullcontext
     from .xemu_firmware import private_config
-    with tempfile.TemporaryDirectory(prefix='xbetune-xemu-') as work, (private_config(firmware, disc, ram_mb) if firmware is not None else nullcontext()) as config:
+    with tempfile.TemporaryDirectory(prefix='xbetune-xemu-') as work, (private_config(firmware, disc, ram_mb, executable=exe, hd_profile=target==(1280,720)) if firmware is not None else nullcontext()) as config:
         event_file=Path(work)/'gpu-events.txt'
         event_file.write_text('\n'.join(_EVENTS)+'\n',encoding='utf-8')
         log_file=Path(work)/'xemu.log'

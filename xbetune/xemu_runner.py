@@ -26,7 +26,7 @@ def config_text(mcpx,bios,hdd,eeprom,dvd=None,ram_mb=64):
     if dvd is not None:values["dvd_path"]=dvd
     # A first-run welcome screen pauses an otherwise fully configured
     # guest in xemu 0.8.139. The user cannot dismiss it headlessly.
-    return '[general]\nshow_welcome = false\n[general.updates]\ncheck = false\n[sys]\nmem_limit = "'+str(ram_mb)+'"\n[sys.files]\n'+"".join(k+" = "+json.dumps(str(v),ensure_ascii=False)+"\n" for k,v in values.items())
+    return '[general]\nshow_welcome = false\n[general.updates]\ncheck = false\n[sys]\nmem_limit = "'+str(ram_mb)+'"\navpack = "hdtv"\n[display.quality]\nsurface_scale = 1\n[sys.files]\n'+"".join(k+" = "+json.dumps(str(v),ensure_ascii=False)+"\n" for k,v in values.items())
 
 def query_status(address):
     """Bounded, read-only QMP query; does not resume paused guest."""

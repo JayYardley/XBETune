@@ -49,7 +49,7 @@ class Firmware:
 
 
 @contextmanager
-def private_config(firmware, disc, ram=64):
+def private_config(firmware, disc, ram=64, *, executable=None, hd_profile=False, stopped=lambda:False, progress=lambda _:None):
     """Disposable config/firmware/EEPROM; HDD protected by the caller's -snapshot."""
     profile = firmware.validated()
     with tempfile.TemporaryDirectory(prefix="xbetune-firmware-") as folder:
@@ -62,6 +62,9 @@ def private_config(firmware, disc, ram=64):
         config = root/"xemu.toml"
         config.write_text(config_text(boot, flash, profile.hdd, ee, disc, ram)
                           + "\n[net]\nenable = false\n", encoding="utf-8")
+        if hd_profile:
+            from .xemu_eeprom import prepare_private
+            prepare_private(ee,config,executable,stopped=stopped,progress=progress)
         yield config
 
 
@@ -72,7 +75,7 @@ def launch_private(executable, disc, firmware, ram=64):
         raise ValueError("Select an existing xemu executable and ISO/XISO.")
     # Hold the context until xemu exits. A non-daemon waiter prevents premature
     # deletion of the configuration/firmware if the GUI exits first.
-    context = private_config(firmware, image, ram)
+    context = private_config(firmware, image, ram, executable=exe, hd_profile=True)
     config = context.__enter__()
     try:
         process = subprocess.Popen([str(exe), "-config_path", str(config),

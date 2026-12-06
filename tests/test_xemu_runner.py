@@ -9,6 +9,8 @@ def test_config_isolated_paths():
     assert data["general"]["show_welcome"] is False
     assert data["general"]["updates"]["check"] is False
     assert data["sys"]["mem_limit"]=="64"
+    assert data["sys"]["avpack"]=="hdtv"
+    assert data["display"]["quality"]["surface_scale"]==1
     data=tomllib.loads(R.config_text("a","b","c","d","game.iso",128))
     assert data["sys"]["files"]["dvd_path"]=="game.iso"
     assert data["sys"]["mem_limit"]=="128"

@@ -67,7 +67,7 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
     from .native_continuation import selected
     from .auto_pipeline import source_game,checked_source
     from .bridge_xemu import build_test_xiso
-    from .native_overlay import capture
+    from .native_overlay import prepare_capture
     from .xemu_firmware import private_config
     row=selected(folder,s)
     if not exe or not packer:return {"status":"unavailable","reason":"xemu or XISO tool not configured"}
@@ -86,7 +86,13 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
             result=build_test_xiso(media,row["path"],disc,packer,manifest_path=manifest,progress=status,baseline_confirmed=True)
             if not result.get("xbe_readback_verified"):raise DebugError("Diagnostic disc readback failed")
         if stopped():return {"status":"cancelled"}
-        with private_config(firmware,disc,s["hardware"]["ram_mb"]) as config:
+        progress("Validating diagnostic code before starting xemu…")
+        sample=prepare_capture(str(row["path"])+".xbetune-native.json",stopped=stopped)
+        if stopped():return {"status":"cancelled"}
+        with private_config(firmware,disc,s["hardware"]["ram_mb"],executable=exe,hd_profile=True,stopped=stopped,progress=progress) as config:
+            from .xemu_eeprom import video_profile
+            video=video_profile((config.parent/"eeprom.bin").read_bytes())
+            video.update(avpack="hdtv",surface_scale=1)
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1",0));port=listener.getsockname()[1]
             args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none","-display","none","-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
@@ -101,15 +107,16 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
                                 # Avoid replaying the expensive analyzer before the title starts.
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
-                                obs=capture(str(row["path"])+".xbetune-native.json",monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
+                                obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 if useful(obs):
                                     obs.pop("running_disk_identity_verified",None)
-                                    return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
+                                    return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
                         except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
                         time.sleep(.5)
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
-                    return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"physical_hardware_verified":False}
+                    if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last
+                    return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"video_profile":video,"physical_hardware_verified":False}
                 finally:
                     if proc.poll() is None:
                         proc.terminate()

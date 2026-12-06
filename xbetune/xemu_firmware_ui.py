@@ -51,7 +51,7 @@ def configure_firmware(parent):
     dialog.resize(650, 300)
     layout = W.QVBoxLayout(dialog)
     note = W.QLabel(tr("Supply your own Xbox MCPX boot ROM and flash BIOS, as required by xemu. "
-                       "XBETune supplies the test HDD automatically. An EEPROM is optional. "
+                       "XBETune supplies the test HDD automatically. A custom EEPROM is optional: XBETune asks xemu to generate one if needed, then enables 480p and 720p on its private NTSC test copy. "
                        "Files stay on your computer; nothing is uploaded or included in reports. "
                        "Real Xbox debugging does not need these files."))
     note.setWordWrap(True)
@@ -70,7 +70,7 @@ def configure_firmware(parent):
         ("mcpx", "MCPX boot ROM (required)", "ROM files (*.bin *.rom);;All files (*)"),
         ("bios", "Flash BIOS (required)", "BIOS files (*.bin *.rom);;All files (*)"),
         ("hdd", "Custom HDD (optional)", "Disk images (*.qcow2 *.img *.vhd);;All files (*)"),
-        ("eeprom", "EEPROM (optional)", "EEPROM files (*.bin);;All files (*)"),
+        ("eeprom", "Custom NTSC EEPROM (optional)", "EEPROM files (*.bin);;All files (*)"),
     ):
         row = W.QWidget()
         horizontal = W.QHBoxLayout(row)
@@ -78,6 +78,7 @@ def configure_firmware(parent):
         edit = W.QLineEdit("" if key == "hdd" and getattr(current, key) == xemu_hdd.cached() else getattr(current, key))
         if key == "hdd":
             edit.setPlaceholderText(tr("Automatic: XBETune-managed test HDD"))
+        if key == "eeprom":edit.setPlaceholderText(tr("Automatic: HD-enabled private test EEPROM"))
         fields[key] = edit
         horizontal.addWidget(edit, 1)
         button = W.QPushButton(tr("Browse…"))
