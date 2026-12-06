@@ -83,7 +83,7 @@ def readiness(source,exe,firmware,packer,converter):
 
 def useful(result,kind=None):
     # An unrelated counter is not evidence for the requested probe.
-    if kind=="unified_observation":return any(useful(v,v.get("kind")) for v in result.get("components",[]))
+    if kind=="unified_observation":return any(useful(v,v.get("kind")) for v in result.get("components",[])) or any(v.get("root_pool") for v in result.get("tagged_pool_observations",[]))
     if kind=="memory_timing_observation":return result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0
     if kind=="allocation_metrics_observation":return result.get("memory_sample_valid") is True
     if kind=="allocation_lifetime_observation":return any(v.get("matched_releases",0)>0 and not v.get("fault_flags") for v in result.get("allocation_lifetime_ledgers",[]))

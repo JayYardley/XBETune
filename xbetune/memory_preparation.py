@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=190
+MEMORY_SCAN_REVISION=191
 
 def supported(s):
     h=s.get("hardware",{})
@@ -27,14 +27,14 @@ def revisit(s):
                 not m.get("heap_recovery_verified") and
                 all(r.get("outcome") not in (None,"works") for r in rows) and
                 (s.get("memory_revisit_revision")==MEMORY_SCAN_REVISION or
-                 (not m.get("optimization_trials") and m.get("memory_scan_revision",0)<MEMORY_SCAN_REVISION)))
+                 m.get("memory_scan_revision",0)<MEMORY_SCAN_REVISION))
 
 def due(s):
     from .qualification import requested
     return (s.get("phase")=="prepare" and first_hd(s) and not s.get("qualification_return")
             and (not requested(s) or bool(s.get("baseline_overlay_result")))
             and (not s.get("memory_preparation") or (
-                not s["memory_preparation"].get("heap_recovery_verified") and not s["memory_preparation"].get("optimization_trials")
+                not s["memory_preparation"].get("heap_recovery_verified")
                 and s["memory_preparation"].get("memory_scan_revision",0)<MEMORY_SCAN_REVISION)))
 
 def awaiting(s):
@@ -113,12 +113,23 @@ def scan(x,res,s):
         eligible=arena_trials(x,res,s)
         pools=tagged_pool_recovery.candidates(x,res,s)
         out["runtime_tagged_pool_trial_count"]=len(pools)
+        if not pools and (out.get("tagged_pool_backing_inventory") or {}).get("structures"):
+            out["tagged_pool_trial_blocker"]="Root backing size discovered; no matching stable peak/free evidence with adequate headroom. No blind reduction."
         eligible+=pools
         out["runtime_arena_trial_count"]=len(eligible)-len(pools)
         if eligible:
             out.update(status="runtime_trial_ready",note="Measured checked arena or tagged root pool supports an isolated original-mode capacity experiment. Physical savings not established.")
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         out["runtime_arena_trial_blocker"]=str(exc)[:240]
+    # Keep exact completed trials across upgrades, but permit new methods
+    # to run within a fresh bounded budget. Do not erase negative evidence.
+    old=s.get("memory_preparation") or {}
+    if old.get("source_sha256")==x.sha256():
+        trials=old.get("optimization_trials",[])
+        if trials:
+            out["optimization_trials"]=trials
+            out["optimization_generation_start"]=len(trials)
+            out["working_optimization_count"]=sum(t.get("outcome")=="works" for t in trials)
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

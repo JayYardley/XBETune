@@ -41,3 +41,41 @@ def test_capacity_reduction_is_bounded():
     caps=P.trial_capacities(30*P.MIB,10*P.MIB,15*P.MIB)
     assert caps and 30*P.MIB-caps[0]<=30*P.MIB//8
     assert 30*P.MIB-P.trial_capacities(30*P.MIB,10*P.MIB,15*P.MIB,True)[0]<=P.MIB
+
+
+def test_relocated_root_backing_pattern(monkeypatch):
+    # Synthetic, relocated address space and instruction fragments, not a
+    # proprietary executable fixture. Test the whole discovery relationship.
+    cap,cb,head=0x70000,0x70004,0x70008
+    init,fac,ctor1,ctor2,callback,forward=0x30000,0x31000,0x32000,0x33000,0x34000,0x35000
+    writer1,writer2,cbwriter=0x36000,0x36010,0x36020
+    blob=bytearray(0x10000);base=0x30000
+    def rel(at,target):return struct.pack("<i",target-at-5)
+    def put(at,data):blob[at-base:at-base+len(data)]=data
+    start=b"\xa1"+P.u(cap)+b"\x89\x04\x24\xa1"+P.u(cb)+b"\x85\xc0"
+    mid=b"\x90"*8+P.ALLOC+b"\x90"*8
+    tail=b"\x8b\x5c\x24\x0c\x8b\x4c\x24\x10\x56\x33\xc0"
+    fcall=init+len(start+mid+tail)
+    put(init,start+mid+tail+b"\xe8"+rel(fcall,fac)+b"\x83\xc4\x04\xbe"+P.u(0x71000)+b"\xa3"+P.u(head))
+    fprefix=b"\xf7\xc5\x00\x00\x00\x02\x57\x8b\xc5\x53\x74\x0b\x56"
+    put(fac,fprefix+b"\xe8"+rel(fac+13,ctor1)+b"\x83\xc4\x0c\xeb\x0a\x8b\xce\xe8"+rel(fac+25,ctor2)+b"\x83\xc4\x08\x8b\xf0")
+    put(callback,b"\x8b\x44\x24\x04\x50\x6a\x00\xe8"+rel(callback+7,forward)+b"\xc3")
+    put(forward,bytes.fromhex("8b442404ff742408c1e80383e00850ff35")+P.u(0x72000)+b"\xe8"+rel(forward+21,0x37000)+b"\xc2\x08\x00")
+    for at,n in ((writer1,30*P.MIB),(writer2,16*P.MIB)):
+        put(at,b"\xc7\x05"+P.u(cap)+P.u(n))
+    put(cbwriter,b"\xc7\x05"+P.u(cb)+P.u(callback))
+    sec=NS(vaddr=base,vsize=len(blob),raw_size=len(blob),flags=6,executable=True,writable=False)
+    data=NS(vaddr=0x70000,vsize=0x10000,flags=3,writable=True)
+    def read(va,n):return bytes(blob[va-base:va-base+n])
+    x=NS(sections=[sec],read_va=read,section_of_va=lambda va:data if va>=0x70000 else sec)
+    call=init+len(start)+8+5
+    decoded={init:(5,"mov"),call:(2,"call"),fcall:(5,"call"),callback+7:(5,"call"),forward:(4,"mov"),
+             writer1:(10,"mov"),writer2:(10,"mov"),cbwriter:(10,"mov")}
+    res=NS(funcs={v:NS(va=v,size=128) for v in (init,fac)},branch_destinations=set(),xrefs={},
+           disasm_function=lambda va:[(va,*decoded[va],"")] if va in decoded else [])
+    monkeypatch.setattr(T,"discover",lambda *a:[{"head_va":head,"constructors":[ctor1,ctor2]}])
+    result=P.discover(x,res)
+    assert {d["capacity_bytes"] for d in result}=={30*P.MIB,16*P.MIB}
+    assert all(d["factory_va"]==fac and d["forwarder_va"]==forward for d in result)
+    put(0x38000,b"\x68"+P.u(cap))
+    assert not P.discover(x,res)

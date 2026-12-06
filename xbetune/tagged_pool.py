@@ -26,6 +26,9 @@ def absolute(op):
 
 def discover(x,res):
     if not hasattr(res,"disasm_function"):return []
+    key=x.sha256() if hasattr(x,"sha256") else None
+    cached=getattr(res,"_tagged_pool_cache",None)
+    if key is not None and cached and cached[0]==key:return cached[1]
     constructors={};accounting=False;budget=MAX_BYTES
     for f in getattr(res,"funcs",{}).values():
         if not 0<f.size<=budget:continue
@@ -78,18 +81,19 @@ def discover(x,res):
                     a,b=operands(row)
                     if row[2]=="mov" and absolute(a)==head and b==r:
                         constructors.setdefault(head,set()).add(f.va);break
-    if not accounting:return []
-    return [{"head_va":h,"constructors":sorted(v),"layout":"tagged_pool_v1",
+    result=[{"head_va":h,"constructors":sorted(v),"layout":"tagged_pool_v1",
              "object_bytes":116,"next_offset":4,"capacity_field_offset":8,
              "current_requested_offset":72,"current_accounted_offset":76,
              "free_accounted_offset":84,"peak_requested_offset":96,"peak_accounted_offset":100}
-            for h,v in sorted(constructors.items()) if len(v)>=2][:4]
+            for h,v in sorted(constructors.items()) if accounting and len(v)>=2][:4]
+    if key is not None:res._tagged_pool_cache=(key,result)
+    return result
 
 def summary(x,res):
     rows=discover(x,res)
     return {"recognized_pool_lists":len(rows),"structures":rows,"resize_authorized":False}
 
-def snapshot(read,spec):
+def snapshot(read,spec,*,private=False):
     def get(va,n):
         raw=read(va,n)
         if len(raw)!=n:raise DebugError("Incomplete pool read")
@@ -114,13 +118,14 @@ def snapshot(read,spec):
             "current_accounted_bytes":r[4],"internal_free_bytes":r[5],
             "peak_requested_bytes":r[6],"peak_accounted_bytes":r[7]} for i,r in enumerate(first)]
     return {"head_va":spec["head_va"],"pool_count":len(first),"pools":pools,
-            "root_pool":pools[-1] if pools else None,"physical_recovery_verified":False}
+            "root_pool":pools[-1] if pools else None,"physical_recovery_verified":False,
+            **({"_root_identity":first[-1][0]} if private and first else {})}
 
-def capture(read,specs):
+def capture(read,specs,*,private=False):
     rows=[]
     for spec in specs:
         try:
-            row=snapshot(read,spec)
+            row=snapshot(read,spec,private=private)
             if row["pool_count"]:rows.append(row)
         except (DebugError,OSError,ValueError,TypeError,struct.error):continue
     return rows
@@ -135,11 +140,12 @@ class Tracker:
             cap=root.get("configured_extent_bytes");peak=root.get("peak_accounted_bytes");free=root.get("internal_free_bytes")
             if any(type(v)!=int for v in (cap,peak,free)) or not 0<=peak<=cap or not 0<=free<=cap:continue
             head=row["head_va"];st=self.stats.get(head)
+            identity=row.get("_root_identity")
             if st is None:
-                st=self.stats[head]={"first":now,"last":now,"count":0,"cap":cap,"peak":peak,"free":free,"invalid":False}
-            if cap!=st["cap"] or peak<st["peak"]:st["invalid"]=True
+                st=self.stats[head]={"first":now,"last":now,"count":0,"cap":cap,"peak":peak,"free":free,"identity":identity,"invalid":False}
+            if cap!=st["cap"] or peak<st["peak"] or identity!=st["identity"]:st["invalid"]=True
             st["count"]+=1;st["last"]=now;st["peak"]=max(st["peak"],peak);st["free"]=min(st["free"],free)
-            self.rows[head]=row
+            self.rows[head]={k:v for k,v in row.items() if k!="_root_identity"}
     def results(self,now):
         return [{**row,"root_sample_count":st["count"],"root_sample_span_seconds":max(0,round(st["last"]-st["first"],2)),
                  "root_sample_age_seconds":max(0,round(now-st["last"],2)),"root_max_peak_bytes":st["peak"],

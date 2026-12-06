@@ -6,6 +6,12 @@ groups are retained even if a later trial fails. No additive RAM claim.
 PAGE=4096
 MIN_CUT=256*1024
 MAX_TRIALS=4
+MAX_TOTAL_TRIALS=12
+
+def budget(memory):
+    start=memory.get("optimization_generation_start",0)
+    if type(start)!=int or start<0:start=0
+    return min(MAX_TOTAL_TRIALS,start+MAX_TRIALS)
 
 def capacities(cap,first):
     if type(cap)!=int or type(first)!=int or not 0<first<cap or cap%PAGE or first%PAGE:return ()

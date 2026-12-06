@@ -32,6 +32,9 @@ def writable(x,va):
 
 def discover(x,res):
     if not hasattr(x,"sections") or not hasattr(res,"disasm_function"):return []
+    key=x.sha256() if hasattr(x,"sha256") else None
+    cached=getattr(res,"_root_pool_recovery_cache",None)
+    if key is not None and cached and cached[0]==key:return cached[1]
     pools=T.discover(x,res)
     if not pools:return []
     sections=[];total=0
@@ -88,7 +91,7 @@ def discover(x,res):
                 cm=CALLBACK.fullmatch(x.read_va(callback,13) or b"")
                 if not cm or not decoded(res,callback+7,5,"call"):continue
                 forwarded=rel(callback+7,cm.group(1))
-                fm=FORWARD.match(x.read_va(forwarded,26) or b"")
+                fm=FORWARD.match(x.read_va(forwarded,29) or b"")
                 if not fm or not decoded(res,forwarded,4,"mov"):continue
                 # Only a capacity with a unique writer can be mapped back
                 # from the observed extent. Leave other mode defaults intact.
@@ -98,7 +101,9 @@ def discover(x,res):
                                 "writer_va":site,"initializer_va":f.va,"factory_va":factory,
                                 "callback_va":callback,"forwarder_va":forwarded})
     unique={ (v["head_va"],v["writer_va"]):v for v in out }
-    return list(unique.values())[:8]
+    result=list(unique.values())[:8]
+    if key is not None:res._root_pool_recovery_cache=(key,result)
+    return result
 
 def summary(x,res):
     return {"structures":discover(x,res),"physical_recovery_verified":False}
@@ -111,6 +116,8 @@ def observed_roots(x,s):
         if v.get("original_game_sha256")!=x.sha256() or v.get("environment")!="xemu" or v.get("ram_profile_mib")!=s.get("hardware",{}).get("ram_mb"):continue
         if v.get("disc_readback_verified") is not True or v.get("live_hook_and_payload_verified") is not True or v.get("emulator_exit_code") is not None:continue
         if (v.get("coverage") or {}).get("guest_reset"):continue
+        duration=v.get("run_seconds");last=v.get("last_sample_seconds")
+        if isinstance(duration,(int,float)) and isinstance(last,(int,float)) and duration-last>20:continue
         for row in v.get("tagged_pool_observations",[]):
             if row.get("root_sample_count",0)>=3 and row.get("root_sample_span_seconds",0)>=60 and row.get("root_sample_age_seconds",999)<=20 and not row.get("root_sample_invalid"):
                 result.append((row,False))

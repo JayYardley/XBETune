@@ -42,7 +42,7 @@ class Coverage:
                  "component_runtime_fault":i in self.faults or self.reset} for i,row in sorted(self.latest.items())]
     def report(self,now):
         return {"planned_components":len(self.expected),"observed_components":len(self.latest),"missing_components":[k for i,k in self.expected.items() if i not in self.latest],
-                "elapsed_seconds":round(now-self.started,2),"quiet_seconds":round(now-self.changed,2),"gameplay_coverage_verified":False}
+                "elapsed_seconds":round(now-self.started,2),"quiet_seconds":round(now-self.changed,2),"gameplay_coverage_verified":False,"guest_reset":self.reset}
 
 def projected(result):
     """Preserve one boot identity; expose per-component observations to planners."""

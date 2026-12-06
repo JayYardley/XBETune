@@ -410,7 +410,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
                 if now-pool_last>=5 and not stopped():
                     pool_last=now
                     from . import tagged_pool as TP
-                    observed=TP.capture(read,pool_specs)
+                    observed=TP.capture(read,pool_specs,private=True)
                     pool_tracker.observe(now,observed)
                 result["tagged_pool_observations"]=pool_tracker.results(now)
             verify()

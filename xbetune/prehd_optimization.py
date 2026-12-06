@@ -9,7 +9,7 @@ from .runtime_graphics import checked_session
 
 STAGE="original-mode-memory-optimization"
 PREFIX="memory-opt:"
-from .memory_trial_policy import MAX_TRIALS,eligible,terminal
+from .memory_trial_policy import MAX_TRIALS,eligible,terminal,budget
 
 def edits(recipes):
     return {(r.va,r.expected,r.new) for r in recipes}
@@ -61,26 +61,36 @@ def isolate(x,res,base,variant):
 def proposals(x,res,ram,s=None):
     from .native_mode_candidate import candidate
     from .memory_recovery import variants
-    pairs=[]
-    base=lab.experiments(res,ram_mb=ram,active_mode="auto",cable="component")[0]
-    pairs.extend((base,v) for v in lab.memory_recovery_variants(x,res,ram_mb=ram,cable="component"))
-    native=candidate(x,res,ram_mb=ram,target=(1280,720))
-    if native:pairs.extend((native,v) for _,v in variants(x,res,native))
-    result={}
-    for base,variant in pairs:
-        exp=isolate(x,res,base,variant)
-        if exp is None:continue
+    errors=[];result={}
+    def attempt(name,fn):
+        try:return fn()
+        except (PatchError,ValueError,AttributeError,KeyError,TypeError,RuntimeError,IndexError) as exc:
+            errors.append({"method":name,"reason":str(exc)[:200]});return []
+    def variants_from_display():
+        base=lab.experiments(res,ram_mb=ram,active_mode="auto",cable="component")[0]
+        return [(base,v) for v in lab.memory_recovery_variants(x,res,ram_mb=ram,cable="component")]
+    def variants_from_native():
+        native=candidate(x,res,ram_mb=ram,target=(1280,720))
+        return [(native,v) for _,v in variants(x,res,native)] if native else []
+    for base,variant in attempt("display variants",variants_from_display)+attempt("native variants",variants_from_native):
+        exp=attempt("isolate graphics memory",lambda:isolate(x,res,base,variant))
+        if not exp:continue
         row=result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
         h=R.plan_hash(variant.recipes)
         if h not in row["hd_plans"]:row["hd_plans"].append(h)
     from .pushbuffer_recovery import candidates as pushbuffer_candidates
-    for exp in original_mode_candidates(x,res)+pushbuffer_candidates(x,res):
-        result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
+    methods=[("original-mode graphics",lambda:original_mode_candidates(x,res)),("GPU command ring",lambda:pushbuffer_candidates(x,res))]
     if s is not None:
         from .runtime_refinement import arena_trials
         from .tagged_pool_recovery import candidates as pool_candidates
-        for exp in arena_trials(x,res,s)+pool_candidates(x,res,s):
-            result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
+        methods.extend((("linear arenas",lambda:arena_trials(x,res,s)),("tagged root pools",lambda:pool_candidates(x,res,s))))
+    counts={}
+    for name,fn in methods:
+        rows=attempt(name,fn);counts[name]=len(rows)
+        for exp in rows:result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
+    if s is not None and isinstance(s.get("memory_preparation"),dict):
+        s["memory_preparation"]["optimization_method_counts"]=counts
+        s["memory_preparation"]["optimization_method_errors"]=errors
     for row in result.values():
         e=row["experiment"]
         # Exact original-relative edit addresses identify the same mutation
@@ -96,7 +106,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     m=s["memory_preparation"]
     if m.get("optimization_status") in ("tested_working","no_supported_optimization","trials_exhausted"):return False
     tried=m.setdefault("optimization_trials",[])
-    if len(tried)>=MAX_TRIALS:
+    if len(tried)>=budget(m):
         m["optimization_status"]=terminal(tried);A.save(folder,s);return False
     progress("Preparing original-resolution memory and GPU optimization…")
     try:rows=proposals(x,res,s["hardware"]["ram_mb"],s)
@@ -162,7 +172,7 @@ def record(folder,s,report_dir,meta,obs):
          "report_id":r["report_id"],"matching_hd_plans":info["matching_hd_plans"],"settings":info["settings"],"family":info.get("family")}
     if not any(t["plan_sha256"]==key for t in m["optimization_trials"]):m["optimization_trials"].append(row)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
-    m["optimization_status"]="continue_trials" if len(m["optimization_trials"])<MAX_TRIALS else terminal(m["optimization_trials"])
+    m["optimization_status"]="continue_trials" if len(m["optimization_trials"])<budget(m) else terminal(m["optimization_trials"])
     m["working_optimization_count"]=sum(t.get("outcome")=="works" for t in m["optimization_trials"])
     m["optimization_note"]=("Original-resolution graphics-memory optimization reported working; physical RAM gain and FPS improvement are not measured." if obs["outcome"]=="works" else "Original-resolution optimization failed; retain original settings or test another supported variant.")
     s["current"]=None;s["phase"]="prepare";A.save(folder,s)
