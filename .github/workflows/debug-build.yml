@@ -357,6 +357,7 @@ jobs:
           USER_TAG: ${{ inputs.debug_tag }}
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REVISION="$(python3 -c 'from xbetune.revision import DEVELOPMENT_REVISION; print(DEVELOPMENT_REVISION)')"
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]]
@@ -374,7 +375,20 @@ jobs:
             USER_TAG='v0.7.0-debug.701'
           fi
           VERSION="$(python3 -c 'from xbetune import __version__; print(__version__.split("-")[0])')"
-          TAG="${USER_TAG:-v$VERSION-debug.$RUN_NUMBER}"
+          if [[ -z "$USER_TAG" ]]; then
+            TAGS="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION-debug." --jq '.[].ref')"
+            NEXT="$RUN_NUMBER"
+            while IFS= read -r REF; do
+              SUFFIX="${REF##*.}"
+              if [[ "$REF" == "refs/tags/v$VERSION-debug.$SUFFIX" && "$SUFFIX" =~ ^[0-9]{1,9}$ ]]; then
+                NUMBER=$((10#$SUFFIX))
+                if (( NUMBER >= NEXT )); then NEXT=$((NUMBER+1)); fi
+              fi
+            done <<< "$TAGS"
+            TAG="v$VERSION-debug.$NEXT"
+          else
+            TAG="$USER_TAG"
+          fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-debug\.[0-9]+$ ]]; then
             echo 'Use a tag like v0.6.2-debug.1'; exit 1
           fi
