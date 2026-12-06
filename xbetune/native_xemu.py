@@ -72,12 +72,16 @@ def useful(result,kind=None):
     if kind=="display_mode_observation":return bool(result.get("last_completed_request"))
     if kind=="display_mode_entry_observation":return bool(result.get("last_entered_request"))
     if kind=="scanout_observation":return result.get("scanout_observed") is True
+    if kind=="arena_highwater_observation":return result.get("peak_observed_bytes") is not None and result.get("observations",0)>0 and not result.get("fault_flags")
+    if kind=="surface_graph_observation":return result.get("surface_event_count",0)>0 and not result.get("fault_flags")
     if kind=="loader_entry":return result.get("bootstrap_execution_observed") is True
     if kind=="private_scratch_selftest":return result.get("selftest_passed") is True
     return bool(result.get("bootstrap_execution_observed") is True or result.get("selftest_passed") is True or result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("last_entered_request") or result.get("scanout_observed") is True)
 
 def sample_quality(result):
     # Compare coherent snapshots; never merge counters from separate boots.
+    if result.get("kind")=="arena_highwater_observation":return (result.get("peak_observed_bytes") or 0,result.get("observations") or 0)
+    if result.get("kind")=="surface_graph_observation":return (len(result.get("render_targets") or []),result.get("surface_event_count") or 0)
     av=result.get("display_mode_observations") or []
     return (int(bool(result.get("last_completed_request") or any(isinstance(v,dict) and v.get("last_completed_request") for v in av))),
             int(result.get("scanout_observed") is True),int(result.get("memory_sample_valid") is True),
@@ -187,7 +191,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     background_windows(proc)
                     started=time.monotonic();until=started+seconds+45;last="No diagnostic counters observed"
                     hard_deadline=until
-                    best=None;count=0;first=None;last_sample=None;next_progress=started+5
+                    best=None;count=0;first=None;last_sample=None;next_progress=started+5;runtime_fault=False
                     errors=Counter();identity_reads=0;verified_reads=0;guest_status="unknown"
                     while time.monotonic()<until and proc.poll() is None and not stopped() and log.stat().st_size<32*1024*1024:
                         try:
@@ -202,6 +206,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                 if guest_status=="running":nav.tick(time.monotonic())
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 verified_reads+=1
+                                if obs.get("fault_flags"):runtime_fault=True
                                 if useful(obs,row["kind"]):
                                     obs.pop("running_disk_identity_verified",None)
                                     count+=1;last_sample=time.monotonic()-started
@@ -221,7 +226,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                         time.sleep(.5)
                     visual=evidence.finish(log,unattended_display_args()[-1],proc.poll()) if evidence is not None else {"screen_capture_status":"unavailable"}
                     progress("Emulator display evidence: "+visual["screen_capture_status"].replace("_"," "))
-                    quality={"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                    quality={"runtime_fault_observed":runtime_fault,"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
                         return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}

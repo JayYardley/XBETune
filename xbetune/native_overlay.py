@@ -220,6 +220,22 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                     export(trial,code,"native-selftest-allocations.xbe",calls[0],"allocation_observation",allocation_calls=calls,combined_av_calls=av_calls)
                 else:report["allocation_observation_blocker"]="No exact supported allocation call identified"
             except (PatchError,ValueError) as exc:report["allocation_observation_blocker"]=str(exc)
+        if res is not None:
+            from . import native_runtime_probe as RP
+            try:
+                for i,spec in enumerate(RP.arena_specs(parent,r)[:3],1):
+                    try:
+                        trial,code,hooks=RP.arena_session(parent,r,cave,state,spec)
+                        export(trial,code,f"native-selftest-arena-{i:02d}.xbe",spec["stores"][0][0],"arena_highwater_observation",arena_spec=spec)
+                    except (PatchError,ValueError) as exc:report["arena_runtime_blocker"]=str(exc)
+            except (PatchError,ValueError) as exc:report["arena_runtime_blocker"]=str(exc)
+            try:
+                sites=RP.surface_sites(parent,r)
+                if sites:
+                    trial,code,hooks=RP.surface_session(parent,r,cave,state,sites)
+                    export(trial,code,"native-selftest-surfaces.xbe",sites[0][0],"surface_graph_observation",surface_sites=sites)
+                else:report["surface_runtime_blocker"]="No independently verified conventional D3D call sites"
+            except (PatchError,ValueError) as exc:report["surface_runtime_blocker"]=str(exc)
         report["backend_selection"]=P.select(clear_recognized=clear_recognized)
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
@@ -291,6 +307,20 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         from . import native_live as L
         if m.get("live_state_bytes")!=L.STATE_BYTES or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid native panel descriptor")
         session,code,hooks=L.session(parent,cave,state,m["present_calls"]);hook=None
+    elif kind in ("arena_highwater_observation","surface_graph_observation"):
+        from . import native_runtime_probe as RP
+        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        if kind=="arena_highwater_observation":
+            spec=m.get("arena_spec")
+            if not isinstance(spec,dict) or not spec.get("stores") or call!=spec["stores"][0][0]:raise DebugError("Invalid arena descriptor")
+            session,code,hooks=RP.arena_session(parent,analysis,cave,state,spec)
+            runtime_size=RP.arena_size(spec)
+        else:
+            sites=m.get("surface_sites")
+            if not isinstance(sites,list) or not sites or call!=sites[0][0]:raise DebugError("Invalid surface descriptor")
+            session,code,hooks=RP.surface_session(parent,analysis,cave,state,sites)
+            runtime_size=RP.surface_size(sites)
+        hook=None
     elif kind=="private_scratch_selftest":
         old=parent.read_va(call,5)
         if old is None or len(old)!=5 or old[0]!=0xe8:raise DebugError("Original presentation call differs")
@@ -313,9 +343,9 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         def verify():
             if stopped():raise DebugError("Cancelled")
             if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation","arena_highwater_observation","surface_graph_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
         verify()
-        n=A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind in ("memory_timing_observation","allocation_metrics_observation") else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind in ("display_mode_observation","display_mode_entry_observation") else 16
+        n=runtime_size if kind in ("arena_highwater_observation","surface_graph_observation") else A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind in ("memory_timing_observation","allocation_metrics_observation") else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind in ("display_mode_observation","display_mode_entry_observation") else 16
         raw=read(state,n);again=read(state,n)
         if kind=="scanout_observation":
             # Recurring counts can legitimately change. Require AV mode words
@@ -333,6 +363,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             # Published metrics may change between refreshes; accept only a
             # coherent unlocked pair with identical update and memory values.
             if raw[24:28]!=again[24:28] or raw[68:84]!=again[68:84] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Native panel updating; read again")
+        elif kind in ("arena_highwater_observation","surface_graph_observation") and raw!=again:raise DebugError("Runtime observation changing; read again")
         elif kind!="allocation_observation" and raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
         if kind=="loader_entry":
             count=struct.unpack_from("<I",again)[0]
@@ -346,6 +377,8 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         elif kind=="allocation_observation":result=A.decode(parent,calls,raw,again,av_calls=av_calls)
         elif kind=="memory_timing_observation":result=L.decode_metrics(again)
         elif kind=="private_live_panel":result=L.decode(again)
+        elif kind=="arena_highwater_observation":result=RP.arena_decode(again,spec)
+        elif kind=="surface_graph_observation":result=RP.surface_decode(again,sites)
         else:result=decode(again)
         result["kind"]=kind;verify()
         return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
