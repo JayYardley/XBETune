@@ -40,3 +40,8 @@ Automatic ledgers can additionally observe unique static ownership anchors acros
 
 ## Revision 169: different-size diagnostic XBE reuse
 A verified private packed XISO can now relocate a different-size default.xbe to one sector-aligned tail extent, modifying only the root directory entry's sector and size. Later variants reuse the same tail instead of growing the image repeatedly. The original asset extent and directory entries remain untouched; independent copy-out and checksum validation still gate every swap. Unrecognized or oversized layouts fall back to normal packing. The keyboard release timer also uses a generation token to prevent an expired timer releasing a later key.
+
+## Revision 170: texture-backed render target observations
+Recognize conventional texture creation, mip surface retrieval, fast render-target binding and additional getters using documented public ABI references. Correlate a texture creation to the retrieved mip surface, descriptor and bind in one snapshot, accounting for observed release/reset boundaries and mip dimensions. Respect the 4 KiB graphics workspace budget. Texture-backed resizing remains blocked until all dependent consumers and mip/format requirements can be coordinated.
+
+Focused source verification at revision 169: ten tests passed (disc cache, keyboard configuration and navigation). The six copied files were independently compared to their exact Git blob hashes. These are synthetic/mocked tests, not actual Windows input, xdvdfs integration, xemu guest, or physical hardware qualification. No application build was performed.

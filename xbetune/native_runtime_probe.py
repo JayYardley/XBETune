@@ -61,9 +61,13 @@ def arena_decode(raw,spec):
 
 # API names, DWORD stack arguments; signature and decoded cleanup must agree.
 APIS={"D3DSurface_GetDesc":2,"D3DDevice_SetRenderTarget":2,
-      "D3DDevice_CreateImageSurface":4,"D3DDevice_GetBackBuffer2":1,
+      "D3DDevice_SetRenderTargetFast":3,"D3DDevice_CreateImageSurface":4,
+      "D3DDevice_CreateTexture":7,"D3DDevice_CreateTexture2":7,
+      "D3DTexture_GetSurfaceLevel":3,"D3DTexture_GetSurfaceLevel2":2,
+      "D3DDevice_GetBackBuffer2":1,"D3DDevice_GetBackBuffer":3,
+      "D3DDevice_SetViewport":1,"D3DResource_Release":1,
       "D3DDevice_GetRenderTarget2":0,"D3DDevice_GetDepthStencilSurface2":0,
-      "D3DResource_Release":1,"D3DDevice_SetViewport":1,
+      "D3DDevice_GetRenderTarget":1,"D3DDevice_GetDepthStencilSurface":1,
       "Direct3D_CreateDevice":6,"D3DDevice_Reset":1,"D3DDevice_CopyRects":5}
 # Explicit public ABI adapters, not arbitrary fastcall inference.
 # https://github.com/Cxbx-Reloaded/Cxbx-Reloaded/blob/master/src/core/hle/D3D8/Direct3D9/Direct3D9.h
@@ -99,11 +103,15 @@ def surface_sites(x,res):
             except (PatchError,ValueError,KeyError):continue
             by.setdefault(name,set()).add((va,target))
     # Cover distinct roles before adding more call sites. Never imply full coverage.
-    chosen=[]
+    chosen=[];budget=0
     for depth in range(MAX_SITES):
         for name in (*APIS,*REG_APIS):
             values=sorted(by.get(name,()))
-            if depth<len(values):chosen.append([*values[depth],name])
+            if depth<len(values):
+                call,target=values[depth]
+                cost=len(surface_blob(0x40000,target,0x50000,0x5000c,name))
+                if budget+cost>4096:continue
+                chosen.append([call,target,name]);budget+=cost
             if len(chosen)==MAX_SITES:return chosen
     return chosen
 
@@ -148,7 +156,19 @@ def surface_blob(va,target,state,row,name):
         for a,b in ((0,24),(12,28),(16,32),(20,16),(24,20)):field(a,b)
     elif name=="D3DDevice_CreateImageSurface":
         success();ptr(3);field(0,8);arg(0,16);arg(1,20);arg(2,24)
-    elif name=="D3DDevice_SetRenderTarget":arg(0,8);arg(1,12)
+    elif name=="D3DDevice_CreateTexture":
+        success();ptr(6);field(0,8);arg(0,16);arg(1,20);arg(2,40);arg(3,12);arg(4,24)
+    elif name=="D3DDevice_CreateTexture2":
+        ret(8);arg(0,16);arg(1,20);arg(2,28);arg(3,40);arg(4,12);arg(5,24);arg(6,44)
+    elif name=="D3DTexture_GetSurfaceLevel":
+        success();ptr(2);field(0,8);arg(0,12);arg(1,40)
+    elif name=="D3DTexture_GetSurfaceLevel2":
+        ret(8);arg(0,12);arg(1,40)
+    elif name=="D3DDevice_GetBackBuffer":
+        ptr(2);field(0,8);arg(0,40);arg(1,44)
+    elif name in ("D3DDevice_GetRenderTarget","D3DDevice_GetDepthStencilSurface"):
+        success();ptr(0);field(0,8)
+    elif name in ("D3DDevice_SetRenderTarget","D3DDevice_SetRenderTargetFast"):arg(0,8);arg(1,12)
     elif name=="D3DDevice_CopyRects":
         arg(0,8);arg(3,12);arg(2,40)
     elif name=="D3DResource_Release":arg(0,8)
@@ -217,14 +237,34 @@ def surface_decode(raw,rows):
         releases=[e["stamp"] for e in events if e["name"]=="D3DResource_Release" and e["a"]==p and e["result"]==0]
         cutoff=max([boundary]+releases)
         if d["stamp"]<=cutoff:continue
-        origins=[e for e in events if e["a"]==p and e["stamp"]>cutoff and e["name"] in ("D3DDevice_CreateImageSurface","D3DDevice_GetBackBuffer2","D3DDevice_GetRenderTarget2","D3DDevice_GetDepthStencilSurface2")]
+        origins=[e for e in events if e["a"]==p and e["stamp"]>cutoff and e["name"] in ("D3DDevice_CreateImageSurface","D3DDevice_GetBackBuffer2","D3DDevice_GetBackBuffer","D3DDevice_GetRenderTarget2","D3DDevice_GetDepthStencilSurface2","D3DDevice_GetRenderTarget","D3DDevice_GetDepthStencilSurface")]
         creates=[e for e in origins if e["name"]=="D3DDevice_CreateImageSurface" and (e["w"],e["h"],e["fmt"])==(d["w"],d["h"],d["fmt"])]
-        binds=[(e,role) for e in events if e["name"]=="D3DDevice_SetRenderTarget" and e["stamp"]>cutoff for field,role in (("a","color"),("b","depth")) if e[field]==p]
+        binds=[(e,role) for e in events if e["name"] in ("D3DDevice_SetRenderTarget","D3DDevice_SetRenderTargetFast") and e["stamp"]>cutoff for field,role in (("a","color"),("b","depth")) if e[field]==p]
         for bind,role in binds:
             if not creates or len(creates)!=1 or creates[0]["stamp"]>min(bind["stamp"],d["stamp"]):continue
             targets.append({"descriptor_call_va":d["call"],"creation_call_va":creates[0]["call"],"binding_call_va":bind["call"],"role":role,
                             "dimensions":[d["w"],d["h"]],"format":d["fmt"],"descriptor_bytes":d["size"],"multisample_type":d["msaa"],"pointer_correlation_observed":True,"ownership_verified":False})
-        if any(e["name"]=="D3DDevice_GetBackBuffer2" and e["x"]==0 for e in origins):
+        # Track texture -> mip surface -> descriptor -> target binding.
+        # Never equate a texture pointer with the surface object pointer.
+        levels=[e for e in events if e["name"] in ("D3DTexture_GetSurfaceLevel","D3DTexture_GetSurfaceLevel2")
+                and e["a"]==p and e["stamp"]>cutoff and e["x"]<=12 and valid(e["b"])]
+        if len(levels)==1:
+            level=levels[0];tex=level["b"]
+            tex_cutoff=max([boundary]+[e["stamp"] for e in events if e["name"]=="D3DResource_Release" and e["a"]==tex and e["result"]==0])
+            ts=[e for e in events if e["name"] in ("D3DDevice_CreateTexture","D3DDevice_CreateTexture2") and e["a"]==tex
+                and e["stamp"]>tex_cutoff and e["stamp"]<=level["stamp"] and e["fmt"]==d["fmt"]
+                and 1<=e["w"]<=4096 and 1<=e["h"]<=4096 and (e["x"]==0 or level["x"]<e["x"])
+                and (max(1,e["w"]>>level["x"]),max(1,e["h"]>>level["x"]))==(d["w"],d["h"])]
+            if len(ts)==1:
+                texrow=ts[0]
+                for bind,role in binds:
+                    if level["stamp"]>min(bind["stamp"],d["stamp"]):continue
+                    targets.append({"descriptor_call_va":d["call"],"creation_call_va":texrow["call"],
+                        "binding_call_va":bind["call"],"level_call_va":level["call"],"mip_level":level["x"],"texture_backed":True,
+                        "texture_dimensions":[texrow["w"],texrow["h"]],"role":role,"dimensions":[d["w"],d["h"]],
+                        "format":d["fmt"],"descriptor_bytes":d["size"],"multisample_type":d["msaa"],
+                        "pointer_correlation_observed":True,"ownership_verified":False})
+        if any(e["name"] in ("D3DDevice_GetBackBuffer2","D3DDevice_GetBackBuffer") and e["x"]==0 for e in origins):
             targets.append({"descriptor_call_va":d["call"],"role":"backbuffer","dimensions":[d["w"],d["h"]],"format":d["fmt"],"descriptor_bytes":d["size"],"multisample_type":d["msaa"],"pointer_correlation_observed":True,"ownership_verified":False})
     for e in events:
         if e["name"]=="D3DDevice_SetViewport" and e["stamp"]>boundary and 1<=e["w"]<=4096 and 1<=e["h"]<=4096:

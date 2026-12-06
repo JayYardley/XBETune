@@ -133,6 +133,7 @@ def render_trials(x,res,s,target=(1280,720),ram=64,cable="component"):
             edges=[v for v in graph if v.get("creation_call_va")==f.va and tuple(v.get("dimensions",()))==original and v.get("format")==row["format"] and v.get("pointer_correlation_observed") is True and v.get("role") in ("color","depth")]
             if len(edges)!=1:failed=True;break
             edge=edges[0];role=edge["role"]
+            if edge.get("texture_backed"):failed=True;break # texture consumers/mip dependencies not yet closed
             if not row["observed_"+role+"_binding"]:failed=True;break
             if not any(e["kind"]==("render_target_bindings" if role=="color" else "depth_binding") and e["call_va"]==edge["binding_call_va"] for e in events):failed=True;break
             additions=pair_edits(x,f,target,group)

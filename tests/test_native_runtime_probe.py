@@ -29,3 +29,15 @@ def test_bump_increment_encodings():
     assert bump_increment(b"\x81\xc0\x20\x00\x00\x00")==32
     assert bump_increment(b"\x83\xc0\x20")==32
     assert bump_increment(b"\x83\xc0\xff") is None
+
+def test_texture_backed_surface_chain():
+    rows=[[0x11000,0,"D3DDevice_CreateTexture"],[0x12000,0,"D3DTexture_GetSurfaceLevel2"],
+          [0x13000,0,"D3DDevice_SetRenderTargetFast"],[0x14000,0,"D3DSurface_GetDesc"]]
+    tex,surf=0x40000,0x50000
+    raw=struct.pack("<3I",0,0,4)+b"".join(struct.pack("<12I",*v) for v in [
+        (1,1,tex,1,1280,960,6,0,0,0,2,0),(2,1,surf,tex,0,0,0,0,0,0,1,0),
+        (3,1,surf,0,0,0,0,0,0,0,0,0),(4,1,surf,0,640,480,6,1228800,0,0,0,0)])
+    v=surface_decode(raw,rows)
+    assert v["render_targets"][0]["texture_backed"] is True
+    assert v["render_targets"][0]["mip_level"]==1
+    assert v["render_targets"][0]["ownership_verified"] is False
