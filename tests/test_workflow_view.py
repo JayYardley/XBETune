@@ -116,7 +116,7 @@ def test_native_emulator_primary_action_and_auto_dispatch(tmp_path,monkeypatch):
     folder,s=P.create(tmp_path/"sessions",game,hw)
     s.update(phase="prepare",history=[{"key":"baseline","outcome":"works"}],baseline_overlay_result={"outcome":"not_qualified"})
     w=AutomaticWindow(resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
-    monkeypatch.setattr(N,"pending",lambda *a:{"kind":"allocation_observation"})
+    monkeypatch.setattr(N,"pending",lambda *a,**kw:{"kind":"allocation_observation"})
     try:
         w.folder=folder;w.session=s
         monkeypatch.setattr(w,"native_emulator_inputs",lambda:(None,"Xemu firmware setup required"))
