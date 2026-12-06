@@ -46,7 +46,7 @@ class LinuxPad:
 
 class Navigation:
     def __init__(self,backend=None,*,enabled=True,process=None,keyboard=False):
-        self.pad=None;self.reason="";self.actions=[];self.index=0;self.started=None;self.release_at=None;self.backend=None
+        self.pad=None;self.reason="";self.actions=[];self.index=0;self.started=None;self.release_at=None;self.backend=None;self.input_first=None;self.input_last=None
         if not enabled:self.reason="not requested for this diagnostic";return
         try:
             if backend:self.pad=backend()
@@ -81,5 +81,17 @@ class Navigation:
             pad=self.pad;self.pad=None
             try:pad.close()
             except Exception:pass
+    def observe(self,obs):
+        if not isinstance(obs,dict) or type(obs.get("successful_polls"))!=int:return
+        if self.input_first is None:self.input_first=dict(obs)
+        self.input_last=dict(obs)
     def report(self):
-        return {"backend":self.backend,"actions_sent":list(self.actions),"reason":self.reason,"gameplay_verified":False,"input_consumption_verified":False}
+        sent={a["action"] for a in self.actions}
+        first,last=self.input_first or {},self.input_last or {}
+        matches=[]
+        for key in ("start","a","forward","left","right","backward"):
+            n=key+"_polls"
+            if key in sent and type(last.get(n))==int and last[n]>first.get(n,last[n]):matches.append(key)
+        return {"backend":self.backend,"actions_sent":list(self.actions),"reason":self.reason,
+                "guest_input_activity":last,"matching_guest_actions_observed":matches,
+                "gameplay_verified":False,"input_consumption_verified":False}

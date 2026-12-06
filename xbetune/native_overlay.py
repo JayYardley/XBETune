@@ -221,19 +221,21 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                 else:report["allocation_observation_blocker"]="No exact supported allocation call identified"
             except (PatchError,ValueError) as exc:report["allocation_observation_blocker"]=str(exc)
         if res is not None:
-            from . import native_runtime_probe as RP
+            from . import native_runtime_probe as RP,native_input_probe as I
+            input_sites=I.sites(parent,r)
+            report["input_observation_sites"]=len(input_sites)
             try:
                 for i,spec in enumerate(RP.arena_specs(parent,r)[:3],1):
                     try:
-                        trial,code,hooks=RP.arena_session(parent,r,cave,state,spec)
-                        export(trial,code,f"native-selftest-arena-{i:02d}.xbe",spec["stores"][0][0],"arena_highwater_observation",arena_spec=spec)
+                        trial,code,hooks=RP.arena_session(parent,r,cave,state,spec,input_sites=input_sites)
+                        export(trial,code,f"native-selftest-arena-{i:02d}.xbe",spec["stores"][0][0],"arena_highwater_observation",arena_spec=spec,input_sites=input_sites)
                     except (PatchError,ValueError) as exc:report["arena_runtime_blocker"]=str(exc)
             except (PatchError,ValueError) as exc:report["arena_runtime_blocker"]=str(exc)
             try:
                 sites=RP.surface_sites(parent,r)
                 if sites:
-                    trial,code,hooks=RP.surface_session(parent,r,cave,state,sites)
-                    export(trial,code,"native-selftest-surfaces.xbe",sites[0][0],"surface_graph_observation",surface_sites=sites)
+                    trial,code,hooks=RP.surface_session(parent,r,cave,state,sites,input_sites=input_sites)
+                    export(trial,code,"native-selftest-surfaces.xbe",sites[0][0],"surface_graph_observation",surface_sites=sites,input_sites=input_sites)
                 else:report["surface_runtime_blocker"]="No independently verified conventional D3D call sites"
             except (PatchError,ValueError) as exc:report["surface_runtime_blocker"]=str(exc)
         report["backend_selection"]=P.select(clear_recognized=clear_recognized)
@@ -308,17 +310,19 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         if m.get("live_state_bytes")!=L.STATE_BYTES or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid native panel descriptor")
         session,code,hooks=L.session(parent,cave,state,m["present_calls"]);hook=None
     elif kind in ("arena_highwater_observation","surface_graph_observation"):
-        from . import native_runtime_probe as RP
+        from . import native_runtime_probe as RP,native_input_probe as I
+        input_sites=m.get("input_sites",[])
+        if not isinstance(input_sites,list):raise DebugError("Invalid input probe sites")
         analysis=Analyzer(parent,learn=False,cancel=stopped).run()
         if kind=="arena_highwater_observation":
             spec=m.get("arena_spec")
             if not isinstance(spec,dict) or not spec.get("stores") or call!=spec["stores"][0][0]:raise DebugError("Invalid arena descriptor")
-            session,code,hooks=RP.arena_session(parent,analysis,cave,state,spec)
+            session,code,hooks=RP.arena_session(parent,analysis,cave,state,spec,input_sites=input_sites)
             runtime_size=RP.arena_size(spec)
         else:
             sites=m.get("surface_sites")
             if not isinstance(sites,list) or not sites or call!=sites[0][0]:raise DebugError("Invalid surface descriptor")
-            session,code,hooks=RP.surface_session(parent,analysis,cave,state,sites)
+            session,code,hooks=RP.surface_session(parent,analysis,cave,state,sites,input_sites=input_sites)
             runtime_size=RP.surface_size(sites)
         hook=None
     elif kind=="private_scratch_selftest":
@@ -385,6 +389,14 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         elif kind=="arena_highwater_observation":result=RP.arena_decode(again,spec)
         elif kind=="surface_graph_observation":result=RP.surface_decode(again,sites)
         else:result=decode(again)
+        if kind in ("arena_highwater_observation","surface_graph_observation") and input_sites:
+            # Separate activity counters from the primary diagnostic sample.
+            try:
+                a=read(state+runtime_size,I.SIZE);b=read(state+runtime_size,I.SIZE)
+                if a!=b and hasattr(monitor,"coherent_read"):
+                    with monitor.coherent_read():a=read(state+runtime_size,I.SIZE);b=read(state+runtime_size,I.SIZE)
+                if a==b:result["input_observation"]=I.decode(b)
+            except (ValueError,OSError):pass
         result["kind"]=kind;verify()
         return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
                 "source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),

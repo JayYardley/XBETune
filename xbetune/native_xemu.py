@@ -227,6 +227,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                 if guest_status=="running":nav.tick(time.monotonic())
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 verified_reads+=1
+                                nav.observe(obs.get("input_observation"))
                                 if obs.get("fault_flags"):runtime_fault=True
                                 if useful(obs,row["kind"]):
                                     obs.pop("running_disk_identity_verified",None)

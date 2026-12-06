@@ -32,12 +32,18 @@ def workspace(x,res,cave,state):
 
 def arena_size(spec):return AM.size(len(spec["stores"]))
 
-def arena_session(x,res,cave,state,spec):
+def arena_session(x,res,cave,state,spec,input_sites=None):
     p=workspace(x,res,cave,state)
     if spec not in arena_specs(x,res):raise PatchError("Arena identity or writer set changed")
     a=next(v for v in AC.scan(x,res)[0] if v.call==spec["allocation_call_va"])
     code,hooks,pad=AM.placement(x,res,a,[tuple(v) for v in spec["stores"]],cave,state)
-    if len(code)>p[0].raw_size or arena_size(spec)>p[1].raw_size:raise PatchError("Arena workspace too small")
+    from . import native_input_probe as I
+    n=arena_size(spec)
+    if input_sites:
+        code,hooks=I.append(x,res,cave,state+n,code,hooks,input_sites);n+=I.SIZE
+        pad=storage_check(x,res,cave,len(code),exec=True)
+        storage_check(x,res,state,n,write=True)
+    if len(code)>p[0].raw_size or n>p[1].raw_size:raise PatchError("Arena workspace too small")
     recipes=[Recipe("runtime-arena-code","Observe arena high water",cave,pad,code,category="diagnostics")]
     recipes.extend(Recipe(f"runtime-arena-{i}","Observe checked writer",va,x.read_va(va,5),raw,category="diagnostics",depends_on=["runtime-arena-code"]) for i,(va,raw) in enumerate(hooks))
     return checked_session(x,recipes),code,hooks
@@ -143,7 +149,7 @@ def surface_blob(va,target,state,row,name):
     c.label("done");c.emit(b"\x61\x9d"+(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3"))
     return c.finish()
 
-def surface_session(x,res,cave,state,rows):
+def surface_session(x,res,cave,state,rows,input_sites=None):
     p=workspace(x,res,cave,state)
     if not rows or rows!=surface_sites(x,res):raise PatchError("Surface ABI or call set changed")
     code=bytearray();hooks=[];recipes=[]
@@ -152,9 +158,15 @@ def surface_session(x,res,cave,state,rows):
         code.extend(surface_blob(va,target,state,state+HEADER+i*ROW,name))
         hook=b"\xe8"+_rel32(call,va);hooks.append((call,hook))
         recipes.append(Recipe(f"runtime-surface-{i}","Observe "+name,call,x.read_va(call,5),hook,category="diagnostics",depends_on=["runtime-surface-code"]))
-    if len(code)>p[0].raw_size or surface_size(rows)>p[1].raw_size:raise PatchError("Surface diagnostic workspace too small")
+    from . import native_input_probe as I
+    n=surface_size(rows)
+    if input_sites:
+        code,hooks=I.append(x,res,cave,state+n,code,hooks,input_sites);n+=I.SIZE
+        for i,(call,raw) in enumerate(hooks[len(rows):]):
+            recipes.append(Recipe(f"runtime-input-{i}","Observe successful controller poll",call,x.read_va(call,5),raw,category="diagnostics",depends_on=["runtime-surface-code"]))
+    if len(code)>p[0].raw_size or n>p[1].raw_size:raise PatchError("Surface diagnostic workspace too small")
     pad=storage_check(x,res,cave,len(code),exec=True)
-    storage_check(x,res,state,surface_size(rows),write=True)
+    storage_check(x,res,state,n,write=True)
     recipes.insert(0,Recipe("runtime-surface-code","Observe completed surface API calls",cave,pad,bytes(code),category="diagnostics"))
     return checked_session(x,recipes),bytes(code),hooks
 

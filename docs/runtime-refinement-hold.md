@@ -22,3 +22,6 @@ No build, release, physical RAM saving, gameplay success or native 720p claim is
 
 ## Revision 163: keyboard-first input
 Player 1 is explicitly bound to keyboard in a disposable xemu TOML. Windows automatic exploration uses only messages to a unique SDL window belonging to the child PID, with the SDL3 raw keyboard hint disabled for that process. Physical keyboard input remains usable when manually focusing the emulator. No system-wide keyboard injection or driver installation. Actual SDL reception and guest input are not yet qualified. Non-Windows background keyboard transport remains unsupported; manual input can use the keyboard binding.
+
+## Revision 164: observed input activity
+Optional verified conventional XInputGetState call sites share the original-mode arena and graphics probes. Successful return buffers contribute read-only digital/analog activity counters, with no resource pointer or handle export. The host records matching observed actions separately from Windows message acceptance. This is not full gameplay recognition or proof of causal input delivery; optimized/unknown APIs remain unsupported.
