@@ -92,7 +92,9 @@ def event_text(row,*,has_local_inventory=False):
     if event=="native_emulator_blocked":return prefix+tr("Automatic xemu diagnostic not started: ")+str(row.get("reason",""))
     if event=="native_emulator_result":
         result=row.get("result") or {}
-        return prefix+tr("Automatic xemu diagnostic: ")+str(result.get("status","unknown"))+(" · "+str(result["reason"]) if result.get("reason") else " · "+tr("Emulator evidence only; physical Xbox not verified."))
+        profile=result.get("firmware_profile") or {}
+        name=("OXOS "+str(profile.get("version",""))) if isinstance(profile,dict) and profile.get("kind")=="oxos" else "custom firmware" if isinstance(profile,dict) and profile.get("kind")=="custom" else "firmware unspecified"
+        return prefix+tr("Automatic xemu diagnostic: ")+name+" · "+str(result.get("status","unknown"))+(" · "+str(result["reason"]) if result.get("reason") else " · "+tr("Emulator evidence only; physical Xbox not verified."))
     if event=="native_capture_unavailable":return prefix+tr("Diagnostic measurements unavailable: ")+str(row.get("reason",""))
     if event=="native_continuation_skipped":return prefix+tr("Original-mode diagnostic skipped; runtime evidence unavailable.")
     if event=="independent_overlay_ready":return prefix+tr("Separate overlay and INI prepared; hardware verification pending.")

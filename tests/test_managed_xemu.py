@@ -48,7 +48,7 @@ def test_custom_fallback_never_mixes_evidence(monkeypatch):
     monkeypatch.setattr("xbetune.native_xemu.run",run)
     result=M.run_preferred(None,{},"exe",M.Request(custom),"pack","")
     assert calls==["managed",custom]
-    assert result["available_pages"]==10 and result["firmware_profile"]=="custom"
+    assert result["available_pages"]==10 and result["firmware_profile"]["kind"]=="custom"
     assert len(result["firmware_attempts"])==2 and not result["physical_hardware_verified"]
 
 def test_successful_managed_run_does_not_fallback(monkeypatch):
@@ -56,3 +56,11 @@ def test_successful_managed_run_does_not_fallback(monkeypatch):
     monkeypatch.setattr("xbetune.native_xemu.run",lambda *a,**kw:{"status":"observed","useful":True})
     result=M.run_preferred(None,{},"exe",M.Request(object()),"pack","")
     assert len(result["firmware_attempts"])==1
+
+def test_emulator_diagnostics_do_not_require_cerbios(tmp_path):
+    from xbetune.native_continuation import diagnostic_supported,physical_supported
+    game=tmp_path/"game";game.mkdir()
+    s={"source":str(game),"hardware":{"environment":"original_xbox","ram_mb":64,"bios":"other"}}
+    assert diagnostic_supported(s) and not physical_supported(s)
+    s["source"]=str(game/"default.xbe")
+    assert not diagnostic_supported(s)

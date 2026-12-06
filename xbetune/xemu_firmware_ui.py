@@ -202,15 +202,25 @@ class ManagedWorker(QtCore.QThread):
     status=QtCore.Signal(str)
     ready=QtCore.Signal(object)
     failed=QtCore.Signal(str)
+    def __init__(self,parent=None,all_tools=False):
+        super().__init__(parent);self.all_tools=all_tools
     def run(self):
         from .managed_xemu import managed_firmware
-        try:self.ready.emit(managed_firmware(progress=self.status.emit,stopped=self.isInterruptionRequested))
+        try:
+            if self.all_tools:
+                from .tool_manager_ui import configured
+                from . import tool_manager as tm
+                for key in tm.TOOLS:
+                    if self.isInterruptionRequested():raise ValueError("Cancelled")
+                    if not configured(key):
+                        tm.ensure(key,lambda n,total:self.status.emit(key+": "+str(n*100//max(1,total))+"%"),stopped=self.isInterruptionRequested,stage=self.status.emit)
+            self.ready.emit(managed_firmware(progress=self.status.emit,stopped=self.isInterruptionRequested))
         except Exception as exc:self.failed.emit(str(exc))
 
-def install_managed(parent):
+def install_managed(parent,*,all_tools=False):
     from .managed_xemu import cached_firmware
     profile=cached_firmware()
-    if profile:return profile
+    if profile and not all_tools:return profile
     d=SetupDialog(parent);d.setWindowTitle(tr("Preparing automatic xemu environment"))
     layout=W.QVBoxLayout(d)
     note=W.QLabel(tr("Downloading the official OXOS firmware and public test HDD. No MCPX or personal firmware is required. The replacement kernel is experimental; results are not physical Xbox verification."))
@@ -218,7 +228,7 @@ def install_managed(parent):
     status=W.QLabel(tr("Preparing downloads…"));status.setWordWrap(True);layout.addWidget(status)
     bar=W.QProgressBar();bar.setRange(0,0);layout.addWidget(bar)
     cancel=W.QPushButton(tr("Cancel"));cancel.clicked.connect(d.reject);layout.addWidget(cancel)
-    result=[];worker=ManagedWorker(d);d.worker=worker
+    result=[];worker=ManagedWorker(d,all_tools=all_tools);d.worker=worker
     worker.status.connect(status.setText);worker.ready.connect(result.append)
     worker.failed.connect(status.setText)
     def finished():
@@ -234,11 +244,12 @@ def configure_firmware(parent):
     note=W.QLabel(tr("Automatic (experimental): XBETune downloads OXOS and a clean test HDD, generates an HD-capable EEPROM, and needs no MCPX dump. Custom firmware is available for compatibility comparisons. No games or personal firmware are downloaded."))
     note.setWordWrap(True);layout.addWidget(note)
     link=W.QLabel('<a href="https://github.com/kooscode/oxos/releases/tag/v0.6.6">OXOS v0.6.6 — GPL-2.0 and upstream notices</a>');link.setOpenExternalLinks(True);layout.addWidget(link)
-    auto=W.QPushButton(tr("Use automatic environment (recommended for diagnostics)"))
+    auto=W.QPushButton(tr("Download and prepare automatic environment"))
     custom=W.QPushButton(tr("Use my own BIOS and MCPX…"))
     layout.addWidget(auto);layout.addWidget(custom)
     def use_auto():
-        settings().setValue("xemu_firmware/mode","automatic");d.accept()
+        if install_managed(d,all_tools=True):
+            settings().setValue("xemu_firmware/mode","automatic");d.accept()
     def use_custom():
         if configure_custom_firmware(d):d.accept()
     auto.clicked.connect(use_auto);custom.clicked.connect(use_custom)

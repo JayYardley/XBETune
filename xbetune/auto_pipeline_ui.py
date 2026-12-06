@@ -438,19 +438,21 @@ class AutomaticWindow(W.QMainWindow):
                 previous=(s.get("native_continuation") or {}).get("emulator_result") or {}
                 note=WrappingNote(tr(reason) if reason else tr("XBETune prepares any missing tools and the selected firmware automatically, then runs silently."))
                 if previous.get("status") in ("unavailable","inconclusive","cancelled"):
-                    note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"]))
+                    note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"])+"\n"+tr("Try custom firmware if the replacement kernel cannot run this title."))
                 note.setMaximumWidth(560);self.actions.addWidget(note,0,C.Qt.AlignHCenter);note.schedule_height()
                 self.button("Run diagnostic in xemu",self.configure_and_run_native,True)
                 self.button("Use custom emulator firmware…",self.use_custom_emulator)
                 line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setFixedWidth(260);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
-                self.section_heading("Physical Xbox fallback")
-                self.section_heading("Step 1: Send files for testing")
-                self.button("Auto-transfer patch",self.deploy_native_continuation)
-                label=W.QLabel(tr("or"));label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label,0,C.Qt.AlignHCenter)
-                self.button("Manually transfer patch",self.open_native_continuation)
-                self.section_heading("Step 2: Report findings")
-                self.button("Something didn’t work",self.failed_native_continuation,result=False)
-                self.button("Game works — collect results",self.read_native_continuation,result=True)
+                from .native_continuation import physical_supported
+                if physical_supported(s):
+                    self.section_heading("Physical Xbox fallback")
+                    self.section_heading("Step 1: Send files for testing")
+                    self.button("Auto-transfer patch",self.deploy_native_continuation)
+                    label=W.QLabel(tr("or"));label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label,0,C.Qt.AlignHCenter)
+                    self.button("Manually transfer patch",self.open_native_continuation)
+                    self.section_heading("Step 2: Report findings")
+                    self.button("Something didn’t work",self.failed_native_continuation,result=False)
+                    self.button("Game works — collect results",self.read_native_continuation,result=True)
                 self.button("Continue without measurements",self.skip_native_continuation)
                 return
             if M.awaiting(s):

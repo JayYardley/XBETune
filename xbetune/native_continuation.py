@@ -9,8 +9,19 @@ from .reports import hashval
 
 ORDER=("memory_timing_observation","allocation_observation","display_mode_observation","scanout_observation")
 
+def physical_supported(s):
+    h=s.get("hardware",{})
+    return h.get("environment")=="original_xbox" and h.get("bios")=="Cerbios debug"
+
+def diagnostic_supported(s):
+    if physical_supported(s):return True
+    # The emulator backend does not depend on the physical console's BIOS.
+    from .native_xemu import needs_full_game
+    source=s.get("source")
+    return bool(source and not needs_full_game(source) and Path(source).exists() and s.get("hardware",{}).get("ram_mb") in (64,128))
+
 def pending(folder,s):
-    if not folder or s.get("phase")!="prepare" or s.get("hardware",{}).get("environment")!="original_xbox" or s.get("hardware",{}).get("bios")!="Cerbios debug":return None
+    if not folder or s.get("phase")!="prepare" or not diagnostic_supported(s):return None
     if s.get("baseline_overlay_result",{}).get("outcome")!="not_qualified" and not s.get("headless_diagnostic_prepared"):return None
     if any(h.get("key")!="baseline" for h in s.get("history",[])):return None
     state=s.get("native_continuation") or {}
@@ -40,6 +51,7 @@ def pending(folder,s):
     return None
 
 def record(folder,s,result):
+    if not physical_supported(s):return False
     row=pending(folder,s)
     if not row or result.get("schema")!="xbetune-native-overlay-observation-v1" or result.get("kind")!=row["kind"] or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True:return False
     # A successful debugger read is not proof that the hook has executed.
@@ -94,7 +106,7 @@ def prepare_if_needed(folder,s,xbe,analysis,*,helper=None,progress=lambda _:None
     from .analysis import ScanCancelled
     from .memory_preparation import first_hd
     h=s.get("hardware",{})
-    if not first_hd(s) or h.get("environment")!="original_xbox" or h.get("bios")!="Cerbios debug" or s.get("last_native_overlay_diagnostic") or s.get("headless_diagnostic_attempted") or (s.get("native_continuation") or {}).get("skipped"):return False
+    if not first_hd(s) or not diagnostic_supported(s) or s.get("last_native_overlay_diagnostic") or s.get("headless_diagnostic_attempted") or (s.get("native_continuation") or {}).get("skipped"):return False
     if stopped():return False
     progress("Preparing original-resolution memory and timing diagnostic (no visible overlay)…")
     try:
@@ -148,6 +160,7 @@ def manual_payload(folder,s):
 
 def deploy(folder,s,host,user,password,path,*,progress=lambda _:None,stopped=lambda:False):
     from .replacement_deploy import replace,history_location
+    if not physical_supported(s):raise ValueError("Physical diagnostic transfer requires a compatible debug console")
     row=selected(folder,s);name=original_name(folder,s)
     sessions,history=history_location(folder)
     return replace([{"path":name,"file":row["path"],"source_sha256":s["source_sha256"],"sha256":row["patched_sha256"]}],Path(folder)/"deployment-backups",s["source_sha256"],row["patched_sha256"],name,host,user,password,path,approved=True,allow_unknown_space=True,progress=progress,stopped=stopped,sessions=sessions,history=history)
@@ -156,6 +169,7 @@ def capture(folder,s,host,*,progress=lambda _:None,stopped=lambda:False):
     from .native_overlay import capture as read
     from .xbdm_reader import Monitor
     from .xbox_deploy import local_address
+    if not physical_supported(s):raise ValueError("Physical diagnostic capture requires a compatible debug console")
     row=selected(folder,s)
     with Monitor(local_address(host)) as monitor:
         return read(str(row["path"])+".xbetune-native.json",monitor,stopped=stopped)

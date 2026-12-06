@@ -393,3 +393,6 @@ The physical debugger's **Read active INI runtime state…** opens a reviewed ru
 Standard diagnostics development: reviewed `runtime-probe --standard-debug` builds a passive versioned INI/initialization-memory payload, readable by the physical debugger. Ordinary automatic candidates now record per-XBE diagnostic coverage and clearly indicate instrumentation not installed until a safe hook is established. This is not universal retail injection or live FPS monitoring yet.
 
 Reviewed standard diagnostics v2 now stream INIs up to 256 KiB with only 4608 bytes of scratch, saving 11777 bytes compared with v1. Exported manifests include actual payload byte accounting and estimated overlay headroom; actual 32 KiB section composition and connection indicator remain pending.
+
+### Managed emulator testing (experimental)
+XBETune can download OXOS 0.6.6, xemu, the clean HDD and image tools automatically. No MCPX or personal BIOS is required in automatic mode. Configure custom firmware only for compatibility fallback. See [managed xemu](docs/MANAGED-XEMU.md) for limitations and qualification; OXOS is not a retail kernel and its results do not validate physical Xbox patches.

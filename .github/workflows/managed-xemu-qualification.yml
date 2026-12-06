@@ -1,0 +1,62 @@
+name: Managed OXOS guest qualification
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'fixtures/managed_xemu/**'
+      - 'xbetune/managed_xemu.py'
+      - 'xbetune/xemu_firmware.py'
+      - 'xbetune/xemu_eeprom.py'
+      - 'xbetune/native_xemu.py'
+      - '.github/workflows/managed-xemu-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: XboxDev/nxdk
+          ref: fc80bac41477b51d0be72dfad02a82157e4cd98c
+          path: nxdk
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install build and virtual display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm lld clang pkgconf cmake build-essential xvfb xauth libgl1 libgl1-mesa-dri libegl1 libasound2t64 libpulse0 libgtk-3-0t64
+      - name: Compile original open guest fixture
+        run: |
+          set -euo pipefail
+          cd nxdk
+          eval "$(./bin/activate -s)"
+          make NXDK_ONLY=y -j"$(nproc)"
+          cd ../fixtures/managed_xemu
+          make NXDK_DIR="$GITHUB_WORKSPACE/nxdk" -j"$(nproc)"
+          test -s bin/default.xbe
+          test -s xbetune-oxos-probe.iso
+      - name: Download pinned official xemu
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/xemu.AppImage" https://github.com/xemu-project/xemu/releases/download/v0.8.139/xemu-0.8.139-dbg-x86_64.AppImage
+          echo "bd271eadb475d1c49b76c9b89d16f424a8df51bfbc001c494221bc4be9f00765  $RUNNER_TEMP/xemu.AppImage" | sha256sum --check -
+          chmod +x "$RUNNER_TEMP/xemu.AppImage"
+      - name: Qualify OXOS boot, memory and HD mode without MCPX
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          SDL_AUDIODRIVER: dummy
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          xvfb-run -a python -m fixtures.managed_xemu.qualify --exe "$RUNNER_TEMP/xemu.AppImage" --disc fixtures/managed_xemu/xbetune-oxos-probe.iso --xbe fixtures/managed_xemu/bin/default.xbe --report "$RUNNER_TEMP/managed-qualification.json"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: managed-oxos-qualification
+          path: ${{ runner.temp }}/managed-qualification.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,4 +1,4 @@
-"""Opt-in upstream OXOS download; no redistribution or private firmware upload.
+"""Managed upstream OXOS download; no redistribution or private firmware upload.
 
 Keep the pinned release archive (including upstream notices) but extract ONLY
 the one emulator BIOS. Never install the bundled trainers, patches or apps.
@@ -98,10 +98,10 @@ def run_preferred(folder,session,exe,request,packer,converter,*,progress=lambda 
     from .native_xemu import run
     attempts=[]
     def attempt(kind,fn):
-        if stopped():return {"status":"cancelled","firmware_profile":kind}
+        if stopped():return {"status":"cancelled","firmware_profile":{"kind":kind,"retail_kernel_equivalent":False}}
         try:result=fn()
         except Exception as exc:result={"status":"cancelled" if stopped() else "unavailable","reason":str(exc)[:320]}
-        result.setdefault("firmware_profile",kind)
+        result.setdefault("firmware_profile",{"kind":"oxos","version":VERSION,"release_sha256":SHA256,"retail_kernel_equivalent":False} if kind=="oxos-"+VERSION else {"kind":"custom","retail_kernel_equivalent":False})
         attempts.append({k:result[k] for k in ("status","reason","firmware_profile","useful") if k in result})
         return result
     def managed():
