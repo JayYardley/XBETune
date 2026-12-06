@@ -186,3 +186,74 @@ def flag_leads(res,target):
             contract=selector_flag_contract(r)
             if contract:out.append({"selector_va":r["selector_va"],"mode":r["mode"],**contract})
     return out[:32]
+
+# Relocated compiled selector: dimension and three presentation flag
+# comparisons plus scan-family check. Deliberately narrow code recognition.
+_SELECTOR_COMPARE=bytes.fromhex("8b55fc0fb752043b5508757d8b55fc0fb752063b550c75718b5514c1e910c1ea04f7d1f7d233caf6c101755d8b4dfc8b098b5514c1e918c1ea07f7d1f7d233caf6c10175448b4dfc8b098b5514c1e919c1ea08f7d1f7d233caf6c101752b8b4dfc8b0985c87422837df8007433f645f8207408f7c1000020007525f645f8407408f7c10000200074178345fc0c")
+
+def _direct_children(x,res,fn):
+    f=getattr(res,"funcs",{}).get(fn)
+    if not f:return ()
+    out=[]
+    for site,dest in getattr(f,"calls",())[:128]:
+        if not fn<=site<=fn+f.size-5:continue
+        raw=x.read_va(site,5)
+        if raw and len(raw)==5 and raw[0]==0xe8 and site+5+struct.unpack("<i",raw[1:])[0]==dest:
+            out.append(dest)
+    return out
+
+def _linked_selector_tables(x,res,root):
+    funcs=getattr(res,"funcs",{})
+    candidates=[t for t in tables(res) if t.get("layout")=="selector_packed_dimensions_av" and t.get("terminated")]
+    if not candidates:return []
+    queue=[(root,0)];visited=set();found=[]
+    while queue and len(visited)<256:
+        fn,depth=queue.pop(0)
+        if fn in visited:continue
+        visited.add(fn);f=funcs.get(fn)
+        if not f:continue
+        sec=x.section_of_va(fn)
+        if not sec or not sec.executable or not sec.flags&2:continue
+        children=_direct_children(x,res,fn)
+        if depth<5:queue.extend((v,depth+1) for v in children if v not in visited)
+        if not 100<=f.size<=4096:continue
+        raw=x.read_va(fn,f.size) or b""
+        i=raw.find(_SELECTOR_COMPARE)
+        if i<0 or raw.find(_SELECTOR_COMPARE,i+1)>=0:continue
+        if not any(v[0]==fn+i and v[2]=="mov" for v in res.disasm_function(fn)):continue
+        for t in candidates:
+            base=t["start_va"]
+            needle=b"\xbe"+struct.pack("<I",base)+bytes.fromhex("33ed8b0623c73bc189742410740f83c50c4283c60c")
+            for child in children:
+                cf=funcs.get(child)
+                if not cf or not 32<=cf.size<=4096:continue
+                at=(x.read_va(child,cf.size) or b"").find(needle)
+                if at<0 or child+at not in t.get("references",()):continue
+                if any(v[0]==child+at and v[2]=="mov" for v in res.disasm_function(child)):found.append((fn,t))
+    return [] if queue else found
+
+def progressive_target_flags(x,res,display,source,target,original):
+    """Only propose a change for linked unanimous component-mode rows."""
+    if tuple(target)!=(1280,720) or original not in (0x40,0x50):return None
+    links=display.data.get("presentation_calls") or []
+    if not 1<=len(links)<=8:return None
+    answers=[]
+    for link in links:
+        site=link.get("call_va")
+        if type(site)!=int:return None
+        raw=x.read_va(site,5)
+        if not raw or len(raw)!=5 or raw[0]!=0xe8:return None
+        matches=_linked_selector_tables(x,res,site+5+struct.unpack("<i",raw[1:])[0])
+        if not matches:return None
+        for selector,t in matches:
+            src=[];dst=[]
+            for row in t.get("rows",[]):
+                c=selector_flag_contract(row)
+                if not c or c["av_pack"]!=4:continue
+                dims=(row.get("width"),row.get("height"))
+                if dims==tuple(source) and row["mode"] in (0x88070701,0x88080801):src.append(c["required_flags"])
+                if dims==tuple(target) and row["mode"]==0x880b0a02:dst.append(c["required_flags"])
+            if original not in src or not dst or len(set(dst))!=1 or dst[0] not in (0x40,0x50):return None
+            answers.append({"selector_va":selector,"table_va":t["start_va"],"flags":dst[0]})
+    if not answers or len({v["flags"] for v in answers})!=1:return None
+    return {"flags":answers[0]["flags"],"contracts":answers,"runtime_verified":False}

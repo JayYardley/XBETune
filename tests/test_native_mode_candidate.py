@@ -272,3 +272,28 @@ def test_default_viewport_native_hypothesis_requires_positive_draw(monkeypatch):
     assert e and "-default-viewport" in e.key and len(e.recipes)==2
     assert not N.preflight(x,r,e)
     assert N.preflight(x,r,replace(e,recipes=e.recipes[:-1]))
+
+def test_linked_mode_flags_change_is_atomic(monkeypatch):
+    from xbetune import video_table as V
+    x,r=fixture()
+    monkeypatch.setattr(V,"progressive_target_flags",lambda *a:{"flags":0x50,"contracts":[],"runtime_verified":False})
+    e=N.candidate(x,r)
+    assert e and len(e.recipes)==5 and "mode-flags" in e.key
+    assert e.recipes[-1].new==struct.pack("<I",0x50)
+    assert not N.preflight(x,r,e)
+    assert N.preflight(x,r,replace(e,recipes=e.recipes[:-1]))
+
+def test_target_flags_require_linked_unanimous_rows(monkeypatch):
+    from xbetune import video_table as V
+    x=NS(read_va=lambda va,n:b"\xe8"+struct.pack("<i",0x20000-va-5))
+    d=NS(data={"presentation_calls":[{"call_va":0x10000}]})
+    rows=[dict(width=640,height=480,mode=0x88070701,selector=0x480104),
+          dict(width=1280,height=720,mode=0x880b0a02,selector=0x430104),
+          dict(width=1280,height=720,mode=0x880b0a02,selector=0x430204)]
+    t={"start_va":0x30000,"rows":rows}
+    monkeypatch.setattr(V,"_linked_selector_tables",lambda *a:[(0x22000,t)])
+    assert V.progressive_target_flags(x,None,d,(640,480),(1280,720),0x40)["flags"]==0x50
+    rows.append(dict(width=1280,height=720,mode=0x880b0a02,selector=0x420104))
+    assert V.progressive_target_flags(x,None,d,(640,480),(1280,720),0x40) is None
+    monkeypatch.setattr(V,"_linked_selector_tables",lambda *a:[])
+    assert V.progressive_target_flags(x,None,d,(640,480),(1280,720),0x40) is None

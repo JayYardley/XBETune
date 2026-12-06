@@ -135,6 +135,12 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
         vp=pair(x,v)
         if not vp or overlaps(vp,spans):return None
     known=fields[0]
+    from .video_table import progressive_target_flags
+    contracts=[progressive_target_flags(x,res,f,source,TARGET,known["Flags"]) for f in (d,*resets)]
+    flag_contract=None
+    if any(contracts):
+        if not all(contracts) or len({v["flags"] for v in contracts})!=1:return None
+        flag_contract=contracts[0]
     if scale and (known["MultiSampleType"]!=0x11 or overlaps([scale["sequence_span"]],spans)):return None
     if implicit and known["MultiSampleType"]!=0x11:return None
     if known["MultiSampleType"]!=0x11:
@@ -164,6 +170,14 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
             va=s["imm_va"];before=struct.pack("<I",value)
             if x.read_va(va,4)!=before:return None
             recipes.append(Recipe(group+"-"+str(len(recipes)),label+" "+role,va,before,struct.pack("<I",next_value),
+                                  category="native mode hypothesis",group=group,confidence="probable"))
+    if flag_contract and flag_contract["flags"]!=known["Flags"]:
+        group+="-mode-flags"
+        for i,r in enumerate(recipes):r.id=group+"-"+str(i);r.group=group
+        for f in (d,*resets):
+            s=next(s for s in f.data["sites"] if s["role"]=="Flags")
+            recipes.append(Recipe(group+"-"+str(len(recipes)),"Linked selector presentation flags",s["imm_va"],
+                                  struct.pack("<I",known["Flags"]),struct.pack("<I",flag_contract["flags"]),
                                   category="native mode hypothesis",group=group,confidence="probable"))
     if projection:
         # Only one independently established 4:3 horizontal-ratio consumer;
@@ -196,6 +210,8 @@ def candidate(x,res,*,target=TARGET,ram_mb=64,projection=False,scale_factor=None
     evidence=(f"Linked progressive mode and {len(primary)} full origin-zero viewport(s); exact immediate sites and direct function relationship.",
               "Nominal original/new backbuffer+automatic depth bytes: %d / %d; hypothetical overlap: %d."%
               (old["known_backbuffer_depth_bytes"],new["known_backbuffer_depth_bytes"],transition["known_peak_bytes"])+tile_note)
+    if flag_contract:evidence+=("Linked packed selector requires target flags 0x%X; runtime acceptance unverified." % flag_contract["flags"],)
+    else:evidence+=("Target selector flag contract unresolved; existing flags retained as an experimental request.",)
     if has_reset:evidence+=("All recognized initialization/reset consumers share compatible coordinated dimensions; reset success unverified.",)
     if implicit:evidence+=("No recognized explicit viewport calls; positive local default-target draw/presentation sequence. Default viewport behavior remains a hypothesis.",)
     if scale:evidence+=("Existing unique conventional scale call; factor "+str(scale_factor if scale_factor is not None else 1.)+" is an API input, not measured raster.",)
