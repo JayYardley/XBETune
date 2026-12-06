@@ -111,7 +111,7 @@ class PipelineWorker(C.QThread):
                         from .native_xemu import run
                         result=run(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
                     else:result=(N.deploy if self.action=="native_deploy" else N.capture)(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
-                except Exception as exc:result={"status":"unavailable","reason":str(exc)[:500]}
+                except Exception as exc:result={"status":"cancelled" if self.isInterruptionRequested() else "unavailable","reason":str(exc)[:500]}
                 self.done.emit(result);return
             if self.action=="deploy":
                 from .xbox_deploy import deploy_current
@@ -219,7 +219,9 @@ class AutomaticWindow(W.QMainWindow):
         self.setWindowTitle("XBETune — "+tr("Automatic game testing"))
         self.resize(850,760);self.setMinimumSize(630,500);self.setAcceptDrops(True)
         shell=W.QWidget();self.setCentralWidget(shell);outer=W.QVBoxLayout(shell);outer.setContentsMargins(24,18,24,18);outer.setSpacing(12)
-        top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand);top.addStretch()
+        from .revision import DEVELOPMENT_REVISION
+        top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand)
+        revision=W.QLabel("Rev. "+str(DEVELOPMENT_REVISION));revision.setStyleSheet("color:#8795a8;font-size:12px");top.addWidget(revision);top.addStretch()
         self.overlay_btn=W.QPushButton(tr("Prepare overlay + INI…"));self.overlay_btn.clicked.connect(self.independent_overlay);top.addWidget(self.overlay_btn)
         self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
         menu=W.QMenu(self.settings_btn)
@@ -425,8 +427,18 @@ class AutomaticWindow(W.QMainWindow):
                 self.title.setText(tr("Your diagnostic test is ready"))
                 self.description.setText(tr("No visible overlay could be prepared. This test collects information at the original resolution. Play a familiar level and keep the game running when reporting success." if s.get("baseline_overlay_result",{}).get("outcome")=="not_qualified" else "This test collects memory and graphics information at the original resolution. Play a familiar level and keep the game running. No overlay will appear."))
                 self._center_actions=True
+                self.section_heading("Automatic xemu diagnostics")
+                _,reason=self.native_emulator_inputs()
+                previous=(s.get("native_continuation") or {}).get("emulator_result") or {}
+                note=WrappingNote(tr(reason) if reason else tr("Xemu is configured. XBETune can run this diagnostic silently."))
+                if previous.get("status") in ("unavailable","inconclusive","cancelled"):
+                    note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"]))
+                note.setMaximumWidth(560);self.actions.addWidget(note,0,C.Qt.AlignHCenter);note.schedule_height()
+                self.button("Run diagnostic in xemu",self.configure_and_run_native,True)
+                line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setFixedWidth(260);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
+                self.section_heading("Physical Xbox fallback")
                 self.section_heading("Step 1: Send files for testing")
-                self.button("Auto-transfer patch",self.deploy_native_continuation,True)
+                self.button("Auto-transfer patch",self.deploy_native_continuation)
                 label=W.QLabel(tr("or"));label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label,0,C.Qt.AlignHCenter)
                 self.button("Manually transfer patch",self.open_native_continuation)
                 self.section_heading("Step 2: Report findings")
@@ -703,6 +715,49 @@ class AutomaticWindow(W.QMainWindow):
         if self.busy():return
         from .native_continuation import skip
         skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
+
+    def native_emulator_inputs(self):
+        from .native_xemu import readiness
+        from .xemu_firmware_ui import current_firmware
+        connection=getattr(self,"_native_media",None)
+        source=connection[1] if connection and connection[0]==self.session["id"] else self.session["source"]
+        return readiness(source,configured("xemu"),current_firmware(),configured("xdvdfs"),configured("xverter"))
+
+    def launch_native_emulator(self):
+        if self.busy() or not self.session:return False
+        from .native_continuation import pending
+        if not pending(self.folder,self.session):return False
+        inputs,reason=self.native_emulator_inputs()
+        if reason:
+            from .session_log import append
+            state=self.session.setdefault("native_continuation",{})
+            if state.get("emulator_readiness_reason")!=reason:
+                state["emulator_readiness_reason"]=reason;append(self.folder,"native_emulator_blocked",reason=reason);P.save(self.folder,self.session)
+            self.status.setText(tr(reason));return False
+        source,exe,firmware,packer,converter=inputs
+        session=copy.deepcopy(self.session);session["source"]=source
+        self.start_worker("native_xemu",(self.folder,session,exe,firmware,packer,converter),self.native_emulated)
+        return True
+
+    def configure_and_run_native(self):
+        if self.busy() or not self.session:return
+        inputs,reason=self.native_emulator_inputs()
+        if reason:
+            from .native_xemu import needs_full_game
+            connection=getattr(self,"_native_media",None)
+            source=connection[1] if connection and connection[0]==self.session["id"] else self.session["source"]
+            if needs_full_game(source):
+                W.QMessageBox.information(self,tr("Select complete game"),tr("Xemu needs the complete game. Select the extracted folder containing the original default.xbe. XBETune will verify the original executable checksum before packing; the current session is kept."))
+                path=W.QFileDialog.getExistingDirectory(self,tr("Select matching extracted game folder"))
+                if not path:return
+                self._native_media=(self.session["id"],path)
+            source=getattr(self,"_native_media",(None,self.session["source"]))[1] if getattr(self,"_native_media",(None,None))[0]==self.session["id"] else self.session["source"]
+            if not configured("xemu") or not configured("xdvdfs") or (Path(source).suffix.casefold()==".cci" and not configured("xverter")):
+                ToolDialog(self).exec()
+                if not configured("xemu") or not configured("xdvdfs"):self.render();return
+            from .xemu_firmware_ui import require_firmware
+            if require_firmware(self) is None:self.render();return
+        if not self.launch_native_emulator():self.render()
 
     def native_emulated(self,result):
         from .native_continuation import record_emulation
@@ -1172,13 +1227,7 @@ class AutomaticWindow(W.QMainWindow):
         if awaiting(self.session):return
         if pending(self.folder,self.session):
             from .native_continuation import emulation_due
-            if emulation_due(self.folder,self.session):
-                from .xemu_firmware_ui import current_firmware
-                exe=configured("xemu");packer=configured("xdvdfs");converter=configured("xverter")
-                try:firmware=current_firmware().validated()
-                except ValueError:firmware=None
-                if exe and packer and firmware and Path(self.session["source"]).suffix.lower()!=".xbe":
-                    self.start_worker("native_xemu",(self.folder,copy.deepcopy(self.session),exe,firmware,packer,converter),self.native_emulated)
+            if emulation_due(self.folder,self.session):self.launch_native_emulator()
             return
         self.session["incremental_output"]=True;P.save(self.folder,self.session)
         args=(self.folder,copy.deepcopy(self.session),self.report_dir,self.kb_path,configured("xdvdfs"),configured("xverter"))

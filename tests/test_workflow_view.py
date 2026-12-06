@@ -101,3 +101,41 @@ def test_wrapped_checklist_never_clips_at_supported_window_sizes(tmp_path):
         assert first.geometry().top()>note.geometry().bottom()
     finally:
         w.session=None;w.close();w.deleteLater();app.processEvents()
+
+def test_native_emulator_primary_action_and_auto_dispatch(tmp_path,monkeypatch):
+    import os,pytest
+    os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6 import QtWidgets as W
+    from xbetune.auto_pipeline_ui import AutomaticWindow
+    from xbetune import auto_pipeline as P,native_continuation as N
+    from tests.synth import build
+    app=W.QApplication.instance() or W.QApplication([])
+    game=tmp_path/"game";game.mkdir();(game/"default.xbe").write_bytes(build())
+    hw={"environment":"original_xbox","ram_mb":64,"cpu_mhz":733,"encoder":"Focus","cable":"component","bios":"Cerbios debug","region":"NTSC"}
+    folder,s=P.create(tmp_path/"sessions",game,hw)
+    s.update(phase="prepare",history=[{"key":"baseline","outcome":"works"}],baseline_overlay_result={"outcome":"not_qualified"})
+    w=AutomaticWindow(resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
+    monkeypatch.setattr(N,"pending",lambda *a:{"kind":"allocation_observation"})
+    try:
+        w.folder=folder;w.session=s
+        monkeypatch.setattr(w,"native_emulator_inputs",lambda:(None,"Xemu firmware setup required"))
+        w._render_page()
+        buttons={b.text():b for b in w.action_host.findChildren(W.QPushButton)}
+        assert "Run diagnostic in xemu" in buttons
+        assert buttons["Run diagnostic in xemu"].objectName()=="primaryButton"
+        assert not {"Open next diagnostic test","Read running diagnostic"}&set(buttons)
+        assert w.credits.isHidden()
+        calls=[]
+        monkeypatch.setattr(w,"native_emulator_inputs",lambda:((str(game),"xemu","firmware","packer",""),""))
+        monkeypatch.setattr(w,"start_worker",lambda action,args,cb:calls.append((action,args)))
+        w.advance()
+        assert len(calls)==1 and calls[0][0]=="native_xemu"
+        assert calls[0][1][1]["source"]==str(game)
+        s["native_continuation"]={"emulator_attempted":True}
+        w.advance()
+        assert len(calls)==1
+        buttons["Run diagnostic in xemu"].click()
+        assert len(calls)==2
+    finally:
+        w.session=None;w.close();w.deleteLater();app.processEvents()

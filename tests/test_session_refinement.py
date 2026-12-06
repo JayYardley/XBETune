@@ -68,3 +68,18 @@ def test_no_engineering_controls_in_normal_workflow(tmp_path):
     (root/"native-overlay-report.json").write_text(json.dumps({"source_sha256":"a"*64,"controls":[{"kind":"loader_entry"},{"kind":"private_live_panel"}]}))
     s={"phase":"prepare","source_sha256":"a"*64,"hardware":{"environment":"original_xbox","bios":"Cerbios debug"},"baseline_overlay_result":{"outcome":"not_qualified"},"last_native_overlay_diagnostic":{"directory":root.name},"history":[{"key":"baseline"}]}
     assert N.pending(tmp_path,s) is None
+
+def test_native_emulator_readiness_explains_missing_inputs(tmp_path):
+    from xbetune.native_xemu import readiness
+    from types import SimpleNamespace
+    game=tmp_path/"game";game.mkdir()
+    exe=tmp_path/"xemu.exe";exe.touch()
+    pack=tmp_path/"xdvdfs.exe";pack.touch()
+    firmware=SimpleNamespace(validated=lambda:"validated")
+    assert "standalone XBE" in readiness(tmp_path/"default.xbe",exe,firmware,pack,None)[1]
+    assert "Xemu is not installed" in readiness(game,None,firmware,pack,None)[1]
+    assert "xdvdfs" in readiness(game,exe,firmware,None,None)[1]
+    def bad():raise ValueError("Missing BIOS")
+    assert "Missing BIOS" in readiness(game,exe,SimpleNamespace(validated=bad),pack,None)[1]
+    inputs,reason=readiness(game,exe,firmware,pack,None)
+    assert not reason and inputs==(str(game),exe,"validated",pack,None)

@@ -45,6 +45,21 @@ class QMP:
     def readable_regions(self):return None
     def read_probe_bytes(self,va,n,regions):return self.read(va,n)
 
+def needs_full_game(source):
+    p=Path(source)
+    return not p.is_dir() and p.suffix.casefold() not in (".iso",".xiso",".cci")
+
+def readiness(source,exe,firmware,packer,converter):
+    """Explain every prerequisite that would otherwise prevent the automatic run."""
+    if needs_full_game(source):return None,"Select the complete game folder or disc image to run xemu; a standalone XBE is insufficient."
+    if not Path(source).exists():return None,"The original game folder or image is unavailable."
+    if not exe or not Path(exe).is_file():return None,"Xemu is not installed or configured. Select Run diagnostic in xemu to set it up."
+    if not packer or not Path(packer).is_file():return None,"The xdvdfs ISO-building tool is missing. Select Run diagnostic in xemu to set it up."
+    if Path(source).suffix.casefold()==".cci" and not converter:return None,"CCI conversion tool is required; configure xverter in Settings → Extra tools."
+    try:profile=firmware.validated()
+    except ValueError as exc:return None,"Xemu firmware setup required: "+str(exc)
+    return (str(source),exe,profile,packer,converter),""
+
 def useful(result):
     return bool(result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("scanout_observed") is True)
 
@@ -92,6 +107,8 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                                     return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
                         except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
                         time.sleep(.5)
+                    if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
+                    elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
                     return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"physical_hardware_verified":False}
                 finally:
                     if proc.poll() is None:

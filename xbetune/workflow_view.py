@@ -89,6 +89,7 @@ def event_text(row,*,has_local_inventory=False):
         return prefix+tr("Original overlay outcome: ")+str(result.get("outcome","unknown"))+" — "+str(result.get("note",""))
     if event=="candidate_rejected":return prefix+tr("Candidate rejected: ")+str(row.get("reason",""))
     if event=="native_continuation_observed":return prefix+tr("Original-mode diagnostic captured: ")+str((row.get("observation") or {}).get("kind",""))
+    if event=="native_emulator_blocked":return prefix+tr("Automatic xemu diagnostic not started: ")+str(row.get("reason",""))
     if event=="native_emulator_result":
         result=row.get("result") or {}
         return prefix+tr("Automatic xemu diagnostic: ")+str(result.get("status","unknown"))+(" · "+str(result["reason"]) if result.get("reason") else " · "+tr("Emulator evidence only; physical Xbox not verified."))

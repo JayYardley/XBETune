@@ -62,7 +62,7 @@ class UpdateDialog(W.QDialog):
         for k,(label,button,launch) in self.entries.items():
             found=U.selected(k);running=self.local(k);installed=max(running,found[1]["development_revision"] if found else 0)
             available=self.rows.get(k,{}).get("revision")
-            label.setText((("Revision "+str(installed)) if installed else tr("Not installed"))+("  ·  Available "+str(available) if available else ""))
+            label.setText((("Revision "+str(installed)) if installed else tr("Not installed"))+("  ·  Available "+str(available) if available else "")+("  ·  Running "+str(running)+" — "+tr("restart required") if k==self.app and installed>running else ""))
             button.setText(tr("Update") if installed else tr("Install"))
             button.setEnabled(self.worker is None and bool(available and available>installed) and os.name=="nt" and getattr(sys,"frozen",False))
             launch.setEnabled(self.worker is None and bool(found and (k!=self.app or found[1]["development_revision"]>running)))

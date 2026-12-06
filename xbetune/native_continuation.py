@@ -168,6 +168,7 @@ def record_emulation(folder,s,result):
     from .session_log import safe
     state=s.setdefault("native_continuation",{})
     state["emulator_attempted"]=True
+    state.pop("emulator_readiness_reason",None)
     state["emulator_result"]=safe(result)
     # Emulator observations are separate from physical measurements. Do not
     # pass them through record() or claim real console RAM/FPS.
