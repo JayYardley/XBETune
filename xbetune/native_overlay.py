@@ -257,7 +257,7 @@ def prepare(path,root,*,unified=False,helper=None,progress=lambda t:None,stopped
                 if pairs:
                     trial,code,hooks=ML.session(parent,r,cave,state,pairs)
                     export(trial,code,"native-selftest-memory-ledger.xbe",pairs[0]["allocation_call_va"],"allocation_lifetime_observation",ledger_pairs=pairs)
-                else:report["memory_ledger_blocker"]="No exact local allocator/release pair recognized"
+                else:report["memory_ledger_blocker"]="No checked allocator/release pair or bounded discovered family recognized"
             except (PatchError,ValueError) as exc:report["memory_ledger_blocker"]=str(exc)
         if unified and res is not None:
             from . import unified_diagnostics as U

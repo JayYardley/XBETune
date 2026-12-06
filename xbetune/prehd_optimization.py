@@ -179,32 +179,42 @@ def original_mode_candidates(x,res):
     from .patch import Recipe
     from .memory_recovery import SAMPLE_COUNTS
     from .render_dependencies import inventory, compatibility
-    displays=[f for f in res.findings if f.category=="resolution_setup" and f.data.get("linked")]
-    # Until reset/alternative ownership is proven, change only a unique
-    # unbranched presentation structure.
-    if len(displays)!=1:return []
-    d=displays[0].data;size=(d.get("width"),d.get("height"));fields=d.get("fields",{})
-    if size not in ((640,480),(720,480),(640,576),(720,576)) or d.get("guard") or d.get("branch_group") is not None:return []
+    displays=[f.data for f in res.findings if f.category=="resolution_setup" and
+              (f.data.get("linked") or any(v.get("symbol_confirmed") for v in f.data.get("ltcg_display_leads",[])))]
+    # Coordinated original-mode trials may cover multiple independently
+    # recovered creation/reset requests, but never a guessed branch or a
+    # partially recognized group of presentation fields.
+    if not displays or len(displays)>8:return []
+    size=(displays[0].get("width"),displays[0].get("height"))
+    if size not in ((640,480),(720,480),(640,576),(720,576)) or any(
+        (d.get("width"),d.get("height"))!=size or d.get("guard") or d.get("branch_group") is not None for d in displays):return []
     observed=inventory(res)
     if observed.get("truncated"):return []
     out=[]
     for role in ("BackBufferCount","MultiSampleType"):
-        sites=[v for v in d.get("sites",[]) if v.get("role")==role]
-        if len(sites)!=1:continue
-        site=sites[0];old=fields.get(role)
-        if type(old)!=int or old!=site.get("imm") or not _checked_immediate(x,site):continue
-        if role=="BackBufferCount":
-            if old not in (2,3):continue
-            new=old-1
+        records={}
+        for d in displays:
+            sites=[v for v in d.get("sites",[]) if v.get("role")==role]
+            old=d.get("fields",{}).get(role)
+            if len(sites)!=1 or type(old)!=int or old!=sites[0].get("imm") or not _checked_immediate(x,sites[0]):break
+            if role=="BackBufferCount":
+                if old not in (1,2,3):break
+                new=max(1,old-1)
+            else:
+                if SAMPLE_COUNTS.get(old,0)<1:break
+                from .plan import MSAA_CODES
+                new=MSAA_CODES["none"]
+            if compatibility({role:old},{role:new},observed):break
+            raw=struct.pack("<I",old);va=sites[0]["imm_va"]
+            if x.read_va(va,4)!=raw or (va in records and records[va]!=(old,new)):break
+            records[va]=(old,new)
         else:
-            if SAMPLE_COUNTS.get(old,0)<=1:continue
-            from .plan import MSAA_CODES
-            new=MSAA_CODES["none"]
-        if compatibility({role:old},{role:new},observed):continue
-        raw=struct.pack("<I",old);va=site["imm_va"]
-        if x.read_va(va,4)!=raw:continue
-        key=f"prehd-independent-{va:x}-{new:x}"
-        rec=Recipe(key,"Reduce original-mode "+role,va,raw,struct.pack("<I",new),category="original-mode graphics memory",confidence="probable",rationale="Unique linked original-mode presentation parameter; no HD parent required.")
-        exp=lab.Experiment(STAGE,"Original-resolution "+role+" reduction","Test this memory-cost setting at the unchanged original resolution.","ready",(rec.rationale,),("Experimental; visual quality, gameplay, actual RAM and speed gains unverified.",),(rec,),"probable",(role,),size)
-        if not lab.preflight(x,res,exp)[0]:out.append(exp)
+            changes=[(va,old,new) for va,(old,new) in sorted(records.items()) if old!=new]
+            if not changes:continue
+            if any(b<a+4 for (a,_,_),(b,_,_) in zip(changes,changes[1:])):continue
+            keys=[f"prehd-independent-{va:x}-{new:x}" for va,old,new in changes]
+            rationale="Coordinated checked original-mode presentation parameters; no HD parent required."
+            recs=tuple(Recipe(key,"Reduce original-mode "+role,va,struct.pack("<I",old),struct.pack("<I",new),category="original-mode graphics memory",confidence="probable",rationale=rationale,group=keys[0],depends_on=[k for k in keys if k!=key]) for key,(va,old,new) in zip(keys,changes))
+            exp=lab.Experiment(STAGE,"Original-resolution "+role+" reduction","Test this memory-cost setting at the unchanged original resolution.","ready",(rationale,),("Experimental; visual quality, gameplay, actual RAM and speed gains unverified.",),recs,"probable",(role,),size)
+            if not lab.preflight(x,res,exp)[0]:out.append(exp)
     return out

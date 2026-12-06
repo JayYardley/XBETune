@@ -32,7 +32,10 @@ class Coverage:
             if self.signatures.get(i)!=signature:self.changed=now;self.changed_by[i]=now;self.signatures[i]=signature
             self.latest[i]=row
     def ready(self,now):
-        return self.first is not None and not self.reset and not self.faults and now-self.first>=MIN_SECONDS and now-self.changed>=QUIET_SECONDS and all(self.counts.get(i,0)>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.recent[i]<=20 for i in self.expected)
+        healthy=set(self.expected)-self.faults
+        # Sticky component faults cannot be repaired by waiting. Complete
+        # independent healthy streams, then schedule the failed probe alone.
+        return bool(healthy and self.first is not None and not self.reset and now-self.first>=MIN_SECONDS and all(self.counts.get(i,0)>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 for i in healthy))
     def expired(self,now):return now-self.started>=MAX_SECONDS
     def results(self,now,completed):
         return [{**row,"sample_count":self.counts[i],"sample_window_complete":bool(completed and not self.reset and self.counts[i]>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 and i not in self.faults),
@@ -53,7 +56,8 @@ def covered(result,row):
     if result.get("kind")!="unified_observation":return False
     for v in projected(result):
         k=row["kind"];vk=v.get("kind")
-        if result.get("runtime_fault_observed") or v.get("component_runtime_fault") or v.get("fault_flags") or v.get("sample_count",0)<MIN_SAMPLES:continue
+        if v.get("component_runtime_fault") or v.get("fault_flags") or v.get("sample_count",0)<MIN_SAMPLES:continue
+        if result.get("runtime_fault_observed") and v.get("sample_window_complete") is not True:continue
         if k=="allocation_metrics_observation" and v.get("memory_sample_valid") is True:return True
         if k in ("display_mode_observation","display_mode_entry_observation") and v.get("last_completed_request"):return True
         if k!=vk or not useful(v,k):continue

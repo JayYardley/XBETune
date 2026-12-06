@@ -8,7 +8,7 @@ from .session_log import read_json,append
 from .reports import hashval
 
 ORDER=("unified_observation","memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=184
+SUITE_REVISION=186
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -71,6 +71,13 @@ def pending(folder,s,*,automatic=False):
             if not any(v.get("kind") in ("display_mode_observation","scanout_observation","memory_timing_observation") and not v.get("verified_observation") for v in attempts):continue
             if kind=="private_scratch_selftest" and any(v.get("kind")==kind for v in attempts):continue
         if rank==99:continue
+        # Spend limited post-unified retries on missing actionable memory
+        # ownership/high-water evidence, not duplicate counter-only boots.
+        if unified:
+            if kind=="arena_highwater_observation":rank=0
+            elif kind=="allocation_lifetime_observation":rank=1
+            elif kind=="surface_graph_observation":rank=2
+            else:rank+=10
         file=row.get("file","")
         if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue
         path=root/file;descriptor=Path(str(path)+".xbetune-native.json")

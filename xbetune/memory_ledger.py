@@ -41,10 +41,15 @@ _FREE=bytes.fromhex(
     "8b5d202b5f04722d0f312b47081b570c722a3b552c7707720b3b4528760689452889552c"
     "c70700000000895d20ff4d1cff4518eb0cf0834d0420eb05f0834d0440ff4508c7450000000000eb0cf0834d0402ebf0f0834d0401619d")
 
-def wrapper(slot,storage,n,kind):
+def wrapper(slot,storage,n,kind,*,capacity=CAPACITY):
     if kind not in (1,2) or n not in (1,2,5) or (kind==2 and n!=1):
         raise PatchError("Unsupported ledger ABI")
+    if type(capacity)!=int or not 1<=capacity<=128:raise PatchError("Unsupported ledger capacity")
     body=_ALLOC if kind==1 else _FREE
+    # Both templates contain exactly one MOV ECX,16 slot-loop bound.
+    marker=b"\xb9\x10\x00\x00\x00"
+    if body.count(marker)!=1:raise PatchError("Ledger template capacity marker differs")
+    body=body.replace(marker,b"\xb9"+u32(capacity))
     # Nested kernel stdcall consumes copied arguments; original args survive.
     return (b"\xff\x74\x24"+bytes([4*n]))*n+b"\xff\x15"+u32(slot)+body[:3]+u32(storage)+body[7:]+b"\xc2"+struct.pack("<H",4*n)
 
@@ -53,11 +58,11 @@ def blobs(cave,slot,free_slot,storage,ordinal):
     if n is None:raise PatchError("Unsupported ledger allocator")
     return wrapper(slot,storage,n,1),wrapper(free_slot,storage,1,2)
 
-def summarize(raw):
+def summarize(raw,*,capacity=CAPACITY):
     if len(raw)!=HEADER_BYTES:raise DebugError("Invalid ledger header length")
     lock,fault,seq,alloc,null,free,matched,live,current,peak,lo,hi=struct.unpack("<12I",raw)
     if lock:raise DebugError("Memory ledger is busy; capture again")
-    if fault&~sum(FAULTS) or seq!=alloc+free or null>alloc or matched>free or live>CAPACITY:
+    if fault&~sum(FAULTS) or seq!=alloc+free or null>alloc or matched>free or live>capacity:
         raise DebugError("Invalid memory ledger counters")
     if not fault and (free!=matched or alloc-null-matched!=live or current>peak or (not live and current) or (not matched and (lo or hi))):
         raise DebugError("Inconsistent memory ledger totals")

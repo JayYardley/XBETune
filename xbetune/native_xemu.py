@@ -284,8 +284,8 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
                         if coverage is not None:
                             now=time.monotonic()
-                            normal_end=(coverage.ready(now) or coverage.expired(now)) and proc.poll() is None and not runtime_fault and not finish()
-                            complete=coverage.ready(now) and normal_end and not coverage.reset
+                            normal_end=(coverage.ready(now) or coverage.expired(now)) and proc.poll() is None and not finish() and not coverage.reset
+                            complete=coverage.ready(now) and normal_end and not coverage.faults and not coverage.reset
                             best["components"]=coverage.results(now,normal_end)
                             best["coverage"]=coverage.report(now)
                         if row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation"):
