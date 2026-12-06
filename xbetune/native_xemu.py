@@ -216,6 +216,8 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     hard_deadline=until
                     best=None;count=0;first=None;last_sample=None;next_progress=started+5;runtime_fault=False
                     errors=Counter();identity_reads=0;verified_reads=0;guest_status="unknown"
+                    from .surface_sample_consensus import Consensus
+                    consensus=Consensus()
                     while time.monotonic()<until and proc.poll() is None and not stopped() and log.stat().st_size<32*1024*1024:
                         try:
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
@@ -231,6 +233,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                 verified_reads+=1
                                 nav.observe(obs.get("input_observation"))
                                 if obs.get("fault_flags"):runtime_fault=True
+                                if row["kind"]=="surface_graph_observation":obs["surface_graph_stable_samples"]=consensus.observe(obs)
                                 if useful(obs,row["kind"]):
                                     obs.pop("running_disk_identity_verified",None)
                                     count+=1;last_sample=time.monotonic()-started
@@ -253,7 +256,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     quality={"runtime_fault_observed":runtime_fault,"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
-                        if row["kind"] in ("arena_highwater_observation","surface_graph_observation"):
+                        if row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation"):
                             complete=complete and last_sample is not None and time.monotonic()-started-last_sample<=10
                         return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last

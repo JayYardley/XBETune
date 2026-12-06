@@ -41,3 +41,16 @@ def test_texture_backed_surface_chain():
     assert v["render_targets"][0]["texture_backed"] is True
     assert v["render_targets"][0]["mip_level"]==1
     assert v["render_targets"][0]["ownership_verified"] is False
+
+def test_variable_increment_is_observation_only():
+    from xbetune.arena_capacity import dynamic_increment,bump_increment
+    assert dynamic_increment(b"\x01\xc8")=="ecx"
+    assert dynamic_increment(b"\x03\xc2")=="edx"
+    assert dynamic_increment(b"\x01\xe0") is None
+    assert bump_increment(b"\x01\xc8") is None
+def test_duplicate_completion_stamp_refused():
+    import pytest
+    from xbetune.xbdm_reader import DebugError
+    rows=[[1,0,"D3DDevice_SetRenderTarget"],[2,0,"D3DDevice_SetViewport"]]
+    raw=struct.pack("<3I",0,0,2)+struct.pack("<12I",1,1,*([0]*10))*2
+    with pytest.raises(DebugError):surface_decode(raw,rows)

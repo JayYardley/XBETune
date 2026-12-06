@@ -39,6 +39,18 @@ def bump_increment(raw):
         n=raw[2] if raw[2]<128 else None
     return n if n and n<=0x7fffffff else None
 
+def dynamic_increment(raw):
+    """Exact ADD EAX,other GPR; no memory operand or stack/frame register.
+
+    This supports observing a checked variable-size bump. It does not prove
+    an upper bound on any future request; the resize planner still rejects it.
+    """
+    if not raw or len(raw)!=2:return None
+    regs={1:"ecx",2:"edx",3:"ebx",6:"esi",7:"edi"}
+    if raw[0]==1 and raw[1]&0xc7==0xc0:return regs.get((raw[1]>>3)&7)
+    if raw[0]==3 and raw[1]&0xf8==0xc0:return regs.get(raw[1]&7)
+    return None
+
 def adjacent(ins,branches,*,allow_first=False):
     return all(a+n==b for (a,n,_,_), (b,_,_,_) in zip(ins,ins[1:])) and not any(
         a+j in branches for i,(a,n,_,_) in enumerate(ins) for j in range(n)
@@ -93,11 +105,12 @@ def scan(x,res):
             if cursor not in by_cursor:continue
             size=bump_increment(raw[1])
             end=absolute(raw[3],b"\x3b\x05")
-            if not size or absolute(raw[5],b"\xa3")!=cursor:continue
+            variable=dynamic_increment(raw[1])
+            if (not size and not variable) or absolute(raw[5],b"\xa3")!=cursor:continue
             fail=branch_target(seq[2][2],seq[2][3])
             if fail is None or fail!=branch_target(seq[4][2],seq[4][3]) or fail<seq[-1][0]+seq[-1][1] or not any(v[0]==fail for v in ins):continue
             for a in by_cursor[cursor]:
-                if end==a.end and size<=a.capacity and len(bumps[a.call])<LIMIT:
+                if end==a.end and (variable or size<=a.capacity) and len(bumps[a.call])<LIMIT:
                     bumps[a.call].append(seq[0][0])
     owners={}
     for a in found:

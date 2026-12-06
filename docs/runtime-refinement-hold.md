@@ -48,3 +48,6 @@ Focused source verification at revision 169: ten tests passed (disc cache, keybo
 
 ## Revision 171: bounded original-resolution optimization continuation
 Retain successful independent original-mode trials while exploring additional mutation families (up to four total). Arena reductions offer page-aligned gentler variants; already working families are not retested. Trial export now repeats full preflight and independently rediscovers edited arena capacity and all recognized writers in the output before presenting it for testing. No additive savings claim or combined-gameplay guarantee.
+
+## Revision 172: variable-size checked arena observations and recurring graphics graphs
+The scanner accepts exact register-sized unsigned ADD EAX bumps with the original carry/end guards; the capacity-edit path still rejects unbounded variable increments. Graphics graph decoding rejects duplicate completion stamps, flags role conflicts and stale creation/description relations, and requires two recurring pointer-free graphs within the same boot before automatic target reconstruction. This reduces stale-graph false positives but does not establish complete resource ownership or native raster.

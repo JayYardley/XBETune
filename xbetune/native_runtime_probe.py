@@ -225,9 +225,9 @@ def surface_decode(raw,rows):
         if not 0<count<=stamp<=seq:raise DebugError("Invalid surface counters")
         canonical=REG_APIS[name][0] if name in REG_APIS else name
         events.append(dict(call=call,name=canonical,abi=name if name in REG_APIS else "stdcall",stamp=stamp,count=count,a=a,b=b,w=w,h=h,fmt=fmt,size=size,msaa=msaa,result=result,x=x,y=y))
-    if sum(e["count"] for e in events)!=seq:raise DebugError("Inconsistent surface sequence")
+    if sum(e["count"] for e in events)!=seq or len({e["stamp"] for e in events})!=len(events):raise DebugError("Inconsistent surface sequence")
     valid=lambda p:0x10000<=p<0x80000000 and p%4==0
-    targets=[];viewports=[]
+    targets=[];viewports=[];ambiguities=0
     # Compare only events from a single coherent snapshot. A later reset or
     # observed final release invalidates earlier pointer relationships.
     boundary=max((e["stamp"] for e in events if e["name"] in ("Direct3D_CreateDevice","D3DDevice_Reset") and e["result"]<0x80000000),default=0)
@@ -239,7 +239,13 @@ def surface_decode(raw,rows):
         if d["stamp"]<=cutoff:continue
         origins=[e for e in events if e["a"]==p and e["stamp"]>cutoff and e["name"] in ("D3DDevice_CreateImageSurface","D3DDevice_GetBackBuffer2","D3DDevice_GetBackBuffer","D3DDevice_GetRenderTarget2","D3DDevice_GetDepthStencilSurface2","D3DDevice_GetRenderTarget","D3DDevice_GetDepthStencilSurface")]
         creates=[e for e in origins if e["name"]=="D3DDevice_CreateImageSurface" and (e["w"],e["h"],e["fmt"])==(d["w"],d["h"],d["fmt"])]
+        # A new creation of the same pointer after this description can be
+        # address reuse. Do not treat the old description as the new object.
+        if any(e["name"]=="D3DDevice_CreateImageSurface" and e["stamp"]>d["stamp"] for e in origins):
+            ambiguities+=1;continue
         binds=[(e,role) for e in events if e["name"] in ("D3DDevice_SetRenderTarget","D3DDevice_SetRenderTargetFast") and e["stamp"]>cutoff for field,role in (("a","color"),("b","depth")) if e[field]==p]
+        if len({role for _,role in binds})>1:
+            ambiguities+=1;continue
         for bind,role in binds:
             if not creates or len(creates)!=1 or creates[0]["stamp"]>min(bind["stamp"],d["stamp"]):continue
             targets.append({"descriptor_call_va":d["call"],"creation_call_va":creates[0]["call"],"binding_call_va":bind["call"],"role":role,
@@ -264,11 +270,12 @@ def surface_decode(raw,rows):
                         "texture_dimensions":[texrow["w"],texrow["h"]],"role":role,"dimensions":[d["w"],d["h"]],
                         "format":d["fmt"],"descriptor_bytes":d["size"],"multisample_type":d["msaa"],
                         "pointer_correlation_observed":True,"ownership_verified":False})
-        if any(e["name"] in ("D3DDevice_GetBackBuffer2","D3DDevice_GetBackBuffer") and e["x"]==0 for e in origins):
+        if any(e["name"] in ("D3DDevice_GetBackBuffer2","D3DDevice_GetBackBuffer") and e["x"]==0 and e["stamp"]<=d["stamp"] for e in origins):
             targets.append({"descriptor_call_va":d["call"],"role":"backbuffer","dimensions":[d["w"],d["h"]],"format":d["fmt"],"descriptor_bytes":d["size"],"multisample_type":d["msaa"],"pointer_correlation_observed":True,"ownership_verified":False})
     for e in events:
         if e["name"]=="D3DDevice_SetViewport" and e["stamp"]>boundary and 1<=e["w"]<=4096 and 1<=e["h"]<=4096:
             viewports.append({"call_va":e["call"],"dimensions":[e["w"],e["h"]],"origin":[e["x"],e["y"]]})
-    return {"surface_sites":[{"call_va":e["call"],"api":e["name"],"abi":e["abi"],"completed_calls":e["count"]} for e in events],
+    # Report ambiguity explicitly; no guest pointers leave this decoder.
+    return {"surface_graph_ambiguities":ambiguities,"surface_sites":[{"call_va":e["call"],"api":e["name"],"abi":e["abi"],"completed_calls":e["count"]} for e in events],
             "render_targets":targets,"runtime_viewports":viewports,"surface_event_count":seq,"fault_flags":fault,
             "observed_site_count":len(events),"scope":"Latest completed call per selected site; partial pointer correlation, no lifetime, raster or resize proof"}

@@ -121,6 +121,7 @@ def render_trials(x,res,s,target=(1280,720),ram=64,cable="component"):
     if not findings:return []
     out=[]
     for sample in samples:
+        if sample.get("surface_graph_ambiguities",0) or sample.get("surface_graph_stable_samples",0)<2:continue
         graph=sample.get("render_targets") or []
         if not any(v.get("role")=="backbuffer" and tuple(v.get("dimensions",()))==original for v in graph):continue
         group="runtime-coordinated-targets";recs=list(base.recipes);matched=set();viewport_calls=set();failed=False
