@@ -47,3 +47,28 @@ def test_direct_call_to_known_allocator_stub():
         def section_of_va(self,va):return SimpleNamespace(executable=True,flags=2)
     old,actual,ordinal=A.call_identity(X(),0x2000)
     assert len(old)==5 and actual==slot and ordinal==166
+
+
+def test_virtual_status_and_allocation_type_not_size():
+    x=SimpleNamespace(read_va=lambda va,n:b"\xff\x15"+struct.pack("<I",0x1234),kernel_imports={0x1234:184})
+    raw=struct.pack("<4I",4,0x1000,4,2)
+    row=A.decode(x,[0x2000],raw,raw)["allocation_sites"][0]
+    assert row["last_allocation_type"]==0x1000 and row["failed_ntstatus_returns"]==2
+    assert not row["request_bytes_observed"] and "null_returns" not in row and "last_request_bytes" not in row
+
+def test_virtual_wrapper_preserves_arguments_and_ntstatus():
+    import pytest
+    u=pytest.importorskip("unicorn")
+    from unicorn.x86_const import UC_X86_REG_ESP,UC_X86_REG_EAX
+    vm=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);vm.mem_map(0x10000,0x10000)
+    cave,slot,state,target,stop,sp=0x11000,0x12000,0x13000,0x14000,0x15000,0x1e000
+    vm.mem_write(cave,A.virtual_blob(cave,slot,state))
+    vm.mem_write(slot,struct.pack("<I",target))
+    # Mock stdcall callee returns the first argument; no pointer dereference.
+    vm.mem_write(target,b"\x8b\x44\x24\x04\xc2\x14\x00")
+    for status in (0,0xc0000017):
+        vm.mem_write(sp,struct.pack("<6I",stop,status,2,3,0x1000,5))
+        vm.reg_write(UC_X86_REG_ESP,sp);vm.emu_start(cave,stop,count=1000)
+        assert vm.reg_read(UC_X86_REG_ESP)==sp+24
+        assert vm.reg_read(UC_X86_REG_EAX)==status
+    assert struct.unpack("<4I",vm.mem_read(state,16))==(2,0x1000,2,1)

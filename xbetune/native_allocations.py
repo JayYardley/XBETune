@@ -1,18 +1,33 @@
 """Observe existing allocator calls without adding kernel imports or drawing.
 
-One independent counter block per exact pool/contiguous allocation call.
+One independent counter block per exact pool, contiguous or virtual allocation call.
 No argument changes, no release/ownership claims, no live pointer export.
 """
 import struct
 from .allocation_probe import ORDINAL_ARGS,blob,SAMPLE_BYTES
 from . import native_bootstrap as B
 from .allocation_inventory import inventory
-from .runtime_graphics import _rel32,checked_session
+from .runtime_graphics import Code,u32,_rel32,checked_session
 from .patch import Recipe,PatchError
 from .workspace_reuse import reservation
 
 MAX_SITES=24
 MAX_AV=4
+VIRTUAL=184  # NtAllocateVirtualMemory: five DWORD arguments, NTSTATUS return.
+
+def virtual_blob(cave,slot,state):
+    # Do not read the caller-owned base-address/size pointers. The fourth
+    # argument is AllocationType, not a byte count. Never conflate NTSTATUS
+    # failure with a null-returning allocator.
+    c=Code(cave)
+    c.emit(b"\x9c\x50\xf0\xff\x05"+u32(state))
+    c.emit(b"\x8b\x44\x24\x18\xa3"+u32(state+4)+b"\x58\x9d")
+    for _ in range(5):c.emit(b"\xff\x74\x24\x14")
+    c.emit(b"\xff\x15"+u32(slot)+b"\x9c\xf0\xff\x05"+u32(state+8)+b"\x85\xc0")
+    c.jump(b"\x0f\x89","done")
+    c.emit(b"\xf0\xff\x05"+u32(state+12))
+    c.label("done");c.emit(b"\x9d\xc2\x14\x00")
+    return c.finish()
 
 def call_identity(x,call):
     raw=x.read_va(call,6)
@@ -24,7 +39,7 @@ def call_identity(x,call):
         slot=struct.unpack_from("<I",stub,2)[0]
     else:raise PatchError("Unsupported allocator call encoding")
     ordinal=x.kernel_imports.get(slot)
-    if ordinal not in ORDINAL_ARGS:raise PatchError("Unsupported allocator ABI")
+    if ordinal not in ORDINAL_ARGS and ordinal!=VIRTUAL:raise PatchError("Unsupported allocator ABI")
     return old,slot,ordinal
 
 def import_at(x,res,call):
@@ -65,7 +80,7 @@ def session(parent,res,cave,state,calls,*,av_calls=None):
         if any(call<v<call+len(old) for v in getattr(res,"xrefs",{})):raise PatchError("Interior allocation call reference")
         code.extend(bytes((-len(code))%16))
         address=cave+len(code)
-        code.extend(blob(address,slot,state+i*SAMPLE_BYTES,ordinal))
+        code.extend(virtual_blob(address,slot,state+i*SAMPLE_BYTES) if ordinal==VIRTUAL else blob(address,slot,state+i*SAMPLE_BYTES,ordinal))
         hooks.append((call,b"\xe8"+_rel32(call,address)+(b"\x90" if len(old)==6 else b"")))
         rows.append(Recipe(f"native-allocation-hook-{i}","Observe existing allocator call",call,old,hooks[-1][1],category="diagnostics"))
     verified={call:(old,slot) for call,old,slot in B.av_sites(parent,res)} if av_calls else {}
@@ -84,13 +99,16 @@ def decode(parent,calls,first,second,*,av_calls=None):
     if len(first)!=len(second) or len(first)!=record_size(calls,av_calls):raise PatchError("Invalid allocation record size")
     rows=[]
     for i,call in enumerate(calls):
-        _,slot,_=call_identity(parent,call)
+        _,slot,ordinal=call_identity(parent,call)
         a=first[i*SAMPLE_BYTES:(i+1)*SAMPLE_BYTES];b=second[i*SAMPLE_BYTES:(i+1)*SAMPLE_BYTES]
         entries,size,returns,failures=struct.unpack("<4I",b)
         stable=a==b and failures<=returns<=entries
-        rows.append({"call_va":call,"ordinal":parent.kernel_imports[slot],"stable_sample":stable,
-                     "entries":entries if stable else None,"last_request_bytes":size if stable and entries else None,
-                     "returns":returns if stable else None,"null_returns":failures if stable else None})
+        row={"call_va":call,"ordinal":ordinal,"stable_sample":stable,"entries":entries if stable else None,"returns":returns if stable else None}
+        if ordinal==VIRTUAL:
+            row.update(last_allocation_type=size if stable and entries else None,failed_ntstatus_returns=failures if stable else None,request_bytes_observed=False)
+        else:
+            row.update(last_request_bytes=size if stable and entries else None,null_returns=failures if stable else None)
+        rows.append(row)
     modes=[]
     for i,call in enumerate(av_calls):
         start=len(calls)*SAMPLE_BYTES+i*B.AV_STATE_BYTES;end=start+B.AV_STATE_BYTES

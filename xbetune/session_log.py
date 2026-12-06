@@ -191,7 +191,7 @@ def collect(folder,s,report_dir):
         if not hashval(member.get("sha256")) or not member.get("path"):continue
         record=read_json(Path(folder)/"executables"/(target_id(member["path"],member["sha256"])+".json")) or {}
         if record.get("source_sha256")==member["sha256"] and record.get("path")==member["path"]:
-            member["analysis"]=pick(record.get("analysis"),("analysis_kind","development_revision","executable_role","kernel_import_ordinals","findings","size"))
+            member["analysis"]=pick(record.get("analysis"),("analysis_kind","development_revision","executable_role","kernel_import_ordinals","findings","size","video_mode_investigation"))
     return {"executable_scope":{"members":members,"missing_count":len(scope.get("missing_targets",[])),"coverage_complete":scope.get("coverage_complete",False)},"schema":SCHEMA,"exported_utc":datetime.now(timezone.utc).isoformat(),
             "export_revision":DEVELOPMENT_REVISION,"session":state(s),"history":safe(s.get("history",[])),
             "qualification_results":safe(s.get("qualification_results",[])),
