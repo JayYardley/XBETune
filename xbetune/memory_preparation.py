@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=201
+MEMORY_SCAN_REVISION=212
 
 def supported(s):
     h=s.get("hardware",{})
@@ -84,6 +84,9 @@ def scan(x,res,s):
     if errors:out["analysis_limits"]=errors
     if out["status"]=="no_supported_reduction" and (any(e.startswith(("heap_inventory:","arena_capacity:","allocation_inventory:","arena measurement:")) for e in errors) or (out.get("arena_capacity") or {}).get("truncated")):
         out.update(status="analysis_incomplete",note="Memory discovery incomplete; no physical RAM recovery established. Unknown allocations are not evidence of zero reclaimable RAM.")
+    from .depth_format_leads import inspect as depth_leads
+    try:out["depth_format_leads"]=depth_leads(x,res,target=tuple(s.get("target",[1280,720])))
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:out.setdefault("analysis_limits",[]).append("Depth format: "+str(exc)[:160])
     from .budget import preparation_budget
     out["presentation_memory_budget"]=preparation_budget(res,tuple(s.get("target",[1280,720])))
     # Keep the legacy report field for consumers, but account for the front
