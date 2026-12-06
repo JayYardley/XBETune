@@ -72,7 +72,6 @@ def begin_analysis(folder,s,packer="",converter="",progress=lambda text:None,sto
     """Inspect the original without creating a patch or fabricating a boot result."""
     if s.get("phase")!="baseline" or not s.get("hardware_confirmed") or not profile_ready(s.get("hardware")):
         raise PipelineError("Confirm the target Xbox before beginning analysis.")
-    if s.get("prerequisites_started"):return s
     progress("Checking original executable and game files…")
     if stopped():return s
     with source_game(s["source"],packer,converter) as (xbe,media):
@@ -86,6 +85,14 @@ def begin_analysis(folder,s,packer="",converter="",progress=lambda text:None,sto
         s["prerequisites_started"]=True
         from .session_log import append
         append(folder,"initial_analysis_completed",source_sha256=s["source_sha256"],member_count=len(inventory["members"]))
+        # Local workflow authorization, NOT an actual boot or gameplay report.
+        # Keep the existing baseline gate compatible with all downstream stages.
+        if not s.get("history"):
+            s["history"]=[{"key":"baseline","outcome":"works","stage":"baseline","sha256":s["source_sha256"],"report_id":"","directory":"","evidence":"assumed_working","boot_verified":False}]
+        if not confirmed_baseline(s):raise PipelineError("Original game baseline is invalid; start a new session.")
+        if not baseline_observed(s):
+            append(folder,"baseline_assumed",source_sha256=s["source_sha256"],boot_verified=False)
+        s["phase"]="prepare"
         save(folder,s)
     return s
 
@@ -135,7 +142,7 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
         if waiting(s):raise PipelineError("Finish diagnostic control preparation before recording a result.")
         _,m=current_manifest(folder,s);validate_test_media(folder,s);key=s["current"]["key"]
     else:raise PipelineError("No test is awaiting a result.")
-    obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":"yes" if phase=="test" or outcome=="works" else "no","when":when,"audio":audio,"signal":signal}
+    obs={"outcome":outcome,"environment":s["hardware"].get("environment","unknown"),"baseline":("yes" if baseline_observed(s) else "unknown") if phase=="test" else ("yes" if outcome=="works" else "no"),"when":when,"audio":audio,"signal":signal}
     if overlay_visibility not in ("visible","missing","unknown"):raise PipelineError("Invalid overlay visibility")
     obs["overlay_visibility"]=overlay_visibility
     if outcome=="black_screen":obs["video_displayed"]=False
@@ -671,7 +678,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             s["phase"]=phase;s["message"]=message;s["details"]=blocked[:30]
             if phase in ("blocked","exhausted") and (not any(h["key"]!="baseline" for h in s["history"]) or not candidates):
                 r=R.manifest_report({"source_sha256":s["source_sha256"],"patched_sha256":s["source_sha256"],"stage":"recognition","patch_ids":[]},
-                     {"outcome":"no_patch","environment":s["hardware"].get("environment"),"baseline":"yes"},s["hardware"],{"title_id":s["title_id"]})
+                     {"outcome":"no_patch","environment":s["hardware"].get("environment"),"baseline":"yes" if baseline_observed(s) else "unknown"},s["hardware"],{"title_id":s["title_id"]})
                 if analysis is not None:
                     from collections import Counter
                     r["recognition_summary"]=dict(Counter(R.token(f.category,64) for f in analysis.findings if R.token(f.category,64)).most_common(24))
@@ -769,7 +776,12 @@ def validate_test_media(folder,s):
 def dependency_note(count):
     return (" "+str(count)+" unresolved static path references were already absent in the original; testing can continue. This does not prove every game stage works.") if count else ""
 
+def baseline_observed(s):
+    """An actual user-recorded original-game test, not a workflow assumption."""
+    return confirmed_baseline(s) and any(h.get("key")=="baseline" and h.get("sha256")==s.get("source_sha256") and h.get("outcome")=="works" and h.get("evidence")!="assumed_working" and bool(h.get("report_id")) for h in s.get("history",[]))
+
 def confirmed_baseline(s):
+    """Original accepted for development; this alone does not prove it boots."""
     source=s.get("source_sha256")
     return R.hashval(source) and s.get("hardware_confirmed") is True and any(
         h.get("key")=="baseline" and h.get("outcome")=="works" and h.get("sha256")==source

@@ -72,6 +72,7 @@ def event_text(row,*,has_local_inventory=False):
             details=[v for v in details if not ("[local path]" in v and ("possible launch targets:" in v or v.startswith(tr("Not found: "))))]
         return prefix+"\n"+"\n\n".join(details)
     if event=="session_saved":return ""
+    if event=="baseline_assumed":return prefix+tr("Original game accepted for development; boot assumed, not verified. Continuing automatically.")
     if event=="operation_progress":return prefix+str(row.get("message",""))
     if event=="operation_started":return prefix+tr("Started: ")+str(row.get("operation","")).replace("_"," ")
     if event=="operation_finished":return prefix+str(row.get("operation","")).replace("_"," ")+" — "+str(row.get("result",""))+(" · "+str(row["error"]) if row.get("error") else "")

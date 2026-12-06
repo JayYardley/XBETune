@@ -103,14 +103,17 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     w.resume_session(folder)
     assert w.title.text()=="Configure prerequisites and begin"
     assert w.online_warning.isHidden()
+    calls=[]
+    monkeypatch.setattr(w,"advance",lambda:calls.append("advance"))
     w.analysis_started(P.begin_analysis(folder,w.session))
-    assert "original" in w.title.text().lower()
-    assert not w.session["reports"]
-    # The UI's result action schedules automatic generation, not a recipe dialog.
-    monkeypatch.setattr(w,"advance",lambda:None)
-    w.record("works")
     app.processEvents()
+    assert calls==["advance"]
+    assert not w.session["reports"]
     assert w.session["phase"]=="prepare"
+    assert not P.baseline_observed(w.session)
+    assert P.confirmed_baseline(w.session)
+    assert w.session["history"][0]["evidence"]=="assumed_working"
+    assert "Test the original game" not in w.title.text()
     s,_=P.advance(folder,w.session,w.report_dir,w.kb_path)
     w.advanced_result((s,None))
     assert w.session["phase"]=="test" and "ready" in w.title.text().lower()
@@ -331,3 +334,23 @@ def test_render_replaces_action_host_before_deferred_delete(tmp_path,source,monk
         assert len(w.session["reports"])==2
         w.share();assert len(opened)==1
     finally:w.close();w.deleteLater();app.processEvents()
+
+def test_initial_analysis_skips_manual_boot_without_claiming_evidence(tmp_path,source,monkeypatch):
+    known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    original=source.read_bytes()
+    # Also exercise old sessions which had already reached the redundant screen.
+    s["prerequisites_started"]=True;P.save(folder,s)
+    s=P.begin_analysis(folder,s)
+    assert s["phase"]=="prepare" and s["prerequisites_started"]
+    assert P.confirmed_baseline(s) and not P.baseline_observed(s)
+    assert not s["reports"] and s["history"][0]["boot_verified"] is False
+    assert source.read_bytes()==original
+    assert P.load(folder)["history"]==s["history"]
+    assert "baseline_assumed" in (folder/"session-events.jsonl").read_text() if (folder/"session-events.jsonl").exists() else True
+
+def test_cancelled_initial_analysis_does_not_assume_boot(tmp_path,source,monkeypatch):
+    known_fixture(source,monkeypatch)
+    folder,s=P.create(tmp_path/"sessions",source,HW)
+    s=P.begin_analysis(folder,s,stopped=lambda:True)
+    assert s["phase"]=="baseline" and not s["history"] and not s["reports"]

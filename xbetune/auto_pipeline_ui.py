@@ -326,7 +326,8 @@ class AutomaticWindow(W.QMainWindow):
         promote_pending(folder,s)
         if P.can_resume_development(s):P.resume_development(folder,s)
         settings().setValue("auto_last_session",str(self.folder));self.render()
-        if s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
+        if s["phase"]=="baseline" and s.get("prerequisites_started") and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.begin_analysis)
+        elif s["phase"]=="prepare" and s.get("hardware_confirmed") and P.profile_ready(s.get("hardware")):C.QTimer.singleShot(0,self.advance)
         else:
             from .qualification import waiting
             if waiting(s):C.QTimer.singleShot(0,self.continue_qualification)
@@ -391,7 +392,7 @@ class AutomaticWindow(W.QMainWindow):
         # Hardware declarations and executable inventory are secondary actions.
         scope=s.get("executable_scope") or {}
         coverage=s.get("multi_summary")
-        if phase=="baseline" and not s.get("prerequisites_started"):
+        if phase=="baseline":
             self.step.setText(tr("Stage 1 · Configuration"))
             self.title.setText(tr("Configure prerequisites and begin"))
             self.description.setText(tr("Choose your test options, then begin analysing the original game. XBETune will check game files and guide you through testing, memory and performance optimisation before developing 720p."))
@@ -413,17 +414,7 @@ class AutomaticWindow(W.QMainWindow):
             if result:self.button("Open test and report",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/result["directory"]))),True)
             if s.get("multi_isolation_history"):self.button("Open individual test results",lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(self.folder))))
             self.button("Open another game",self.new_game);return
-        if phase=="baseline":
-            self.step.setText(tr("Original game check"));self.title.setText(tr("Test the original game"))
-            self.description.setText(tr("This is the original game, not a 720p patch. Confirm that it boots and plays normally on your chosen setup. XBETune will then test the selected overlay, check memory at the original resolution and develop the 720p patch." if s.get("overlay_preference","none")!="none" or s.get("overlay_remote_when_hidden") else "This is the original game, not a 720p patch. Confirm normal gameplay on your chosen setup. XBETune will then check memory and prepare the 720p patch."))
-            if s["hardware"].get("environment") in ("original_xbox","xemu"):
-                self.button("Game booted normally - Next step",lambda:self.record("works"),result=True)
-            else:
-                self.button("Original works on my Xbox",lambda:self.record("works",environment="original_xbox"),result=True)
-                self.button("Original works in xemu",lambda:self.record("works",environment="xemu"),result=True)
-            self.button("Something didn’t work",lambda:self.record("crash"),result=False)
-            # Configuration is complete; these controls record real observations.
-        elif phase=="prepare":
+        if phase=="prepare":
             from .qualification import requested
             from . import memory_preparation as M
             overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
@@ -1245,11 +1236,12 @@ class AutomaticWindow(W.QMainWindow):
         if self.lock:self.lock.unlock();self.lock=None
         self.session=None;self.folder=None;self.analysis=None;settings().remove("auto_last_session");self.render()
     def begin_analysis(self):
-        if self.busy() or not self.session or self.session["phase"]!="baseline" or self.session.get("prerequisites_started"):return
+        if self.busy() or not self.session or self.session["phase"]!="baseline":return
         self.start_worker("begin_analysis",(self.folder,copy.deepcopy(self.session),configured("xdvdfs"),configured("xverter")),self.analysis_started)
     def analysis_started(self,result):
         self.session=result
         self.render()
+        if self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
     def advance(self):
         if self.busy() or not self.session or self.session["phase"]!="prepare":return
         from .memory_preparation import awaiting

@@ -45,7 +45,7 @@ def queue_baseline(folder,s,xbe,media,inventory,*,stopped=lambda:False):
     if suspended:A.current_manifest(folder,s);A.validate_test_media(folder,s)
     directory=Path(tempfile.mkdtemp(prefix="test-overlay-original-",dir=folder));out=directory/"default.xbe"
     try:
-        m={"schema":"xbetune-lab-v1","stage":BASELINE_STAGE,"stage_title":"Confirmed original — diagnostic parent",
+        m={"schema":"xbetune-lab-v1","stage":BASELINE_STAGE,"stage_title":"Confirmed original — diagnostic parent" if A.baseline_observed(s) else "Original game — diagnostic parent (boot assumed)",
            "source_sha256":xbe.sha256(),"patched_sha256":xbe.sha256(),"target_resolution":[],"quality":"UNVERIFIED",
            "output_filename":"default.xbe","patch_ids":[],"tests":[],"source_revision":"development-revision-"+str(A.DEVELOPMENT_REVISION)}
         out.write_bytes(xbe.data)
