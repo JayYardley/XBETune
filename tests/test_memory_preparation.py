@@ -62,3 +62,11 @@ def test_preparation_budget_linked_count_and_depth():
     assert b["paths"][0]["back_buffers"]==2
     assert b["paths"][0]["depth_bpp"]==0
     assert b["nominal_increase_bytes"]==(1280*720-640*480)*12
+
+def test_preparation_budget_depth_format_separate_from_texture_formats():
+    from xbetune.budget import preparation_budget
+    f=SimpleNamespace(category="resolution_setup",data={"linked":True,"width":640,"height":480,
+      "fields":{"BackBufferCount":1,"EnableAutoDepthStencil":1,"AutoDepthStencilFormat":0x2C,"BackBufferFormat":6,"MultiSampleType":0x11}})
+    b=preparation_budget(SimpleNamespace(findings=[f]))
+    assert b["paths"][0]["depth_bpp"]==2
+    assert b["nominal_increase_bytes"]==(1280*720-640*480)*10

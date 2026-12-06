@@ -98,7 +98,7 @@ def preparation_budget(res,target=(1280,720)):
         if type(w)!=int or type(h)!=int or not 320<=w<=1920 or not 200<=h<=1080:continue
         f=row.get("fields") or {}
         color=BPP.get(f.get("BackBufferFormat"),4)
-        depth=BPP.get(f.get("AutoDepthStencilFormat"),4)
+        depth=2 if f.get("AutoDepthStencilFormat") in (0x2C,0x2D,0x30,0x31) else 4
         color=color if color in (2,4) else 4
         depth=depth if depth in (2,4) else 4
         if f.get("EnableAutoDepthStencil")==0:depth=0
