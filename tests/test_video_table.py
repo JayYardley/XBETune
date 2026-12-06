@@ -22,3 +22,12 @@ def test_packed_tables_separate_from_plain_pairs_and_protect_edits():
     assert not V.protected_edits(res,[SimpleNamespace(va=RDATA+0x100,new=b"1234")])
     assert V.overlaps_dimension_table(res,RDATA+0x404,8)
     assert not V.inventory(Xbe(build(modes=True)),res)["tables"]
+
+
+def test_observed_mode_is_not_proof_of_table_selection():
+    res=SimpleNamespace(stats={"packed_video_tables":{"tables":[{"rows":[{"mode":0x880B0A02}],"active_row_verified":False}]}},findings=[])
+    s={"native_continuation":{"observations":[{"kind":"display_mode_observation","running_disk_identity_verified":True,"live_hook_and_payload_verified":True,"last_completed_request":{"mode":0x880B0A02,"pitch":5120}}]}}
+    report=V.report(res,s)
+    assert report["observations"][0]["matching_rows"]==1
+    assert not report["native_raster_verified"]
+    assert not report["tables"][0]["active_row_verified"]

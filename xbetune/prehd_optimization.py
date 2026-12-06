@@ -161,7 +161,7 @@ def original_mode_candidates(x,res):
     from .research_patch import _checked_immediate
     from .patch import Recipe
     from .memory_recovery import SAMPLE_COUNTS
-    from .render_dependencies import inventory, blockers
+    from .render_dependencies import inventory, compatibility
     displays=[f for f in res.findings if f.category=="resolution_setup" and f.data.get("linked")]
     # Until reset/alternative ownership is proven, change only a unique
     # unbranched presentation structure.
@@ -183,7 +183,7 @@ def original_mode_candidates(x,res):
             if SAMPLE_COUNTS.get(old,0)<=1:continue
             from .plan import MSAA_CODES
             new=MSAA_CODES["none"]
-        if blockers(observed,{role:old},{role:new}):continue
+        if compatibility({role:old},{role:new},observed):continue
         raw=struct.pack("<I",old);va=site["imm_va"]
         if x.read_va(va,4)!=raw:continue
         key=f"prehd-independent-{va:x}-{new:x}"

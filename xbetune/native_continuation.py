@@ -7,7 +7,7 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("loader_entry","memory_timing_observation","scanout_observation","private_live_panel")
+ORDER=("loader_entry","memory_timing_observation","display_mode_observation","scanout_observation","private_live_panel")
 
 def pending(folder,s):
     if not folder or s.get("phase")!="prepare" or s.get("hardware",{}).get("environment")!="original_xbox" or s.get("hardware",{}).get("bios")!="Cerbios debug":return None
@@ -22,7 +22,9 @@ def pending(folder,s):
     report=read_json(root/"native-overlay-report.json")
     if not report or report.get("source_sha256")!=s.get("source_sha256"):return None
     observed={v.get("patched_sha256") for v in state.get("observations",[])}
-    kinds=ORDER if not s.get("headless_diagnostic_prepared") else ORDER[:2]
+    kinds=ORDER if not s.get("headless_diagnostic_prepared") else ORDER[:3]
+    # One completed AV request is an initial clue, not proof of every mode transition.
+    if any(v.get("kind")=="display_mode_observation" for v in state.get("observations",[])):kinds=tuple(k for k in kinds if k!="display_mode_observation")
     if any(r.get("kind")=="memory_timing_observation" for r in report.get("controls",[])):kinds=tuple(k for k in kinds if k!="private_live_panel")
     for kind in kinds:
         for row in report.get("controls",[]):
@@ -40,6 +42,7 @@ def record(folder,s,result):
     if not row or result.get("schema")!="xbetune-native-overlay-observation-v1" or result.get("kind")!=row["kind"] or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True:return False
     # A successful debugger read is not proof that the hook has executed.
     if row["kind"]=="memory_timing_observation" and result.get("metrics_sampled") is not True:return False
+    if row["kind"]=="display_mode_observation" and not isinstance(result.get("last_completed_request"),dict):return False
     if row["kind"]=="loader_entry" and result.get("bootstrap_execution_observed") is not True and "bootstrap_execution_observed" in result:return False
     from .auto_pipeline import save
     from .session_log import safe

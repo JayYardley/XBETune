@@ -30,3 +30,19 @@ def test_separate_original_mode_result_prioritizes_matching_hd():
     candidates=[A.Candidate("plan:"+good,"display-lean-msaa","generated",None,"good",0),A.Candidate("plan:"+bad,"display-lean-buffers","generated",None,"bad",100),A.Candidate("hd:known","known","known","known","known",100)]
     chosen,phase,_=A.select_next(candidates,s)
     assert chosen.key=="plan:"+good and phase=="test"
+
+
+def test_independent_original_mode_candidate_without_hd_parent(monkeypatch):
+    from xbetune import prehd_optimization as O
+    from xbetune.plan import MSAA_CODES
+    old=MSAA_CODES["2x"];raw=struct.pack("<I",old)
+    x=SimpleNamespace(read_va=lambda va,n:raw)
+    site={"role":"MultiSampleType","imm_va":0x1000,"imm":old}
+    res=SimpleNamespace(findings=[SimpleNamespace(category="resolution_setup",data={"linked":"Direct3D_CreateDevice","width":720,"height":480,"fields":{"MultiSampleType":old},"sites":[site]})])
+    monkeypatch.setattr("xbetune.research_patch._checked_immediate",lambda *args:True)
+    monkeypatch.setattr(L,"preflight",lambda *args:([],[]))
+    result=O.original_mode_candidates(x,res)
+    assert len(result)==1 and result[0].target==(720,480)
+    assert result[0].recipes[0].new==struct.pack("<I",MSAA_CODES["none"])
+    res.findings.append(SimpleNamespace(category="d3d_callsite",va=0x2000,data={"callee":"D3DDevice_SetRenderState_MultiSampleAntiAlias","args":{"Value":1}}))
+    assert not O.original_mode_candidates(x,res)

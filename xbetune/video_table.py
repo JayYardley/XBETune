@@ -80,10 +80,12 @@ def isolated_row_reference(res,f,va):
     entries=f.data.get("entries",[])
     if not entries or va==entries[0]["va"]:return False
     refs=getattr(res,"xrefs",{})
-    sites=set(refs.get(va,()))&set(refs.get(va+4,()))
+    # Separate width and height loads must resolve to the same function.
+    def owners(address):return {fn.va for a in refs.get(address,()) if (fn:=res.func_at(a)) is not None}
+    owners_both=owners(va)&owners(va+4)
     # Require an explicitly linked graphics consumer in the referencing function.
     linked={v.func_va for v in getattr(res,"findings",[]) if v.category=="resolution_setup" and v.data.get("linked")}
-    return any((fn:=res.func_at(a)) is not None and fn.va in linked for a in sites)
+    return bool(owners_both&linked)
 
 def protected_edits(res,recipes):
     return ["Packed AV mode table overlaps a proposed write; selector, pitch and mode contract unresolved."] if any(r.va<t["end_va"] and t["start_va"]<r.va+len(r.new) for t in tables(res) for r in recipes) else []
