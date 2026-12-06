@@ -238,6 +238,15 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                     export(trial,code,"native-selftest-surfaces.xbe",sites[0][0],"surface_graph_observation",surface_sites=sites,input_sites=input_sites)
                 else:report["surface_runtime_blocker"]="No independently verified conventional D3D call sites"
             except (PatchError,ValueError) as exc:report["surface_runtime_blocker"]=str(exc)
+        if res is not None:
+            from . import native_memory_ledger as ML
+            try:
+                pairs=ML.specs(parent,r)
+                if pairs:
+                    trial,code,hooks=ML.session(parent,r,cave,state,pairs)
+                    export(trial,code,"native-selftest-memory-ledger.xbe",pairs[0]["allocation_call_va"],"allocation_lifetime_observation",ledger_pairs=pairs)
+                else:report["memory_ledger_blocker"]="No exact local allocator/release pair recognized"
+            except (PatchError,ValueError) as exc:report["memory_ledger_blocker"]=str(exc)
         report["backend_selection"]=P.select(clear_recognized=clear_recognized)
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
@@ -325,6 +334,12 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             session,code,hooks=RP.surface_session(parent,analysis,cave,state,sites,input_sites=input_sites)
             runtime_size=RP.surface_size(sites)
         hook=None
+    elif kind=="allocation_lifetime_observation":
+        from . import native_memory_ledger as ML
+        pairs=m.get("ledger_pairs")
+        if not isinstance(pairs,list) or not pairs or call!=pairs[0].get("allocation_call_va"):raise DebugError("Invalid allocation ledger descriptor")
+        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        session,code,hooks=ML.session(parent,analysis,cave,state,pairs);hook=None
     elif kind=="private_scratch_selftest":
         old=parent.read_va(call,5)
         if old is None or len(old)!=5 or old[0]!=0xe8:raise DebugError("Original presentation call differs")
@@ -347,8 +362,14 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         def verify():
             if stopped():raise DebugError("Cancelled")
             if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation","arena_highwater_observation","surface_graph_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+            if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation","arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
         verify()
+        if kind=="allocation_lifetime_observation":
+            result=ML.sample(read,state,pairs)
+            result["kind"]=kind;verify()
+            return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),
+                    "source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),
+                    "running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
         n=runtime_size if kind in ("arena_highwater_observation","surface_graph_observation") else A.record_size(calls,av_calls) if kind=="allocation_observation" else L.METRICS_BYTES if kind in ("memory_timing_observation","allocation_metrics_observation") else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind in ("display_mode_observation","display_mode_entry_observation") else 16
         raw=read(state,n);again=read(state,n)
         if kind=="scanout_observation":

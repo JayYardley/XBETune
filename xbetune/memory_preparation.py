@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=164
+MEMORY_SCAN_REVISION=166
 
 def supported(s):
     h=s.get("hardware",{})
@@ -82,7 +82,7 @@ def scan(x,res,s):
     from .native_continuation import emulated_observations
     emulated=[]
     for emulator in emulated_observations(s):
-        entry={k:emulator[k] for k in ("kind","source_sha256","patched_sha256","original_game_sha256","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","last_entered_request","scanout_observed","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile","sample_window_complete","sample_count","run_seconds","navigation","runtime_fault_observed","arena_call_va","capacity_bytes","peak_observed_bytes","writer_store_vas","writer_observations","observed_writers","writer_count","fault_flags","render_targets","surface_sites","runtime_viewports","surface_event_count") if k in emulator}
+        entry={k:emulator[k] for k in ("kind","source_sha256","patched_sha256","original_game_sha256","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","last_entered_request","scanout_observed","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile","sample_window_complete","sample_count","run_seconds","navigation","runtime_fault_observed","arena_call_va","capacity_bytes","peak_observed_bytes","writer_store_vas","writer_observations","observed_writers","writer_count","fault_flags","render_targets","surface_sites","runtime_viewports","surface_event_count","allocation_lifetime_ledgers") if k in emulator}
         entry.update(physical_hardware_verified=False,reclaimed_bytes_verified=False)
         if entry.get("memory_sample_valid") is True:
             total,free,minimum=(entry.get(k) for k in ("total_physical_pages","available_pages","minimum_available_pages"))

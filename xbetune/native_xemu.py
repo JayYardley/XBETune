@@ -84,6 +84,7 @@ def useful(result,kind=None):
     # An unrelated counter is not evidence for the requested probe.
     if kind=="memory_timing_observation":return result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0
     if kind=="allocation_metrics_observation":return result.get("memory_sample_valid") is True
+    if kind=="allocation_lifetime_observation":return any(v.get("matched_releases",0)>0 and not v.get("fault_flags") for v in result.get("allocation_lifetime_ledgers",[]))
     if kind=="allocation_observation":return (result.get("observed_site_count") or 0)>0
     if kind=="display_mode_observation":return bool(result.get("last_completed_request"))
     if kind=="display_mode_entry_observation":return bool(result.get("last_entered_request"))
@@ -96,6 +97,7 @@ def useful(result,kind=None):
 
 def sample_quality(result):
     # Compare coherent snapshots; never merge counters from separate boots.
+    if result.get("kind")=="allocation_lifetime_observation":return (sum(v.get("matched_releases",0) for v in result.get("allocation_lifetime_ledgers",[])),sum(v.get("events",0) for v in result.get("allocation_lifetime_ledgers",[])))
     if result.get("kind")=="arena_highwater_observation":return (result.get("peak_observed_bytes") or 0,result.get("observations") or 0)
     if result.get("kind")=="surface_graph_observation":return (len(result.get("render_targets") or []),result.get("surface_event_count") or 0)
     av=result.get("display_mode_observations") or []

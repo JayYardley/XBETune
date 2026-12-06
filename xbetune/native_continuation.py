@@ -7,8 +7,8 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("memory_timing_observation","allocation_metrics_observation","allocation_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=164
+ORDER=("memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
+SUITE_REVISION=166
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -49,7 +49,8 @@ def pending(folder,s,*,automatic=False):
             if any(v.get("verified_observation") and v.get("result",{}).get("memory_sample_valid") is True for v in attempts):continue
             rank=1
         elif kind=="allocation_observation":rank=2 if row.get("combined_av_calls") else 3
-        elif kind=="display_mode_observation":rank=4
+        elif kind=="allocation_lifetime_observation":rank=4
+        elif kind=="display_mode_observation":rank=5
         elif kind=="display_mode_entry_observation":
             if any(v.get("verified_observation") and v.get("result",{}).get("last_completed_request") for v in attempts):continue
             rank=5

@@ -28,3 +28,6 @@ Optional verified conventional XInputGetState call sites share the original-mode
 
 ## Revision 165: preserve tested memory changes in native HD planning
 Strict graphics preflight now reconstructs the original HD group independently only after validating the exact two-member arena capacity/end edit group. Whole-plan overlap, allocation layout and display checks still apply. A working arena trial forces generated candidate discovery even when a community patch exists, and combined trials are prioritized within their rendering-quality tier. All changes remain experimental until actual game and hardware qualification.
+
+## Revision 166: automatic scoped allocation/release ledgers
+The unattended diagnostic suite instruments up to four independently recognized local kernel allocation/release pairs using the existing bounded continuous ledger. The host reads only aggregate headers, not the pointer table. Measured requested-byte peaks and matched releases can now be included in memory preparation reports. This does not prove general heap ownership or safe reclamation; no arbitrary frees or capacity edits follow from these ledgers.
