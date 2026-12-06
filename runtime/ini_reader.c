@@ -898,6 +898,7 @@ void xbt_offline_event(xbt_log_config *c,u32 site,u32 phase,const u32 *row) {
     return;
 #endif
     if(old)return;
+    if(c->disabled||c->seq>=38)goto end;
     while(n<96&&c->path[n])n++;
     /* XBT- followed by 1..12 ASCII alphanumeric or dash characters, .BIN.
        Never permit a caller-provided path to overwrite arbitrary data. */

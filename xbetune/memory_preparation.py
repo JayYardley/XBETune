@@ -66,6 +66,9 @@ def scan(x,res,s):
     out["performance_preparation"]["note"]="Original-mode timing and GPU dependency analysis. No measured performance improvement or blind timing edits."
     from .offline_trace import capability as offline_capability
     out["offline_trace_capability"]=offline_capability(x)
+    from .offline_inject import discover as offline_sites
+    try:out["offline_trace_capability"]["reviewable_startup_sites"]=offline_sites(x,res)
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append("Offline trace sites: "+str(exc)[:160])
     from .fmv_memory import summary as fmv_summary
     try:out["fmv_memory_inventory"]=fmv_summary(x,res)
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append("FMV memory: "+str(exc)[:160])
