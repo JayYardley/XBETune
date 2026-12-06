@@ -491,6 +491,8 @@ def select_next(candidates,s,diagnosis=None):
     def priority(c):
         from .memory_preparation import prefer_lean
         if not last and c.key in preferred:return (6,c.score,0)
+        if not last and c.stage.startswith("research-runtime-heap-"):return (5,c.score,0)
+        if not last and c.stage=="research-runtime-targets":return (3,c.score,0)
         if not last and prefer_lean(s) and c.stage.startswith("research-memory-recovery-") and c.score>=120:
             return (5,c.score,0)
         if c.stage.startswith("research-sd-composite-"):return (0,-10000,c.score)
@@ -624,7 +626,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         known_next,known_phase,_=select_next(candidates,s)
         in_generated=any(h["key"].startswith("plan:") for h in s["history"])
         preferred,_=O.hd_preferences(s)
-        if preferred or not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
+        from .runtime_refinement import has_working_arena
+        if preferred or has_working_arena(s) or not match or in_generated or (known_next is None and known_phase!="complete" and len(s["history"])-1<MAX_TESTS):
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
                 from .kb import KnowledgeBase

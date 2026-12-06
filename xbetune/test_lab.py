@@ -205,14 +205,20 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     problems.extend(allocation_preflight(xbe,res,experiment.recipes))
     from .surface_dependency_groups import preflight as paired_preflight
     problems.extend(paired_preflight(xbe,res,experiment.recipes))
+    # Validate independent heap edits on the full plan before running the
+    # existing strict native/composite reconstruction against its HD subset.
+    from .runtime_refinement import split_heap
+    try:graphics_experiment=split_heap(xbe,res,experiment)
+    except PatchError as exc:
+        problems.append(str(exc));graphics_experiment=experiment
     from .internal_composite_experiment import preflight as composite_preflight
-    problems.extend(composite_preflight(xbe,res,experiment))
+    problems.extend(composite_preflight(xbe,res,graphics_experiment))
     from .sd_composite_experiment import preflight as sd_composite_preflight
-    problems.extend(sd_composite_preflight(xbe,res,experiment))
+    problems.extend(sd_composite_preflight(xbe,res,graphics_experiment))
     from .native_mode_candidate import preflight as native_preflight
-    problems.extend(native_preflight(xbe,res,experiment))
+    problems.extend(native_preflight(xbe,res,graphics_experiment))
     from .ltcg_display import preflight as ltcg_preflight
-    problems.extend(ltcg_preflight(xbe,experiment))
+    problems.extend(ltcg_preflight(xbe,graphics_experiment))
     from .display_compatibility import assess
     for issue in assess(xbe,res,experiment):
         (problems if issue.level=="block" else warnings).append(issue.message)

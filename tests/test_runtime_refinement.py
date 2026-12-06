@@ -15,3 +15,17 @@ def test_faulted_or_wrong_identity_evidence_rejected(monkeypatch):
        "runtime_fault_observed":False,"fault_flags":0,"sample_count":4,"ram_profile_mib":64}
     monkeypatch.setattr(R,"emulated_observations",lambda s:[v,{**v,"runtime_fault_observed":True},{**v,"original_game_sha256":"b"*64}])
     assert observations(X(),s,"arena_highwater_observation")==[v]
+
+def test_combined_without_atomic_heap_rejected():
+    from types import SimpleNamespace
+    from xbetune.runtime_refinement import split_heap
+    from xbetune.patch import PatchError
+    import pytest
+    with pytest.raises(PatchError,match="no heap group"):
+        split_heap(None,None,SimpleNamespace(key="research-runtime-heap-display",recipes=()))
+def test_working_arena_not_inferred_from_graphics_trial():
+    from xbetune.runtime_refinement import has_working_arena
+    s={"memory_preparation":{"optimization_trials":[{"outcome":"works","settings":["BackBufferCount"]}]}}
+    assert not has_working_arena(s)
+    s["memory_preparation"]["optimization_trials"].append({"outcome":"works","settings":["arena_capacity"]})
+    assert has_working_arena(s)

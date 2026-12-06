@@ -25,3 +25,6 @@ Player 1 is explicitly bound to keyboard in a disposable xemu TOML. Windows auto
 
 ## Revision 164: observed input activity
 Optional verified conventional XInputGetState call sites share the original-mode arena and graphics probes. Successful return buffers contribute read-only digital/analog activity counters, with no resource pointer or handle export. The host records matching observed actions separately from Windows message acceptance. This is not full gameplay recognition or proof of causal input delivery; optimized/unknown APIs remain unsupported.
+
+## Revision 165: preserve tested memory changes in native HD planning
+Strict graphics preflight now reconstructs the original HD group independently only after validating the exact two-member arena capacity/end edit group. Whole-plan overlap, allocation layout and display checks still apply. A working arena trial forces generated candidate discovery even when a community patch exists, and combined trials are prioritized within their rendering-quality tier. All changes remain experimental until actual game and hardware qualification.

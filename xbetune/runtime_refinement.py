@@ -162,14 +162,61 @@ def render_trials(x,res,s,target=(1280,720),ram=64,cable="component"):
         if not lab.preflight(x,res,exp)[0]:out.append(exp)
     return out[:2]
 
+HEAP_PREFIX="research-runtime-heap-"
+HEAP_CATEGORY="original-mode heap capacity"
+
+def split_heap(x,res,experiment):
+    """Reconstruct an independent atomic heap pair before strict HD checks.
+
+    This is structural validation only. The planner still requires a local
+    working original-mode trial before selecting a combined experiment.
+    """
+    rows=tuple(r for r in experiment.recipes if r.category==HEAP_CATEGORY or (r.group or "").startswith("runtime-arena-"))
+    prefixed=experiment.key.startswith(HEAP_PREFIX)
+    if not rows:
+        if prefixed:raise PatchError("Combined heap trial has no heap group")
+        return experiment
+    if len(rows)!=2 or any(r.category!=HEAP_CATEGORY for r in rows):raise PatchError("Heap reduction requires exactly two coordinated edits")
+    arenas,truncated=AC.scan(x,res)
+    if truncated:raise PatchError("Arena scan incomplete")
+    valid=False
+    for a in arenas:
+        if a.ambiguous or not a.checked_bumps or a.capacity%4096:continue
+        sites=arena_sites(x,res,a)
+        if not sites or {r.va for r in rows}!=set(sites[:2]):continue
+        if any(r.expected!=struct.pack("<I",a.capacity) or len(r.new)!=4 for r in rows):continue
+        n=struct.unpack("<I",rows[0].new)[0]
+        cut=a.capacity-n
+        if rows[0].new!=rows[1].new or n%4096 or not 256*1024<=cut<=min(a.capacity//8,4*1024*1024) or n<max(sites[2]+2*1024*1024,2*1024*1024):continue
+        group=f"runtime-arena-{a.call:x}-{n:x}"
+        expected={sites[0]:group+"-size",sites[1]:group+"-end"}
+        ids=set(expected.values())
+        if any(r.group!=group or r.id!=expected[r.va] or set(r.depends_on)!=ids-{r.id} or r.conflicts_with or x.read_va(r.va,4)!=r.expected for r in rows):continue
+        valid=True;break
+    if not valid:raise PatchError("Arena capacity and exclusive-end edit group failed independent reconstruction")
+    other=tuple(r for r in experiment.recipes if r not in rows)
+    if not other:
+        if prefixed or experiment.key!="original-mode-memory-optimization":raise PatchError("Unexpected standalone heap experiment identity")
+        return experiment
+    if not prefixed or not experiment.key[len(HEAP_PREFIX):]:raise PatchError("Combined heap experiment must identify its original HD parent")
+    if any(set(r.depends_on)&{v.id for v in rows} for r in other):raise PatchError("HD group must remain independent of heap edits")
+    return replace(experiment,key=experiment.key[len(HEAP_PREFIX):],recipes=other)
+
+def has_working_arena(s):
+    return any(v.get("outcome")=="works" and "arena_capacity" in v.get("settings",[])
+               for v in (s.get("memory_preparation") or {}).get("optimization_trials",[]))
+
 def compose_working_arena(x,res,s,candidates):
     from .reports import plan_hash
     good={v.get("plan_sha256") for v in (s.get("memory_preparation") or {}).get("optimization_trials",[]) if v.get("outcome")=="works"}
     if not good:return []
+    from .quality_selection import hypothesis
+    quality={"native_mode":0,"native_composite":0,"unclassified":1,"hybrid":2,"enhanced_internal_scaled":3,"scale_factor_experiment":4,"scaled_output":5}
+    ordered=sorted(candidates,key=lambda c:(quality.get(hypothesis(c.key,c.recipes),9),0 if c.key=="research-runtime-targets" else 1))
     out=[]
     for memory in arena_trials(x,res,s):
         if plan_hash(memory.recipes) not in good:continue
-        for base in candidates[:16]:
+        for base in ordered[:24]:
             if not base.ready or base.target!=(1280,720):continue
             if any(a.va<b.va+len(b.new) and b.va<a.va+len(a.new) for a in memory.recipes for b in base.recipes):continue
             exp=replace(base,key="research-runtime-heap-"+base.key,title=base.title+" + tested arena reduction",
