@@ -79,3 +79,18 @@ def test_relocated_root_backing_pattern(monkeypatch):
     assert all(d["factory_va"]==fac and d["forwarder_va"]==forward for d in result)
     put(0x38000,b"\x68"+P.u(cap))
     assert not P.discover(x,res)
+
+def test_measured_ladder_escalates_only_after_working_and_preserves_headroom():
+    m=P.MIB;cap=30*m
+    initial=P.measured_ladder(cap,10*m,20*m)
+    assert cap-min(initial)<=cap//8
+    first=cap-min(initial)
+    next_sizes=P.measured_ladder(cap,10*m,20*m,working=first)
+    assert cap-min(next_sizes)>first
+    assert cap-min(next_sizes)<=first+2*m
+    second=cap-min(next_sizes)
+    final=P.measured_ladder(cap,10*m,20*m,working=second)
+    assert cap-min(final)<=cap//4
+    assert cap-min(final)>=6*m
+    assert P.measured_ladder(cap,10*m,20*m,working=first,physical_single=True)==P.trial_capacities(cap,10*m,20*m,True)
+    assert not P.measured_ladder(cap,29*m,m,working=first)

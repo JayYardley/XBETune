@@ -11,7 +11,10 @@ MAX_TOTAL_TRIALS=12
 def budget(memory):
     start=memory.get("optimization_generation_start",0)
     if type(start)!=int or start<0:start=0
-    return min(MAX_TOTAL_TRIALS,start+MAX_TRIALS)
+    # Root-pool ladders may need more than four tests to reach the measured
+    # ceiling. Other methods retain their existing per-generation budget.
+    extra=4 if memory.get("runtime_tagged_pool_trial_count",0)>0 else 0
+    return min(MAX_TOTAL_TRIALS,start+MAX_TRIALS+extra)
 
 def capacities(cap,first):
     if type(cap)!=int or type(first)!=int or not 0<first<cap or cap%PAGE or first%PAGE:return ()

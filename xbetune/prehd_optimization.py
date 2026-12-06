@@ -145,7 +145,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
         except (PatchError,C.ConfigError,ValueError,OSError) as exc:
             shutil.rmtree(directory,ignore_errors=True);m["optimization_blocker"]=str(exc)[:240];continue
         s["current"]={"directory":directory.name,"key":PREFIX+key,"sha256":sha,"title":exp.title,"author":"XBETune","disc":"",
-            "media_pending":bool(media),"media_note":"Original-resolution memory-only test; no overlay or HD edits.",
+            "media_pending":bool(media),"media_note":"Original-resolution memory-only test; no overlay or HD edits. If you can see free RAM, note intro FMV minimum, main menu, gameplay and after the video separately. Whole-MiB display readings cannot resolve sub-MiB savings.",
             "configuration":cfg,"configuration_path":path}
         s["phase"]="test";m["optimization_status"]="awaiting_original_mode_test";s["development_revision"]=A.DEVELOPMENT_REVISION
         A.save(folder,s)

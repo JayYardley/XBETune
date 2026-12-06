@@ -136,6 +136,29 @@ def trial_capacities(cap,peak,free,physical_single=False):
     cut=limit//PAGE*PAGE
     return tuple(dict.fromkeys(cap-d//PAGE*PAGE for d in (cut,cut//2,cut//4) if d//PAGE*PAGE>=256*1024))
 
+def expanded_limit(cap,peak,free):
+    """Absolute measured ceiling, not permission for a first trial."""
+    if any(type(v)!=int for v in (cap,peak,free)) or not 0<peak<cap or not 0<free<=cap or cap%PAGE:return 0
+    return max(0,min(cap//4,8*MIB,cap-peak-max(4*MIB,(peak+3)//4),free//2)//PAGE*PAGE)
+
+def measured_ladder(cap,peak,free,working=0,physical_single=False):
+    initial=trial_capacities(cap,peak,free,physical_single)
+    if not initial or physical_single:return initial
+    limit=expanded_limit(cap,peak,free)
+    if type(working)!=int or working<0 or working>limit or working%PAGE:return initial
+    # Advance beyond the conservative initial limit only after an exact
+    # smaller original-mode experiment passed. Never jump more than 2 MiB.
+    if working<cap-max(initial):return initial
+    cuts={cap-v for v in initial}
+    cuts.add(working)
+    step=min(limit,working+2*MIB)//PAGE*PAGE
+    if step-working>=256*1024:
+        cuts.add(step)
+        # A midpoint lets the scheduler recover below a failed upper step.
+        mid=(working+(step-working)//2)//PAGE*PAGE
+        if mid-working>=256*1024:cuts.add(mid)
+    return tuple(cap-cut for cut in sorted(cuts,reverse=True) if 0<cut<=limit)
+
 def recipe(x,row,new):
     va=row["writer_va"];old=row["capacity_bytes"]
     before=b"\xc7\x05"+u(row["capacity_global_va"])+u(old)
@@ -162,7 +185,22 @@ def candidates(x,res,s):
             matches.append((p,q,physical))
         if not matches:continue
         peak=max(v[0] for v in matches);free=min(v[1] for v in matches)
-        for new in trial_capacities(cap,peak,free,all(v[2] for v in matches)):
+        physical_single=all(v[2] for v in matches)
+        # Only a structurally reconstructed plan hash from this exact local
+        # session authorizes a larger step. No title-specific working sizes.
+        from .reports import plan_hash
+        working=0;retained=set()
+        for t in (s.get("memory_preparation") or {}).get("optimization_trials",[]):
+            cut=t.get("capacity_cut_bytes")
+            if t.get("outcome")!="works" or type(cut)!=int or cut%PAGE or not 256*1024<=cut<=expanded_limit(cap,peak,free):continue
+            old=recipe(x,d,cap-cut)
+            if old and plan_hash((old,))==t.get("plan_sha256"):
+                working=max(working,cut);retained.add(cap-cut)
+        ladder=set(measured_ladder(cap,peak,free,working,physical_single))
+        # A previously working exact plan remains reconstructable as long
+        # as current measured limits still support it.
+        ladder.update(retained)
+        for new in sorted(ladder):
             r=recipe(x,d,new)
             if not r:continue
             out.append(Experiment("original-mode-memory-optimization",f"Measured root pool trial: {(cap-new)//1024} KiB smaller",
@@ -184,7 +222,7 @@ def split(x,res,experiment):
         cap=d["capacity_bytes"]
         if len(r.new)!=10:continue
         new=n(r.new[-4:]);cut=cap-new
-        if not 256*1024<=cut<=min(cap//8,4*MIB) or new%PAGE:continue
+        if not 256*1024<=cut<=min(cap//4,8*MIB) or new%PAGE:continue
         want=recipe(x,d,new)
         if want and (r.id,r.va,r.expected,r.new,r.category,r.group,r.depends_on,r.conflicts_with)==(want.id,want.va,want.expected,want.new,want.category,want.group,want.depends_on,want.conflicts_with):
             valid=True;break

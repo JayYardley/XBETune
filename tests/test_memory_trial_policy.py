@@ -32,3 +32,9 @@ def test_measured_heap_ladder_keeps_working_cut_and_respects_failure_ceiling():
 def test_legacy_working_pool_does_not_authorize_larger_unmeasured_trial():
     rows=[{**row("new","P","tagged_pool_capacity"),"capacity_cut_bytes":2*1024*1024,"measured_capacity_ladder":True}]
     assert not eligible(rows,[{"plan_sha256":"old","family":"P","outcome":"works"}],lambda x:x)
+
+def test_root_pool_budget_is_bounded_and_independent():
+    from xbetune.memory_trial_policy import budget
+    assert budget({})==4
+    assert budget({"runtime_tagged_pool_trial_count":3})==8
+    assert budget({"runtime_tagged_pool_trial_count":3,"optimization_generation_start":9})==12
