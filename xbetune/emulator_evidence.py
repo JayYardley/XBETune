@@ -11,16 +11,17 @@ MAX_PIXELS=4096*4096
 CAPTURE_TIMES=(3,15,35)
 
 class Evidence:
-    def __init__(self,folder,candidate,profile):
+    def __init__(self,folder,candidate,profile,*,exploration=False):
         self.folder=Path(folder)/"emulator-evidence"/uuid4().hex[:16]
         self.folder.mkdir(parents=True,exist_ok=False)
         self.relative=self.folder.relative_to(Path(folder)).as_posix()
         self.candidate=candidate
         self.profile=profile
         self.screens=[];self.errors=[];self.attempts=0
+        self.capture_times=(3,15,25,35,45,55,65,80,95) if exploration else CAPTURE_TIMES
 
     def capture_due(self,elapsed):
-        return self.attempts<len(CAPTURE_TIMES) and elapsed>=CAPTURE_TIMES[self.attempts]
+        return self.attempts<len(self.capture_times) and elapsed>=self.capture_times[self.attempts]
 
     def capture(self,monitor,elapsed):
         if not self.capture_due(elapsed):return
@@ -53,7 +54,9 @@ class Evidence:
                 peak=max(v[1] for v in rgb.getextrema())
                 name=output.with_suffix(".png")
                 rgb.save(name)
+                grid=list(rgb.convert("L").resize((16,9),Image.Resampling.BOX).getdata())
             self.screens.append({"file":name.name,"seconds":round(elapsed,2),"dimensions":[width,height],"near_black":peak<=8,"max_channel":peak})
+            return {"near_black":peak<=8,"luma_grid":grid}
         except Exception as exc:
             self.errors.append(str(exc)[:240])
         finally:output.unlink(missing_ok=True)

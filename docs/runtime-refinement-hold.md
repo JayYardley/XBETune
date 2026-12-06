@@ -31,3 +31,6 @@ Strict graphics preflight now reconstructs the original HD group independently o
 
 ## Revision 166: automatic scoped allocation/release ledgers
 The unattended diagnostic suite instruments up to four independently recognized local kernel allocation/release pairs using the existing bounded continuous ledger. The host reads only aggregate headers, not the pointer table. Measured requested-byte peaks and matched releases can now be included in memory preparation reports. This does not prove general heap ownership or safe reclamation; no arbitrary frees or capacity edits follow from these ledgers.
+
+## Revision 167: feedback-based navigation and primary-probe fallback
+Navigation adapts to matching poll activity and repeated unchanged nonblack screenshots, and stops blind exploration when advancing guest polls repeatedly fail to show matching input. Visual change does not certify gameplay. Frame features remain local. Optional input hooks no longer block the primary arena or surface probe if the combined payload does not fit. Surface sampling keeps the latest coherent useful graph rather than selecting an older graph solely for a greater number of matches.

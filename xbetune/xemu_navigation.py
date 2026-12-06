@@ -46,7 +46,7 @@ class LinuxPad:
 
 class Navigation:
     def __init__(self,backend=None,*,enabled=True,process=None,keyboard=False):
-        self.pad=None;self.reason="";self.actions=[];self.index=0;self.started=None;self.release_at=None;self.backend=None;self.input_first=None;self.input_last=None
+        self.pad=None;self.reason="";self.actions=[];self.index=0;self.started=None;self.release_at=None;self.backend=None;self.input_first=None;self.input_last=None;self.feedback=[];self.frame_last=None;self.frame_changes=0;self.static_frames=0;self.pending_action=None;self.misses=0;self.verified_moves=0;self.adaptive=keyboard
         if not enabled:self.reason="not requested for this diagnostic";return
         try:
             if backend:self.pad=backend()
@@ -69,8 +69,28 @@ class Navigation:
             if self.index>=len(DEFAULT):return
             at,action=DEFAULT[self.index]
             if now-self.started<at:return
+            reason="scheduled exploration"
+            if self.adaptive:
+                if self.pending_action is not None:
+                    old=self.pending_action
+                    if self.input_last is not None and self.input_last.get("successful_polls",0)>old["polls"]:
+                        if not old["matched"]:self.misses+=1
+                        else:self.misses=0
+                    self.pending_action=None
+                if self.misses>=3:
+                    self.reason="Controller polls advance but no matching action seen; exploration stopped"
+                    self.close();return
+                if self.static_frames>=2 and action in ("forward","left","right") and self.verified_moves==0:
+                    action="a" if self.index%2 else "start"
+                    reason="unchanged visible image; try advancing menu"
+                elif self.verified_moves>=2 and action in ("a","start"):
+                    action=("forward","right","left")[self.index%3]
+                    reason="movement input observed; continue exploration"
+                key=action+"_polls"
+                self.pending_action={"key":key,"action":action,"baseline":(self.input_last or {}).get(key,0),
+                                     "polls":(self.input_last or {}).get("successful_polls",0),"matched":False}
             self.pad.send(action)
-            self.actions.append({"action":action,"seconds":round(now-self.started,2)})
+            self.actions.append({"action":action,"seconds":round(now-self.started,2),"reason":reason})
             self.index+=1
             self.release_at=now+(1.8 if action in ("forward","left","right") else .35)
         except Exception as exc:
@@ -84,7 +104,23 @@ class Navigation:
     def observe(self,obs):
         if not isinstance(obs,dict) or type(obs.get("successful_polls"))!=int:return
         if self.input_first is None:self.input_first=dict(obs)
+        if self.input_last is not None and obs["successful_polls"]<self.input_last["successful_polls"]:
+            self.pending_action=None;self.misses=0
         self.input_last=dict(obs)
+        p=self.pending_action
+        if p is not None and not p["matched"] and obs["successful_polls"]>p["polls"] and obs.get(p["key"],0)>p["baseline"]:
+            p["matched"]=True
+            self.feedback.append({"action":p["action"],"status":"matching poll activity after sent action"})
+            if p["action"] in ("forward","left","right","backward"):self.verified_moves+=1
+    def observe_frame(self,frame):
+        if not isinstance(frame,dict) or frame.get("near_black") or not isinstance(frame.get("luma_grid"),list):return
+        grid=frame["luma_grid"]
+        if len(grid)!=144 or any(type(v)!=int or not 0<=v<=255 for v in grid):return
+        if self.frame_last is not None:
+            change=sum(abs(a-b) for a,b in zip(grid,self.frame_last))/len(grid)
+            if change>=8:self.frame_changes+=1;self.static_frames=0
+            else:self.static_frames+=1
+        self.frame_last=grid
     def report(self):
         sent={a["action"] for a in self.actions}
         first,last=self.input_first or {},self.input_last or {}
@@ -93,5 +129,6 @@ class Navigation:
             n=key+"_polls"
             if key in sent and type(last.get(n))==int and last[n]>first.get(n,last[n]):matches.append(key)
         return {"backend":self.backend,"actions_sent":list(self.actions),"reason":self.reason,
-                "guest_input_activity":last,"matching_guest_actions_observed":matches,
+                "guest_input_activity":last,"matching_guest_actions_observed":matches,"action_feedback":self.feedback,
+                "visual_change_count":self.frame_changes,"unchanged_visual_intervals":self.static_frames,"unmatched_poll_intervals":self.misses,
                 "gameplay_verified":False,"input_consumption_verified":False}

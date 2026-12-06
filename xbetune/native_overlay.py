@@ -227,15 +227,23 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
             try:
                 for i,spec in enumerate(RP.arena_specs(parent,r)[:3],1):
                     try:
-                        trial,code,hooks=RP.arena_session(parent,r,cave,state,spec,input_sites=input_sites)
-                        export(trial,code,f"native-selftest-arena-{i:02d}.xbe",spec["stores"][0][0],"arena_highwater_observation",arena_spec=spec,input_sites=input_sites)
+                        attached=input_sites
+                        try:trial,code,hooks=RP.arena_session(parent,r,cave,state,spec,input_sites=attached)
+                        except PatchError:
+                            if not attached:raise
+                            attached=[];trial,code,hooks=RP.arena_session(parent,r,cave,state,spec)
+                        export(trial,code,f"native-selftest-arena-{i:02d}.xbe",spec["stores"][0][0],"arena_highwater_observation",arena_spec=spec,input_sites=attached)
                     except (PatchError,ValueError) as exc:report["arena_runtime_blocker"]=str(exc)
             except (PatchError,ValueError) as exc:report["arena_runtime_blocker"]=str(exc)
             try:
                 sites=RP.surface_sites(parent,r)
                 if sites:
-                    trial,code,hooks=RP.surface_session(parent,r,cave,state,sites,input_sites=input_sites)
-                    export(trial,code,"native-selftest-surfaces.xbe",sites[0][0],"surface_graph_observation",surface_sites=sites,input_sites=input_sites)
+                    attached=input_sites
+                    try:trial,code,hooks=RP.surface_session(parent,r,cave,state,sites,input_sites=attached)
+                    except PatchError:
+                        if not attached:raise
+                        attached=[];trial,code,hooks=RP.surface_session(parent,r,cave,state,sites)
+                    export(trial,code,"native-selftest-surfaces.xbe",sites[0][0],"surface_graph_observation",surface_sites=sites,input_sites=attached)
                 else:report["surface_runtime_blocker"]="No independently verified conventional D3D call sites"
             except (PatchError,ValueError) as exc:report["surface_runtime_blocker"]=str(exc)
         if res is not None:

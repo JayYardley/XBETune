@@ -198,7 +198,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
             args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none",*unattended_display_args(),"-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
             progress("Running original-resolution diagnostics in xemu…")
             log=work/"emulator.log"
-            try:evidence=Evidence(folder,row["patched_sha256"],profile)
+            try:evidence=Evidence(folder,row["patched_sha256"],profile,exploration=row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation"))
             except OSError:evidence=None
             with log.open("wb") as stream:
                 from .xemu_navigation import Navigation
@@ -223,7 +223,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                 guest_status=str(monitor.cmd("query-status").get("status","unknown"))
                                 if evidence is not None and evidence.capture_due(time.monotonic()-started):
                                     # Use the current monitor connection; screenshot failure is optional.
-                                    evidence.capture(monitor,time.monotonic()-started)
+                                    nav.observe_frame(evidence.capture(monitor,time.monotonic()-started))
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
                                 identity_reads+=1
                                 if guest_status=="running":nav.tick(time.monotonic())
@@ -237,7 +237,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                                     if first is None:
                                         first=last_sample
                                         until=min(hard_deadline,started+first+seconds)
-                                    if best is None or sample_quality(obs)>=sample_quality(best):best=obs
+                                    if row["kind"]=="surface_graph_observation" or best is None or sample_quality(obs)>=sample_quality(best):best=obs
                         except (OSError,ValueError,KeyError,TypeError) as exc:
                             last=str(exc)[:240];errors[last]+=1
                         if time.monotonic()>=next_progress:
