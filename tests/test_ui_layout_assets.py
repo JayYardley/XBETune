@@ -69,3 +69,14 @@ def test_declared_canvas_fields_are_not_runtime_source():
     assert len(out["declared_canvas_leads"])==1
     assert all(f["other_literal_reference_count"]==0 for f in out["declared_canvas_leads"][0]["fields"])
     assert not out["declared_canvas_leads"][0]["active_canvas_verified"]
+
+def test_full_canvas_quad_requires_all_four_corners_and_decoded_stores():
+    start=0x30000
+    prefix=b"\xdb\x05"+struct.pack("<I",0x40000)+b"\x53\xdb\x05"+struct.pack("<I",0x40004)+b"\x33\xdb"
+    init=b"".join(bytes((0xc7,0x44,0x24,4+4*i))+struct.pack("<f",float(v)) for i,v in enumerate((0,1,0,0,1,1,1,0)))
+    raw=prefix+init+b"\x33\xc0"
+    res=NS(disasm_function=lambda v:[(start+15+8*i,8,"mov","") for i in range(8)])
+    assert U.full_canvas_corners(raw,start,res)==[[0,1],[0,0],[1,1],[1,0]]
+    assert U.full_canvas_corners(raw,start,NS(disasm_function=lambda v:[])) is None
+    bad=bytearray(raw);bad[15+4:15+8]=struct.pack("<f",0.5)
+    assert U.full_canvas_corners(bytes(bad),start,res) is None

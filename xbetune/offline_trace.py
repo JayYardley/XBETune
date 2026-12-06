@@ -12,7 +12,7 @@ def capability(x):
     imports=getattr(x,"kernel_imports",{})
     slots={name:[va for va,o in imports.items() if o==ordinal] for ordinal,name in ORDINALS.items()}
     return {"available_import_slots":slots,"missing_or_ambiguous":[name for name,values in slots.items() if len(values)!=1],
-            "injection_implemented":False,"reviewed_hook_builder_available":True,"note":"Reviewed conventional startup hook builder available; automatic selection, missing-import fallback and UI integration remain outstanding."}}
+            "injection_implemented":False,"reviewed_hook_builder_available":True,"note":"Reviewed conventional startup hook builder available; automatic selection, missing-import fallback and UI integration remain outstanding."}
 
 def checksum(raw):
     value=2166136261

@@ -38,6 +38,25 @@ def path_at(x,va):
     m=PATH.match(raw)
     if not m:return None
     return m.group()[:-1].decode("ascii")
+def full_canvas_corners(raw,va,res):
+    """Verify the four normalized corners in this narrow x87 quad family.
+
+    Geometry coverage is independent of blend state, active target, viewport,
+    texture sampling and runtime ownership. Do not authorize a patch from it.
+    """
+    init=raw[15:79]
+    if len(init)!=64 or raw[79:81]!=b"\x33\xc0":return None
+    values=[]
+    for i in range(8):
+        op=init[i*8:(i+1)*8]
+        if op[:4]!=bytes((0xc7,0x44,0x24,4+4*i)):return None
+        bits=u(op[4:])
+        if bits not in (0,0x3f800000):return None
+        if not decoded(res,va+15+8*i,8,"mov"):return None
+        values.append(int(bits!=0))
+    corners=[values[i:i+2] for i in range(0,8,2)]
+    return corners if sorted(corners)==[[0,0],[0,1],[1,0],[1,1]] else None
+
 def inspect(x,res,*,cancel=lambda:False):
     result={"schema":"xbetune-ui-layout-assets-v1","external_layout_paths":[],"indexed_layout_tables":[],
             "normalized_quad_leads":[],"truncated":False,"patch_eligible":False}
@@ -98,8 +117,12 @@ def inspect(x,res,*,cancel=lambda:False):
             ws,hs=x.section_of_va(w),x.section_of_va(h)
             if w==h or w%4 or h%4 or not ws or not hs or not ws.writable or not hs.writable:continue
             if not decoded(res,va,6,"fild") or not decoded(res,va+7,6,"fild"):continue
+            corners=full_canvas_corners(m.group(),va,res)
             result["normalized_quad_leads"].append({"instruction_va":va,"width_global_va":w,"height_global_va":h,
-                "vertex_count":4,"coordinate_pair_stride":8,"runtime_ui_owner_verified":False,
+                "extent_reader_vas":[va,va+7],"vertex_count":4,"coordinate_pair_stride":8,
+                "normalized_corners":corners,"full_canvas_geometry":corners is not None,
+                "effect_extent_lead":corners is not None,"runtime_ui_owner_verified":False,
+                "blend_state_verified":False,"active_target_verified":False,
                 "patch_eligible":False})
     result["declared_canvas_leads"]=[]
     # Adjacent branches of the same parser with matching callees. Literal
