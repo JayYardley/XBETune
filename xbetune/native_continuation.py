@@ -38,6 +38,9 @@ def pending(folder,s):
 def record(folder,s,result):
     row=pending(folder,s)
     if not row or result.get("schema")!="xbetune-native-overlay-observation-v1" or result.get("kind")!=row["kind"] or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("running_disk_identity_verified") is not True or result.get("live_hook_and_payload_verified") is not True:return False
+    # A successful debugger read is not proof that the hook has executed.
+    if row["kind"]=="memory_timing_observation" and result.get("metrics_sampled") is not True:return False
+    if row["kind"]=="loader_entry" and result.get("bootstrap_execution_observed") is not True and "bootstrap_execution_observed" in result:return False
     from .auto_pipeline import save
     from .session_log import safe
     evidence=safe(result)
@@ -70,8 +73,10 @@ def baseline_metrics(s):
             out.update(free_ram_mib=free,minimum_free_ram_mib=minimum,total_ram_mib=total)
     if row.get("memory_imports_present") is True and row.get("memory_sample_valid") is True:
         total,free,minimum=(row.get(k) for k in ("total_physical_pages","available_pages","minimum_available_pages"))
-        if all(type(v)==int for v in (total,free,minimum)) and total//256==s.get("hardware",{}).get("ram_mb") and 0<=minimum<=free<=total:
+        if all(type(v)==int for v in (total,free,minimum)) and type(s.get("hardware",{}).get("ram_mb"))==int and (s["hardware"]["ram_mb"]-4)*256<=total<=s["hardware"]["ram_mb"]*256 and 0<=minimum<=free<=total:
             out.update(total_physical_pages=total,available_pages=free,minimum_available_pages=minimum,minimum_available_bytes=minimum*4096,memory_samples=row.get("memory_samples"))
+            for k in ("committed_pages","reserved_pages","cache_pages","pool_pages","stack_pages","image_pages"):
+                if type(row.get(k))==int:out[k]=row[k]
     return out
 
 def prepare_if_needed(folder,s,xbe,analysis,*,helper=None,progress=lambda _:None,stopped=lambda:False):

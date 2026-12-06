@@ -276,7 +276,13 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         # and the scanout sample's address/flags to remain stable.
         if raw[4:40]!=again[4:40] or raw[60:76]!=again[60:76] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Scanout observation changing; read again")
     elif kind=="memory_timing_observation":
-        if raw[24:28]!=again[24:28] or raw[32:]!=again[32:] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Headless telemetry changing; read again")
+        # Frame-history words can change on each presentation. Compare only the
+        # published update generation, rate/memory sample and both lock words.
+        for attempt in range(4):
+            if raw[24:28]==again[24:28] and raw[36:52]==again[36:52] and raw[156:]==again[156:] and not struct.unpack_from("<I",raw,4)[0] and not struct.unpack_from("<I",again,4)[0]:break
+            if stopped():raise DebugError("Cancelled")
+            raw=read(state,n);again=read(state,n)
+        else:raise DebugError("Headless telemetry changing; read again")
     elif kind=="private_live_panel":
         # Published metrics may change between refreshes; accept only a
         # coherent unlocked pair with identical update and memory values.

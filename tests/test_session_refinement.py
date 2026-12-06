@@ -45,3 +45,10 @@ def test_private_metrics_require_supported_imports():
     assert metrics["reclaimed_bytes_verified"] is False
     row["minimum_free_ram_mib"]=11
     assert "free_ram_mib" not in N.baseline_metrics(s)
+
+def test_headless_memory_budget_uses_pages_not_rounded_mebibytes():
+    row={"kind":"memory_timing_observation","metrics_sampled":True,"memory_sample_valid":True,"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,"memory_imports_present":True,"total_physical_pages":16200,"available_pages":1100,"minimum_available_pages":1001,"memory_samples":3}
+    s={"hardware":{"ram_mb":64},"native_continuation":{"observations":[row]}}
+    assert N.baseline_metrics(s)["minimum_available_bytes"]==1001*4096
+    row["memory_sample_valid"]=False
+    assert "minimum_available_bytes" not in N.baseline_metrics(s)

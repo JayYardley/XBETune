@@ -50,7 +50,7 @@ def session(parent,cave,state,calls,*,metrics_only=False,analysis=None,add_impor
         effective,import_recipes=telemetry_imports(parent,analysis)
     code=payload(cave,state,target,slots(effective),metrics_only=metrics_only)
     if len(code)>pair[0].raw_size:raise PatchError("Native panel code exceeds RX reservation")
-    recs=import_recipes+[Recipe("native-live-code","Continuous private overlay panel",cave,bytes(len(code)),code,category="diagnostics")]
+    recs=import_recipes+[Recipe("native-live-code","Headless memory and timing sampler" if metrics_only else "Continuous private overlay panel",cave,bytes(len(code)),code,category="diagnostics")]
     hooks=[]
     for i,(call,old) in enumerate(rows):
         hook=b"\xe8"+_rel32(call,cave)
@@ -85,6 +85,7 @@ def telemetry_imports(parent,analysis):
     if not sec or not sec.flags&2 or sec.executable or parent.section_of_va(start+n-1)!=sec:
         raise PatchError("Telemetry thunk tail is not in one preloaded data section")
     end=sec.vaddr+min(sec.vsize,sec.raw_size)
+    if end-start>1024*1024:raise PatchError("Unbounded thunk tail review")
     raw=parent.read_va(start,end-start)
     if not raw or len(raw)<n or any(raw):raise PatchError("No isolated zero-filled kernel thunk tail")
     if any(start<=va<end for va in analysis.xrefs) or any(start<=va<end for va in analysis.branch_destinations):raise PatchError("Kernel thunk tail has consumers")

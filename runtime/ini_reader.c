@@ -820,6 +820,7 @@ int xbt_native_metrics_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_
     v->updates++;return 1;
 }
 int xbt_native_live_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_query_memory query,xbt_irql irql) {
+    u32 i;
     xbt_native_surface s;
     xbt_native_metrics *m;
     if(!xbt_native_sample(v,clock,query,irql,0))return 0;
