@@ -867,3 +867,68 @@ int xbt_native_metrics_resolved_tick(xbt_native_live_state *v,xbt_native_clock u
     if(!irq)return 0;
     return xbt_native_metrics_tick(v,(xbt_native_clock)(unsigned long)clk,query,(xbt_irql)(unsigned long)irq);
 }
+
+
+/* Bounded offline startup logger. Call only from an independently verified
+ * startup hook. All function pointers are resolved imports, including IRQL;
+ * no hardcoded kernel addresses or assumed execution level. Caller owns
+ * config and record memory and must preserve the intercepted ABI.
+ * Dedicated file only; no network, allocation or game-save modification.
+ */
+typedef struct {u32 status,info;} xbt_log_io;
+typedef u32 (XBT_STDCALL *xbt_log_create)(void **,u32,xbt_object *,xbt_log_io *,xbt_large *,u32,u32,u32,u32);
+typedef u32 (XBT_STDCALL *xbt_log_write)(void *,void *,void *,void *,xbt_log_io *,const void *,u32,xbt_large *);
+typedef u32 (XBT_STDCALL *xbt_log_flush)(void *,xbt_log_io *);
+typedef struct {
+    u32 lock,seq,disabled,variant;
+    xbt_log_create create;xbt_log_write write;xbt_log_flush flush;xbt_close close;xbt_irql irql;
+    const char *path;
+} xbt_log_config;
+
+void xbt_offline_event(xbt_log_config *c,u32 site,u32 phase,const u32 *row) {
+    u32 old=1,i,n=0,r[16],hash=2166136261u,status;
+    xbt_string name;xbt_object obj;xbt_log_io ios;xbt_large pos;void *h=0;
+    const char *prefix="\\Device\\Harddisk0\\Partition1\\XBT-";
+    if(!c||site>=19||phase>1||c->disabled||c->seq>=38||!row||!c->variant)return;
+    if(!c->irql||!c->create||!c->write||!c->flush||!c->close||!c->path)return;
+    if(c->irql()!=0)return;
+#if defined(__i386__) || defined(__x86_64__)
+    __asm__ volatile("xchgl %0,%1":"+r"(old),"+m"(c->lock)::"memory");
+#else
+    return;
+#endif
+    if(old)return;
+    while(n<96&&c->path[n])n++;
+    /* XBT- followed by 1..12 ASCII alphanumeric or dash characters, .BIN.
+       Never permit a caller-provided path to overwrite arbitrary data. */
+    i=length(prefix,96);
+    if(n<i+5||n>i+16||!eq(c->path,i,prefix,i)||!eq(c->path+n-4,4,".BIN",4)){c->disabled=1;goto end;}
+    for(;i<n-4;i++){
+        char ch=c->path[i];
+        if(!((ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='-')){c->disabled=1;goto end;}
+    }
+    if(row[0]<1||row[1]>row[0]||(phase&&row[1]<1))goto end;
+    name.len=(unsigned short)n;name.capacity=(unsigned short)(n+1);name.buffer=c->path;
+    obj.root=0;obj.name=&name;obj.attributes=0x40;
+    r[0]=0x32425458u;r[1]=c->variant;r[2]=c->seq;r[3]=site;r[4]=phase;
+    for(i=0;i<9;i++)r[5+i]=row[i];
+    r[14]=0;
+    for(i=0;i<15;i++){u32 j;for(j=0;j<4;j++){hash^=(r[i]>>(j*8))&255;hash*=16777619u;}}
+    r[15]=hash;
+    ios.status=ios.info=0;
+    status=c->create(&h,0x00100002u,&obj,&ios,0,0x80,1,c->seq?1:5,0x62);
+    if(status||!h){c->disabled=1;goto end;}
+    pos.lo=c->seq*64;pos.hi=0;ios.status=ios.info=0;
+    status=c->write(h,0,0,0,&ios,r,64,&pos);
+    if(status||ios.status||ios.info!=64){c->disabled=1;goto close;}
+    ios.status=ios.info=0;
+    if(c->flush(h,&ios)||ios.status){c->disabled=1;goto close;}
+    c->seq++;
+close:
+    if(c->close(h))c->disabled=1;
+end:
+#if defined(__i386__) || defined(__x86_64__)
+    __asm__ volatile("":::"memory");
+#endif
+    c->lock=0;
+}

@@ -1,0 +1,7 @@
+# Offline startup logging (experimental)
+
+The payload and decoder provide a bounded, nonvisual startup trace channel. It does not rely on XBDM. Native calls require independently resolved kernel imports and a verified passive-level call site. The logger uses only a dedicated E: XBT-*.BIN file; synchronous write-through plus explicit flush, no ordinary game file writes. The first record replaces an old file; copy evidence before relaunch. Each record is 64 bytes, maximum 38 records. Checksum validation retains only the valid prefix. Missing records do not establish an exact failure cause.
+
+The generic hook allocator and import-binding path are not connected yet. Capability reporting deliberately says injection is not implemented. The standalone Gladiator experiment is separately constructed and requires physical validation; do not use the supplied commercial XBE as a repository fixture. No private game binary is included here.
+
+Physical results so far: 30 MiB default heap; 28, 26 and 24 MiB passed sampled gameplay at 60 FPS, with approximately 2, 4 and 6 MiB improved free RAM. 22 MiB froze while loading a level. Whole-MiB memory measurements cannot resolve the smaller command ring change. The 720p engine request produced 720p scanout but black screen; no inferred cause. XBDM TCP port 731 unavailable on tested address. Preserve 24 MiB reference.
