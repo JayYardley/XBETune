@@ -108,7 +108,7 @@ def _run_preferred(folder,session,exe,request,packer,converter,progress,stopped,
         try:result=fn()
         except Exception as exc:result={"status":"cancelled" if stopped() else "unavailable","reason":str(exc)[:320]}
         result.setdefault("firmware_profile",{"kind":"oxos","version":VERSION,"release_sha256":SHA256,"retail_kernel_equivalent":False} if kind=="oxos-"+VERSION else {"kind":"custom","retail_kernel_equivalent":False})
-        attempts.append({k:result[k] for k in ("status","reason","firmware_profile","useful","candidate_kind","candidate_sha256","identity_reads","verified_reads","guest_status","sample_errors","run_seconds","emulator_exit_code","visual_evidence","media_reused","media_candidate_sha256") if k in result})
+        attempts.append({k:result[k] for k in ("status","reason","firmware_profile","useful","candidate_kind","candidate_sha256","identity_reads","verified_reads","guest_status","sample_errors","run_seconds","emulator_exit_code","visual_evidence","media_reused","media_candidate_sha256","navigation","runtime_fault_observed") if k in result})
         return result
     def managed():
         firmware=managed_firmware(progress=progress,stopped=stopped)

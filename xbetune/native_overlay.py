@@ -363,7 +363,12 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
             # Published metrics may change between refreshes; accept only a
             # coherent unlocked pair with identical update and memory values.
             if raw[24:28]!=again[24:28] or raw[68:84]!=again[68:84] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Native panel updating; read again")
-        elif kind in ("arena_highwater_observation","surface_graph_observation") and raw!=again:raise DebugError("Runtime observation changing; read again")
+        elif kind in ("arena_highwater_observation","surface_graph_observation") and raw!=again:
+            coherent=getattr(monitor,"coherent_read",None)
+            if coherent is None:raise DebugError("Runtime observation changing; read again")
+            with coherent():
+                raw=read(state,n);again=read(state,n)
+            if raw!=again:raise DebugError("Runtime observation changing; read again")
         elif kind!="allocation_observation" and raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
         if kind=="loader_entry":
             count=struct.unpack_from("<I",again)[0]

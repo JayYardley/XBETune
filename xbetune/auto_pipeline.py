@@ -299,8 +299,14 @@ def generated_candidates(xbe,res,s,evidence):
         try:hypotheses.extend((80-i,c) for i,c in enumerate(enhanced_variants(xbe,res,target=target,cable=cable,ram_mb=config["ram"])))
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
     from .runtime_refinement import render_trials
-    try:hypotheses[:0]=[(145,c) for c in render_trials(xbe,res,s,target=target,ram=config["ram"],cable=cable)]
-    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError):pass
+    try:
+        runtime_targets=render_trials(xbe,res,s,target=target,ram=config["ram"],cable=cable)
+        hypotheses[:0]=[(145,c) for c in runtime_targets]
+        from .native_continuation import emulated_observations
+        if not runtime_targets and any(v.get("kind")=="surface_graph_observation" for v in emulated_observations(s)):
+            blocked.append("Runtime surface graph collected; no complete original-relative creation, binding, viewport and display edit group passed preflight.")
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        blocked.append("Runtime target reconstruction: "+str(exc)[:200])
     from .strategy_knowledge import Index,rank_hint
     index=Index(xbe,res)
     scores={R.plan_hash(c.recipes):score+rank_hint(index.signature(c),evidence,s["source_sha256"],s["hardware"]) for score,c in hypotheses}

@@ -95,6 +95,16 @@ def scan(x,res,s):
         out["emulated_original_diagnostics"]=emulated[0]
         out["emulated_diagnostic_trials"]=emulated
         out["emulated_diagnostic_suite_status"]=(s.get("native_continuation") or {}).get("suite_status","legacy_single_sample")
+    # Prefer a concrete original-mode trial when exact emulator high-water
+    # evidence can produce one. The physical comparison route is retained.
+    try:
+        from .runtime_refinement import arena_trials
+        eligible=arena_trials(x,res,s)
+        out["runtime_arena_trial_count"]=len(eligible)
+        if eligible:
+            out.update(status="runtime_trial_ready",note="Measured checked arena supports an isolated original-mode capacity experiment. Physical savings not established.")
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        out["runtime_arena_trial_blocker"]=str(exc)[:240]
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

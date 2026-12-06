@@ -1,0 +1,21 @@
+# Runtime refinement development hold
+
+This branch is not a release and has no build authorization.
+
+## Implemented paths
+
+- Private session-local XISO reuse across firmware retries and same-length diagnostic XBE replacements. Verify the XBE extracted by xdvdfs before and after replacement. Never write user discs or source folders. Source metadata changes, multipart CCI, different XBE lengths and unsupported image layouts use ordinary verified packing.
+- Bounded controller exploration in a private offline emulator. Uses an existing ViGEm/vgamepad or evdev/uinput backend if available. No privileged driver installation or desktop-wide key injection. A sent action is not evidence of guest consumption or gameplay.
+- Automatic original-mode high-water probes for independently recognized checked linear arenas, including per-writer counts. Reject incomplete or faulted observations. A conservative reduction changes only the backing capacity and exclusive end together. Test before composing with an eligible HD plan. Never claim physical reclaimed bytes from an estimated capacity delta.
+- Conventional stdcall surface API observations: creation, binding, descriptor, viewport, getter, release, device and copy events. Correlate only within a single coherent guest snapshot. Do not export live resource pointers. Require matching independent static immediate and dependency evidence before creating a coordinated HD experiment.
+
+## Qualification checklist (not yet executed)
+
+- Run focused source tests: diagnostic disc cache, xemu navigation, native runtime probe, runtime refinement, native continuation, memory preparation, pre-HD optimization, quality selection and auto pipeline.
+- Validate the packer against real XISO layouts, nested assets, repeated same-size variants, cancellation and different firmware paths.
+- Confirm controller port binding, input delivery and actual level navigation on Windows xemu without focus theft. Verify graceful fallback when no virtual pad is available.
+- Validate native wrapper machine code and stack preservation on supported emulator kernels. Exercise a title with recognized linear arenas and an observed capacity trial; compare original versus reduced memory and check extended gameplay.
+- Exercise a title with a complete runtime surface graph, confirm coherent original-mode observations, coordinated target/viewport changes and actual rendered raster on physical hardware. Unknown, LTCG, indirect or uncorrelated graphics paths remain blocked.
+- Inspect Ultimate Spider-Man with the upgraded suite. Its previous report is not proof that its allocator or render-target layout matches these supported contracts.
+
+No build, release, physical RAM saving, gameplay success or native 720p claim is authorized by source implementation alone.

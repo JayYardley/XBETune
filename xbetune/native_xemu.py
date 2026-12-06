@@ -4,6 +4,7 @@ QMP binds only to loopback; no guest networking. Evidence is emulator-only.
 """
 import json,socket,subprocess,tempfile,time
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 from .process_utils import background_process_kwargs,background_windows,unattended_display_args
 from .emulator_evidence import Evidence
@@ -46,6 +47,21 @@ class QMP:
         # monitor disk read; require the live CD boot path AND payload below.
         if path.casefold().replace(";","\\")!="\\device\\cdrom0\\default.xbe" or size!=self.size or stopped():raise DebugError("Diagnostic disc executable not running")
         return self.sha
+    @contextmanager
+    def coherent_read(self):
+        # Only the private emulator, never physical hardware. Freeze briefly
+        # for counter readback, not for gameplay timing measurements.
+        if self.cmd("query-status").get("status")!="running":
+            yield;return
+        self.cmd("stop")
+        try:
+            if self.cmd("query-status").get("running") is True:raise DebugError("Guest did not pause for coherent read")
+            yield
+        finally:
+            try:self.cmd("cont")
+            except (OSError,ValueError):
+                # Recover with a fresh monitor connection if this socket timed out.
+                with QMP(self.port,self.sha,self.size) as retry:retry.cmd("cont")
     def readable_regions(self):return None
     def read_probe_bytes(self,va,n,regions):return self.read(va,n)
 
@@ -185,7 +201,10 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
             with log.open("wb") as stream:
                 from .xemu_navigation import Navigation
                 nav=Navigation(enabled=row["kind"] not in ("loader_entry","private_scratch_selftest","display_mode_entry_observation"))
-                if nav.pad is not None:seconds=max(seconds,70)
+                if nav.pad is not None:
+                    seconds=max(seconds,70)
+                    progress("Private virtual controller exploration enabled")
+                elif nav.reason:progress("Controller exploration: "+nav.reason)
                 try:proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
                 except BaseException:
                     nav.close();raise
@@ -231,6 +250,8 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
                     quality={"runtime_fault_observed":runtime_fault,"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
+                        if row["kind"] in ("arena_highwater_observation","surface_graph_observation"):
+                            complete=complete and last_sample is not None and time.monotonic()-started-last_sample<=10
                         return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."

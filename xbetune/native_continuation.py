@@ -97,6 +97,8 @@ def record(folder,s,result):
 def skip(folder,s):
     from .auto_pipeline import save
     s.setdefault("native_continuation",{})["skipped"]=True
+    from .diagnostic_disc_cache import release
+    release(folder,s)
     append(folder,"native_continuation_skipped")
     save(folder,s)
 
