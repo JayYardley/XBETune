@@ -95,7 +95,9 @@ def report(res,s):
     ts=tables(res)
     obs=[]
     for row in (s.get("native_continuation") or {}).get("observations",[]):
-        v=row.get("last_completed_request")
-        if row.get("kind")=="display_mode_observation" and row.get("running_disk_identity_verified") is True and row.get("live_hook_and_payload_verified") is True and isinstance(v,dict) and type(v.get("mode"))==int:
-            mode=v["mode"];obs.append({"mode":mode,"known":WORDS.get(mode),"pitch":v.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"])})
+        if row.get("running_disk_identity_verified") is not True or row.get("live_hook_and_payload_verified") is not True:continue
+        requests=[row.get("last_completed_request")] if row.get("kind")=="display_mode_observation" else [v.get("last_completed_request") for v in row.get("display_mode_observations",[]) if isinstance(v,dict)] if row.get("kind")=="allocation_observation" else []
+        for v in requests:
+            if isinstance(v,dict) and type(v.get("mode"))==int:
+                mode=v["mode"];obs.append({"mode":mode,"known":WORDS.get(mode),"pitch":v.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"])})
     return {"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]})} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}

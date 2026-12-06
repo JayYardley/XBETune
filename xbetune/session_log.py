@@ -185,6 +185,13 @@ def collect(folder,s,report_dir):
     # paths; this export is local-only, and still applies best-effort scrub.
     scope=read_json(Path(folder)/"executable-scope.json") or {}
     members=[pick(v,("path","sha256","valid","size_bytes","boot_method","references")) for v in scope.get("members",[])[:256] if isinstance(v,dict)]
+    from .executable_state import target_id
+    from .reports import hashval
+    for member in members:
+        if not hashval(member.get("sha256")) or not member.get("path"):continue
+        record=read_json(Path(folder)/"executables"/(target_id(member["path"],member["sha256"])+".json")) or {}
+        if record.get("source_sha256")==member["sha256"] and record.get("path")==member["path"]:
+            member["analysis"]=pick(record.get("analysis"),("analysis_kind","development_revision","executable_role","kernel_import_ordinals","findings","size"))
     return {"executable_scope":{"members":members,"missing_count":len(scope.get("missing_targets",[])),"coverage_complete":scope.get("coverage_complete",False)},"schema":SCHEMA,"exported_utc":datetime.now(timezone.utc).isoformat(),
             "export_revision":DEVELOPMENT_REVISION,"session":state(s),"history":safe(s.get("history",[])),
             "qualification_results":safe(s.get("qualification_results",[])),

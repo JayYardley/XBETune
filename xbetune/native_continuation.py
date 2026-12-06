@@ -24,7 +24,7 @@ def pending(folder,s):
     observed={v.get("patched_sha256") for v in state.get("observations",[])}
     kinds=ORDER if not s.get("headless_diagnostic_prepared") else ORDER[:4]
     # One completed AV request is an initial clue, not proof of every mode transition.
-    if any(v.get("kind")=="display_mode_observation" for v in state.get("observations",[])):kinds=tuple(k for k in kinds if k!="display_mode_observation")
+    if any(v.get("kind")=="display_mode_observation" or v.get("display_mode_observations") for v in state.get("observations",[])):kinds=tuple(k for k in kinds if k!="display_mode_observation")
     if any(r.get("kind")=="memory_timing_observation" for r in report.get("controls",[])):kinds=tuple(k for k in kinds if k!="private_live_panel")
     for kind in kinds:
         for row in report.get("controls",[]):

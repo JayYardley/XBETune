@@ -13,7 +13,7 @@ def scope(xbe,media):
         refs=executable_references(xbe)
         filename=Path(xbe.path or "default.xbe").name.casefold()
         leads=[r.text for r in refs if r.text.replace("\\","/").casefold() not in (filename,"d:/"+filename)]
-        return {"schema":SCHEMA,"source_kind":"loose_xbe","members":[{"path":Path(xbe.path or "default.xbe").name,"sha256":xbe.sha256(),"valid":True,"references":[{"text":r.text,"confidence":r.confidence,"possible_callsite_va":r.possible_callsite_va} for r in refs]}],
+        return {"schema":SCHEMA,"source_kind":"loose_xbe","members":[{"path":Path(xbe.path or "default.xbe").name,"sha256":xbe.sha256(),"valid":True,"size_bytes":len(xbe.data),"references":[{"text":r.text,"confidence":r.confidence,"possible_callsite_va":r.possible_callsite_va} for r in refs]}],
             "missing_targets":sorted(set(leads)),"multi_executable":False,"coverage_complete":False,
             "block_reason":"","warning":"Other executables referenced but not supplied. Continuing with this file; open the complete game for wider coverage." if leads else ""}
     coverage=scan_game_folder(media)

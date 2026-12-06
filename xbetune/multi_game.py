@@ -25,6 +25,8 @@ def choose(x,s,out,kb_path,evidence,progress,stopped):
     if record is not None:
         record["analysis"]=E.describe(x,res);record["analysis"]["development_revision"]=A.DEVELOPMENT_REVISION
         E.save(folder,record)
+    from .game_scope import role_evidence
+    if role_evidence(x,res)["role"]=="probable_launcher" and not match:return None
     if (match and "1" in match.key) or (not match and hd.legacy(bytes(x.data),catalog)):return None
     candidates=A.known_candidates(match,local,evidence) if match else []
     config=None
@@ -166,6 +168,7 @@ def prepare(folder,s,media,inventory,report_dir,kb_path,packer,progress,stopped)
                         if not any(c["patched_sha256"]==meta["patched_sha256"] for c in target["candidates"]):E.note_candidate(folder,target,meta,"exported:"+meta["patched_sha256"])
                         config=C.binding(rel,meta)
                         row.update(status="patched",patched_sha256=meta["patched_sha256"],patch=str(i)+"/default.xbe",author=meta.get("author","XBETune"),reason="",configuration=config)
+                    elif (target.get("analysis") or {}).get("executable_role",{}).get("role")=="probable_launcher":row["reason"]="Launcher preserved; analyse its available destination executables separately"
                 except (ValueError,RuntimeError,KeyError,AttributeError) as exc:row["reason"]="Could not develop patch: "+type(exc).__name__
             else:row["reason"]="Could not inspect executable"
             if row["status"]=="patched":
