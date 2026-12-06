@@ -301,6 +301,14 @@ def record_emulation(folder,s,result):
     state["emulator_attempted"]=True
     state["suite_revision"]=SUITE_REVISION
     state.pop("emulator_readiness_reason",None)
+    # A late callback from another candidate must not consume the scheduled
+    # probe or be mistaken for verified observations. Missing identity on an
+    # early unavailable/cancelled result is permitted, but not on success.
+    reported=result.get("candidate_sha256") or result.get("patched_sha256")
+    if reported is not None and (not row or reported!=row["patched_sha256"]):
+        result={"status":"unavailable","reason":"Diagnostic result does not match scheduled candidate"}
+    elif result.get("status")=="observed" and (not row or result.get("patched_sha256")!=row["patched_sha256"] or result.get("source_sha256")!=row.get("source_sha256") or result.get("kind")!=row.get("kind")):
+        result={"status":"unavailable","reason":"Diagnostic observation identity differs"}
     state["emulator_result"]=safe(result)
     trials=state.setdefault("emulator_trials",[])
     verified=bool(row and result.get("environment")=="xemu" and result.get("disc_readback_verified") is True and result.get("source_sha256")==row.get("source_sha256") and result.get("kind")==row.get("kind") and result.get("patched_sha256")==row["patched_sha256"] and result.get("live_hook_and_payload_verified") is True and result.get("useful") is True)

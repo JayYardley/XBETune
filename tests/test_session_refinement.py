@@ -57,9 +57,39 @@ def test_emulator_result_not_physical_evidence(tmp_path,monkeypatch):
     from xbetune import auto_pipeline as A
     monkeypatch.setattr(A,"save",lambda *a:None)
     monkeypatch.setattr(N,"pending",lambda *a,**kw:None if kw.get("automatic") else {"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation"})
-    s={}
+    # This fixture represents an explicit retry; automatic selection has
+    # already exhausted its candidates.
+    s={"native_continuation":{"manual_retry":True}}
     N.record_emulation(tmp_path,s,{"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation","environment":"xemu","disc_readback_verified":True,"live_hook_and_payload_verified":True,"useful":True,"status":"observed"})
+    state=s["native_continuation"]
+    assert state["completed"] and state["emulator_trials"][0]["verified_observation"]
+    assert "manual_retry" not in state
+    assert N.baseline_metrics(s)=={}
+
+def test_automatic_emulator_result_uses_scheduled_candidate(tmp_path,monkeypatch):
+    from xbetune import auto_pipeline as A
+    monkeypatch.setattr(A,"save",lambda *a:None)
+    row={"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation"}
+    def pending(folder,s,*,automatic=False):
+        assert automatic
+        return None if s.get("native_continuation",{}).get("emulator_trials") else row
+    monkeypatch.setattr(N,"pending",pending)
+    s={}
+    N.record_emulation(tmp_path,s,{**row,"environment":"xemu","disc_readback_verified":True,"live_hook_and_payload_verified":True,"useful":True,"status":"observed"})
     assert s["native_continuation"]["completed"]
+    assert s["native_continuation"]["emulator_trials"][0]["verified_observation"]
+    assert N.baseline_metrics(s)=={}
+
+def test_stale_emulator_result_does_not_consume_candidate(tmp_path,monkeypatch):
+    from xbetune import auto_pipeline as A
+    monkeypatch.setattr(A,"save",lambda *a:None)
+    row={"patched_sha256":"a"*64,"source_sha256":"b"*64,"kind":"allocation_observation"}
+    monkeypatch.setattr(N,"pending",lambda *a,**kw:row)
+    s={}
+    N.record_emulation(tmp_path,s,{**row,"patched_sha256":"c"*64,"environment":"xemu","disc_readback_verified":True,"live_hook_and_payload_verified":True,"useful":True,"status":"observed"})
+    state=s["native_continuation"]
+    assert state["emulator_paused"] and not state.get("completed")
+    assert state["emulator_trials"]==[]
     assert N.baseline_metrics(s)=={}
 
 def test_no_engineering_controls_in_normal_workflow(tmp_path):
