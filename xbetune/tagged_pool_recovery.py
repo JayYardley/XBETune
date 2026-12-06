@@ -202,8 +202,14 @@ def compose(x,res,s,hd):
     good={v.get("plan_sha256") for v in (s.get("memory_preparation") or {}).get("optimization_trials",[]) if v.get("outcome")=="works"}
     if not good:return []
     out=[]
+    # Retain the largest successful candidate per exact original writer;
+    # a failed later step must never erase the smaller working version.
+    best={}
     for mem in candidates(x,res,s):
         if plan_hash(mem.recipes) not in good:continue
+        r=mem.recipes[0];cut=n(r.expected[-4:])-n(r.new[-4:])
+        if r.va not in best or cut>best[r.va][0]:best[r.va]=(cut,mem)
+    for _,mem in sorted(best.values(),key=lambda v:-v[0]):
         for base in sorted(hd,key=lambda v:(not v.key.startswith(("research-prehd-pushbuffer-","research-runtime-heap-")),not v.key.startswith(("research-native-mode-","research-ltcg-display-")))):
             if not base.ready or base.target!=(1280,720):continue
             if any(a.va<b.va+len(b.new) and b.va<a.va+len(a.new) for a in mem.recipes for b in base.recipes):continue

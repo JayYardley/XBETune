@@ -16,3 +16,19 @@ def test_independent_families_before_retry():
 def test_working_family_suppresses_smaller_trials():
     rows=[row("a","A","arena_capacity"),row("b","A","arena_capacity")]
     assert eligible(rows,[{"plan_sha256":"a","family":"A","outcome":"works"}],lambda x:x)==[]
+
+def test_measured_heap_ladder_keeps_working_cut_and_respects_failure_ceiling():
+    m=1024*1024
+    rows=[{**row(str(c),"P","tagged_pool_capacity"),"capacity_cut_bytes":c*m,"measured_capacity_ladder":True} for c in (1,2,3)]
+    assert [r["experiment"].recipes for r in eligible(rows,[],lambda x:x)]==["1","2","3"]
+    tried=[{"plan_sha256":"1","family":"P","outcome":"works","capacity_cut_bytes":m}]
+    assert [r["experiment"].recipes for r in eligible(rows,tried,lambda x:x)]==["2","3"]
+    tried.append({"plan_sha256":"3","family":"P","outcome":"freeze","capacity_cut_bytes":3*m})
+    assert [r["experiment"].recipes for r in eligible(rows,tried,lambda x:x)]==["2"]
+    tried.append({"plan_sha256":"2","family":"P","outcome":"works","capacity_cut_bytes":2*m})
+    assert not eligible(rows,tried,lambda x:x)
+    assert terminal(tried)=="tested_working"
+
+def test_legacy_working_pool_does_not_authorize_larger_unmeasured_trial():
+    rows=[{**row("new","P","tagged_pool_capacity"),"capacity_cut_bytes":2*1024*1024,"measured_capacity_ladder":True}]
+    assert not eligible(rows,[{"plan_sha256":"old","family":"P","outcome":"works"}],lambda x:x)

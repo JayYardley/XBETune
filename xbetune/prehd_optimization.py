@@ -97,7 +97,11 @@ def proposals(x,res,ram,s=None):
         # family across smaller trials, independent of generated group IDs.
         row["family"]="sites:"+",".join(f"{r.va:x}:{len(r.new)}" for r in sorted(e.recipes,key=lambda r:r.va))
         if "arena_capacity" in e.touched or "tagged_pool_capacity" in e.touched:
-            row["retry_rank"]=-max(struct.unpack("<I",r.expected[-4:])[0]-struct.unpack("<I",r.new[-4:])[0] for r in e.recipes)
+            cut=max(struct.unpack("<I",r.expected[-4:])[0]-struct.unpack("<I",r.new[-4:])[0] for r in e.recipes)
+            row["retry_rank"]=-cut
+            if "tagged_pool_capacity" in e.touched:
+                row["capacity_cut_bytes"]=cut
+                row["measured_capacity_ladder"]=True
     return sorted(result.values(),key=lambda v:(0 if set(v["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,v.get("retry_rank",0),len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
 
 def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
@@ -131,7 +135,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
                   "source_revision":"development-revision-"+str(A.DEVELOPMENT_REVISION),
                   "patch_ids":[r.id for r in exp.recipes],"patch_groups":[{"id":r.id,"category":r.category,"group":r.group} for r in exp.recipes],
                   "evidence":list(exp.evidence),"warnings":list(exp.warnings),
-                  "original_mode_optimization":{"settings":list(exp.touched),"matching_hd_plans":row["hd_plans"],"family":row["family"],"physical_recovery_verified":False}}
+                  "original_mode_optimization":{"settings":list(exp.touched),"matching_hd_plans":row["hd_plans"],"family":row["family"],"capacity_cut_bytes":row.get("capacity_cut_bytes"),"physical_recovery_verified":False}}
             out.write_bytes(trial.xbe.data)
             A.atomic(Path(str(out)+".xbetune-patch.json"),trial.journal())
             A.atomic(Path(str(out)+".xbetune-lab.json"),meta)
@@ -169,7 +173,7 @@ def record(folder,s,report_dir,meta,obs):
     else:R.store(report_dir,r)
     info=meta["original_mode_optimization"]
     row={"plan_sha256":key,"patched_sha256":c["sha256"],"directory":c["directory"],"outcome":obs["outcome"],
-         "report_id":r["report_id"],"matching_hd_plans":info["matching_hd_plans"],"settings":info["settings"],"family":info.get("family")}
+         "report_id":r["report_id"],"matching_hd_plans":info["matching_hd_plans"],"settings":info["settings"],"family":info.get("family"),"capacity_cut_bytes":info.get("capacity_cut_bytes")}
     if not any(t["plan_sha256"]==key for t in m["optimization_trials"]):m["optimization_trials"].append(row)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
     m["optimization_status"]="continue_trials" if len(m["optimization_trials"])<budget(m) else terminal(m["optimization_trials"])

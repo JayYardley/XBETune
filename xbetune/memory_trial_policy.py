@@ -19,18 +19,39 @@ def capacities(cap,first):
     return tuple(dict.fromkeys(cap-cut for d in (1,2,4) if (cut:=delta//d//PAGE*PAGE)>=MIN_CUT))
 
 def eligible(rows,tried,plan_hash):
-    """One working variant per independent family, with smaller retries.
+    """Prefer independent families, then bounded measured capacity escalation.
 
-    Older trial records lack a family. Their exact plan remains deduplicated,
-    but we do not infer that unrelated arena sites share ownership.
+    A working capacity is retained as fallback; a failed larger capacity
+    reduction is an upper bound on further experiments in that family.
+    Only explicitly measured capacity candidates may escalate. Legacy
+    records and other graphics settings keep one-working-family semantics.
     """
     done={t.get("plan_sha256") for t in tried}
     good={t.get("family") for t in tried if t.get("outcome")=="works" and t.get("family")}
     failed={t.get("family") for t in tried if t.get("outcome")!="works" and t.get("family")}
-    pending=[r for r in rows if plan_hash(r["experiment"].recipes) not in done and r.get("family") not in good]
-    # Independent savings before repeated attempts, but preserve arena-first
-    # ordering within each pass. Never repeat a known working family.
-    return sorted(pending,key=lambda r:(r.get("family") in failed,0 if set(r["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,r.get("retry_rank",0)))
+    def admissible(r):
+        if plan_hash(r["experiment"].recipes) in done:return False
+        family=r.get("family")
+        cut=r.get("capacity_cut_bytes")
+        if not (type(cut)==int and cut>=MIN_CUT and r.get("measured_capacity_ladder") is True):
+            return family not in good
+        history=[t for t in tried if t.get("family")==family]
+        # Do not guess the numeric ordering of old reports.
+        if any(type(t.get("capacity_cut_bytes"))!=int or t["capacity_cut_bytes"]<MIN_CUT for t in history):
+            return family not in good
+        working=max((t["capacity_cut_bytes"] for t in history if t.get("outcome")=="works"),default=0)
+        bad=min((t["capacity_cut_bytes"] for t in history if t.get("outcome")!="works"),default=2**31)
+        return working<cut<bad
+    pending=[r for r in rows if admissible(r)]
+    def priority(r):
+        family=r.get("family");cut=r.get("capacity_cut_bytes")
+        measured=r.get("measured_capacity_ladder") is True and type(cut)==int
+        # Start with the smallest measured cut, move up only when it works.
+        # Keep independent methods before repeats; preserve existing order for
+        # older linear arena and unrelated graphics trials.
+        rank=cut if measured else r.get("retry_rank",0)
+        return (family in failed or family in good,0 if set(r["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,rank)
+    return sorted(pending,key=priority)
 
 def terminal(tried):
     if any(t.get("outcome")=="works" for t in tried):return "tested_working"
