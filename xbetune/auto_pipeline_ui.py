@@ -236,6 +236,7 @@ class AutomaticWindow(W.QMainWindow):
         self.settings_btn.setIcon(icon(std.SP_FileDialogDetailedView))
         self.settings_btn.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
         menu.addAction(icon(std.SP_ComputerIcon),tr("Test target specs/definitions"),self.configure_hardware)
+        menu.addAction(tr("Diagnostic testing method…"),self.choose_diagnostic_route)
         menu.addAction(icon(std.SP_DirIcon),tr("Current patch output directory"),self.choose_storage)
         menu.addAction(icon(std.SP_DialogOpenButton),tr("Resume saved test…"),self.pick_session)
         self.hardware_ini_action=menu.addAction(tr("Export experimental hardware INI declarations…"),self.edit_hardware_ini)
@@ -424,6 +425,8 @@ class AutomaticWindow(W.QMainWindow):
             from . import memory_preparation as M
             overlay_next=requested(s) and not s.get("baseline_overlay_result") and not scope.get("multi_executable")
             from .native_continuation import pending
+            if s.get("diagnostic_route")=="hardware" and not s.get("hardware_diagnostic_reviewed"):
+                self.hardware_diagnostic_page(bool(pending(self.folder,s)));return
             if pending(self.folder,s):
                 self.step.setText(tr("Original-resolution memory and graphics test"))
                 state=s.get("native_continuation") or {}
@@ -443,6 +446,8 @@ class AutomaticWindow(W.QMainWindow):
                 note.setMaximumWidth(560);self.actions.addWidget(note,0,C.Qt.AlignHCenter);note.schedule_height()
                 self.button("Retry remaining diagnostic" if paused else "Run diagnostic in xemu",self.configure_and_run_native,not paused)
                 if paused:self.button("Continue using collected results",self.skip_native_continuation,True)
+                self.button("Play the game myself in xemu",self.manual_diagnostic)
+                self.button("Use my Xbox instead (XBE + INI)",self.hardware_diagnostic)
                 self.button("Use custom emulator firmware…",self.use_custom_emulator)
                 line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setFixedWidth(260);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
                 from .native_continuation import physical_supported
@@ -731,6 +736,52 @@ class AutomaticWindow(W.QMainWindow):
         from .native_continuation import skip
         skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
 
+    def choose_diagnostic_route(self):
+        if self.busy():return
+        options=[("Automatic xemu exploration","xemu"),("Play in xemu myself","xemu_manual"),("Physical Xbox only — XBE + INI","hardware")]
+        current=(self.session or {}).get("diagnostic_route",str(settings().value("diagnostic_route","xemu")))
+        label,ok=W.QInputDialog.getItem(self,tr("Diagnostic testing method"),tr("Choose how to collect original-resolution measurements. All final patches target the physical Xbox."),[tr(a) for a,_ in options],next((i for i,(_,v) in enumerate(options) if v==current),0),False)
+        if not ok:return
+        route=next(v for a,v in options if tr(a)==label)
+        settings().setValue("diagnostic_route",route)
+        if self.session:
+            self.session["diagnostic_route"]=route;P.save(self.folder,self.session);self.render()
+            if route!="hardware" and self.session["phase"]=="prepare":C.QTimer.singleShot(0,self.advance)
+    def manual_diagnostic(self):
+        if self.busy():return
+        self.session["diagnostic_route"]="xemu_manual";P.save(self.folder,self.session);self.configure_and_run_native()
+    def hardware_diagnostic(self):
+        if self.busy():return
+        self.session["diagnostic_route"]="hardware";P.save(self.folder,self.session);self.render()
+    def hardware_diagnostic_page(self,has_probe):
+        self.step.setText(tr("Original-resolution hardware diagnostics"))
+        self.title.setText(tr("Play on your Xbox — no emulator needed"))
+        self.description.setText(tr("Prepare a diagnostic XBE and INI, back up the original, and copy the files to the game's folder by FTP or drag and drop. Explore menus, load a save, play a busy area, pause, use effects, and change levels. Keep the game running for debugger capture if available."))
+        self._center_actions=True
+        self.diagnostic_results_panel()
+        self.button("Prepare diagnostic overlay + INI…",self.independent_overlay,True)
+        from .native_continuation import physical_supported
+        if physical_supported(self.session):
+            if has_probe:
+                self.button("FTP combined diagnostic XBE",self.deploy_native_continuation)
+                self.button("Open diagnostic XBE for manual copy",self.open_native_continuation)
+                self.button("Read Xbox measurements",self.read_native_continuation)
+            else:self.button("Prepare combined debugger diagnostic",self.prepare_hardware_probe)
+        self.button("Report gameplay and continue",self.report_hardware_diagnostic)
+        self.button("Change diagnostic method…",self.choose_diagnostic_route)
+    def prepare_hardware_probe(self):
+        self.session["hardware_probe_requested"]=True;P.save(self.folder,self.session);self.advance()
+    def report_hardware_diagnostic(self):
+        choices=["Played successfully with overlay","Game ran but overlay missing","Game failed or not tested"]
+        value,ok=W.QInputDialog.getItem(self,tr("Physical Xbox observation"),tr("What happened during the diagnostic game test?"),[tr(v) for v in choices],0,False)
+        if not ok:return
+        from .session_log import append
+        self.session["hardware_diagnostic_reviewed"]=True
+        self.session["hardware_manual_observation"]={"outcome":choices[[tr(v) for v in choices].index(value)],"user_reported":True,"measured_reclaimed_bytes":None,"runtime_verified":False}
+        append(self.folder,"hardware_manual_diagnostic",result=self.session["hardware_manual_observation"])
+        from .native_continuation import skip
+        skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
+
     def native_emulator_inputs(self):
         from .native_xemu import readiness
         from .xemu_firmware_ui import custom_firmware,firmware_mode
@@ -750,7 +801,8 @@ class AutomaticWindow(W.QMainWindow):
     def launch_native_emulator(self):
         if self.busy() or not self.session:return False
         from .native_continuation import pending
-        if not pending(self.folder,self.session):return False
+        if self.session.get("diagnostic_route")=="hardware":return False
+        if not pending(self.folder,self.session,automatic=not (self.session.get("native_continuation") or {}).get("manual_retry")):return False
         inputs,reason=self.native_emulator_inputs()
         if reason:
             from .session_log import append
@@ -790,7 +842,10 @@ class AutomaticWindow(W.QMainWindow):
                 if not configured("xemu") or not configured("xdvdfs"):self.render();return
             from .xemu_firmware_ui import require_firmware
             if require_firmware(self) is None:self.render();return
-        self.session.setdefault("native_continuation",{}).pop("emulator_paused",None)
+        if self.session.get("diagnostic_route")=="hardware":self.session["diagnostic_route"]="xemu"
+        state=self.session.setdefault("native_continuation",{})
+        state.pop("emulator_paused",None);state["manual_retry"]=True
+        P.save(self.folder,self.session)
         if not self.launch_native_emulator():self.render()
 
     def native_emulated(self,result):
@@ -1206,6 +1261,7 @@ class AutomaticWindow(W.QMainWindow):
     def start_worker(self,action,args,callback):
         if self.busy():return
         self.loading("Running automatic xemu diagnostics" if action=="native_xemu" else "Collecting game measurements" if action=="native_capture" else "Transferring diagnostic patch" if action=="native_deploy" else "Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
+        if action=="native_xemu":self.description.setText(tr("While xemu runs, you can play normally. Navigate menus, load a level, pause, use effects and change areas. Collection ends when observations settle or the bounded window expires. No HD changes yet."))
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media","qualified_overlay") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
         from .session_log import append
@@ -1257,6 +1313,7 @@ class AutomaticWindow(W.QMainWindow):
         from .session_log import append
         for message in getattr(self,"opening_activity",[]):append(folder,"operation_progress",operation="create",message=message)
         self.opening_activity=[]
+        s["diagnostic_route"]=str(settings().value("diagnostic_route","xemu"))
         s["incremental_output"]=True;s["overlay_preference"]="none";s["overlay_heartbeat"]=False;P.save(folder,s)
         settings().setValue("auto_last_session",str(folder));self.render()
     def pick_folder(self):
@@ -1282,6 +1339,8 @@ class AutomaticWindow(W.QMainWindow):
         from .memory_preparation import awaiting
         from .native_continuation import pending
         if awaiting(self.session):return
+        if self.session.get("diagnostic_route")=="hardware" and not self.session.get("hardware_diagnostic_reviewed") and not self.session.get("hardware_probe_requested"):
+            return
         from .native_continuation import resume_fixed_validation
         if resume_fixed_validation(self.session):P.save(self.folder,self.session)
         if pending(self.folder,self.session):

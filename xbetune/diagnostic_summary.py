@@ -4,12 +4,18 @@ def summary(s):
     state=s.get("native_continuation") or {}
     trials=state.get("emulator_trials") or []
     good=[v for v in trials if v.get("verified_observation") is True and v.get("result",{}).get("original_game_sha256")==s.get("source_sha256")]
-    results=[v["result"] for v in good]
-    out={"verified":len(good),"samples":sum(max(0,r.get("sample_count",0)) for r in results if type(r.get("sample_count"))==int),
-         "reused":sum(r.get("media_reused") is True for r in results),"rows":[],
+    from .diagnostic_coverage import projected
+    results=[r for v in good for r in projected(v["result"])]
+    out={"verified":len(good),"samples":sum(max(0,v["result"].get("sample_count",0)) for v in good if type(v["result"].get("sample_count"))==int),
+         "reused":sum(v["result"].get("media_reused") is True for v in good),"rows":[],
          "status":state.get("suite_status","ready"),"reason":(state.get("emulator_result") or {}).get("reason","")}
     for v in trials:
         r=v.get("result") or {}
+        if v in good and v.get("kind")=="unified_observation":
+            out["rows"].append(("Unified gameplay session","Observed"))
+            for part in projected(r):out["rows"].append((NAMES.get(part.get("kind"),part.get("kind","Diagnostic")),"Observed" if part.get("sample_window_complete") else "Partial evidence"))
+            for kind in (r.get("coverage") or {}).get("missing_components",[]):out["rows"].append((NAMES.get(kind,kind),"Not exercised"))
+            continue
         out["rows"].append((NAMES.get(v.get("kind"),str(v.get("kind","Diagnostic")).replace("_"," ")),
                             "Observed" if v in good else "Blocked before launch" if r.get("status")=="probe_blocked" else "Not verified"))
     if out["status"]=="interrupted" and out["reason"]:

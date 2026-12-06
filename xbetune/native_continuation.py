@@ -38,10 +38,16 @@ def pending(folder,s,*,automatic=False):
     attempted={v.get("candidate_sha256") for v in attempts}
     blocked={v.get("candidate_sha256") for v in attempts if v.get("result",{}).get("status")=="probe_blocked"}
     successful={v.get("candidate_sha256") for v in attempts if v.get("verified_observation") is True}
+    from .diagnostic_coverage import covered
+    unified=[v["result"] for v in attempts if v.get("verified_observation") and v.get("kind")=="unified_observation" and v.get("result",{}).get("original_game_sha256")==s.get("source_sha256")]
+    first_unified=next((i for i,v in enumerate(attempts) if v.get("kind")=="unified_observation" and v.get("verified_observation")),len(attempts))
+    fallback_count=sum(v.get("kind")!="unified_observation" for v in attempts[first_unified+1:])
     choices=[]
     for row in report.get("controls",[]):
         kind=row.get("kind")
         if kind not in ORDER or row.get("patched_sha256") in observed or row.get("patched_sha256") in blocked:continue
+        if any(covered(v,row) for v in unified):continue
+        if unified and (fallback_count>=2 or kind in ("loader_entry","private_scratch_selftest")):continue
         if automatic and row.get("patched_sha256") in attempted:continue
         if not automatic and row.get("patched_sha256") in successful:continue
         if kind=="unified_observation":rank=-1
@@ -83,6 +89,9 @@ def record(folder,s,result):
     if row["kind"]=="display_mode_entry_observation" and not isinstance(result.get("last_entered_request"),dict):return False
     if row["kind"]=="allocation_observation" and not (type(result.get("observed_site_count"))==int and result["observed_site_count"]>0):return False
     if row["kind"]=="display_mode_observation" and not isinstance(result.get("last_completed_request"),dict):return False
+    if row["kind"]=="unified_observation":
+        from .native_xemu import useful
+        if not useful(result,"unified_observation"):return False
     if row["kind"]=="loader_entry" and result.get("bootstrap_execution_observed") is not True and "bootstrap_execution_observed" in result:return False
     from .auto_pipeline import save
     from .session_log import safe
@@ -91,8 +100,14 @@ def record(folder,s,result):
         evidence["clock_import_present"]=row.get("clock_import_present") is True
         evidence["memory_imports_present"]=row.get("memory_imports_present") is True
     state=s.setdefault("native_continuation",{})
-    state.setdefault("observations",[]).append(evidence)
+    if row["kind"]=="unified_observation":
+        from .diagnostic_coverage import projected
+        from .native_xemu import useful
+        state.setdefault("observations",[]).extend({**v,"sample_window_complete":False,"physical_hardware_verified":True,"original_game_sha256":s.get("source_sha256")} for v in projected(evidence) if useful(v,v.get("kind")))
+        state["physical_unified_result"]=evidence
+    else:state.setdefault("observations",[]).append(evidence)
     state["completed"]=True
+    if s.get("diagnostic_route")=="hardware":s["hardware_diagnostic_reviewed"]=True
     append(folder,"native_continuation_observed",observation=evidence)
     save(folder,s)
     return True
@@ -152,10 +167,10 @@ def prepare_if_needed(folder,s,xbe,analysis,*,helper=None,progress=lambda _:None
     save(folder,s)
     return bool(pending(folder,s))
 
-def selected(folder,s):
+def selected(folder,s,*,automatic=False):
     from .auto_pipeline import digest
     from .patch import PatchError
-    row=pending(folder,s)
+    row=pending(folder,s,automatic=automatic)
     if not row or digest(row["path"])!=row["patched_sha256"]:raise PatchError("Diagnostic identity changed")
     descriptor=read_json(Path(str(row["path"])+".xbetune-native.json")) or {}
     if any(descriptor.get(k)!=row.get(k) for k in ("kind","file","source_sha256","patched_sha256")):raise PatchError("Diagnostic descriptor changed")
@@ -206,7 +221,7 @@ def capture(folder,s,host,*,progress=lambda _:None,stopped=lambda:False):
 
 def emulation_due(folder,s):
     state=s.get("native_continuation") or {}
-    if state.get("emulator_paused"):return False
+    if state.get("emulator_paused") or s.get("diagnostic_route")=="hardware":return False
     if state.get("emulator_attempted") and "emulator_trials" not in state:return False
     return bool(pending(folder,s,automatic=True))
 
@@ -214,7 +229,8 @@ def emulated_observations(s):
     """Per-candidate observations, not a merged cross-kernel measurement."""
     state=s.get("native_continuation") or {}
     if "emulator_trials" in state:
-        return [v["result"] for v in state["emulator_trials"] if v.get("verified_observation") is True]
+        from .diagnostic_coverage import projected
+        return [r for v in state["emulator_trials"] if v.get("verified_observation") is True for r in projected(v["result"])]
     row=state.get("emulator_result") or {}
     if row.get("environment")=="xemu" and row.get("disc_readback_verified") is True and row.get("live_hook_and_payload_verified") is True:
         return [row]
@@ -254,7 +270,8 @@ def record_emulation(folder,s,result):
     from .auto_pipeline import save
     from .session_log import safe
     state=s.setdefault("native_continuation",{})
-    row=pending(folder,s)
+    row=pending(folder,s,automatic=not state.get("manual_retry"))
+    state.pop("manual_retry",None)
     state["emulator_attempted"]=True
     state["suite_revision"]=SUITE_REVISION
     state.pop("emulator_readiness_reason",None)

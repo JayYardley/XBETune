@@ -184,7 +184,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
     from .native_continuation import selected
     from .native_overlay import prepare_capture
     from .xemu_firmware import private_config
-    row=selected(folder,s)
+    row=selected(folder,s,automatic=not (s.get("native_continuation") or {}).get("manual_retry"))
     if not exe or not packer:return {"status":"unavailable","reason":"xemu or XISO tool not configured"}
     if s.get("hardware",{}).get("ram_mb") not in (64,128):return {"status":"unavailable","reason":"Unsupported emulator RAM profile"}
     firmware=firmware.validated()
@@ -212,7 +212,7 @@ def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media
             args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none",*unattended_display_args(),"-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
             progress("Running original-resolution diagnostics in xemu…")
             log=work/"emulator.log"
-            try:evidence=Evidence(folder,row["patched_sha256"],profile,exploration=row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation"))
+            try:evidence=Evidence(folder,row["patched_sha256"],profile,exploration=row["kind"] in ("arena_highwater_observation","surface_graph_observation","allocation_lifetime_observation","unified_observation"))
             except OSError:evidence=None
             with log.open("wb") as stream:
                 from .xemu_navigation import Navigation
