@@ -62,7 +62,7 @@ def build(width=640, height=480, depth_fmt=0x2A, extra_pad=0, modes=False, impor
     b += b"\xFF\x15" + struct.pack("<I", RDATA)         # call [AvSetDisplayMode]
     b += b"\x6A\x40\x6A\x08"
     b += b"\xFF\x15" + struct.pack("<I", RDATA + 4)     # call [ExQueryNonVolatileSetting]
-    b += b"\xA9\x00\x00\x04\x00"                        # test eax,0x40000
+    b += b"\xA9\x00\x00\x02\x00"                        # test eax,0x20000
     b += b"\x8B\x45\x08\x89\x45\xFC\x5D\xC2\x04\x00"
     off = emit(t + 0x100, b)
     img[off:t + 0x200] = b"\xCC" * (t + 0x200 - off)
@@ -121,7 +121,7 @@ def build(width=640, height=480, depth_fmt=0x2A, extra_pad=0, modes=False, impor
         # function M: picks 1280x720 when the 720p dashboard flag is set, else 720x480; reads both aspect constants
         img[off:FN_M - TEXT + t] = b"\xCC" * (FN_M - TEXT + t - off)
         mm = bytearray(b"\x55\x8B\xEC\x83\xEC\x60")
-        mm += b"\xA9" + struct.pack("<I", 0x40000)          # test eax, 0x40000   (720p flag)
+        mm += b"\xA9" + struct.pack("<I", 0x20000)          # test eax, 0x20000   (720p flag)
         mm += b"\x74\x12"                                   # jz L1
         mm += mov_esp(0x10, 1280) + mov_esp(0x14, 720)
         mm += b"\xEB\x10"                                   # jmp done

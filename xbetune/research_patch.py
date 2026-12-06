@@ -138,7 +138,9 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
                 if row.kind!="mode-table":continue
                 sec=xbe.section_of_va(row.va)
                 if not sec or sec.executable or not f.data.get("xrefs"):continue
-                try:add("mode-table",52,row.build(row.proposed),"Referenced multi-entry video-size table; single slot experiment.")
+                from .video_table import isolated_row_reference
+                if not isolated_row_reference(res,f,row.va):continue
+                try:add("mode-table",52,row.build(row.proposed),"Directly referenced individual video-size row; selector and active runtime use still unverified.")
                 except (ValueError,KeyError,PatchError):continue
             continue
         dims=(f.data.get("width"),f.data.get("height"))
@@ -194,6 +196,8 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
     if getattr(res,"xrefs",None):
         for va,dims,fns,n in _referenced_pairs(xbe,res):
             if dims==target:continue
+            from .video_table import overlaps_dimension_table
+            if overlaps_dimension_table(res,va,8):continue
             recipes=[Recipe(f"research:data:{va:x}:{i}","Referenced dimension",va+4*i,struct.pack("<I",old),struct.pack("<I",new)) for i,(old,new) in enumerate(zip(dims,target))]
             add("data-dimensions",46+10*bool(fns&graphics)+min(n,4),recipes,"Adjacent dimensions referenced from decoded code.")
             if len(output)>=MAX_HYPOTHESES*3:break

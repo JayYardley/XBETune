@@ -23,7 +23,7 @@ from .xbe import Xbe
 LEVELS = ["speculative", "probable", "confirmed"]
 WIDTHS = {640, 704, 720, 768, 800, 848, 1024, 1280, 1920}
 HEIGHTS = {480, 576, 720, 768, 1080, 600, 540}
-VFLAG_MASKS = {0x10000: "WIDESCREEN", 0x20000: "480p", 0x40000: "720p", 0x80000: "1080i",
+VFLAG_MASKS = {0x10000: "WIDESCREEN", 0x80000: "480p", 0x20000: "720p", 0x40000: "1080i",
                0x100000: "LETTERBOX", 0x400000: "PAL60"}
 # D3DPRESENT_PARAMETERS field offsets (Xbox D3D8) with plausibility predicates
 BACKBUF_FMTS = {0x05, 0x06, 0x07, 0x11, 0x12, 0x1E}
@@ -1270,6 +1270,8 @@ class Analyzer:
             stage("optimized_abi_evidence",lambda:self.res.stats.update(optimized_abi=abi_inventory(self.res)))
             self.find_floats(); self.find_kernel()
             self.find_video_flags(); self.find_caves(); self.analyze_modes(); self.analyze_role()
+            from .video_table import inventory
+            self.res.stats["packed_video_tables"]=inventory(self.xbe,self.res,stopped=self._check_cancel)
             stage("widescreen_dataflow",self.find_widescreen_dataflow)
             self.find_media_dependencies()
             self.res.timing_inventory.finish(self.xbe,self.res)

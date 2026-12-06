@@ -1,0 +1,99 @@
+"""Packed AV table evidence, separate from bare width/height arrays.
+
+Known mode identifiers are cross-checked against the public nxdk HAL
+(lib/hal/video.c, https://github.com/XboxDev/nxdk). This is a subset,
+not the proprietary SDK's four complete table layouts. No mode forcing.
+"""
+import numpy as np
+
+# Mode word -> dimensions, output family (not a complete selector contract).
+WORDS={
+    0x44030307:(640,480,"PAL50"),0x44040408:(720,480,"PAL50"),
+    0x0401010B:(640,480,"PAL60"),0x0402020C:(720,480,"PAL60"),
+    0x04010101:(640,480,"NTSC-M SD"),0x04020202:(720,480,"NTSC-M SD"),
+    0x04010103:(640,480,"NTSC-J SD"),0x04020204:(720,480,"NTSC-J SD"),
+    0x20010101:(640,480,"NTSC-M RGB"),0x20020202:(720,480,"NTSC-M RGB"),
+    0x0801010D:(640,480,"component SD"),0x0802020E:(720,480,"component SD"),
+    0x88070701:(640,480,"480p"),0x88080801:(720,480,"480p"),
+    0x880B0A02:(1280,720,"720p"),0x880E0C03:(1920,1080,"1080i"),
+    0xC0060601:(640,480,"VGA"),0xC0030303:(800,600,"VGA"),0xC0040404:(1024,768,"VGA"),
+}
+MAX_WORDS=32768
+MAX_TABLES=128
+MAX_ROWS=4096
+
+def inventory(x,res,stopped=lambda:None):
+    tables=[];loose=0;truncated=False;words=np.array(list(WORDS),dtype=np.uint32)
+    for sec in x.sections:
+        stopped()
+        if sec.executable:continue
+        blob=x.section_bytes(sec)[:min(sec.vsize,sec.raw_size)]
+        n=len(blob)//4
+        if n<3:continue
+        a=np.frombuffer(blob[:n*4],dtype="<u4")
+        hits=np.flatnonzero(np.isin(a,words))
+        if len(hits)>MAX_WORDS:truncated=True;hits=hits[:MAX_WORDS]
+        candidates=[]
+        # Identify repeated records with a mode word and adjacent dimensions,
+        # allowing fields between the mode word and the width/height pair.
+        for delta in range(-5,6):
+            if delta in (0,-1):continue
+            points=set()
+            for j in hits:
+                j=int(j);k=j+delta;w,h,_=WORDS[int(a[j])]
+                if 0<=k<n-1 and (int(a[k]),int(a[k+1]))==(w,h):points.add(j)
+            for stride in range(3,17):
+                if stride<max(0,delta+1)-min(0,delta)+1:continue
+                for p in sorted(points):
+                    if p-stride in points:continue
+                    run=[p];q=p+stride
+                    while q in points and len(run)<MAX_ROWS:run.append(q);q+=stride
+                    if q in points:truncated=True
+                    if len(run)<3 or len({int(a[j]) for j in run})<3:continue
+                    start=sec.vaddr+4*(run[0]+min(0,delta));end=sec.vaddr+4*(run[-1]+max(0,delta+1)+1)
+                    rows=[{"mode_va":sec.vaddr+j*4,"dimensions_va":sec.vaddr+(j+delta)*4,"mode":int(a[j]),"width":WORDS[int(a[j])][0],"height":WORDS[int(a[j])][1],"output":WORDS[int(a[j])][2]} for j in run]
+                    candidates.append((start,end,stride,rows))
+                    if len(candidates)>=MAX_TABLES*8:truncated=True;break
+                if len(candidates)>=MAX_TABLES*8:break
+            if len(candidates)>=MAX_TABLES*8:break
+        covered=set()
+        for start,end,stride,rows in sorted(candidates,key=lambda v:(-len(v[3]),v[0],v[2])):
+            if any(start<t["end_va"] and t["start_va"]<end for t in tables):continue
+            if len(tables)>=MAX_TABLES:truncated=True;break
+            refs=getattr(res,"xrefs",{})
+            referenced=sorted({int(site) for va in (start,start-4,*(v[k] for v in rows for k in ("mode_va","dimensions_va"))) for site in refs.get(va,())})
+            tables.append({"start_va":start,"end_va":end,"stride_bytes":stride*4,"rows":rows,"references":referenced[:128],"has_720p":any(v["output"]=="720p" for v in rows),"active_row_verified":False})
+            covered.update(v["mode_va"] for v in rows)
+        loose+=sum(sec.vaddr+int(j)*4 not in covered for j in hits)
+    return {"schema":"xbetune-packed-video-tables-v1","tables":tables,"unclassified_mode_word_hits":loose,"truncated":truncated,"scope":"public mode-word subset; table layout, selector and active row unverified"}
+
+def tables(res):
+    return (getattr(res,"stats",{}).get("packed_video_tables") or {}).get("tables",[])
+
+def overlaps_dimension_table(res,va,size):
+    if any(va<t["end_va"] and t["start_va"]<va+size for t in tables(res)):return True
+    return any(va<e["va"]+8 and e["va"]<va+size for f in getattr(res,"findings",[]) if f.category=="resolution_table" for e in f.data.get("entries",[]))
+
+def isolated_row_reference(res,f,va):
+    if any(va<t["end_va"] and t["start_va"]<va+8 for t in tables(res)):return False
+    # A base pointer to an array is not evidence of the selected row.
+    entries=f.data.get("entries",[])
+    if not entries or va==entries[0]["va"]:return False
+    refs=getattr(res,"xrefs",{})
+    sites=set(refs.get(va,()))&set(refs.get(va+4,()))
+    # Require an explicitly linked graphics consumer in the referencing function.
+    linked={v.func_va for v in getattr(res,"findings",[]) if v.category=="resolution_setup" and v.data.get("linked")}
+    return any((fn:=res.func_at(a)) is not None and fn.va in linked for a in sites)
+
+def protected_edits(res,recipes):
+    return ["Packed AV mode table overlaps a proposed write; selector, pitch and mode contract unresolved."] if any(r.va<t["end_va"] and t["start_va"]<r.va+len(r.new) for t in tables(res) for r in recipes) else []
+
+def report(res,s):
+    scan=getattr(res,"stats",{}).get("packed_video_tables") or {}
+    ts=tables(res)
+    obs=[]
+    for row in (s.get("native_continuation") or {}).get("observations",[]):
+        v=row.get("last_completed_request")
+        if row.get("kind")=="display_mode_observation" and row.get("running_disk_identity_verified") is True and row.get("live_hook_and_payload_verified") is True and isinstance(v,dict) and type(v.get("mode"))==int:
+            mode=v["mode"];obs.append({"mode":mode,"known":WORDS.get(mode),"pitch":v.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"])})
+    return {"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]})} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}

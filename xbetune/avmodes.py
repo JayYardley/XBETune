@@ -46,8 +46,9 @@ def _build():
 
 
 MODES = _build()
-# dashboard video-setting bits (XDK XC_VIDEO flags, recalled from memory - NOT in the supplied header; verify)
-VIDEO_FLAGS = {"widescreen": 0x00010000, "480p": 0x00020000, "720p": 0x00040000, "1080i": 0x00080000, "letterbox": 0x00100000, "pal60": 0x00400000}
+# Raw high-word dashboard video flags, checked against nxdk lib/hal/video.h.
+# These are not packed AV mode identifiers or shifted XAPI results.
+VIDEO_FLAGS = {"widescreen": 0x00010000, "480p": 0x00080000, "720p": 0x00020000, "1080i": 0x00040000, "letterbox": 0x00100000, "pal60": 0x00400000}
 
 
 def resolutions():

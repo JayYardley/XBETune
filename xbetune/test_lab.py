@@ -199,6 +199,8 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
                 problems.append(f"{recipe.id}: {message}")
             else:
                 warnings.append(f"{recipe.id}: {message}")
+    from .video_table import protected_edits
+    problems.extend(protected_edits(res,experiment.recipes))
     from .allocation_layout import preflight as allocation_preflight
     problems.extend(allocation_preflight(xbe,res,experiment.recipes))
     from .surface_dependency_groups import preflight as paired_preflight

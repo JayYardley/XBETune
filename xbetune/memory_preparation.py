@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=137
+MEMORY_SCAN_REVISION=140
 
 def supported(s):
     h=s.get("hardware",{})
@@ -53,6 +53,8 @@ def scan(x,res,s):
         try:out["performance_preparation"][key]=fn(res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(key+": "+str(exc)[:160])
     out["performance_preparation"]["note"]="Original-mode timing and GPU dependency analysis. No measured performance improvement or blind timing edits."
+    from .video_table import report
+    out["video_mode_investigation"]=report(res,s)
     # Current guided capture is supported on real hardware with an XBDM
     # monitor. No new mandatory test if no verifiable probe can be placed.
     if choices:

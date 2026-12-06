@@ -73,6 +73,8 @@ def proposals(x,res,ram):
         row=result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
         h=R.plan_hash(variant.recipes)
         if h not in row["hd_plans"]:row["hd_plans"].append(h)
+    for exp in original_mode_candidates(x,res):
+        result.setdefault(R.plan_hash(exp.recipes),{"experiment":exp,"hd_plans":[]})
     return sorted(result.values(),key=lambda v:(len(v["experiment"].touched),len(v["experiment"].recipes),R.plan_hash(v["experiment"].recipes)))
 
 def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
@@ -152,3 +154,40 @@ def hd_preferences(s):
     good={h for t in rows if t.get("outcome")=="works" for h in t.get("matching_hd_plans",[]) if R.hashval(h)}
     bad={h for t in rows if t.get("outcome")!="works" for h in t.get("matching_hd_plans",[]) if R.hashval(h)}
     return {"plan:"+h for h in good},{"plan:"+h for h in bad-good}
+
+
+def original_mode_candidates(x,res):
+    """Independent SD memory trials: no HD parent is required."""
+    from .research_patch import _checked_immediate
+    from .patch import Recipe
+    from .memory_recovery import SAMPLE_COUNTS
+    from .render_dependencies import inventory, blockers
+    displays=[f for f in res.findings if f.category=="resolution_setup" and f.data.get("linked")]
+    # Until reset/alternative ownership is proven, change only a unique
+    # unbranched presentation structure.
+    if len(displays)!=1:return []
+    d=displays[0].data;size=(d.get("width"),d.get("height"));fields=d.get("fields",{})
+    if size not in ((640,480),(720,480),(640,576),(720,576)) or d.get("guard") or d.get("branch_group") is not None:return []
+    observed=inventory(res)
+    if observed.get("truncated"):return []
+    out=[]
+    for role in ("BackBufferCount","MultiSampleType"):
+        sites=[v for v in d.get("sites",[]) if v.get("role")==role]
+        if len(sites)!=1:continue
+        site=sites[0];old=fields.get(role)
+        if type(old)!=int or old!=site.get("imm") or not _checked_immediate(x,site):continue
+        if role=="BackBufferCount":
+            if old not in (2,3):continue
+            new=old-1
+        else:
+            if SAMPLE_COUNTS.get(old,0)<=1:continue
+            from .plan import MSAA_CODES
+            new=MSAA_CODES["none"]
+        if blockers(observed,{role:old},{role:new}):continue
+        raw=struct.pack("<I",old);va=site["imm_va"]
+        if x.read_va(va,4)!=raw:continue
+        key=f"prehd-independent-{va:x}-{new:x}"
+        rec=Recipe(key,"Reduce original-mode "+role,va,raw,struct.pack("<I",new),category="original-mode graphics memory",confidence="probable",rationale="Unique linked original-mode presentation parameter; no HD parent required.")
+        exp=lab.Experiment(STAGE,"Original-resolution "+role+" reduction","Test this memory-cost setting at the unchanged original resolution.","ready",(rec.rationale,),("Experimental; visual quality, gameplay, actual RAM and speed gains unverified.",),(rec,),"probable",(role,),size)
+        if not lab.preflight(x,res,exp)[0]:out.append(exp)
+    return out

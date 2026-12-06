@@ -308,7 +308,9 @@ def build_plan(res, opts: PlanOptions) -> list[PlanRow]:
             for k, e in enumerate(f.data["entries"]):
                 mkey = branch_mode(e["w"], e["h"])
                 tgt = bb
-                inc = bool(tgt) and chosen_source is not None and mkey == chosen_source
+                # A size alone cannot identify a cable/region/refresh selector.
+                # Keep table rows available for deliberate expert selection.
+                inc = False
                 def mk_build(e=e, f=f):
                     def build(txt):
                         nw, nh = _dims(txt)

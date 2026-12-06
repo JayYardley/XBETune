@@ -454,6 +454,7 @@ def test_scenario_selects_branch_and_table_slot():
     rows = build_plan(r, PlanOptions(backbuffer=(1280, 720), scenario="480p"))
     inc = [row for row in rows if row.include and row.kind in ("size-pair", "backbuffer", "mode-table")]
     assert inc
+    assert not any(row.include for row in rows if row.kind=="mode-table")
     for row in inc:
         if row.kind == "mode-table":
             assert row.current in ("720x480",)                 # slot 1 of the table, not 640x480 / 1280x720 / 1920x1080
