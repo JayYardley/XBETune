@@ -370,6 +370,9 @@ jobs:
           if [[ -z "$USER_TAG" && "$SUBJECT" == 'Release XBETune v0.7.0-debug.700' ]]; then
             USER_TAG='v0.7.0-debug.700'
           fi
+          if [[ -z "$USER_TAG" && "$SUBJECT" == 'Release XBETune v0.7.0-debug.701' ]]; then
+            USER_TAG='v0.7.0-debug.701'
+          fi
           VERSION="$(python3 -c 'from xbetune import __version__; print(__version__.split("-")[0])')"
           TAG="${USER_TAG:-v$VERSION-debug.$RUN_NUMBER}"
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-debug\.[0-9]+$ ]]; then
@@ -433,6 +436,15 @@ jobs:
             gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-700.md --prerelease
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","XBETune-Debug-windows-x64.zip","XBETune-updates.json","diag-overlay-patcher-windows-x64.zip","xbetune-ini-editor-windows-x64.zip"])'
+            exit 0
+          fi
+          if [[ "$RELEASE_TAG" == 'v0.7.0-debug.701' ]]; then
+            grep -Fx '__version__ = "0.7.0-debug.701"' xbetune/__init__.py
+            test -s docs/DEBUG-701.md
+            gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-701.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","XBETune-Debug-windows-x64.zip","XBETune-updates.json","diag-overlay-patcher-windows-x64.zip","xbetune-ini-editor-windows-x64.zip"])'
             exit 0
           fi

@@ -57,6 +57,7 @@ def covered(result,row):
         if k=="allocation_metrics_observation" and v.get("memory_sample_valid") is True:return True
         if k in ("display_mode_observation","display_mode_entry_observation") and v.get("last_completed_request"):return True
         if k!=vk or not useful(v,k):continue
+        if k in ("arena_highwater_observation","surface_graph_observation") and v.get("sample_window_complete") is not True:continue
         if k=="arena_highwater_observation":
             spec=row.get("arena_spec") or {}
             if spec.get("allocation_call_va")!=v.get("arena_call_va") or v.get("observed_writers")!=v.get("writer_count"):continue
