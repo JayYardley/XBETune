@@ -82,3 +82,25 @@ def test_telemetry_imports_use_bounded_mixed_section_gap():
     assert y.read_va(RDATA+20,4)==x.read_va(RDATA+20,4)
     analysis.xrefs[RDATA+12]=[0x11000]
     with pytest.raises(PatchError):L.telemetry_imports(x,analysis)
+
+def test_runtime_resolver_uses_exact_anchor_and_bounded_exports():
+    vm,call=emulator("xbt_native_metrics_resolved_tick")
+    base=0x80010000;vm.mem_map(base,0x10000)
+    k=bytearray(0x10000);k[:2]=b"MZ"
+    struct.pack_into("<I",k,60,0x80);k[0x80:0x86]=b"PE\0\0\x4c\x01"
+    k[0x98:0x9a]=b"\x0b\x01"
+    struct.pack_into("<I",k,0x98+56,len(k));struct.pack_into("<II",k,0x98+96,0x1000,0x100)
+    struct.pack_into("<II",k,0x1010,1,378);struct.pack_into("<I",k,0x101c,0x2000)
+    for ordinal,offset in ((103,0x4000),(125,0x4100),(181,0x4200)):
+        struct.pack_into("<I",k,0x2000+(ordinal-1)*4,offset)
+    k[0x4000:0x4003]=b"\x31\xc0\xc3"
+    k[0x4100:0x4108]=b"\xb8"+struct.pack("<I",10000000)+b"\x31\xd2\xc3"
+    code=bytearray(b"\x8b\x4c\x24\x04")
+    for j,value in enumerate((36,16384,2345,100,200,300,400,500,600)):
+        code+=b"\xc7\x41"+bytes([j*4])+struct.pack("<I",value)
+    code+=b"\x31\xc0\xc2\x04\x00";k[0x4200:0x4200+len(code)]=code
+    vm.mem_write(base,bytes(k))
+    assert call(RAM,0,base+0x4204,0)==0
+    assert call(RAM,0,base+0x4200,0)==1
+    d=L.decode_metrics(bytes(vm.mem_read(RAM,L.METRICS_BYTES)))
+    assert d["memory_sample_valid"] and d["available_pages"]==2345

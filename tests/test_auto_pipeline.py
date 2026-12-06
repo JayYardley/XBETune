@@ -347,7 +347,7 @@ def test_initial_analysis_skips_manual_boot_without_claiming_evidence(tmp_path,s
     assert not s["reports"] and s["history"][0]["boot_verified"] is False
     assert source.read_bytes()==original
     assert P.load(folder)["history"]==s["history"]
-    assert "baseline_assumed" in (folder/"session-events.jsonl").read_text() if (folder/"session-events.jsonl").exists() else True
+    assert "baseline_assumed" in (folder/"session-events.jsonl").read_text()
 
 def test_cancelled_initial_analysis_does_not_assume_boot(tmp_path,source,monkeypatch):
     known_fixture(source,monkeypatch)

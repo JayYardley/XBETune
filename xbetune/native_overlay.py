@@ -87,6 +87,8 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
             from .xploder_adapter import shared_plan
             shared_plan([("native-renderer","code",max(size,live_size)),("native-state","data",L.STATE_BYTES)])
             size=max(size,live_size);data_size=L.STATE_BYTES
+            if L.slots(original)[1] is not None:
+                size=max(size,len(L.payload(0x40000,0x50000,original.entry_point,L.slots(original),metrics_only=True,runtime_resolve=True)))
         except (PatchError,ValueError) as exc:
             data_size=STATE_BYTES;report["native_panel_blocker"]=str(exc)
         if existing:
@@ -177,17 +179,18 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
         if res is not None:
             try:
                 calls=[v[0] for v in presentation_group(original,res,multiple=True)]
-                extended=False
+                extended=False;runtime_resolve=False
                 try:
                     effective,_=L.telemetry_imports(parent,r)
                     extended=effective.kernel_imports!=parent.kernel_imports
                 except PatchError as exc:
                     effective=parent;report["telemetry_import_blocker"]=str(exc)
-                trial,code,hooks=L.session(parent,cave,state,calls,metrics_only=True,analysis=r,add_imports=extended)
+                    runtime_resolve=L.slots(parent)[1] is not None
+                trial,code,hooks=L.session(parent,cave,state,calls,metrics_only=True,analysis=r,add_imports=extended,runtime_resolve=runtime_resolve)
                 slots=L.slots(effective)
                 report["telemetry_imports"]={"original_ordinals":[o for o in L.TELEMETRY_ORDINALS if o in parent.kernel_imports.values()],"effective_ordinals":[o for o in L.TELEMETRY_ORDINALS if o in effective.kernel_imports.values()],"extension_experimental":extended,"hardware_verified":False}
                 export(trial,code,"native-selftest-metrics.xbe",calls[0],"memory_timing_observation",present_calls=calls,
-                       metrics_state_bytes=L.METRICS_BYTES,added_imports=extended,clock_import_present=slots[0] is not None,
+                       metrics_state_bytes=L.METRICS_BYTES,added_imports=extended,runtime_resolve=runtime_resolve,clock_import_present=slots[0] is not None,
                        memory_imports_present=all(v is not None for v in slots[1:]))
             except (PatchError,ValueError) as exc:report["headless_metrics_blocker"]=str(exc)
         if res is not None:
@@ -262,7 +265,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         from . import native_live as L
         if m.get("metrics_state_bytes")!=L.METRICS_BYTES or type(m.get("added_imports"))!=bool or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid headless telemetry descriptor")
         analysis=Analyzer(parent,learn=False,cancel=stopped).run() if m["added_imports"] else None
-        session,code,hooks=L.session(parent,cave,state,m["present_calls"],metrics_only=True,analysis=analysis,add_imports=m["added_imports"]);hook=None
+        session,code,hooks=L.session(parent,cave,state,m["present_calls"],metrics_only=True,analysis=analysis,add_imports=m["added_imports"],runtime_resolve=m.get("runtime_resolve") is True);hook=None
     elif kind=="private_live_panel":
         from . import native_live as L
         if m.get("live_state_bytes")!=L.STATE_BYTES or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid native panel descriptor")

@@ -30,7 +30,7 @@ def text(value,*,redact_paths=True):
     return v[:1200]
 
 def safe(value,depth=0):
-    if depth>8:return None
+    if depth>12:return None
     if value is None or type(value) in (int,bool):return value
     if type(value)==float:return value if abs(value)<1e30 else None
     if isinstance(value,str):return text(value)
@@ -54,7 +54,7 @@ def candidate(current):
     return c
 
 def state(s):
-    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","memory_preparation","last_native_overlay_diagnostic","multi_result","details","ui_checklists","native_continuation","headless_diagnostic_prepared","headless_diagnostic_attempted","headless_diagnostic_blocker")),
+    return {**pick(s,("id","phase","source_sha256","title_id","title","hardware","hardware_confirmed","development_revision","target","message","last_diagnosis","last_qualification_note","overlay_preference","overlay_heartbeat","overlay_remote_when_hidden","baseline_overlay_result","memory_preparation","last_native_overlay_diagnostic","multi_result","details","ui_checklists","native_continuation","previous_native_continuation","headless_diagnostic_prepared","headless_diagnostic_attempted","headless_diagnostic_blocker")),
             "current":candidate(s.get("current")),
             "history_count":len(s.get("history",[])),
             "report_count":len(s.get("reports",[])),

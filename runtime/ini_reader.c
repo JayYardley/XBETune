@@ -832,3 +832,38 @@ int xbt_native_live_tick(xbt_native_live_state *v,xbt_native_clock clock,xbt_que
     if(!xbt_native_overlay(&s,m))return 0;
     v->updates++;return 1;
 }
+
+/* Experimental private metrics fallback. Verify the existing loader-resolved
+ * MmQueryStatistics pointer against the bounded PE32 export table before
+ * resolving other telemetry functions. Do not modify the original thunks. */
+static u32 xbt_export_word(const unsigned char *k,u32 size,u32 table,u32 count,u32 base,u32 ord,u32 er,u32 es) {
+    u32 rva;
+    if(ord<base||ord-base>=count)return 0;
+    rva=*(const u32 *)(k+table+(ord-base)*4u);
+    if(rva<4096u||rva>=size||(rva>=er&&rva-er<es))return 0;
+    return 0x80010000u+rva;
+}
+int xbt_native_metrics_resolved_tick(xbt_native_live_state *v,xbt_native_clock unused_clock,xbt_query_memory query,xbt_irql unused_irql) {
+    const unsigned char *k=(const unsigned char *)0x80010000u;
+    const unsigned char *pe,*exp;
+    u32 off,size,er,es,base,count,table,q,clk,irq;
+    (void)unused_clock;(void)unused_irql;
+    if(!v||!query||(unsigned long)query<0x80011000u||(unsigned long)query>=0x81010000u)return 0;
+    if(k[0]!='M'||k[1]!='Z')return 0;
+    off=*(const u32 *)(k+60);
+    if(off<64u||off>4096u)return 0;
+    pe=k+off;
+    if(*(const u32 *)pe!=0x00004550u||*(const unsigned short *)(pe+4)!=0x14cu||
+       *(const unsigned short *)(pe+24)!=0x10bu)return 0;
+    size=*(const u32 *)(pe+80);
+    er=*(const u32 *)(pe+120);es=*(const u32 *)(pe+124);
+    if(size<4096u||size>0x1000000u||es<40u||er>size||es>size-er)return 0;
+    exp=k+er;base=*(const u32 *)(exp+16);count=*(const u32 *)(exp+20);table=*(const u32 *)(exp+28);
+    if(!count||count>4096u||table>size||count*4u>size-table)return 0;
+    q=xbt_export_word(k,size,table,count,base,181u,er,es);
+    if(!q||q!=(unsigned long)query)return 0;
+    clk=xbt_export_word(k,size,table,count,base,125u,er,es);
+    irq=xbt_export_word(k,size,table,count,base,103u,er,es);
+    if(!irq)return 0;
+    return xbt_native_metrics_tick(v,(xbt_native_clock)(unsigned long)clk,query,(xbt_irql)(unsigned long)irq);
+}

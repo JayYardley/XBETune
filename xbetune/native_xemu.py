@@ -3,6 +3,7 @@
 QMP binds only to loopback; no guest networking. Evidence is emulator-only.
 """
 import json,socket,subprocess,tempfile,time
+from collections import Counter
 from pathlib import Path
 from .process_utils import quiet_process_kwargs
 from .guest_observer import observe,parse_hmp_bytes
@@ -61,7 +62,7 @@ def readiness(source,exe,firmware,packer,converter):
     return (str(source),exe,profile,packer,converter),""
 
 def useful(result):
-    return bool(result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("scanout_observed") is True)
+    return bool(result.get("bootstrap_execution_observed") is True or result.get("selftest_passed") is True or result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("scanout_observed") is True)
 
 def sample_quality(result):
     # Compare coherent snapshots; never merge counters from separate boots.
@@ -69,7 +70,7 @@ def sample_quality(result):
     return (int(bool(result.get("last_completed_request") or any(isinstance(v,dict) and v.get("last_completed_request") for v in av))),
             int(result.get("scanout_observed") is True),int(result.get("memory_sample_valid") is True),
             result.get("observed_site_count") or 0,
-            sum(v.get("returns",0) for v in result.get("allocation_sites",[]) if isinstance(v,dict)),
+            sum(v.get("returns") or 0 for v in result.get("allocation_sites",[]) if isinstance(v,dict)),
             result.get("memory_samples") or 0)
 
 def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=lambda:False,seconds=45):
@@ -113,29 +114,35 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                 try:
                     started=time.monotonic();until=started+seconds;last="No diagnostic counters observed"
                     best=None;count=0;first=None;last_sample=None;next_progress=started+5
+                    errors=Counter();identity_reads=0;verified_reads=0;guest_status="unknown"
                     while time.monotonic()<until and proc.poll() is None and not stopped() and log.stat().st_size<32*1024*1024:
                         try:
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
                                 # Avoid replaying the expensive analyzer before the title starts.
+                                guest_status=str(monitor.cmd("query-status").get("status","unknown"))
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
+                                identity_reads+=1
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
+                                verified_reads+=1
                                 if useful(obs):
                                     obs.pop("running_disk_identity_verified",None)
                                     count+=1;last_sample=time.monotonic()-started
                                     if first is None:first=last_sample
                                     if best is None or sample_quality(obs)>=sample_quality(best):best=obs
-                        except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
+                        except (OSError,ValueError,KeyError,TypeError) as exc:
+                            last=str(exc)[:240];errors[last]+=1
                         if time.monotonic()>=next_progress:
                             progress("Collecting "+row["kind"].replace("_"," ")+" · "+str(min(seconds,int(time.monotonic()-started)))+"/"+str(seconds)+" seconds · "+str(count)+" useful samples")
                             next_progress=time.monotonic()+5
                         time.sleep(.5)
+                    quality={"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and proc.poll() is None and log.stat().st_size<32*1024*1024
-                        return {**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                        return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
                     if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last
-                    return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"firmware_profile":profile,"video_profile":video,"physical_hardware_verified":False}
+                    return {**quality,"status":"cancelled" if stopped() else "inconclusive","reason":last,"firmware_profile":profile,"video_profile":video,"physical_hardware_verified":False}
                 finally:
                     if proc.poll() is None:
                         proc.terminate()

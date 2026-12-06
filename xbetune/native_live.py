@@ -18,8 +18,8 @@ WRAP=256
 def slots(x):
     return tuple(kernel_slot(x,o) for o in (125,181,103))
 
-def payload(cave,state,target,imports,*,metrics_only=False):
-    body,entry=compile_payload(cave+WRAP,entry_name="xbt_native_metrics_tick" if metrics_only else "xbt_native_live_tick")
+def payload(cave,state,target,imports,*,metrics_only=False,runtime_resolve=False):
+    body,entry=compile_payload(cave+WRAP,entry_name="xbt_native_metrics_resolved_tick" if runtime_resolve else "xbt_native_metrics_tick" if metrics_only else "xbt_native_live_tick")
     c=Code(cave)
     c.emit(b"\x9c\x60\xfc\xf0\xff\x05"+u32(state))
     c.emit(b"\x31\xc0\xba\x01\x00\x00\x00\xf0\x0f\xb1\x15"+u32(state+4))
@@ -33,7 +33,7 @@ def payload(cave,state,target,imports,*,metrics_only=False):
     if len(wrapper)>WRAP:raise PatchError("Native live wrapper exceeds reservation")
     return wrapper+bytes(WRAP-len(wrapper))+body
 
-def session(parent,cave,state,calls,*,metrics_only=False,analysis=None,add_imports=False):
+def session(parent,cave,state,calls,*,metrics_only=False,analysis=None,add_imports=False,runtime_resolve=False):
     pair=reservation(parent)
     if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr) or (METRICS_BYTES if metrics_only else STATE_BYTES)>pair[1].raw_size:raise PatchError("Native panel requires a larger empty RW reservation")
     if not isinstance(calls,list) or not 1<=len(calls)<=16 or any(type(v)!=int for v in calls) or len(set(calls))!=len(calls):raise PatchError("Invalid native panel hook list")
@@ -48,7 +48,8 @@ def session(parent,cave,state,calls,*,metrics_only=False,analysis=None,add_impor
     import_recipes=[];effective=parent
     if metrics_only and add_imports:
         effective,import_recipes=telemetry_imports(parent,analysis)
-    code=payload(cave,state,target,slots(effective),metrics_only=metrics_only)
+    if runtime_resolve and (not metrics_only or add_imports or slots(parent)[1] is None):raise PatchError("Runtime telemetry resolver requires existing statistics import")
+    code=payload(cave,state,target,slots(effective),metrics_only=metrics_only,runtime_resolve=runtime_resolve)
     if len(code)>pair[0].raw_size:raise PatchError("Native panel code exceeds RX reservation")
     recs=import_recipes+[Recipe("native-live-code","Headless memory and timing sampler" if metrics_only else "Continuous private overlay panel",cave,bytes(len(code)),code,category="diagnostics")]
     hooks=[]

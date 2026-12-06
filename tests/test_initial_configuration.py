@@ -18,12 +18,12 @@ def test_analysis_is_not_a_boot_observation(tmp_path):
     assert not P.load(folder)["prerequisites_started"]
     P.begin_analysis(folder,s)
     saved=P.load(folder)
-    assert saved["phase"]=="baseline" and saved["prerequisites_started"]
-    assert saved["history"]==[] and saved["reports"]==[] and saved["current"] is None
+    assert saved["phase"]=="prepare" and saved["prerequisites_started"]
+    assert saved["history"][0]["evidence"]=="assumed_working" and not P.baseline_observed(saved)
+    assert saved["reports"]==[] and saved["current"] is None
     assert (folder/"executable-scope.json").is_file()
     assert source.read_bytes()==build()
-    with pytest.raises(P.PipelineError):
-        P.advance(folder,s,tmp_path/"reports",str(tmp_path/"kb.json"))
+    assert P.confirmed_baseline(saved)
 
 
 def test_analysis_rechecks_source(tmp_path):
@@ -72,8 +72,8 @@ def test_first_page_only_has_begin_analysis(tmp_path,monkeypatch):
         win.analysis_started(P.begin_analysis(folder,s))
         buttons={b.text() for b in win.action_host.findChildren(W.QPushButton)}
         assert "Begin analysis" not in buttons
-        assert "Game booted normally - Next step" in buttons
-        assert "Something didn’t work" in buttons
+        assert "Game booted normally - Next step" not in buttons
+        assert "Something didn’t work" not in buttons
     finally:
         win.close()
         win.deleteLater()

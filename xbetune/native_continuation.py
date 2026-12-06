@@ -7,7 +7,8 @@ from pathlib import Path
 from .session_log import read_json,append
 from .reports import hashval
 
-ORDER=("memory_timing_observation","allocation_observation","display_mode_observation","scanout_observation")
+ORDER=("memory_timing_observation","allocation_observation","display_mode_observation","scanout_observation","loader_entry","private_scratch_selftest")
+SUITE_REVISION=155
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -43,9 +44,15 @@ def pending(folder,s,*,automatic=False):
         if automatic and row.get("patched_sha256") in attempted:continue
         if not automatic and row.get("patched_sha256") in successful:continue
         if kind=="memory_timing_observation":
-            rank=0 if row.get("memory_imports_present") is True else 3 if row.get("clock_import_present") is True else 99
+            rank=0 if row.get("memory_imports_present") is True or row.get("runtime_resolve") is True else 3 if row.get("clock_import_present") is True else 99
         elif kind=="allocation_observation":rank=1 if row.get("combined_av_calls") else 2
-        else:rank=4 if kind=="display_mode_observation" else 5
+        elif kind=="display_mode_observation":rank=4
+        elif kind=="scanout_observation":rank=5
+        elif kind=="loader_entry":rank=6
+        else:rank=7
+        if kind in ("loader_entry","private_scratch_selftest"):
+            if not any(v.get("kind") in ("display_mode_observation","scanout_observation","memory_timing_observation") and not v.get("verified_observation") for v in attempts):continue
+            if kind=="private_scratch_selftest" and any(v.get("kind")==kind for v in attempts):continue
         if rank==99:continue
         file=row.get("file","")
         if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue
@@ -204,12 +211,24 @@ def refresh_legacy_suite(s):
         return True
     return False
 
+def refresh_partial_suite(s):
+    """Rebuild probes once after upgrade; retain previous observations."""
+    state=s.get("native_continuation") or {}
+    if state.get("skipped") or state.get("observations") or state.get("suite_revision",0)>=SUITE_REVISION:return False
+    if state.get("suite_status") not in ("partial","no_observations","sampled","interrupted") or any(h.get("key")!="baseline" for h in s.get("history",[])):return False
+    old=s.pop("native_continuation",{})
+    s["previous_native_continuation"]={k:old[k] for k in ("suite_status","emulator_trials","emulator_result") if k in old}
+    for key in ("last_native_overlay_diagnostic","headless_diagnostic_prepared","headless_diagnostic_attempted","headless_diagnostic_blocker"):s.pop(key,None)
+    s["native_continuation"]={"suite_revision":SUITE_REVISION}
+    return True
+
 def record_emulation(folder,s,result):
     from .auto_pipeline import save
     from .session_log import safe
     state=s.setdefault("native_continuation",{})
     row=pending(folder,s)
     state["emulator_attempted"]=True
+    state["suite_revision"]=SUITE_REVISION
     state.pop("emulator_readiness_reason",None)
     state["emulator_result"]=safe(result)
     trials=state.setdefault("emulator_trials",[])
@@ -225,7 +244,7 @@ def record_emulation(folder,s,result):
     elif remaining:
         state.pop("emulator_paused",None)
         state["suite_status"]="in_progress"
-    elif any(v.get("verified_observation") for v in trials):
+    elif any(v.get("verified_observation") and v.get("kind") not in ("loader_entry","private_scratch_selftest") for v in trials):
         state["completed"]=True
         state["suite_status"]="sampled" if all(v.get("verified_observation") and v["result"].get("sample_window_complete") is True for v in trials) else "partial"
     else:
