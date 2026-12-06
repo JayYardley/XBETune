@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=195
+MEMORY_SCAN_REVISION=201
 
 def supported(s):
     h=s.get("hardware",{})
@@ -66,6 +66,9 @@ def scan(x,res,s):
     out["performance_preparation"]["note"]="Original-mode timing and GPU dependency analysis. No measured performance improvement or blind timing edits."
     from .offline_trace import capability as offline_capability
     out["offline_trace_capability"]=offline_capability(x)
+    from .fmv_memory import summary as fmv_summary
+    try:out["fmv_memory_inventory"]=fmv_summary(x,res)
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append("FMV memory: "+str(exc)[:160])
     from .video_table import report
     out["video_mode_investigation"]=report(res,s)
     # Current guided capture is supported on real hardware with an XBDM
