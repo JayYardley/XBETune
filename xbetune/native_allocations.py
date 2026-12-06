@@ -9,7 +9,7 @@ from . import native_bootstrap as B
 from .allocation_inventory import inventory
 from .runtime_graphics import Code,u32,_rel32,checked_session
 from .patch import Recipe,PatchError
-from .workspace_reuse import reservation
+from .workspace_reuse import reservation,subregion,fits
 
 MAX_SITES=24
 MAX_AV=4
@@ -64,10 +64,10 @@ def candidates(x,res):
         if len(sites)>=MAX_SITES:break
     return sites
 
-def session(parent,res,cave,state,calls,*,av_calls=None):
+def session(parent,res,cave,state,calls,*,av_calls=None,sub=False):
     av_calls=[] if av_calls is None else av_calls
     pair=reservation(parent)
-    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr):raise PatchError("Allocation probe needs dedicated storage")
+    if not pair or (not subregion(pair,cave,state) if sub else (cave,state)!=(pair[0].vaddr,pair[1].vaddr)):raise PatchError("Allocation probe needs dedicated storage")
     if res.xbe.sha256()!=parent.sha256():raise PatchError("Allocation analysis identity differs")
     if not isinstance(calls,list) or not 1<=len(calls)<=MAX_SITES or any(type(v)!=int for v in calls) or len(set(calls))!=len(calls):raise PatchError("Invalid allocation call list")
     if not isinstance(av_calls,list) or len(av_calls)>MAX_AV or any(type(v)!=int for v in av_calls) or len(set(calls+av_calls))!=len(calls)+len(av_calls):raise PatchError("Invalid combined AV call list")
@@ -90,7 +90,7 @@ def session(parent,res,cave,state,calls,*,av_calls=None):
         code.extend(B.av_payload(address,state+len(calls)*SAMPLE_BYTES+i*B.AV_STATE_BYTES,slot))
         hook=b"\xe8"+_rel32(call,address)+(b"\x90" if len(old)==6 else b"");hooks.append((call,hook))
         rows.append(Recipe(f"native-allocation-av-{i}","Observe display-mode request",call,old,hook,category="diagnostics"))
-    if len(code)>pair[0].raw_size or parent.read_va(cave,len(code))!=bytes(len(code)) or parent.read_va(state,record_size(calls,av_calls))!=bytes(record_size(calls,av_calls)):raise PatchError("Combined probe reservation unavailable")
+    if not fits(pair,cave,state,len(code),record_size(calls,av_calls)) or parent.read_va(cave,len(code))!=bytes(len(code)) or parent.read_va(state,record_size(calls,av_calls))!=bytes(record_size(calls,av_calls)):raise PatchError("Combined probe reservation unavailable")
     rows.insert(0,Recipe("native-allocation-code","Independent allocation counters",cave,bytes(len(code)),bytes(code),category="diagnostics"))
     return checked_session(parent,rows),bytes(code),hooks
 

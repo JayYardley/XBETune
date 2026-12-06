@@ -9,7 +9,7 @@ import struct
 from . import arena_capacity as AC,arena_highwater as AH,arena_multi as AM
 from .runtime_graphics import Code,u32,_rel32,checked_session
 from .engine_experiments import direct_target,stack_abi,storage_check
-from .workspace_reuse import reservation
+from .workspace_reuse import reservation,subregion,fits
 from .patch import PatchError,Recipe
 from .xbdm_reader import DebugError
 
@@ -24,16 +24,16 @@ def arena_specs(x,res):
             if 1<=len(set(pairs))<=AM.MAX_WRITERS and len({s for s,b in pairs})==len(set(pairs))
             and {b for s,b in pairs}==set(a.checked_bumps)]
 
-def workspace(x,res,cave,state):
+def workspace(x,res,cave,state,*,sub=False):
     p=reservation(x)
-    if not p or (cave,state)!=(p[0].vaddr,p[1].vaddr) or res.xbe.sha256()!=x.sha256():
+    if not p or (not subregion(p,cave,state) if sub else (cave,state)!=(p[0].vaddr,p[1].vaddr)) or res.xbe.sha256()!=x.sha256():
         raise PatchError("Runtime probe requires exact reserved workspace")
     return p
 
 def arena_size(spec):return AM.size(len(spec["stores"]))
 
-def arena_session(x,res,cave,state,spec,input_sites=None):
-    p=workspace(x,res,cave,state)
+def arena_session(x,res,cave,state,spec,input_sites=None,*,sub=False):
+    p=workspace(x,res,cave,state,sub=sub)
     if spec not in arena_specs(x,res):raise PatchError("Arena identity or writer set changed")
     a=next(v for v in AC.scan(x,res)[0] if v.call==spec["allocation_call_va"])
     code,hooks,pad=AM.placement(x,res,a,[tuple(v) for v in spec["stores"]],cave,state)
@@ -43,7 +43,7 @@ def arena_session(x,res,cave,state,spec,input_sites=None):
         code,hooks=I.append(x,res,cave,state+n,code,hooks,input_sites);n+=I.SIZE
         pad=storage_check(x,res,cave,len(code),exec=True)
         storage_check(x,res,state,n,write=True)
-    if len(code)>p[0].raw_size or n>p[1].raw_size:raise PatchError("Arena workspace too small")
+    if not fits(p,cave,state,len(code),n):raise PatchError("Arena workspace too small")
     recipes=[Recipe("runtime-arena-code","Observe arena high water",cave,pad,code,category="diagnostics")]
     recipes.extend(Recipe(f"runtime-arena-{i}","Observe checked writer",va,x.read_va(va,5),raw,category="diagnostics",depends_on=["runtime-arena-code"]) for i,(va,raw) in enumerate(hooks))
     return checked_session(x,recipes),code,hooks
@@ -193,8 +193,8 @@ def surface_blob(va,target,state,row,name):
     else:c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
     return c.finish()
 
-def surface_session(x,res,cave,state,rows,input_sites=None):
-    p=workspace(x,res,cave,state)
+def surface_session(x,res,cave,state,rows,input_sites=None,*,sub=False):
+    p=workspace(x,res,cave,state,sub=sub)
     if not rows or rows!=surface_sites(x,res):raise PatchError("Surface ABI or call set changed")
     code=bytearray();hooks=[];recipes=[]
     for i,(call,target,name) in enumerate(rows):
@@ -208,7 +208,7 @@ def surface_session(x,res,cave,state,rows,input_sites=None):
         code,hooks=I.append(x,res,cave,state+n,code,hooks,input_sites);n+=I.SIZE
         for i,(call,raw) in enumerate(hooks[len(rows):]):
             recipes.append(Recipe(f"runtime-input-{i}","Observe successful controller poll",call,x.read_va(call,5),raw,category="diagnostics",depends_on=["runtime-surface-code"]))
-    if len(code)>p[0].raw_size or n>p[1].raw_size:raise PatchError("Surface diagnostic workspace too small")
+    if not fits(p,cave,state,len(code),n):raise PatchError("Surface diagnostic workspace too small")
     pad=storage_check(x,res,cave,len(code),exec=True)
     storage_check(x,res,state,n,write=True)
     recipes.insert(0,Recipe("runtime-surface-code","Observe completed surface API calls",cave,pad,bytes(code),category="diagnostics"))

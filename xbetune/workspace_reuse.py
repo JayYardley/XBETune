@@ -48,3 +48,12 @@ def describe(x,pair):
     a,b=pair
     return {"workspace_bytes":a.raw_size+b.raw_size,"code_section":a.name,"code_va":a.vaddr,"code_capacity":a.raw_size,
             "data_section":b.name,"data_va":b.vaddr,"data_capacity":b.raw_size,"file_backed_empty_verified":True}
+
+def subregion(pair,cave,state):
+    """Internal composition only; starts must be aligned within empty RX/RW."""
+    return bool(pair and cave%16==0 and state%16==0 and
+                pair[0].vaddr<=cave<pair[0].vaddr+pair[0].raw_size and
+                pair[1].vaddr<=state<pair[1].vaddr+pair[1].raw_size)
+
+def fits(pair,cave,state,code_bytes,data_bytes):
+    return subregion(pair,cave,state) and 0<code_bytes<=pair[0].vaddr+pair[0].raw_size-cave and 0<data_bytes<=pair[1].vaddr+pair[1].raw_size-state

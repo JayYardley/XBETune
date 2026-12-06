@@ -8,7 +8,7 @@ import struct
 from . import native_bootstrap as B
 from .patch import PatchError,Recipe
 from .runtime_graphics import Code,u32,_rel32,checked_session
-from .workspace_reuse import reservation
+from .workspace_reuse import reservation,subregion,fits
 from .engine_experiments import direct_target
 
 BASE=0xfd000000
@@ -51,9 +51,9 @@ def present_blob(cave,state,target):
     c.label("done");c.emit(b"\x61\x9d\xe9"+_rel32(cave+len(c.data)+2,target))
     return c.finish()
 
-def session(parent,cave,state,av_calls,present_calls):
+def session(parent,cave,state,av_calls,present_calls,*,sub=False):
     pair=reservation(parent)
-    if not pair or (cave,state)!=(pair[0].vaddr,pair[1].vaddr):raise PatchError("Scanout observer requires exact empty workspace")
+    if not pair or (not subregion(pair,cave,state) if sub else (cave,state)!=(pair[0].vaddr,pair[1].vaddr)):raise PatchError("Scanout observer requires exact empty workspace")
     if (not isinstance(av_calls,list) or not isinstance(present_calls,list) or not 1<=len(av_calls)<=16 or not 1<=len(present_calls)<=16
         or any(type(v)!=int for v in av_calls+present_calls) or len(set(av_calls+present_calls))!=len(av_calls)+len(present_calls)):
         raise PatchError("Invalid scanout hook identities")
@@ -71,7 +71,7 @@ def session(parent,cave,state,av_calls,present_calls):
     first=B.av_payload(cave,state,av[0][2])
     if len(first)>WRAP:raise PatchError("AV wrapper exceeds reservation")
     code=first+bytes(WRAP-len(first))+present_blob(cave+WRAP,state,target)
-    if len(code)>pair[0].raw_size or STATE_BYTES>pair[1].raw_size:raise PatchError("Scanout workspace capacity insufficient")
+    if not fits(pair,cave,state,len(code),STATE_BYTES) or STATE_BYTES>pair[1].raw_size:raise PatchError("Scanout workspace capacity insufficient")
     recs=[Recipe("native-scanout-code","Observe AV and recurring scanout",cave,bytes(len(code)),code,category="diagnostics")]
     hooks=[]
     for i,(call,old,_) in enumerate(av):

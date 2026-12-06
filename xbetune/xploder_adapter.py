@@ -216,7 +216,7 @@ def workspace(path,helper=None,*,runner=None,stopped=lambda:False):
     return _workspace(path,helper,WORKSPACE_SECTION_BYTES,WORKSPACE_SECTION_BYTES,
                       runner=runner,stopped=stopped)
 
-def shared_plan(parts):
+def shared_plan(parts,*,capacity=WORKSPACE_SECTION_BYTES):
     """Pack named reviewed payload components into a strict shared 32 KiB.
 
     Parts are (name, role, byte count); offsets are 16-byte aligned and
@@ -225,6 +225,7 @@ def shared_plan(parts):
     """
     if not isinstance(parts,(list,tuple)) or not 2<=len(parts)<=64:
         raise PatchError("Provide bounded code and data components")
+    if capacity not in (WORKSPACE_SECTION_BYTES,WORKSPACE_BYTES):raise PatchError("Unsupported workspace capacity")
     offsets={"code":0,"data":0}; entries=[]; names=set()
     for item in parts:
         if not isinstance(item,(list,tuple)) or len(item)!=3:
@@ -233,29 +234,29 @@ def shared_plan(parts):
         if (not isinstance(name,str) or not 1<=len(name)<=64 or
             not name.isascii() or not all(c.isalnum() or c in "_-." for c in name)
             or name in names or role not in ("code","data")
-            or type(size)!=int or not 1<=size<=WORKSPACE_SECTION_BYTES):
+            or type(size)!=int or not 1<=size<=capacity):
             raise PatchError("Invalid or duplicate shared workspace component")
         names.add(name)
         offset=(offsets[role]+15)&~15
         offsets[role]=offset+size
         entries.append({"name":name,"role":role,"offset":offset,"bytes":size})
     code,data=align(offsets["code"]),align(offsets["data"])
-    if not code or not data or code+data>WORKSPACE_SECTION_BYTES:
-        raise PatchError("Shared workspace exceeds 32 KiB after page alignment")
+    if not code or not data or code+data>capacity:
+        raise PatchError("Shared workspace exceeds selected capacity after page alignment")
     # Give remaining pages to writable storage; callers can reserve
     # additional named code components explicitly before allocation.
-    data=WORKSPACE_SECTION_BYTES-code
-    return {"capacity_bytes":WORKSPACE_SECTION_BYTES,"code_bytes":code,
+    data=capacity-code
+    return {"capacity_bytes":capacity,"code_bytes":code,
             "data_bytes":data,"used_code_bytes":offsets["code"],
             "used_data_bytes":offsets["data"],"components":entries}
 
-def shared_workspace(path,parts,helper=None,*,runner=None,stopped=lambda:False):
+def shared_workspace(path,parts,helper=None,*,runner=None,stopped=lambda:False,capacity=WORKSPACE_SECTION_BYTES):
     """Allocate exactly 32 KiB total, with independently mapped RX/RW pages.
 
     All original bytes are recoverable. Return exact placed component VAs
     and raw offsets; the caller still needs independent hook/loader review.
     """
-    plan=shared_plan(parts)
+    plan=shared_plan(parts,capacity=capacity)
     raw,e,j=_workspace(path,helper,plan["code_bytes"],plan["data_bytes"],
                        runner=runner,stopped=stopped)
     x=Xbe(raw); sections=dict(zip(("code","data"),x.sections[-2:]))

@@ -7,7 +7,7 @@ from . import allocation_lifetime as L,memory_ledger as M
 from .allocation_probe import ORDINAL_ARGS
 from .runtime_graphics import _rel32,checked_session
 from .engine_experiments import storage_check
-from .workspace_reuse import reservation
+from .workspace_reuse import reservation,subregion,fits
 from .patch import Recipe,PatchError
 from .xbdm_reader import DebugError
 import struct
@@ -57,9 +57,9 @@ def specs(x,res):
     return chosen
 
 def size(rows):return M.SAMPLE_BYTES*len(rows)
-def session(x,res,cave,state,rows):
+def session(x,res,cave,state,rows,*,sub=False):
     p=reservation(x)
-    if not p or (cave,state)!=(p[0].vaddr,p[1].vaddr) or x.sha256()!=res.xbe.sha256():raise PatchError("Ledger workspace differs")
+    if not p or (not subregion(p,cave,state) if sub else (cave,state)!=(p[0].vaddr,p[1].vaddr)) or x.sha256()!=res.xbe.sha256():raise PatchError("Ledger workspace differs")
     if not rows or rows!=specs(x,res):raise PatchError("Ledger pairs differ")
     code=bytearray();hooks=[];recipes=[]
     for i,row in enumerate(rows):
@@ -69,7 +69,7 @@ def session(x,res,cave,state,rows):
             entry=cave+len(code);code.extend(M.wrapper(slot,storage,argc,kind))
             raw=b"\xe8"+_rel32(va,entry)+b"\x90";hooks.append((va,raw))
             recipes.append(Recipe(f"native-ledger-{i}-{kind}","Observe matched allocator/release",va,old,raw,category="diagnostics",depends_on=["native-ledger-code"]))
-    if len(code)>p[0].raw_size or size(rows)>p[1].raw_size:raise PatchError("Ledger exceeds workspace")
+    if not fits(p,cave,state,len(code),size(rows)) or size(rows)>p[1].raw_size:raise PatchError("Ledger exceeds workspace")
     pad=storage_check(x,res,cave,len(code),exec=True)
     storage_check(x,res,state,size(rows),write=True)
     recipes.insert(0,Recipe("native-ledger-code","Scoped allocation lifetime ledgers",cave,pad,bytes(code),category="diagnostics"))
