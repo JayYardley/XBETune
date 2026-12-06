@@ -123,6 +123,7 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
         result=interpret_trace(raw.decode('utf-8','replace'),target)
         result.update({'dependency_preflight':dependency_report,'created_utc':datetime.now(timezone.utc).isoformat(),
                        'image':str(disc), 'run_seconds':elapsed, 'headless':headless,
+                       'firmware_profile':firmware.evidence() if firmware is not None else {'kind':'unspecified','retail_kernel_equivalent':False},
                        'exited_before_timeout':not timed_out,'exit_code':proc.returncode,
                        'launch_succeeded':timed_out or proc.returncode == 0,
                        'boot_verified':False,'scene_rendering_verified':False,

@@ -21,11 +21,22 @@ def settings():
     return QtCore.QSettings("xbetune", "xbetune")
 
 
-def current_firmware():
+def custom_firmware():
     store = settings()
     values = {key: str(store.value("xemu_firmware/" + key, "") or "") for key in ("mcpx", "bios", "hdd", "eeprom")}
     values["hdd"] = values["hdd"] or xemu_hdd.cached()
     return Firmware(**values)
+
+
+def firmware_mode():
+    return "custom" if settings().value("xemu_firmware/mode","automatic")=="custom" else "automatic"
+
+def current_firmware():
+    if firmware_mode()=="automatic":
+        from .managed_xemu import cached_firmware
+        found=cached_firmware()
+        if found:return found
+    return custom_firmware()
 
 
 class SetupDialog(W.QDialog):
@@ -45,7 +56,7 @@ class SetupDialog(W.QDialog):
             super().closeEvent(event)
 
 
-def configure_firmware(parent):
+def configure_custom_firmware(parent):
     dialog = SetupDialog(parent)
     dialog.setWindowTitle(tr("xemu testing setup"))
     dialog.resize(650, 300)
@@ -65,7 +76,7 @@ def configure_firmware(parent):
     layout.addWidget(disk_link)
     form = W.QFormLayout()
     fields = {}
-    current = current_firmware()
+    current = custom_firmware()
     for key, label, filters in (
         ("mcpx", "MCPX boot ROM (required)", "ROM files (*.bin *.rom);;All files (*)"),
         ("bios", "Flash BIOS (required)", "BIOS files (*.bin *.rom);;All files (*)"),
@@ -118,6 +129,7 @@ def configure_firmware(parent):
         store = settings()
         for key in fields:
             store.setValue("xemu_firmware/" + key, custom_hdd if key == "hdd" else getattr(profile, key))
+        store.setValue("xemu_firmware/mode","custom")
         store.sync()
         if store.status() != QtCore.QSettings.NoError:
             status.setText(tr("Could not save local settings."))
@@ -185,10 +197,63 @@ def configure_firmware(parent):
     return dialog.exec() == W.QDialog.Accepted
 
 
+
+class ManagedWorker(QtCore.QThread):
+    status=QtCore.Signal(str)
+    ready=QtCore.Signal(object)
+    failed=QtCore.Signal(str)
+    def run(self):
+        from .managed_xemu import managed_firmware
+        try:self.ready.emit(managed_firmware(progress=self.status.emit,stopped=self.isInterruptionRequested))
+        except Exception as exc:self.failed.emit(str(exc))
+
+def install_managed(parent):
+    from .managed_xemu import cached_firmware
+    profile=cached_firmware()
+    if profile:return profile
+    d=SetupDialog(parent);d.setWindowTitle(tr("Preparing automatic xemu environment"))
+    layout=W.QVBoxLayout(d)
+    note=W.QLabel(tr("Downloading the official OXOS firmware and public test HDD. No MCPX or personal firmware is required. The replacement kernel is experimental; results are not physical Xbox verification."))
+    note.setWordWrap(True);layout.addWidget(note)
+    status=W.QLabel(tr("Preparing downloads…"));status.setWordWrap(True);layout.addWidget(status)
+    bar=W.QProgressBar();bar.setRange(0,0);layout.addWidget(bar)
+    cancel=W.QPushButton(tr("Cancel"));cancel.clicked.connect(d.reject);layout.addWidget(cancel)
+    result=[];worker=ManagedWorker(d);d.worker=worker
+    worker.status.connect(status.setText);worker.ready.connect(result.append)
+    worker.failed.connect(status.setText)
+    def finished():
+        bar.hide()
+        if result:d.accept()
+        else:cancel.setText(tr("Close"))
+    worker.finished.connect(finished);worker.start();d.exec()
+    return result[0] if result else None
+
+def configure_firmware(parent):
+    d=W.QDialog(parent);d.setWindowTitle(tr("Emulator testing environment"))
+    layout=W.QVBoxLayout(d)
+    note=W.QLabel(tr("Automatic (experimental): XBETune downloads OXOS and a clean test HDD, generates an HD-capable EEPROM, and needs no MCPX dump. Custom firmware is available for compatibility comparisons. No games or personal firmware are downloaded."))
+    note.setWordWrap(True);layout.addWidget(note)
+    link=W.QLabel('<a href="https://github.com/kooscode/oxos/releases/tag/v0.6.6">OXOS v0.6.6 — GPL-2.0 and upstream notices</a>');link.setOpenExternalLinks(True);layout.addWidget(link)
+    auto=W.QPushButton(tr("Use automatic environment (recommended for diagnostics)"))
+    custom=W.QPushButton(tr("Use my own BIOS and MCPX…"))
+    layout.addWidget(auto);layout.addWidget(custom)
+    def use_auto():
+        settings().setValue("xemu_firmware/mode","automatic");d.accept()
+    def use_custom():
+        if configure_custom_firmware(d):d.accept()
+    auto.clicked.connect(use_auto);custom.clicked.connect(use_custom)
+    return d.exec()==W.QDialog.Accepted
+
 def require_firmware(parent):
+    if firmware_mode()=="automatic":
+        profile=install_managed(parent)
+        if profile:return profile.validated()
+        # A managed download failure must not silently force proprietary inputs.
+        answer=W.QMessageBox.question(parent,tr("Managed environment unavailable"),tr("Try your own compatible BIOS and MCPX instead?"))
+        if answer!=W.QMessageBox.Yes:return None
     try:
-        return current_firmware().validated()
+        profile=custom_firmware().validated()
+        return profile
     except ValueError:
-        if configure_firmware(parent):
-            return current_firmware().validated()
+        if configure_custom_firmware(parent):return custom_firmware().validated()
         return None

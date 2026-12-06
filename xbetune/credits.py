@@ -18,6 +18,7 @@ CONTRIBUTORS=(
      "For original Xbox emulation and controlled guest verification."),
     ("xemu project / Matt Borgerson and contributors","Copyright-Free Xbox HDD Image","https://github.com/xemu-project/xemu-hdd-image/releases",
      "For the publicly available test HDD image, separate from the user-supplied MCPX ROM and BIOS."),
+    ("kooscode and OXOS contributors","OXOS","https://github.com/kooscode/oxos","For the experimental open Xbox kernel and BIOS used in the managed emulator environment. Official upstream releases; GPL-2.0 and third-party notices apply."),
     ("antangelo and contributors","xdvdfs","https://github.com/antangelo/xdvdfs","For Xbox disc image extraction and packaging."),
     ("blank-query and contributors","xverter","https://github.com/blank-query/xverter","For CCI and Xbox disc image conversion."),
     ("XboxDev contributors","nxdk","https://github.com/XboxDev/nxdk","For kernel ABI documentation and original guest test builds."),

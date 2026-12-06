@@ -73,6 +73,7 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
     if not exe or not packer:return {"status":"unavailable","reason":"xemu or XISO tool not configured"}
     if s.get("hardware",{}).get("ram_mb") not in (64,128):return {"status":"unavailable","reason":"Unsupported emulator RAM profile"}
     firmware=firmware.validated()
+    profile=firmware.evidence()
     with tempfile.TemporaryDirectory(prefix="xbt-native-",dir=folder) as temp:
         work=Path(temp);disc=work/"test.iso"
         with source_game(s["source"],packer,converter) as (original,media):
@@ -110,13 +111,13 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 if useful(obs):
                                     obs.pop("running_disk_identity_verified",None)
-                                    return {**obs,"status":"observed","environment":"xemu","disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
+                                    return {**obs,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified"}
                         except (OSError,ValueError,KeyError,TypeError) as exc:last=str(exc)[:240]
                         time.sleep(.5)
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
                     if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last
-                    return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"video_profile":video,"physical_hardware_verified":False}
+                    return {"status":"cancelled" if stopped() else "inconclusive","reason":last,"firmware_profile":profile,"video_profile":video,"physical_hardware_verified":False}
                 finally:
                     if proc.poll() is None:
                         proc.terminate()

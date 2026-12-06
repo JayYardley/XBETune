@@ -51,7 +51,7 @@ class ToolDialog(W.QDialog):
         self.poll_timer=QtCore.QTimer(self);self.poll_timer.setInterval(50);self.poll_timer.timeout.connect(self.poll_job)
         self.job_deadline=None;self.active_key=None
         root=W.QVBoxLayout(self)
-        info=W.QLabel(tr("Install the testing tools in one step. xemu requires your own BIOS and MCPX boot ROM. XBETune supplies the public test HDD."))
+        info=W.QLabel(tr("Install testing tools in one step. XBETune can automatically use the experimental OXOS firmware with no MCPX dump, or your own compatible BIOS. The test HDD and EEPROM are managed automatically."))
         info.setWordWrap(True);root.addWidget(info)
         self.all_btn=W.QPushButton(tr("Download and install all missing tools"));self.all_btn.clicked.connect(self.download_all);root.addWidget(self.all_btn)
         self.buttons.append((self.all_btn,True))

@@ -1,0 +1,58 @@
+from pathlib import Path
+import hashlib,zipfile
+import pytest
+from xbetune import managed_xemu as M
+from xbetune.xemu_firmware import Firmware,private_config
+
+def archive_fixture(tmp_path,monkeypatch):
+    root=tmp_path/"oxos";root.mkdir()
+    archive=root/M.NAME
+    data=b"\xaa"*(1024*1024)
+    with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr(M.MEMBER,data)
+        z.writestr("OXOS/trainers/unused.etm",b"unused")
+        z.writestr("../bad",b"unused")
+    monkeypatch.setattr(M,"SIZE",archive.stat().st_size)
+    monkeypatch.setattr(M,"SHA256",hashlib.sha256(archive.read_bytes()).hexdigest())
+    return root,data
+
+def test_pinned_archive_only_installs_bios(tmp_path,monkeypatch):
+    root,data=archive_fixture(tmp_path,monkeypatch)
+    path=Path(M.ensure(root))
+    assert path.read_bytes()==data
+    assert {p.name for p in root.iterdir()}=={M.NAME,M.BIOS}
+    assert M.cached(root)==str(path.resolve())
+    path.write_bytes(b"x"*len(data))
+    assert not M.cached(root)
+    assert Path(M.ensure(root)).read_bytes()==data
+
+def test_managed_no_mcpx_custom_requires_mcpx(tmp_path,monkeypatch):
+    root,_=archive_fixture(tmp_path,monkeypatch)
+    bios=M.ensure(root);hdd=tmp_path/"disk";hdd.write_bytes(b"x")
+    p=Firmware("",bios,str(hdd),"","oxos")
+    with private_config(p,tmp_path/"disc.iso",64) as config:
+        assert 'bootrom_path = ""' in config.read_text()
+        assert not (config.parent/"mcpx.bin").exists()
+        assert 'mem_limit = "64"' in config.read_text()
+        assert p.evidence()["retail_kernel_equivalent"] is False
+    with pytest.raises(ValueError):Firmware("",bios,str(hdd)).validated()
+
+def test_custom_fallback_never_mixes_evidence(monkeypatch):
+    from types import SimpleNamespace
+    custom=SimpleNamespace(kind="custom");custom.validated=lambda:custom
+    monkeypatch.setattr(M,"managed_firmware",lambda **kw:"managed")
+    calls=[]
+    def run(folder,s,exe,firmware,*args,**kw):
+        calls.append(firmware)
+        return {"status":"inconclusive","reason":"no boot"} if firmware=="managed" else {"status":"observed","useful":True,"available_pages":10}
+    monkeypatch.setattr("xbetune.native_xemu.run",run)
+    result=M.run_preferred(None,{},"exe",M.Request(custom),"pack","")
+    assert calls==["managed",custom]
+    assert result["available_pages"]==10 and result["firmware_profile"]=="custom"
+    assert len(result["firmware_attempts"])==2 and not result["physical_hardware_verified"]
+
+def test_successful_managed_run_does_not_fallback(monkeypatch):
+    monkeypatch.setattr(M,"managed_firmware",lambda **kw:"managed")
+    monkeypatch.setattr("xbetune.native_xemu.run",lambda *a,**kw:{"status":"observed","useful":True})
+    result=M.run_preferred(None,{},"exe",M.Request(object()),"pack","")
+    assert len(result["firmware_attempts"])==1

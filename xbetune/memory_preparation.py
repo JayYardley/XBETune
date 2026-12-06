@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=147
+MEMORY_SCAN_REVISION=150
 
 def supported(s):
     h=s.get("hardware",{})
@@ -81,7 +81,7 @@ def scan(x,res,s):
             out["runtime_allocation_observations"]={k:observation[k] for k in ("allocation_sites","observed_site_count","scope") if k in observation}
     emulator=(s.get("native_continuation") or {}).get("emulator_result") or {}
     if emulator.get("environment")=="xemu" and emulator.get("disc_readback_verified") is True and emulator.get("live_hook_and_payload_verified") is True:
-        out["emulated_original_diagnostics"]={k:emulator[k] for k in ("kind","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope") if k in emulator}
+        out["emulated_original_diagnostics"]={k:emulator[k] for k in ("kind","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile") if k in emulator}
         out["emulated_original_diagnostics"].update(physical_hardware_verified=False,reclaimed_bytes_verified=False)
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out

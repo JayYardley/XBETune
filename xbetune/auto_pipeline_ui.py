@@ -109,7 +109,13 @@ class PipelineWorker(C.QThread):
                 try:
                     if self.action=="native_xemu":
                         from .native_xemu import run
-                        result=run(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                        from .managed_xemu import Request,run_preferred
+                        if isinstance(args[3],Request):
+                            args[2]=args[2] or self.tool("xemu")
+                            args[4]=args[4] or self.tool("xdvdfs")
+                            if Path(args[1]["source"]).suffix.casefold()==".cci":args[5]=args[5] or self.tool("xverter")
+                            result=run_preferred(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
+                        else:result=run(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
                     else:result=(N.deploy if self.action=="native_deploy" else N.capture)(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested)
                 except Exception as exc:result={"status":"cancelled" if self.isInterruptionRequested() else "unavailable","reason":str(exc)[:500]}
                 self.done.emit(result);return
@@ -236,7 +242,7 @@ class AutomaticWindow(W.QMainWindow):
         self.export_log_action=menu.addAction(icon(std.SP_DialogSaveButton),tr("Export session log…"),self.export_session_log)
         menu.addSeparator()
         from .xemu_firmware_ui import configure_firmware
-        menu.addAction(icon(std.SP_DriveHDIcon),tr("Xemu config"),lambda:configure_firmware(self))
+        menu.addAction(icon(std.SP_DriveHDIcon),tr("Emulator environment (advanced)"),lambda:configure_firmware(self))
         menu.addAction(icon(std.SP_FileDialogContentsView),tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
         menu.addAction(icon(std.SP_MessageBoxInformation),tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
         menu.addAction(icon(std.SP_FileIcon),tr("Overlay-only patcher…"),self.open_overlay_only)
@@ -430,11 +436,12 @@ class AutomaticWindow(W.QMainWindow):
                 self.section_heading("Automatic xemu diagnostics")
                 _,reason=self.native_emulator_inputs()
                 previous=(s.get("native_continuation") or {}).get("emulator_result") or {}
-                note=WrappingNote(tr(reason) if reason else tr("Xemu is configured. XBETune can run this diagnostic silently."))
+                note=WrappingNote(tr(reason) if reason else tr("XBETune prepares any missing tools and the selected firmware automatically, then runs silently."))
                 if previous.get("status") in ("unavailable","inconclusive","cancelled"):
                     note.setText(note.text()+"\n"+tr("Previous attempt: ")+str(previous.get("reason") or previous["status"]))
                 note.setMaximumWidth(560);self.actions.addWidget(note,0,C.Qt.AlignHCenter);note.schedule_height()
                 self.button("Run diagnostic in xemu",self.configure_and_run_native,True)
+                self.button("Use custom emulator firmware…",self.use_custom_emulator)
                 line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setFixedWidth(260);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
                 self.section_heading("Physical Xbox fallback")
                 self.section_heading("Step 1: Send files for testing")
@@ -718,10 +725,19 @@ class AutomaticWindow(W.QMainWindow):
 
     def native_emulator_inputs(self):
         from .native_xemu import readiness
-        from .xemu_firmware_ui import current_firmware
+        from .xemu_firmware_ui import custom_firmware,firmware_mode
         connection=getattr(self,"_native_media",None)
         source=connection[1] if connection and connection[0]==self.session["id"] else self.session["source"]
-        return readiness(source,configured("xemu"),current_firmware(),configured("xdvdfs"),configured("xverter"))
+        exe,packer,converter=(configured(k) for k in ("xemu","xdvdfs","xverter"))
+        if firmware_mode()=="automatic":
+            from .native_xemu import needs_full_game
+            from .managed_xemu import Request
+            if needs_full_game(source):return None,"Select the complete game folder or disc image; a standalone XBE is insufficient."
+            if not Path(source).exists():return None,"Original game folder or image unavailable."
+            if not TM.supported() and (not exe or not packer or (Path(source).suffix.casefold()==".cci" and not converter)):
+                return None,"Install xemu and image tools for this platform in Settings → Extra tools."
+            return (source,exe,Request(custom_firmware()),packer,converter),""
+        return readiness(source,exe,custom_firmware(),packer,converter)
 
     def launch_native_emulator(self):
         if self.busy() or not self.session:return False
@@ -739,6 +755,11 @@ class AutomaticWindow(W.QMainWindow):
         self.start_worker("native_xemu",(self.folder,session,exe,firmware,packer,converter),self.native_emulated)
         return True
 
+    def use_custom_emulator(self):
+        if self.busy():return
+        from .xemu_firmware_ui import configure_custom_firmware
+        if configure_custom_firmware(self):self.configure_and_run_native()
+
     def configure_and_run_native(self):
         if self.busy() or not self.session:return
         inputs,reason=self.native_emulator_inputs()
@@ -752,6 +773,10 @@ class AutomaticWindow(W.QMainWindow):
                 if not path:return
                 self._native_media=(self.session["id"],path)
             source=getattr(self,"_native_media",(None,self.session["source"]))[1] if getattr(self,"_native_media",(None,None))[0]==self.session["id"] else self.session["source"]
+            from .xemu_firmware_ui import firmware_mode
+            if firmware_mode()=="automatic" and TM.supported():
+                if not self.launch_native_emulator():self.render()
+                return
             if not configured("xemu") or not configured("xdvdfs") or (Path(source).suffix.casefold()==".cci" and not configured("xverter")):
                 ToolDialog(self).exec()
                 if not configured("xemu") or not configured("xdvdfs"):self.render();return

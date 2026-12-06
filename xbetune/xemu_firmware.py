@@ -17,10 +17,16 @@ class Firmware:
     bios: str = ""
     hdd: str = ""
     eeprom: str = ""
+    kind: str = "custom"
 
     def validated(self):
+        if self.kind not in ("custom","oxos"):raise ValueError("Unknown firmware profile")
+        if self.kind=="oxos":
+            from .managed_xemu import verify_bios
+            if self.mcpx or self.eeprom:raise ValueError("Managed firmware requires its isolated automatic EEPROM and no MCPX")
+            verify_bios(self.bios)
         paths = {}
-        for key, label, required in (("mcpx", "MCPX boot ROM", True),
+        for key, label, required in (("mcpx", "MCPX boot ROM", self.kind=="custom"),
                                       ("bios", "Flash BIOS", True),
                                       ("hdd", "Test hard disk image", True),
                                       ("eeprom", "EEPROM", False)):
@@ -45,7 +51,13 @@ class Firmware:
                 raise ValueError("Select a readable " + label + " file of the expected size.") from None
         if len(set(paths.values())) != len(paths):
             raise ValueError("Select distinct files for each emulator input.")
-        return Firmware(**paths)
+        return Firmware(**paths,kind=self.kind)
+
+    def evidence(self):
+        if self.kind=="oxos":
+            from .managed_xemu import VERSION,SHA256
+            return {"kind":"oxos","version":VERSION,"release_sha256":SHA256,"retail_kernel_equivalent":False}
+        return {"kind":"custom","retail_kernel_equivalent":False}
 
 
 @contextmanager
@@ -55,12 +67,12 @@ def private_config(firmware, disc, ram=64, *, executable=None, hd_profile=False,
     with tempfile.TemporaryDirectory(prefix="xbetune-firmware-") as folder:
         root = Path(folder)
         boot, flash, ee = root/"mcpx.bin", root/"bios.bin", root/"eeprom.bin"
-        shutil.copyfile(profile.mcpx, boot)
+        if profile.mcpx:shutil.copyfile(profile.mcpx, boot)
         shutil.copyfile(profile.bios, flash)
         if profile.eeprom:
             shutil.copyfile(profile.eeprom, ee)
         config = root/"xemu.toml"
-        config.write_text(config_text(boot, flash, profile.hdd, ee, disc, ram)
+        config.write_text(config_text(boot if profile.mcpx else "", flash, profile.hdd, ee, disc, ram)
                           + "\n[net]\nenable = false\n", encoding="utf-8")
         if hd_profile:
             from .xemu_eeprom import prepare_private
