@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=140
+MEMORY_SCAN_REVISION=142
 
 def supported(s):
     h=s.get("hardware",{})
@@ -76,6 +76,9 @@ def scan(x,res,s):
         if type(free)==int:
             required=out["nominal_color_depth_increase_bytes"]
             out["sampled_headroom"]={"nominal_hd_increase_bytes":required,"sampled_minimum_available_bytes":free,"nominal_shortfall_bytes":max(0,required-free),"qualified":False,"note":"Sampled original-mode free pages are not proof of contiguous allocation capacity or a complete gameplay memory budget."}
+    for observation in (s.get("native_continuation") or {}).get("observations",[]):
+        if observation.get("kind")=="allocation_observation" and observation.get("running_disk_identity_verified") is True and observation.get("live_hook_and_payload_verified") is True:
+            out["runtime_allocation_observations"]={k:observation[k] for k in ("allocation_sites","observed_site_count","scope") if k in observation}
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

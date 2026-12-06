@@ -252,6 +252,8 @@ def generated_candidates(xbe,res,s,evidence):
     if cable not in ("component","composite","s_video"):cable="component"
     target=(1280,720) if cable=="component" else (720,480)
     config=dict(target=target,ram=min(s["hardware"].get("ram_mb") or 64,128),cable=cable,mode="auto")
+    from .game_scope import role_evidence
+    if role_evidence(xbe,res)["role"]=="probable_launcher":return [],["Executable appears to launch another image and has no established graphics engine. Preserve it and inspect the linked executables."],config
     ready,blocked=available(xbe,res,**config)
     # Memory-recovery is a secondary lead; a failing optional lead must not block valid candidates.
     try:lean=lab.memory_recovery_variants(xbe,res,target=target,ram_mb=config["ram"],cable=cable)
@@ -629,7 +631,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         from .research_patch import weak_automatic_candidate
         for rejected in candidates:
             if weak_automatic_candidate(rejected):
-                reason="Zero supporting presentation fields and no linked graphics consumer; retain as research lead, not automatic HD test."
+                reason="Unlinked dimension arguments or zero supporting presentation fields; retain as research lead, not automatic HD test."
                 blocked.append(rejected.title+": "+reason)
                 append(folder,"candidate_rejected",candidate=plan(rejected),reason=reason)
         append(folder,"candidate_selection",diagnosis=diagnosis,available_count=len(candidates),selected=plan(candidate) if candidate else None,phase=phase,reason=message)

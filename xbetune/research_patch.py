@@ -152,7 +152,7 @@ def discover(xbe,res,target,*,limit=MAX_HYPOTHESES,ram_mb=64):
             kind="present-structure" if len(fields)>=2 else "size-structure"
         elif f.category=="viewport_setup":score,kind=78,"viewport"
         elif f.category=="render_target":score,kind=65,"render-surface"
-        else:score,kind=35,"size-arguments"
+        else:score,kind=10,"size-arguments"
         if f.func_va in graphics:score+=10
         if f.data.get("guard"):score+=4
         for row in by_finding[f.id]:
@@ -232,4 +232,4 @@ def weak_automatic_candidate(candidate):
     """Zero-support width/height pairs remain research leads, not automatic HD tests."""
     if candidate.kind!="generated":return False
     rows=getattr(candidate.value,"recipes",())
-    return any("no linked graphics consumer and zero supporting presentation fields" in (getattr(v,"rationale","") or "") for v in rows)
+    return any(getattr(v,"category","")=="size-arguments" or "no linked graphics consumer and zero supporting presentation fields" in (getattr(v,"rationale","") or "") for v in rows)

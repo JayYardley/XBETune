@@ -156,7 +156,7 @@ def test_active_setup_and_dark_mode(app, tmp_path):
     assert not any(r.include for r in pl.rows if r.kind == "mode-table")
     pl.scen.setCurrentIndex(pl.scen.findData("480p"))
     assert branch() == {"1280x720": False, "720x480": True}             # only the branch serving the chosen setup
-    assert [r.current for r in pl.rows if r.kind == "mode-table" and r.include] == ["720x480"]
+    assert not any(r.include for r in pl.rows if r.kind == "mode-table")
     assert "per video mode" in w.sum_text.toPlainText()
     assert w.windowTitle() == "XBETune"    # beginner-friendly title; KB details live in Advanced Research
     w.dark_chk.setChecked(True)

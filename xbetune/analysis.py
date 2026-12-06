@@ -1152,7 +1152,7 @@ class Analyzer:
         if not has_d3d and (targets or launches):
             self.add("launcher", "Launcher: no Direct3D linked, starts " + (", ".join(targets[:5]) if targets else "another XBE"), xbe.entry_point, None,
                      "probable",
-                     ["no Direct3D (D3D8) library in the library table: this XBE cannot set a video mode itself",
+                     ["No Direct3D library record; this alone does not rule out static or direct graphics code.",
                       "links: " + ", ".join(l.label for l in xbe.libs)]
                      + ([f"names other XBEs: {', '.join(targets)}"] if targets else [])
                      + (["XLaunchNewImage identified by the signature database"] if launches else [])
@@ -1161,7 +1161,7 @@ class Analyzer:
                      {"targets": targets, "build_path": pdb[0] if pdb else None, "size": len(xbe.data)})
         elif not has_d3d:
             self.add("no_d3d", "No Direct3D library linked", xbe.entry_point, None, "probable",
-                     ["no D3D8 in the library table: video is not set up here (tool/dash/launcher, or code lives elsewhere)"], {})
+                     ["No D3D8 library record; graphics code may be static, inlined, or in another executable."], {})
 
     # ------------------------------------------------------------------ knowledge base
     def apply_kb(self):

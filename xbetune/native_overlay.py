@@ -189,6 +189,15 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                        metrics_state_bytes=L.METRICS_BYTES,added_imports=extended,clock_import_present=slots[0] is not None,
                        memory_imports_present=all(v is not None for v in slots[1:]))
             except (PatchError,ValueError) as exc:report["headless_metrics_blocker"]=str(exc)
+        if res is not None:
+            from . import native_allocations as A
+            try:
+                calls=A.candidates(parent,r)
+                if calls:
+                    trial,code,hooks=A.session(parent,r,cave,state,calls)
+                    export(trial,code,"native-selftest-allocations.xbe",calls[0],"allocation_observation",allocation_calls=calls)
+                else:report["allocation_observation_blocker"]="No exact supported allocation call identified"
+            except (PatchError,ValueError) as exc:report["allocation_observation_blocker"]=str(exc)
         report["backend_selection"]=P.select(clear_recognized=clear_recognized)
         report["controls"]=controls
         report["status"]="native_selftest_prepared" if len(controls)>1 else "storage_only_prepared"
@@ -237,6 +246,12 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         from . import native_scanout as S
         if not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid scanout descriptor")
         session,code,hooks=S.session(parent,cave,state,m.get("av_calls"),m["present_calls"]);hook=None
+    elif kind=="allocation_observation":
+        from . import native_allocations as A
+        calls=m.get("allocation_calls")
+        if not isinstance(calls,list) or not calls or call!=calls[0]:raise DebugError("Invalid allocation observation descriptor")
+        analysis=Analyzer(parent,learn=False,cancel=stopped).run()
+        session,code,hooks=A.session(parent,analysis,cave,state,calls);hook=None
     elif kind=="memory_timing_observation":
         from . import native_live as L
         if m.get("metrics_state_bytes")!=L.METRICS_BYTES or type(m.get("added_imports"))!=bool or not isinstance(m.get("present_calls"),list) or not m["present_calls"] or call!=m["present_calls"][0]:raise DebugError("Invalid headless telemetry descriptor")
@@ -267,9 +282,9 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     def verify():
         if stopped():raise DebugError("Cancelled")
         if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")
-        if kind in ("scanout_observation","private_live_panel","memory_timing_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
+        if kind in ("scanout_observation","private_live_panel","memory_timing_observation","allocation_observation") and any(read(va,len(raw))!=raw for va,raw in hooks):raise DebugError("Live scanout hook differs")
     verify()
-    n=L.METRICS_BYTES if kind=="memory_timing_observation" else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
+    n=len(calls)*A.SAMPLE_BYTES if kind=="allocation_observation" else L.METRICS_BYTES if kind=="memory_timing_observation" else L.STATE_HEADER if kind=="private_live_panel" else S.STATE_BYTES if kind=="scanout_observation" else B.AV_STATE_BYTES if kind=="display_mode_observation" else 16
     raw=read(state,n);again=read(state,n)
     if kind=="scanout_observation":
         # Recurring counts can legitimately change. Require AV mode words
@@ -287,7 +302,7 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
         # Published metrics may change between refreshes; accept only a
         # coherent unlocked pair with identical update and memory values.
         if raw[24:28]!=again[24:28] or raw[68:84]!=again[68:84] or struct.unpack_from("<I",again,4)[0]:raise DebugError("Native panel updating; read again")
-    elif raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
+    elif kind!="allocation_observation" and raw[4:]!=again[4:]:raise DebugError("Native observation still changing; read again")
     if kind=="loader_entry":
         count=struct.unpack_from("<I",again)[0]
         result={"bootstrap_entries":count,"bootstrap_execution_observed":True if count else None,"visible_pixels_verified":False}
@@ -295,6 +310,7 @@ def capture(descriptor,monitor,*,stopped=lambda:False):
     elif kind=="scanout_observation":
         from . import native_backend_policy as P
         result=S.decode(again);result["backend_selection"]=P.select(native_observation=result)
+    elif kind=="allocation_observation":result=A.decode(parent,calls,raw,again)
     elif kind=="memory_timing_observation":result=L.decode_metrics(again)
     elif kind=="private_live_panel":result=L.decode(again)
     else:result=decode(again)

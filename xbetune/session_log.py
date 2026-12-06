@@ -183,7 +183,9 @@ def collect(folder,s,report_dir):
     if missing:issues.append("Some referenced individual reports were unavailable")
     # Existing structured reports intentionally omit file bytes and local
     # paths; this export is local-only, and still applies best-effort scrub.
-    return {"schema":SCHEMA,"exported_utc":datetime.now(timezone.utc).isoformat(),
+    scope=read_json(Path(folder)/"executable-scope.json") or {}
+    members=[pick(v,("path","sha256","valid","size_bytes","boot_method","references")) for v in scope.get("members",[])[:256] if isinstance(v,dict)]
+    return {"executable_scope":{"members":members,"missing_count":len(scope.get("missing_targets",[])),"coverage_complete":scope.get("coverage_complete",False)},"schema":SCHEMA,"exported_utc":datetime.now(timezone.utc).isoformat(),
             "export_revision":DEVELOPMENT_REVISION,"session":state(s),"history":safe(s.get("history",[])),
             "qualification_results":safe(s.get("qualification_results",[])),
             "multi_isolation":safe(s.get("multi_isolation_history") or s.get("multi_isolation")),

@@ -24,7 +24,7 @@ MAX_ROWS=4096
 
 def inventory(x,res,stopped=lambda:None):
     tables=[];loose=0;truncated=False;words=np.array(list(WORDS),dtype=np.uint32)
-    for sec in x.sections:
+    for sec in getattr(x,"sections",()):
         stopped()
         if sec.executable:continue
         blob=x.section_bytes(sec)[:min(sec.vsize,sec.raw_size)]
