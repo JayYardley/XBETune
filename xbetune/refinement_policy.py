@@ -17,14 +17,16 @@ MEMORY_CATEGORIES=frozenset(("original-mode tagged pool capacity","original-mode
 POOL="original-mode tagged pool capacity"
 
 def trials(s):
-    return effective_trials(s.get("memory_preparation") or {},s.get("history",[]),s.get("qualification_results",[]))
+    memory=s.get("memory_preparation") or {}
+    if memory.get("source_sha256") and s.get("source_sha256") and memory["source_sha256"]!=s["source_sha256"]:return []
+    return effective_trials(memory,s.get("history",[]),s.get("qualification_results",[]))
 
 def working_hashes(s):
     return {t["plan_sha256"] for t in retained_working(trials(s)) if hashval(t.get("plan_sha256"))}
 
 def edits(candidate):
     if candidate.kind!="generated":return frozenset()
-    return frozenset((r.va,r.expected,r.new) for r in candidate.value.recipes)
+    return frozenset((r.va,r.expected,r.new) for r in getattr(candidate.value,"recipes",()))
 
 def family(rows):
     return "sites:"+",".join(f"{r.va:x}:{len(r.new)}" for r in sorted(rows,key=lambda r:r.va))
@@ -32,8 +34,8 @@ def family(rows):
 def groups(candidate):
     if candidate.kind!="generated":return ()
     result=defaultdict(list)
-    for r in candidate.value.recipes:
-        if r.category in MEMORY_CATEGORIES and r.group:
+    for r in getattr(candidate.value,"recipes",()):
+        if getattr(r,"category",None) in MEMORY_CATEGORIES and r.group:
             result[(r.category,r.group)].append(r)
     return tuple(result.values())
 
@@ -86,3 +88,28 @@ def audit(candidates,s,selected=None):
         "selected_key":selected.key if selected else None,
         "retention_permille":retention(selected,parent) if selected else None,
         "runtime_qualified":False,"note":"Local standalone regression constraints and exact edit retention; no new write authorization."}
+
+def pool_backoff(candidate,parent,diagnosis):
+    """Rank less aggressive root-pool cuts on a *related* failed HD plan.
+
+    Only an offline pool-failure hint triggers this. This is not a new
+    candidate generator, and a failure snapshot cannot establish a fatal
+    instruction or invalidate unrelated standalone groups.
+    """
+    if not parent or not diagnosis or diagnosis.get("code")!="offline_pool_pressure":return 0
+    old=[r for rs in groups(parent) for r in rs if r.category==POOL]
+    if len(old)!=1:return 0
+    r=old[0]
+    if len(r.expected)!=10 or len(r.new)!=10 or r.expected[:6]!=r.new[:6]:return 0
+    required=edits(parent)-{(r.va,r.expected,r.new)}
+    if not required or not required<=edits(candidate):return 0
+    current=[q for rs in groups(candidate) for q in rs if q.category==POOL]
+    if not current:
+        # Unmodified pool is a fallback, not a measured graphics-memory gain.
+        if any(va<r.va+len(r.new) and r.va<va+len(new) for va,_,new in edits(candidate)):return 0
+        return 1
+    if len(current)!=1:return 0
+    q=current[0]
+    if q.va!=r.va or q.expected!=r.expected or len(q.new)!=10 or q.new[:6]!=q.expected[:6]:return 0
+    cap=lambda a:struct.unpack("<I",a[-4:])[0]
+    return 2 if cap(r.new)<cap(q.new)<cap(q.expected) else 0

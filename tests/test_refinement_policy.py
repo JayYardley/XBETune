@@ -35,3 +35,20 @@ def test_retention_is_exact_and_revokes_failed_parent():
     assert retention(new,prev)==500
     s["history"].append({"key":"retest","outcome":"freeze","sha256":"a"*64})
     assert retained_parent([prev,new],s) is None
+
+def test_pool_pressure_ranks_only_related_capacity_backoff():
+    from xbetune.refinement_policy import pool_backoff
+    d=Recipe("display","Display",0x13500,b"0",b"1")
+    a,b=pool(4),pool(6)
+    parent=candidate("old",b,d);new=candidate("smaller",a,d)
+    hint={"code":"offline_pool_pressure"}
+    assert pool_backoff(new,parent,hint)==2
+    assert pool_backoff(candidate("stock-heap",d),parent,hint)==1
+    assert pool_backoff(candidate("unrelated",a),parent,hint)==0
+    assert pool_backoff(new,parent,{"code":"graphics_call_error"})==0
+
+def test_legacy_trial_rows_without_plan_hash_remain_distinct():
+    from xbetune.memory_trial_policy import retained_working
+    a={"outcome":"works","matching_hd_plans":["a"*64]}
+    b={"outcome":"freeze","matching_hd_plans":["b"*64]}
+    assert retained_working([a,b])==[a]

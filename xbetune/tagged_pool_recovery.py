@@ -242,15 +242,18 @@ def compose(x,res,s,hd):
     good={v.get("plan_sha256") for v in retained_working(effective_trials(s.get("memory_preparation") or {},s.get("history",[]),s.get("qualification_results",[])))}
     if not good:return []
     out=[]
-    # Retain the largest successful candidate per exact original writer;
-    # a failed later step must never erase the smaller working version.
+    # Keep alternative tested capacities available for later failures;
+    # interleave them across HD parents so the largest cut cannot fill the
+    # entire bounded queue before a less aggressive cut is considered.
     best={}
     for mem in candidates(x,res,s):
         if plan_hash(mem.recipes) not in good:continue
         r=mem.recipes[0];cut=n(r.expected[-4:])-n(r.new[-4:])
-        if r.va not in best or cut>best[r.va][0]:best[r.va]=(cut,mem)
-    for _,mem in sorted(best.values(),key=lambda v:-v[0]):
-        for base in sorted(hd,key=lambda v:(not v.key.startswith(("research-prehd-pushbuffer-","research-runtime-heap-")),not v.key.startswith(("research-native-mode-","research-ltcg-display-")))):
+        best.setdefault(r.va,[]).append((cut,mem))
+    choices=[v for rows in best.values() for v in sorted(rows,key=lambda v:-v[0])[:3]]
+    ordered=sorted(hd,key=lambda v:(not v.key.startswith(("research-prehd-pushbuffer-","research-runtime-heap-")),not v.key.startswith(("research-native-mode-","research-ltcg-display-"))))
+    for base in ordered:
+        for _,mem in sorted(choices,key=lambda v:-v[0]):
             if not base.ready or base.target!=(1280,720):continue
             if any(a.va<b.va+len(b.new) and b.va<a.va+len(a.new) for a in mem.recipes for b in base.recipes):continue
             exp=replace(base,key=PREFIX+base.key,title=base.title+" + tested root pool reduction",

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import json,os,tempfile,uuid
 from . import hd_catalog as hd,reports as R,test_lab as lab
-from .xbe import Xbe
+from .xbe import Xbe,XbeError
 from . import patch_config as C
 
 SCHEMA="xbetune-auto-v1"
@@ -546,7 +546,7 @@ def select_next(candidates,s,diagnosis=None):
     # diagnostic/quality tier ahead of retention so rollback remains possible.
     def ranked(c):
         rank=priority(c)
-        return (-fallback_tier(c),rank[0],RP.retention(c,retained),rank[1:])
+        return (-fallback_tier(c),RP.pool_backoff(c,parent,diagnosis),rank[0],RP.retention(c,retained),rank[1:])
     return max(pending,key=ranked),"test",""
 
 def set_scaled_fallback(folder,s,enabled):
@@ -677,6 +677,10 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         # mandatory subset: a later transition may require reverting one edit.
         from .failure_diagnosis import session_diagnosis
         diagnosis=session_diagnosis(s,evidence)
+        from .offline_retest import selection_hint
+        offline_hint=selection_hint(folder,s) if diagnosis is not None else None
+        if offline_hint and (not diagnosis.get("memory_priority") or offline_hint["code"]=="offline_pool_pressure"):
+            diagnosis=offline_hint
         candidate,phase,message=select_next(candidates,s,diagnosis)
         from .session_log import append,plan,manifest_summary
         from .research_patch import weak_automatic_candidate
@@ -710,10 +714,10 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 from .jmp_export import export as export_jmp
                 try:
                     patch_path=directory/"default.JMP"
-                    jmp_info=export_jmp(xbe, __import__("xbetune.xbe",fromlist=["Xbe"]).Xbe(out.read_bytes()), patch_path,
+                    jmp_info=export_jmp(xbe, Xbe(out.read_bytes()), patch_path,
                         recipes=getattr(candidate.value,"recipes",()),author=meta.get("author","XBETune"))
                     atomic(directory/"jmp-export.json",jmp_info)
-                except (OSError,ValueError,PatchError) as exc:
+                except (OSError,ValueError,PatchError,XbeError) as exc:
                     append(folder,"jmp_export_unavailable",reason=str(exc)[:240])
                 config_path=inventory["members"][0]["path"]
                 configuration=C.write(directory,[C.single_row(config_path,meta)],media,name=ini_name,hardware=s["hardware"])

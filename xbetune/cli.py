@@ -578,6 +578,12 @@ def cmd_jmp_export(a):
     from .xbe import Xbe
     print(json.dumps(export(Xbe.load(a.xbe),Xbe.load(a.patched),a.out,mode=a.mode,padding=a.padding,author=a.author),indent=2))
 
+def cmd_offline_retest_import(a):
+    from .auto_pipeline import load
+    from .offline_retest import import_retest
+    result=import_retest(a.session,load(a.session),a.diagnostic,a.manifest,a.log,outcome=a.outcome)
+    print(json.dumps(result,indent=2))
+
 def build_parser():
     p = argparse.ArgumentParser(prog="xbetune", description=f"xbetune {__version__} - Xbox XBE video analysis & patching workbench")
     p.add_argument("--kb", default=None, help="knowledge base file (default: $XBETUNE_KB, ./xbetune-kb.json, else ~/.xbetune/xbetune-kb.json)")
@@ -598,6 +604,9 @@ def build_parser():
     s.add_argument("--match", metavar="GAME.XBE", help="list matching patches without applying them")
     s.set_defaults(fn=cmd_catalog)
     add("info", cmd_info)
+    s = add("offline-retest-import",cmd_offline_retest_import,xbe=False,help="associate reviewed offline diagnostics with latest failed local test")
+    for name in ("session","diagnostic","manifest","log"):s.add_argument("--"+name,required=True)
+    s.add_argument("--outcome",required=True,choices=("black_screen","freeze","crash"))
     s = add("jmp-export",cmd_jmp_export,help="export verified binary-only JMP including APPEND")
     s.add_argument("patched");s.add_argument("--out",required=True)
     s.add_argument("--mode",choices=("offset","search"),default="offset")

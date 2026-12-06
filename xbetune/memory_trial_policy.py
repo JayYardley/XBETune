@@ -80,7 +80,7 @@ def effective_trials(memory,history=(),qualification=()):
 def retained_working(tried):
     """A known failed measured cut bounds the family even if a previous
     partial test marked that cut (or a larger cut) as working."""
-    bad_hashes={t.get("plan_sha256") for t in tried if t.get("outcome")!="works"}
+    bad_hashes={t["plan_sha256"] for t in tried if t.get("outcome")!="works" and t.get("plan_sha256")}
     bounds={}
     for t in tried:
         family=t.get("family");cut=t.get("capacity_cut_bytes")
