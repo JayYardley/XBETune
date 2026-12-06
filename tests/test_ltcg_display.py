@@ -56,3 +56,12 @@ def test_conditional_caller_annotation_is_not_order():
     ins=[(0x1000,2,"jne","0x1007"),(0x1002,5,"call","0x4000"),(0x1007,1,"ret","")]
     res=SimpleNamespace(xrefs={fn:[0x1002]},disasm_function=lambda va:ins)
     assert L.caller_roles(res,fn)==[{"caller_va":0x1002,"locally_bypassed_by_branch":True}]
+
+def test_reviewed_720p_requests_match_mode_row_flags():
+    from xbetune.video_table import selector_flag_contract
+    for selector in (0x00430104,0x00430204):
+        c=selector_flag_contract({"selector":selector})
+        assert c["required_flags"]==0x50 and c["capability_mask"]==0x20000
+        assert not c["verified_selector"]
+    e=L.exact_experiment(Fake(),L.TARGET)
+    assert all(r.new==bytes.fromhex("c744245050000000") for r in e.recipes if "flags" in r.description)

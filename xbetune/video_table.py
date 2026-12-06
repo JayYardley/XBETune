@@ -160,4 +160,29 @@ def report(res,s):
         if isinstance(request,dict) and type(request.get("mode"))==int:
             mode=request["mode"]
             entry_leads.append({"mode":mode,"known":WORDS.get(mode),"pitch":request.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"]),"firmware_profile":row.get("firmware_profile"),"mode_accepted":False,"active_row_verified":False})
-    return {"entry_request_leads":entry_leads,"emulated_observations":emulated,"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}
+    return {"entry_request_leads":entry_leads,"emulated_observations":emulated,"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False,"mode_flag_leads":flag_leads(res,s.get("target",[1280,720]))}
+
+def selector_flag_contract(row):
+    """Describe row-derived flag requirements for the reviewed 12-byte
+    selector family. A row shape alone does NOT prove that the game uses
+    this selector algorithm; never use this helper as patch authority.
+    """
+    word=row.get("selector")
+    if type(word)!=int or not 0<=word<=0xffffffff:return None
+    # The reviewed selector compares bits 16, 24 and 25 with presentation
+    # flag bits 4, 7 and 8, respectively; 0x200000 selects the scan family.
+    required=((word>>12)&0x10)|((word>>17)&0x180)
+    scan=0x20 if word&0x200000 else 0x40
+    return {"flag_mask":0x1f0,"required_flags":required|scan,
+            "av_pack":word&255,"standard_bits":word&0xff00,
+            "capability_mask":word&0xe0000,"verified_selector":False}
+
+def flag_leads(res,target):
+    out=[]
+    for t in tables(res):
+        if t.get("layout")!="selector_packed_dimensions_av":continue
+        for r in t.get("rows",[]):
+            if (r.get("width"),r.get("height"))!=tuple(target):continue
+            contract=selector_flag_contract(r)
+            if contract:out.append({"selector_va":r["selector_va"],"mode":r["mode"],**contract})
+    return out[:32]

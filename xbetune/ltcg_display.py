@@ -75,10 +75,10 @@ def exact_experiment(x,target):
       (0x17673,u32(640),u32(1280),"Initial game width"),
       (0xaac31,u32(640),u32(1280),"Alternate game width"),
       (0xaac3b,u32(480),u32(720),"Alternate game height"),
-      (0x117231,bytes.fromhex("896c2450896c2454"),bytes.fromhex("c744245040000000"),"First progressive flag; refresh remains zero"),
-      (0x119e84,bytes.fromhex("896c2450896c2454"),bytes.fromhex("c744245040000000"),"Second progressive flag; refresh remains zero"),
+      (0x117231,bytes.fromhex("896c2450896c2454"),bytes.fromhex("c744245050000000"),"First progressive + widescreen flags; refresh remains zero"),
+      (0x119e84,bytes.fromhex("896c2450896c2454"),bytes.fromhex("c744245050000000"),"Second progressive + widescreen flags; refresh remains zero"),
     ]
-    key=PREFIX+"gladiator-5558-coordinated"
+    key=PREFIX+"gladiator-5558-coordinated-mode50"
     rs=[]
     for va,old,new,label in edits:
         s=x.section_of_va(va)
@@ -89,7 +89,7 @@ def exact_experiment(x,target):
     return Experiment(key,"Experimental coordinated 720p — Gladiator",
         "Resize both device requests and initial game dimensions; request progressive output.",
         "ready",("Exact original checksum; two recovered creation callers converge on the same graphics routine.",
-        "Both known initial global writers and both progressive presentation flags updated.",
+        "Both known initial global writers updated; progressive + widescreen flags match the two reviewed 720p mode rows.",
         "Original color, depth, AA, buffer count and timing preserved."),
         ("Not verified on hardware. Other runtime writers, viewport, memory pressure, aspect and native scene raster remain unresolved.",),
         tuple(rs),"speculative",("ltcg-display","coordinated"),TARGET)

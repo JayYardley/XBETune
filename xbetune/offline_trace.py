@@ -37,3 +37,26 @@ def decode(raw,*,variant=None,site_count=19):
                            eax=eax if phase else None,stack_words=tail[:6]))
     return dict(variant=identity,events=events,valid_prefix_bytes=len(events)*RECORD,tail_problem=reason,
                 complete=False,note="Persisted checkpoints only; missing records may reflect skipped I/O, a freeze, or logging failure.")
+
+def compare(control,candidate,sites):
+    """Compare first persisted returns at explicitly typed local sites.
+    A raw register value is not a status code. Require same site list;
+    caller must associate files with the exact paired diagnostic builds.
+    """
+    if not isinstance(sites,(tuple,list)) or not 1<=len(sites)<=19:raise ValueError("Invalid trace site descriptors")
+    def returns(trace):
+        return {e["site"]:e for e in trace["events"] if e["phase"]=="return"}
+    a,b=returns(control),returns(candidate)
+    results=[]
+    for event in candidate["events"]:
+        i=event["site"]
+        if event["phase"]!="return" or i>=len(sites) or i not in a:continue
+        kind=sites[i].get("return_type")
+        av,bv=a[i]["eax"],event["eax"]
+        if kind=="HRESULT" and not av&0x80000000 and bv&0x80000000:
+            results.append({"site":i,"label":sites[i].get("label",""),"control_eax":av,"candidate_eax":bv,"sequence":event["sequence"],"kind":"new_hresult_failure"})
+        elif kind=="pointer" and av and not bv:
+            results.append({"site":i,"label":sites[i].get("label",""),"control_eax":av,"candidate_eax":bv,"sequence":event["sequence"],"kind":"new_null_pointer"})
+    return {"differences":results,"first_observed_failure":results[0] if results else None,
+            "control_records":len(control["events"]),"candidate_records":len(candidate["events"]),
+            "identity_verified":False,"note":"First observed typed return difference, not necessarily ultimate cause."}
