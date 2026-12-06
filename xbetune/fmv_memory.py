@@ -108,7 +108,7 @@ def trace_requests(trace,sites):
     sites must be the local exact diagnostic manifest, not inferred from EAX.
     """
     if not isinstance(sites,(list,tuple)) or not 1<=len(sites)<=19:raise ValueError("Invalid local site descriptors")
-    entries={};rows=[]
+    entries={};rows=[];live={};ambiguous=set()
     for e in trace["events"]:
         i=e["site"]
         if not 0<=i<len(sites):continue
@@ -131,9 +131,22 @@ def trace_requests(trace,sites):
             ptr=e.get("eax")
             if type(ptr)!=int or not 0<=ptr<=0xffffffff:continue
             row.update(requested_bytes=value,returned_nonnull=bool(ptr))
-        else:row["release_call_returned"]=True
+            flags_index=s.get("flags_argument")
+            flags=args[flags_index] if type(flags_index)==int and 0<=flags_index<len(args) else None
+            if ptr and type(flags)==int:
+                if ptr in live:ambiguous.add(ptr)
+                else:live[ptr]=(i,value,flags)
+        else:
+            row["release_call_returned"]=True
+            flags_index=s.get("flags_argument")
+            flags=args[flags_index] if type(flags_index)==int and 0<=flags_index<len(args) else None
+            prior=live.get(value)
+            if prior and value not in ambiguous and type(flags)==int and prior[2]==flags:
+                row.update(matched_first_allocation_site=prior[0],matched_requested_bytes=prior[1])
+                del live[value]
         rows.append(row)
     return {"observations":rows,"allocation_request_count":sum(v["kind"]=="allocation" for v in rows),
+            "matched_first_release_count":sum("matched_first_allocation_site" in v for v in rows),
             "physical_bytes_verified":False,"lifetime_complete":False,
             "note":"First persisted call-site observations only. Not a live-byte sum; allocator overhead, reuse and later calls are unknown."}
 
