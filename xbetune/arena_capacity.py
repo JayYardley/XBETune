@@ -40,9 +40,6 @@ def scan(x,res):
     funcs=getattr(res,"funcs",{})
     branches=getattr(res,"branch_destinations",set())
     budget=MAX_BYTES;truncated=False;found=[];decoded=[]
-    cache=getattr(res,"_arena_capacity_cache",None)
-    identity=(x.sha256(),MAX_BYTES,LIMIT) if hasattr(x,"sha256") else None
-    if identity is not None and cache and cache[0]==identity:return cache[1]
     ordered=sorted(funcs.values(),key=lambda f:(not any(o in ALLOC for _,o,_ in getattr(f,"kernel_calls",())),f.va))
     for f in ordered:
         if budget<=0:truncated=True;break
@@ -98,7 +95,6 @@ def scan(x,res):
         for slot in (a.base,a.cursor,a.end):owners[slot]=owners.get(slot,0)+1
     result=([Arena(a.call,a.base,a.cursor,a.end,a.capacity,tuple(bumps[a.call]),
                   any(owners[s]>1 for s in (a.base,a.cursor,a.end))) for a in found],truncated)
-    if identity is not None:res._arena_capacity_cache=(identity,result)
     return result
 
 def summary(x,res):

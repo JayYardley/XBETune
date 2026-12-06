@@ -822,9 +822,22 @@ class AutomaticWindow(W.QMainWindow):
     def open_current_files(self):
         if self.busy() or not self.session or self.session.get("phase")!="test":return
         try:
-            P.current_manifest(self.folder,self.session);P.validate_test_media(self.folder,self.session)
-            from .workflow_view import transfer_location
-            location=transfer_location(self.folder,self.session["current"])
+            c=self.session["current"]
+            if c.get("incremental") and not c.get("disc"):
+                from .incremental_output import replacement_payload
+                location,launch,ini=replacement_payload(self.folder,self.session)
+                dialog=W.QMessageBox(self)
+                dialog.setWindowTitle(tr("Manually transfer patch"))
+                dialog.setText(tr("Files are ready with their original replacement names."))
+                dialog.setInformativeText(tr("Close the game. Copy these files into the matching Xbox game folder, preserving subfolders. Back up existing files first if you want to restore them. You decide which files to replace; XBETune will not modify your Xbox during manual transfer.")+"\n\n"+tr("Launch after copying: ")+launch+"\n"+tr("Companion INI: ")+ini+"\n"+tr("Keep the supplied INI filename. For this static patch it records patch metadata; it is not a live configuration reader."))
+                dialog.setStandardButtons(W.QMessageBox.Open|W.QMessageBox.Cancel)
+                dialog.setDefaultButton(W.QMessageBox.Open)
+                if dialog.exec()!=W.QMessageBox.Open:return
+                self.status.setText(tr("Manual transfer files prepared. Launch ")+launch+tr(" after copying. Transfer not verified."))
+            else:
+                P.current_manifest(self.folder,self.session);P.validate_test_media(self.folder,self.session)
+                from .workflow_view import transfer_location
+                location=transfer_location(self.folder,c)
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(location)))
         except Exception as exc:self.error(str(exc))
 

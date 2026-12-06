@@ -787,7 +787,7 @@ def prepare_media(folder,s,media,out,meta,packer,progress,stopped):
                 dep=require_virtual(media,{c["configuration_path"].casefold():out},baseline_confirmed=baseline_confirmed)
             from .incremental_output import single
             c["incremental"]=single(directory,c,meta);c["media_pending"]=False
-            c["media_note"]="Only changed XBE and static companion INI. Transfer to the existing matching game folder and launch the named test XBE. Original files stay unchanged."+dependency_note(len(dep.get("preexisting_unresolved_paths",[])))
+            c["media_note"]="Patched XBE and static companion INI. Manual transfer provides original replacement filenames; copy into the matching game folder and launch its original entry XBE. Back up existing files before replacing if desired. PC source stays unchanged."+dependency_note(len(dep.get("preexisting_unresolved_paths",[])))
             if media is None:c["media_note"]+=" Original assets were not supplied; their availability is not verified."
             save(folder,s);return
         except Exception as exc:

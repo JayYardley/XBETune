@@ -98,3 +98,50 @@ def multi(directory,rows,cfg):
 def verify_multi(directory,rows,cfg,info):
     if info!=multi_manifest(rows,cfg):raise PatchError("Linked change manifest differs")
     return verify_tree(Path(directory)/DIR,info["files"])
+
+
+MANUAL_DIR="manual-transfer"
+
+def replacement_payload(folder,s):
+    """Create a verified, exact-name manual replacement payload.
+
+    The old side-by-side export is retained as an internal compatibility
+    artifact. Never modify a live game or the immutable test manifest here.
+    Include original members required to undo previous multi-XBE trials.
+    """
+    from . import auto_pipeline as A
+    from .multi_game import safe
+    out,meta=A.current_manifest(folder,s)
+    A.validate_test_media(folder,s)
+    c=s["current"];directory=Path(folder)/c["directory"]
+    info=c.get("incremental")
+    if not info:raise PatchError("No incremental replacement payload")
+    if info.get("kind")=="single":
+        cfg=c["configuration"];name=relative(info["source_entry"])
+        if len(name.parts)!=1 or name.suffix.casefold()!=".xbe":raise PatchError("Invalid original executable name")
+        entries=[(name.as_posix(),out,meta["patched_sha256"])]
+        launch=name.as_posix()
+    elif info.get("kind")=="linked":
+        cfg=meta["configuration"]
+        entries=[(v["path"],safe(directory/"game",v["path"]),v["patched_sha256"]) for v in meta["members"]]
+        launch=next(v[0] for v in entries if v[0].casefold()=="default.xbe")
+    else:raise PatchError("Unsupported incremental replacement")
+    static_config(directory,cfg)
+    entries.append((cfg["name"],directory/cfg["name"],cfg["sha256"]))
+    rows=[{"path":name,"sha256":sha} for name,_,sha in entries]
+    if len({v["path"].casefold() for v in rows})!=len(rows):raise PatchError("Replacement filename collision")
+    for name,src,sha in entries:
+        relative(name);checked_file(src,sha)
+    dest=directory/MANUAL_DIR
+    if dest.exists() or dest.is_symlink():
+        verify_tree(dest,rows)
+        return dest,launch,cfg["name"]
+    tmp=Path(tempfile.mkdtemp(prefix=".manual-transfer-",dir=directory))
+    try:
+        for name,src,sha in entries:
+            dst=tmp/relative(name);dst.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(src,dst)
+        verify_tree(tmp,rows);tmp.rename(dest)
+    finally:
+        if tmp.exists():shutil.rmtree(tmp)
+    return dest,launch,cfg["name"]

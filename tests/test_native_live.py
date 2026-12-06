@@ -40,24 +40,25 @@ def test_headless_sampler_reads_mock_kernel_at_passive_level():
     # stdcall MmQueryStatistics mock fills the exact 36-byte structure,
     # preserving the supplied Length. IRQL mock returns PASSIVE_LEVEL.
     clock=RAM+0x4000;query=RAM+0x4100;irql=RAM+0x4200
-    vm.mem_write(clock,b"\xb8"+struct.pack("<I",10000000)+b"\x31\xd2\xc3")
+    values=RAM+0x4300
+    vm.mem_write(values,struct.pack("<III",10000000,2345,0))
+    vm.mem_write(clock,b"\xa1"+struct.pack("<I",values)+b"\x31\xd2\xc3")
     code=bytearray(b"\x8b\x4c\x24\x04")
     for i,value in enumerate((36,16384,2345,100,200,300,400,500,600)):
-        code+=b"\xc7\x41"+bytes([i*4])+struct.pack("<I",value)
+        if i==2:code+=b"\xa1"+struct.pack("<I",values+4)+b"\x89\x41\x08"
+        else:code+=b"\xc7\x41"+bytes([i*4])+struct.pack("<I",value)
     code+=b"\x31\xc0\xc2\x04\x00"
-    vm.mem_write(query,bytes(code));vm.mem_write(irql,b"\x31\xc0\xc3")
+    vm.mem_write(query,bytes(code));vm.mem_write(irql,b"\xa1"+struct.pack("<I",values+8)+b"\xc3")
     assert call(RAM,clock,query,irql)==1
     d=L.decode_metrics(bytes(vm.mem_read(RAM,L.METRICS_BYTES)))
     assert d["memory_sample_valid"] and d["available_pages"]==2345 and d["cache_pages"]==300
     assert d["minimum_available_pages"]==2345
     # A second one-second sample sees fewer free pages.
-    vm.mem_write(clock+1,struct.pack("<I",20000000))
-    vm.mem_write(query+4+2*7+3,struct.pack("<I",1234))
+    vm.mem_write(values,struct.pack("<II",20000000,1234))
     assert call(RAM,clock,query,irql)==1
     d=L.decode_metrics(bytes(vm.mem_read(RAM,L.METRICS_BYTES)))
     assert d["minimum_available_pages"]==1234 and d["memory_samples"]==2
     # Elevated IRQL must not invoke the memory query.
-    vm.mem_write(irql,b"\xb8\x02\x00\x00\x00\xc3")
-    vm.mem_write(clock+1,struct.pack("<I",30000000))
+    vm.mem_write(values,struct.pack("<III",30000000,1234,2))
     assert call(RAM,clock,query,irql)==1
     assert not L.decode_metrics(bytes(vm.mem_read(RAM,L.METRICS_BYTES)))["memory_sample_valid"]
