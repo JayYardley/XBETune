@@ -82,13 +82,24 @@ def telemetry_imports(parent,analysis):
     if analysis is None or analysis.xbe.sha256()!=parent.sha256():raise PatchError("Telemetry import extension requires exact completed analysis")
     start,count=thunk_end(parent);n=4*(len(missing)+1)
     sec=parent.section_of_va(start)
-    if not sec or not sec.flags&2 or sec.executable or parent.section_of_va(start+n-1)!=sec:
-        raise PatchError("Telemetry thunk tail is not in one preloaded data section")
-    end=sec.vaddr+min(sec.vsize,sec.raw_size)
-    if end-start>1024*1024:raise PatchError("Unbounded thunk tail review")
-    raw=parent.read_va(start,end-start)
-    if not raw or len(raw)<n or any(raw):raise PatchError("No isolated zero-filled kernel thunk tail")
+    if not sec or not sec.flags&2 or parent.section_of_va(start+n-1)!=sec or parent.section_of_va(parent.thunk_addr)!=sec:
+        raise PatchError("Telemetry thunk tail is not in one preloaded section")
+    # A mixed-permission .rdata section may legitimately start with the
+    # loader's thunk array. Permit only this narrow shape, not arbitrary
+    # executable padding. Existing thunk addresses must remain intact.
+    if sec.executable and (sec.name.casefold()!=".rdata" or parent.thunk_addr!=sec.vaddr):
+        raise PatchError("Executable-marked thunk section has ambiguous layout")
+    end=start+n
+    raw=parent.read_va(start,n)
+    if raw!=bytes(n):raise PatchError("Insufficient contiguous zero-filled thunk padding")
     if any(start<=va<end for va in analysis.xrefs) or any(start<=va<end for va in analysis.branch_destinations):raise PatchError("Kernel thunk tail has consumers")
+    # Reject even undecoded literal references into the proposed words.
+    # This does not prove absence of computed references; hardware testing
+    # remains mandatory. Preserve all following nonzero data.
+    image=bytes(parent.data)
+    for va in range(start,end):
+        if struct.pack("<I",va) in image:raise PatchError("Literal reference into proposed thunk extension")
+    if any(start<f.va+f.size and f.va<end for f in analysis.funcs.values()):raise PatchError("Thunk extension overlaps a decoded function")
     effective=extend_imports(parent,analysis,TELEMETRY_ORDINALS,reviewed=True)
     return effective,[Recipe("native-telemetry-imports","Append missing telemetry ordinals; original slots retained",start,bytes(n),effective.read_va(start,n),category="diagnostics")]
 

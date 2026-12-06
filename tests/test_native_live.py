@@ -62,3 +62,23 @@ def test_headless_sampler_reads_mock_kernel_at_passive_level():
     vm.mem_write(values,struct.pack("<III",30000000,1234,2))
     assert call(RAM,clock,query,irql)==1
     assert not L.decode_metrics(bytes(vm.mem_read(RAM,L.METRICS_BYTES)))["memory_sample_valid"]
+
+
+def test_telemetry_imports_use_bounded_mixed_section_gap():
+    from types import SimpleNamespace
+    from xbetune.xbe import Xbe
+    from xbetune.patch import PatchError
+    from tests.synth import build,RDATA
+    import pytest
+    raw=bytearray(build())
+    struct.pack_into("<I",raw,0x280+56,6)
+    # Existing statistics ordinal, two missing imports, new terminator.
+    struct.pack_into("<5I",raw,0x2000,0x80000003,0x800000b5,0,0,0)
+    struct.pack_into("<I",raw,0x2014,0x12345678)
+    x=Xbe(raw);analysis=SimpleNamespace(xbe=x,xrefs={},branch_destinations=set(),funcs={})
+    y,recipes=L.telemetry_imports(x,analysis)
+    assert len(recipes)==1 and len(recipes[0].new)==12
+    assert y.kernel_imports=={**x.kernel_imports,RDATA+8:125,RDATA+12:103}
+    assert y.read_va(RDATA+20,4)==x.read_va(RDATA+20,4)
+    analysis.xrefs[RDATA+12]=[0x11000]
+    with pytest.raises(PatchError):L.telemetry_imports(x,analysis)

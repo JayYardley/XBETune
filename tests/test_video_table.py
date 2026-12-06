@@ -31,3 +31,22 @@ def test_observed_mode_is_not_proof_of_table_selection():
     assert report["observations"][0]["matching_rows"]==1
     assert not report["native_raster_verified"]
     assert not report["tables"][0]["active_row_verified"]
+
+
+def test_packed_selector_table_in_executable_library_section():
+    from tests.synth import TEXT
+    raw=bytearray(build())
+    # Synthetic records, not game data. Real layouts can contain other
+    # mode identifiers and repeated rows between known anchors.
+    start=0x1d00
+    modes=[(640,480,0xc0060601),(800,600,0xc0030303),(640,480,0x88070701),(640,240,0x0801010d),(720,480,0x88080801),(1280,720,0x880b0a02),(1920,540,0x880e0c03),(640,288,0x48050516)]
+    for i,(w,h,mode) in enumerate(modes):
+        struct.pack_into("<III",raw,start+i*12,0x00400104+i*0x10000,w|(h<<16),mode)
+    struct.pack_into("<III",raw,start+len(modes)*12,0xffffffff,0,0)
+    res=SimpleNamespace(stats={},xrefs={},findings=[])
+    scan=V.inventory(Xbe(raw),res);res.stats["packed_video_tables"]=scan
+    table=next(t for t in scan["tables"] if t.get("layout")=="selector_packed_dimensions_av")
+    assert table["section_executable"] and table["terminated"]
+    assert table["start_va"]==TEXT+0xd00 and len(table["rows"])==8
+    assert table["end_va"]==TEXT+0xd00+9*12 and table["has_720p"]
+    assert V.protected_edits(res,[SimpleNamespace(va=table["end_va"]-4,new=b"1234")])

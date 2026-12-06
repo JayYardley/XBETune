@@ -5,6 +5,7 @@ Known mode identifiers are cross-checked against the public nxdk HAL
 not the proprietary SDK's four complete table layouts. No mode forcing.
 """
 import numpy as np
+import struct
 
 # Mode word -> dimensions, output family (not a complete selector contract).
 WORDS={
@@ -22,17 +23,62 @@ MAX_WORDS=32768
 MAX_TABLES=128
 MAX_ROWS=4096
 
+# Some SDKs pack dimensions into one DWORD and embed records in an
+# executable-marked library section. Do not assume that section flags
+# distinguish code from tables. Identify the complete terminated run.
+PACKED_DIMS={(640,240),(640,288),(640,480),(640,576),(720,240),(720,288),(720,480),(720,576),(800,600),(1024,768),(1280,720),(1920,540),(1920,1080)}
+MODE_FAMILIES={0x04,0x08,0x14,0x18,0x20,0x30,0x44,0x48,0x54,0x58,0x60,0x70,0x88,0xc0}
+
+def packed_records(a,hits,sec,res):
+    n=len(a);claimed=set();out=[]
+    def row(i):
+        if i<0 or i+2>=n:return None
+        selector,wh,mode=map(int,a[i:i+3])
+        w,h=wh&0xffff,wh>>16
+        if (w,h) not in PACKED_DIMS or selector&255 not in (0,1,2,3,4,5) or (selector>>8)&255 not in (0,1,2,3,4,5) or mode>>24 not in MODE_FAMILIES or not mode&0xffffff:return None
+        return {"selector_va":sec.vaddr+i*4,"selector":selector,"dimensions_va":sec.vaddr+(i+1)*4,"mode_va":sec.vaddr+(i+2)*4,"mode":mode,"width":w,"height":h,"output":"720p" if mode==0x880b0a02 and (w,h)==(1280,720) else "other"}
+    for j in hits:
+        i=int(j)-2
+        if i in claimed:continue
+        anchor=row(i)
+        if not anchor:continue
+        known=WORDS.get(anchor["mode"])
+        if not known or (anchor["width"],anchor["height"])!=known[:2]:continue
+        lo=i
+        while i-lo<3*MAX_ROWS and row(lo-3):lo-=3
+        hi=lo;rows=[]
+        while len(rows)<MAX_ROWS and (r:=row(hi)):
+            rows.append(r);hi+=3
+        claimed.update(range(lo,hi,3))
+        if len(rows)<8:continue
+        if len({r["mode"] for r in rows if r["mode"] in WORDS and (r["width"],r["height"])==WORDS[r["mode"]][:2]})<4:continue
+        terminated=hi+2<n and tuple(map(int,a[hi:hi+3]))==(0xffffffff,0,0)
+        start=sec.vaddr+lo*4;end=sec.vaddr+(hi+3 if terminated else hi)*4
+        refs=getattr(res,"xrefs",{})
+        referenced=sorted(set(refs.get(start,()))|set(refs.get(start+4,()))|set(refs.get(start+8,())))
+        # A complete sentinel-terminated structure or decoded base reference
+        # is required; an incidental short sequence is not enough.
+        if not terminated and not referenced:continue
+        out.append({"start_va":start,"end_va":end,"stride_bytes":12,"layout":"selector_packed_dimensions_av","terminated":terminated,"section":sec.name,"section_executable":sec.executable,"rows":rows,"references":referenced[:128],"has_720p":any(r["output"]=="720p" for r in rows),"active_row_verified":False})
+    return out
+
 def inventory(x,res,stopped=lambda:None):
     tables=[];loose=0;truncated=False;words=np.array(list(WORDS),dtype=np.uint32)
     for sec in getattr(x,"sections",()):
         stopped()
-        if sec.executable:continue
         blob=x.section_bytes(sec)[:min(sec.vsize,sec.raw_size)]
         n=len(blob)//4
         if n<3:continue
         a=np.frombuffer(blob[:n*4],dtype="<u4")
         hits=np.flatnonzero(np.isin(a,words))
         if len(hits)>MAX_WORDS:truncated=True;hits=hits[:MAX_WORDS]
+        packed=packed_records(a,hits,sec,res)
+        for table in packed:
+            if len(tables)>=MAX_TABLES:truncated=True;break
+            if not any(table["start_va"]<t["end_va"] and t["start_va"]<table["end_va"] for t in tables):tables.append(table)
+        packed_words={r["mode_va"] for table in packed for r in table["rows"]}
+        if sec.executable:
+            loose+=sum(sec.vaddr+int(j)*4 not in packed_words for j in hits);continue
         candidates=[]
         # Identify repeated records with a mode word and adjacent dimensions,
         # allowing fields between the mode word and the width/height pair.
@@ -56,7 +102,7 @@ def inventory(x,res,stopped=lambda:None):
                     if len(candidates)>=MAX_TABLES*8:truncated=True;break
                 if len(candidates)>=MAX_TABLES*8:break
             if len(candidates)>=MAX_TABLES*8:break
-        covered=set()
+        covered=set(packed_words)
         for start,end,stride,rows in sorted(candidates,key=lambda v:(-len(v[3]),v[0],v[2])):
             if any(start<t["end_va"] and t["start_va"]<end for t in tables):continue
             if len(tables)>=MAX_TABLES:truncated=True;break
@@ -65,7 +111,7 @@ def inventory(x,res,stopped=lambda:None):
             tables.append({"start_va":start,"end_va":end,"stride_bytes":stride*4,"rows":rows,"references":referenced[:128],"has_720p":any(v["output"]=="720p" for v in rows),"active_row_verified":False})
             covered.update(v["mode_va"] for v in rows)
         loose+=sum(sec.vaddr+int(j)*4 not in covered for j in hits)
-    return {"schema":"xbetune-packed-video-tables-v1","tables":tables,"unclassified_mode_word_hits":loose,"truncated":truncated,"scope":"public mode-word subset; table layout, selector and active row unverified"}
+    return {"schema":"xbetune-packed-video-tables-v2","tables":tables,"unclassified_mode_word_hits":loose,"truncated":truncated,"scope":"public mode-word anchors and packed record shape; selector semantics and active row unverified"}
 
 def tables(res):
     return (getattr(res,"stats",{}).get("packed_video_tables") or {}).get("tables",[])
@@ -100,4 +146,4 @@ def report(res,s):
         for v in requests:
             if isinstance(v,dict) and type(v.get("mode"))==int:
                 mode=v["mode"];obs.append({"mode":mode,"known":WORDS.get(mode),"pitch":v.get("pitch"),"matching_rows":sum(r["mode"]==mode for t in ts for r in t["rows"])})
-    return {"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]})} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}
+    return {"packed_table_count":len(ts),"tables":[{**{k:v for k,v in t.items() if k!="rows"},"row_count":len(t["rows"]),"mode_words":sorted({r["mode"] for r in t["rows"]}),"hd_rows":[{k:r[k] for k in ("selector_va","selector","dimensions_va","mode_va","mode","width","height") if k in r} for r in t["rows"] if r.get("output")=="720p"][:32]} for t in ts],"unclassified_mode_word_hits":scan.get("unclassified_mode_word_hits",0),"truncated":scan.get("truncated",False),"observations":obs,"native_raster_verified":False}

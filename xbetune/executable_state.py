@@ -67,6 +67,8 @@ def describe(x,res):
         # Retain each bounded, independently recognised lead and its location.
         from .game_scope import role_evidence
         summary["executable_role"]=role_evidence(x,res)
+        from .video_table import report as mode_report
+        summary["video_mode_investigation"]=mode_report(res,{})
         from .cpu_compat import frequency_helpers
         summary["frequency_helpers"]=frequency_helpers(x,res)
         summary["symbol_checkpoint"]=dict(getattr(res,"stats",{}).get("symbol_checkpoint",{"status":"unknown","symbols":0}))

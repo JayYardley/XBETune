@@ -185,6 +185,7 @@ def prepare(path,root,*,helper=None,progress=lambda t:None,stopped=lambda:False,
                     effective=parent;report["telemetry_import_blocker"]=str(exc)
                 trial,code,hooks=L.session(parent,cave,state,calls,metrics_only=True,analysis=r,add_imports=extended)
                 slots=L.slots(effective)
+                report["telemetry_imports"]={"original_ordinals":[o for o in L.TELEMETRY_ORDINALS if o in parent.kernel_imports.values()],"effective_ordinals":[o for o in L.TELEMETRY_ORDINALS if o in effective.kernel_imports.values()],"extension_experimental":extended,"hardware_verified":False}
                 export(trial,code,"native-selftest-metrics.xbe",calls[0],"memory_timing_observation",present_calls=calls,
                        metrics_state_bytes=L.METRICS_BYTES,added_imports=extended,clock_import_present=slots[0] is not None,
                        memory_imports_present=all(v is not None for v in slots[1:]))
