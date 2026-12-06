@@ -117,7 +117,8 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
     except (PatchError,ValueError,AttributeError,KeyError,TypeError,RuntimeError) as exc:
         rows=[];m["optimization_blocker"]=str(exc)[:240]
     m["optimization_candidate_count"]=len(rows)
-    for row in eligible(rows,tried,R.plan_hash):
+    from .memory_trial_policy import effective_trials
+    for row in eligible(rows,effective_trials(m,s.get("history",[]),s.get("qualification_results",[])),R.plan_hash):
         exp=row["experiment"];key=R.plan_hash(exp.recipes)
         if any(t["plan_sha256"]==key for t in tried):continue
         if stopped():return False
@@ -145,7 +146,7 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
         except (PatchError,C.ConfigError,ValueError,OSError) as exc:
             shutil.rmtree(directory,ignore_errors=True);m["optimization_blocker"]=str(exc)[:240];continue
         s["current"]={"directory":directory.name,"key":PREFIX+key,"sha256":sha,"title":exp.title,"author":"XBETune","disc":"",
-            "media_pending":bool(media),"media_note":"Original-resolution memory-only test; no overlay or HD edits. If you can see free RAM, note intro FMV minimum, main menu, gameplay and after the video separately. Whole-MiB display readings cannot resolve sub-MiB savings.",
+            "media_pending":bool(media),"media_note":"Original-resolution memory-only test; no overlay or HD edits. Complete a sequence/level transition, not just menu and gameplay; report unavailable stages as untested. If you can see free RAM, note intro FMV minimum, main menu, gameplay, transitions and after the video separately. Whole-MiB display readings cannot resolve sub-MiB savings.",
             "configuration":cfg,"configuration_path":path}
         s["phase"]="test";m["optimization_status"]="awaiting_original_mode_test";s["development_revision"]=A.DEVELOPMENT_REVISION
         A.save(folder,s)

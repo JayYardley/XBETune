@@ -1,2 +1,2 @@
 """Lightweight release identity shared by all three applications."""
-DEVELOPMENT_REVISION=210
+DEVELOPMENT_REVISION=211

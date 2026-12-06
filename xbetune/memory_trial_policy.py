@@ -30,7 +30,8 @@ def eligible(rows,tried,plan_hash):
     records and other graphics settings keep one-working-family semantics.
     """
     done={t.get("plan_sha256") for t in tried}
-    good={t.get("family") for t in tried if t.get("outcome")=="works" and t.get("family")}
+    retained=retained_working(tried)
+    good={t.get("family") for t in retained if t.get("family")}
     failed={t.get("family") for t in tried if t.get("outcome")!="works" and t.get("family")}
     def admissible(r):
         if plan_hash(r["experiment"].recipes) in done:return False
@@ -42,7 +43,7 @@ def eligible(rows,tried,plan_hash):
         # Do not guess the numeric ordering of old reports.
         if any(type(t.get("capacity_cut_bytes"))!=int or t["capacity_cut_bytes"]<MIN_CUT for t in history):
             return family not in good
-        working=max((t["capacity_cut_bytes"] for t in history if t.get("outcome")=="works"),default=0)
+        working=max((t["capacity_cut_bytes"] for t in retained if t.get("family")==family),default=0)
         bad=min((t["capacity_cut_bytes"] for t in history if t.get("outcome")!="works"),default=2**31)
         return working<cut<bad
     pending=[r for r in rows if admissible(r)]
@@ -57,5 +58,35 @@ def eligible(rows,tried,plan_hash):
     return sorted(pending,key=priority)
 
 def terminal(tried):
-    if any(t.get("outcome")=="works" for t in tried):return "tested_working"
+    if retained_working(tried):return "tested_working"
     return "trials_exhausted" if tried else "no_supported_optimization"
+
+def effective_trials(memory,history=(),qualification=()):
+    """Conservatively revoke earlier working original-mode exact builds.
+    
+    An HD failure alone must NOT condemn its embedded heap group. Only a
+    failed re-test of the exact standalone patched SHA can revoke it here.
+    No cross-title or cross-configuration inference; callers supply one
+    session's history. No changes to underlying historical records.
+    """
+    failed={"freeze","crash","black_screen"}
+    rejected={r.get("sha256") for r in (*history,*qualification)
+              if r.get("outcome") in failed and isinstance(r.get("sha256"),str)
+              and len(r["sha256"])==64}
+    return [{**t,"outcome":"freeze","revoked_by_exact_retest":True}
+            if t.get("outcome")=="works" and t.get("patched_sha256") in rejected
+            else t for t in memory.get("optimization_trials",[])]
+
+def retained_working(tried):
+    """A known failed measured cut bounds the family even if a previous
+    partial test marked that cut (or a larger cut) as working."""
+    bad_hashes={t.get("plan_sha256") for t in tried if t.get("outcome")!="works"}
+    bounds={}
+    for t in tried:
+        family=t.get("family");cut=t.get("capacity_cut_bytes")
+        if family and type(cut)==int and cut>=MIN_CUT and t.get("outcome")!="works":
+            bounds[family]=min(cut,bounds.get(family,cut))
+    return [t for t in tried if t.get("outcome")=="works"
+            and t.get("plan_sha256") not in bad_hashes
+            and not (t.get("family") in bounds and type(t.get("capacity_cut_bytes"))==int
+                     and t["capacity_cut_bytes"]>=bounds[t["family"]])]

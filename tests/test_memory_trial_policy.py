@@ -38,3 +38,18 @@ def test_root_pool_budget_is_bounded_and_independent():
     assert budget({})==4
     assert budget({"runtime_tagged_pool_trial_count":3})==8
     assert budget({"runtime_tagged_pool_trial_count":3,"optimization_generation_start":9})==12
+
+def test_later_exact_failure_revokes_working_capacity_and_larger_cuts():
+    from xbetune.memory_trial_policy import effective_trials,retained_working
+    m=1024*1024
+    trials=[{"family":"P","capacity_cut_bytes":n*m,"plan_sha256":str(n),"patched_sha256":str(n)*64,"outcome":"works"} for n in (2,4,6,7)]
+    history=[{"sha256":"6"*64,"outcome":"freeze"},{"sha256":"f"*64,"outcome":"crash"}]
+    effective=effective_trials({"optimization_trials":trials},history)
+    assert trials[2]["outcome"]=="works"
+    assert effective[2]["revoked_by_exact_retest"]
+    assert [v["capacity_cut_bytes"] for v in retained_working(effective)]==[2*m,4*m]
+    assert effective_trials({"optimization_trials":trials},[{"sha256":"a"*64,"outcome":"crash"}])==trials
+
+def test_conflicting_working_and_failed_plan_not_retained():
+    from xbetune.memory_trial_policy import retained_working
+    assert retained_working([{"plan_sha256":"a","outcome":"works"},{"plan_sha256":"a","outcome":"freeze"}])==[]

@@ -53,3 +53,11 @@ def test_failure_snapshots_separate_pool_and_kernel_pages():
     bad=row(1,1,0,[8192,1,0,0,0,512])
     out=failure_snapshots(a+bad,variant=9,sites=["device_return","pool_failure","allocator_null"])
     assert out["observations"][1]["pool_internal_free_bytes"] is None
+
+def test_near_capacity_with_system_pages_does_not_prove_fragmentation():
+    from xbetune.offline_trace import failure_snapshots
+    raw=struct.pack("<15I",MAGIC,8,0,0,1,1,1,0,16440,4,25165824,23340,25142360,2379,0)
+    row=failure_snapshots(raw+struct.pack("<I",checksum(raw)),variant=8,sites=["pool_failure"])["observations"][0]
+    assert row["near_capacity_at_failure"] and row["pool_failure_with_system_headroom"]
+    assert row["remaining_aggregate_covers_request"] and not row["request_exceeds_reported_pool_free"]
+    assert row["sampled_available_bytes"]==2379*4096

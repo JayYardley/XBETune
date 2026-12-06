@@ -96,6 +96,13 @@ def failure_snapshots(raw,*,variant,sites):
                          pool_peak_accounted_bytes=peak if valid else None,
                          pool_fields_plausible=valid,
                          request_exceeds_reported_pool_free=bool(valid and args[0]>free))
+                if valid:
+                    r["pool_peak_utilization_ppm"]=peak*1000000//cap
+                    r["pool_internal_free_fraction_ppm"]=free*1000000//cap
+                    r["near_capacity_at_failure"]=free*100<=cap or (cap-peak)*100<=cap
+                    r["pool_failure_with_system_headroom"]=bool(pages!=0xffffffff and pages*4096>=max(1024*1024,args[0]))
+                    r["remaining_aggregate_covers_request"]=free>=args[0]
+                    r["interpretation"]="Pool allocation rejected; aggregate free space is not largest allocatable block. Fragmentation, overhead or allocation constraints remain possible."
             else:r["caller_return_va"]=args[2]
         observations.append(r)
     return {"variant":variant,"observations":observations,

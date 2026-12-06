@@ -190,7 +190,8 @@ def candidates(x,res,s):
         # session authorizes a larger step. No title-specific working sizes.
         from .reports import plan_hash
         working=0;retained=set()
-        for t in (s.get("memory_preparation") or {}).get("optimization_trials",[]):
+        from .memory_trial_policy import effective_trials,retained_working
+        for t in retained_working(effective_trials(s.get("memory_preparation") or {},s.get("history",[]),s.get("qualification_results",[]))):
             cut=t.get("capacity_cut_bytes")
             if t.get("outcome")!="works" or type(cut)!=int or cut%PAGE or not 256*1024<=cut<=expanded_limit(cap,peak,free):continue
             old=recipe(x,d,cap-cut)
@@ -237,7 +238,8 @@ def split(x,res,experiment):
 def compose(x,res,s,hd):
     from .reports import plan_hash
     from .test_lab import preflight
-    good={v.get("plan_sha256") for v in (s.get("memory_preparation") or {}).get("optimization_trials",[]) if v.get("outcome")=="works"}
+    from .memory_trial_policy import effective_trials,retained_working
+    good={v.get("plan_sha256") for v in retained_working(effective_trials(s.get("memory_preparation") or {},s.get("history",[]),s.get("qualification_results",[])))}
     if not good:return []
     out=[]
     # Retain the largest successful candidate per exact original writer;
