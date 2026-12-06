@@ -585,6 +585,11 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         if not target_record["analysis"]:
             target_record["analysis"]=E.describe(xbe,None);E.save(folder,target_record)
         from . import memory_preparation as M
+        if M.revisit(s) and s.get("memory_revisit_revision")!=M.MEMORY_SCAN_REVISION:
+            s["memory_revisit_revision"]=M.MEMORY_SCAN_REVISION
+            from .native_continuation import refresh_partial_suite
+            refresh_partial_suite(s)
+            save(folder,s)
         if M.awaiting(s):return s,analysis
         if M.due(s):
             progress("Checking heaps, arena capacities and allocation lifetimes before 720p…")

@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=186
+MEMORY_SCAN_REVISION=187
 
 def supported(s):
     h=s.get("hardware",{})
@@ -16,7 +16,17 @@ def supported(s):
             and any(r.get("key")=="baseline" and r.get("outcome")=="works" for r in s.get("history",[])))
 
 def first_hd(s):
-    return supported(s) and not any(r.get("key")!="baseline" for r in s.get("history",[]))
+    return supported(s) and (not any(r.get("key")!="baseline" for r in s.get("history",[])) or revisit(s))
+
+def revisit(s):
+    # Re-enter original-mode recovery on an upgraded failed HD session;
+    # preserve failed plan hashes, never restart an already working HD path.
+    m=s.get("memory_preparation") or {}
+    rows=[r for r in s.get("history",[]) if r.get("key")!="baseline"]
+    return bool(rows and s.get("hardware",{}).get("ram_mb")==64 and m and
+                not m.get("heap_recovery_verified") and not m.get("optimization_trials") and
+                all(r.get("outcome") not in (None,"works") for r in rows) and
+                (s.get("memory_revisit_revision")==MEMORY_SCAN_REVISION or m.get("memory_scan_revision",0)<MEMORY_SCAN_REVISION))
 
 def due(s):
     from .qualification import requested
@@ -32,13 +42,13 @@ def awaiting(s):
             and m.get("status")=="awaiting_measurement")
 
 def scan(x,res,s):
-    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace
+    from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool
     out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
          "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
          "observed_reclaimed_bytes":None,"nominal_color_depth_increase_bytes":(1280*720-640*480)*8,
          "note":"No supported heap reduction established; no physical RAM recovered yet."}
     errors=[]
-    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary)):
+    for name,fn in (("heap_inventory",heap_inventory.summary),("arena_capacity",arena_capacity.summary),("allocation_inventory",allocation_inventory.summary),("tagged_pool_inventory",tagged_pool.summary)):
         try:out[name]=fn(x,res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(name+": "+str(exc)[:160])
     try:choices=recovery_workspace.ranked_arena_choices(x,res,out["ram_mib"],include_expanded=True)
@@ -82,7 +92,7 @@ def scan(x,res,s):
     from .native_continuation import emulated_observations
     emulated=[]
     for emulator in emulated_observations(s):
-        entry={k:emulator[k] for k in ("kind","source_sha256","patched_sha256","original_game_sha256","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","last_entered_request","scanout_observed","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile","sample_window_complete","sample_count","run_seconds","navigation","runtime_fault_observed","arena_call_va","capacity_bytes","peak_observed_bytes","writer_store_vas","writer_observations","observed_writers","writer_count","fault_flags","render_targets","surface_sites","runtime_viewports","surface_event_count","allocation_lifetime_ledgers","surface_graph_stable_samples","surface_graph_ambiguities") if k in emulator}
+        entry={k:emulator[k] for k in ("kind","source_sha256","patched_sha256","original_game_sha256","allocation_sites","observed_site_count","display_mode_observations","last_completed_request","last_entered_request","scanout_observed","memory_sample_valid","total_physical_pages","available_pages","minimum_available_pages","ram_profile_mib","presentation_calls_per_second","sample_scope","firmware_profile","sample_window_complete","sample_count","run_seconds","navigation","runtime_fault_observed","arena_call_va","capacity_bytes","peak_observed_bytes","writer_store_vas","writer_observations","observed_writers","writer_count","fault_flags","render_targets","surface_sites","runtime_viewports","surface_event_count","allocation_lifetime_ledgers","tagged_pool_observations","surface_graph_stable_samples","surface_graph_ambiguities") if k in emulator}
         entry.update(physical_hardware_verified=False,reclaimed_bytes_verified=False)
         if entry.get("memory_sample_valid") is True:
             total,free,minimum=(entry.get(k) for k in ("total_physical_pages","available_pages","minimum_available_pages"))

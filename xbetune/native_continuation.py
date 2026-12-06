@@ -8,7 +8,7 @@ from .session_log import read_json,append
 from .reports import hashval
 
 ORDER=("unified_observation","memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=186
+SUITE_REVISION=187
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -24,7 +24,8 @@ def diagnostic_supported(s):
 def pending(folder,s,*,automatic=False):
     if not folder or s.get("phase")!="prepare" or not diagnostic_supported(s):return None
     if s.get("baseline_overlay_result",{}).get("outcome")!="not_qualified" and not s.get("headless_diagnostic_prepared"):return None
-    if any(h.get("key")!="baseline" for h in s.get("history",[])):return None
+    from .memory_preparation import revisit
+    if any(h.get("key")!="baseline" for h in s.get("history",[])) and not revisit(s):return None
     state=s.get("native_continuation") or {}
     if state.get("skipped") or state.get("completed"):return None
     name=(s.get("last_native_overlay_diagnostic") or {}).get("directory","")
@@ -292,7 +293,7 @@ def refresh_partial_suite(s):
     """Rebuild probes once after upgrade; retain previous observations."""
     state=s.get("native_continuation") or {}
     if state.get("skipped") or state.get("observations") or state.get("suite_revision",0)>=SUITE_REVISION:return False
-    if state.get("suite_status") not in ("partial","no_observations","sampled","interrupted") or any(h.get("key")!="baseline" for h in s.get("history",[])):return False
+    if state.get("suite_status") not in ("partial","no_observations","sampled","interrupted") or (any(h.get("key")!="baseline" for h in s.get("history",[])) and not __import__("xbetune.memory_preparation",fromlist=["revisit"]).revisit(s)):return False
     old=s.pop("native_continuation",{})
     s["previous_native_continuation"]={k:old[k] for k in ("suite_status","emulator_trials","emulator_result") if k in old}
     for key in ("last_native_overlay_diagnostic","headless_diagnostic_prepared","headless_diagnostic_attempted","headless_diagnostic_blocker"):s.pop(key,None)

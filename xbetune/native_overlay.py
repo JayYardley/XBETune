@@ -312,9 +312,12 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         return rebase_analysis(Analyzer(original,learn=False,cancel=stopped).run(),original,parent)
     from . import native_bootstrap as B
     kind=m.get("kind")
+    pool_specs=[]
     if kind=="unified_observation":
-        from . import unified_diagnostics as U
-        session,code,hooks,parts,_=U.build(parent,original_analysis())
+        from . import unified_diagnostics as U,tagged_pool as TP
+        analysis=original_analysis()
+        session,code,hooks,parts,_=U.build(parent,analysis)
+        pool_specs=TP.discover(parent,analysis)
         if m.get("components")!=parts or call!=hooks[0][0]:raise DebugError("Unified component identity differs")
         hook=None
     elif kind=="loader_entry":
@@ -382,7 +385,9 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         session=checked_session(parent,recs)
     else:raise DebugError("Unknown native qualification kind")
     if len(code)!=m.get("code_bytes") or len(code)>pair[0].raw_size or session.xbe.sha256()!=candidate.sha256():raise DebugError("Native candidate reconstruction differs")
+    pool_cache=[];pool_last=0.0
     def sample(monitor,*,stopped=lambda:False):
+        nonlocal pool_cache,pool_last
         running=monitor.running_image()
         # Deployment can rename the candidate to default.xbe. Compare bytes
         # rather than requiring the local descriptive filename.
@@ -398,6 +403,15 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         verify()
         if kind=="unified_observation":
             result=U.decode(parent,parts,read,coherent=getattr(monitor,"coherent_read",None))
+            if pool_specs:
+                import time
+                now=time.monotonic()
+                if now-pool_last>=5 and not stopped():
+                    pool_last=now
+                    from . import tagged_pool as TP
+                    observed=TP.capture(read,pool_specs)
+                    if observed:pool_cache=observed
+                result["tagged_pool_observations"]=pool_cache
             verify()
             return {"schema":"xbetune-native-overlay-observation-v1","utc":datetime.now(timezone.utc).isoformat(),"kind":kind,"source_sha256":m["source_sha256"],"patched_sha256":candidate.sha256(),"running_disk_identity_verified":True,"live_hook_and_payload_verified":True,**result}
         if kind=="allocation_lifetime_observation":
