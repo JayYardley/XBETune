@@ -243,6 +243,7 @@ class AutomaticWindow(W.QMainWindow):
         menu.addSeparator()
         from .xemu_firmware_ui import configure_firmware
         menu.addAction(icon(std.SP_DriveHDIcon),tr("Emulator environment (advanced)"),lambda:configure_firmware(self))
+        menu.addAction(tr("Open emulator screenshots and logs…"),self.open_emulator_evidence)
         menu.addAction(icon(std.SP_FileDialogContentsView),tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
         menu.addAction(icon(std.SP_MessageBoxInformation),tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
         menu.addAction(icon(std.SP_FileIcon),tr("Overlay-only patcher…"),self.open_overlay_only)
@@ -1311,6 +1312,11 @@ class AutomaticWindow(W.QMainWindow):
             try:self.session=P.load(self.folder)
             except Exception:pass
             self.render();self.error(str(e))
+    def open_emulator_evidence(self):
+        if not self.folder or not (Path(self.folder)/"emulator-evidence").is_dir():
+            self.status.setText(tr("No emulator screenshots or logs have been collected in this session yet."));return
+        G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(Path(self.folder)/"emulator-evidence")))
+
     def export_session_log(self):
         if self.busy() or not self.session or not self.folder:return
         path,_=W.QFileDialog.getSaveFileName(self,tr("Export session log"),"XBETune-session-"+self.session["id"][:12]+".json","JSON (*.json)")

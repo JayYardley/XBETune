@@ -1,0 +1,37 @@
+from pathlib import Path
+from PIL import Image
+from xbetune.emulator_evidence import Evidence
+from xbetune import process_utils as P
+
+def test_display_evidence_is_local_and_not_gameplay_proof(tmp_path):
+    e=Evidence(tmp_path,"a"*64,{"kind":"oxos"})
+    class Monitor:
+        def cmd(self,name,args):
+            assert name=="screendump"
+            Image.new("RGB",(640,480),(0,0,0) if e.attempts==1 else (50,20,10)).save(args["filename"])
+    e.capture(Monitor(),3);e.capture(Monitor(),15)
+    log=tmp_path/"raw.log";log.write_text("GL_VENDOR: Intel\nGL_RENDERER: Test integrated GPU\nGL_VERSION: 4.6\n")
+    result=e.finish(log,"xemu",None)
+    assert result["screenshots"][0]["near_black"]
+    assert not result["screenshots"][1]["near_black"]
+    assert result["screen_capture_status"]=="nonblack_surface_observed"
+    assert result["graphics"]["GL_RENDERER"]=="Test integrated GPU"
+    assert not result["gameplay_verified"] and not result["native_resolution_verified"]
+    assert (tmp_path/result["directory"]/"evidence.json").is_file()
+
+def test_unsupported_screenshot_does_not_fail_run(tmp_path):
+    e=Evidence(tmp_path,"a"*64,{})
+    class Monitor:
+        def cmd(self,*a):raise ValueError("unsupported")
+    for seconds in (3,15,35,40):e.capture(Monitor(),seconds)
+    result=e.finish(tmp_path/"missing","none",None)
+    assert e.attempts==3 and result["screen_capture_status"]=="not_captured"
+    assert not result["gameplay_verified"]
+
+def test_display_mode_keeps_windows_rendering(monkeypatch):
+    # Patch just the module's platform object, not global os.name.
+    from types import SimpleNamespace
+    monkeypatch.setattr(P,"os",SimpleNamespace(name="nt"))
+    assert P.unattended_display_args()==["-display","xemu"]
+    monkeypatch.setattr(P,"os",SimpleNamespace(name="posix"))
+    assert P.unattended_display_args()==["-display","none"]

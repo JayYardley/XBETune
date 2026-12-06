@@ -95,7 +95,10 @@ def event_text(row,*,has_local_inventory=False):
         result=row.get("result") or {}
         profile=result.get("firmware_profile") or {}
         name=("OXOS "+str(profile.get("version",""))) if isinstance(profile,dict) and profile.get("kind")=="oxos" else "custom firmware" if isinstance(profile,dict) and profile.get("kind")=="custom" else "firmware unspecified"
-        return prefix+tr("Automatic xemu diagnostic: ")+name+" · "+str(result.get("status","unknown"))+(" · "+str(result["reason"]) if result.get("reason") else " · "+tr("Emulator evidence only; physical Xbox not verified."))
+        visual=result.get("visual_evidence") or {}
+        capture=visual.get("screen_capture_status")
+        description={"all_near_black":"Captured display is near-black; gameplay not verified.","nonblack_surface_observed":"Non-black display captured; gameplay not verified.","not_captured":"Display capture unavailable; gameplay not verified.","unavailable":"Display evidence unavailable."}.get(capture,"")
+        return prefix+tr("Automatic xemu diagnostic: ")+name+" · "+str(result.get("status","unknown"))+(" · "+str(result["reason"]) if result.get("reason") else " · "+tr("Emulator evidence only; physical Xbox not verified."))+("\n"+tr(description) if description else "")
     if event=="native_capture_unavailable":return prefix+tr("Diagnostic measurements unavailable: ")+str(row.get("reason",""))
     if event=="native_continuation_skipped":return prefix+tr("Original-mode diagnostic skipped; runtime evidence unavailable.")
     if event=="independent_overlay_ready":return prefix+tr("Separate overlay and INI prepared; hardware verification pending.")

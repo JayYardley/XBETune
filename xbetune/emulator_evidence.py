@@ -1,0 +1,75 @@
+"""Local-only bounded emulator evidence, independent of gameplay qualification."""
+from pathlib import Path
+from uuid import uuid4
+from collections import Counter
+import json
+from PIL import Image
+
+MAX_SCREEN=24*1024*1024
+MAX_LOG=128*1024
+MAX_PIXELS=4096*4096
+CAPTURE_TIMES=(3,15,35)
+
+class Evidence:
+    def __init__(self,folder,candidate,profile):
+        self.folder=Path(folder)/"emulator-evidence"/uuid4().hex[:16]
+        self.folder.mkdir(parents=True,exist_ok=False)
+        self.relative=self.folder.relative_to(Path(folder)).as_posix()
+        self.candidate=candidate
+        self.profile=profile
+        self.screens=[];self.errors=[];self.attempts=0
+
+    def capture_due(self,elapsed):
+        return self.attempts<len(CAPTURE_TIMES) and elapsed>=CAPTURE_TIMES[self.attempts]
+
+    def capture(self,monitor,elapsed):
+        if not self.capture_due(elapsed):return
+        self.attempts+=1
+        # QMP screenshot may not be implemented by the display backend.
+        # It is an optional observation and must not abort counter collection.
+        output=self.folder/("screen-"+str(self.attempts)+".ppm")
+        try:
+            monitor.cmd("screendump",{"filename":str(output.resolve()),"format":"ppm"})
+            if not output.is_file() or output.stat().st_size>MAX_SCREEN:raise ValueError("Missing or oversized screen dump")
+            with Image.open(output) as image:
+                width,height=image.size
+                if width<1 or height<1 or width*height>MAX_PIXELS:raise ValueError("Unexpected screenshot dimensions")
+                rgb=image.convert("RGB")
+                # Classify only the captured surface, never the guest's boot state.
+                peak=max(v[1] for v in rgb.getextrema())
+                name=output.with_suffix(".png")
+                rgb.save(name)
+            self.screens.append({"file":name.name,"seconds":round(elapsed,2),"dimensions":[width,height],"near_black":peak<=8,"max_channel":peak})
+        except Exception as exc:
+            self.errors.append(str(exc)[:240])
+        finally:output.unlink(missing_ok=True)
+
+    def finish(self,log,display,exit_code):
+        from .session_log import text
+        log=Path(log)
+        renderer={}
+        selected=[]
+        try:
+            with log.open("rb") as stream:
+                # Startup graphics identification is near the beginning.
+                first=stream.read(MAX_LOG//2)
+                stream.seek(max(0,log.stat().st_size-MAX_LOG//2))
+                last=stream.read(MAX_LOG//2)
+            local=first+b"\n--- bounded log tail ---\n"+last
+            (self.folder/"emulator.log").write_bytes(local)
+            for line in local.decode("utf-8","replace").splitlines():
+                for key in ("GL_VENDOR","GL_RENDERER","GL_VERSION","GL_SHADING_LANGUAGE_VERSION"):
+                    if line.startswith(key+":"):renderer[key]=text(line.split(":",1)[1].strip())
+                low=line.lower()
+                if any(word in low for word in ("opengl context","failed to create","guest has not initialized","gpu error","vulkan error","assertion failed","fatal error")):
+                    if len(selected)<12:selected.append(text(line))
+        except OSError as exc:self.errors.append(str(exc)[:240])
+        state="not_captured" if not self.screens else "all_near_black" if all(v["near_black"] for v in self.screens) else "nonblack_surface_observed"
+        result={"directory":self.relative,"candidate_sha256":self.candidate,"firmware_profile":self.profile,
+                "display_backend_requested":display,"screen_capture_status":state,
+                "screenshots":self.screens,"capture_errors":[text(v) for v in self.errors],
+                "graphics":renderer,"graphics_warnings":selected,"emulator_exit_code":exit_code,
+                "gameplay_verified":False,"native_resolution_verified":False}
+        try:(self.folder/"evidence.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+        except OSError:pass
+        return result

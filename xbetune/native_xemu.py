@@ -5,7 +5,8 @@ QMP binds only to loopback; no guest networking. Evidence is emulator-only.
 import json,socket,subprocess,tempfile,time
 from collections import Counter
 from pathlib import Path
-from .process_utils import quiet_process_kwargs
+from .process_utils import background_process_kwargs,background_windows,unattended_display_args
+from .emulator_evidence import Evidence
 from .guest_observer import observe,parse_hmp_bytes
 from .xbdm_reader import DebugError
 
@@ -106,11 +107,14 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
             video.update(avpack="hdtv",surface_scale=1)
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1",0));port=listener.getsockname()[1]
-            args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none","-display","none","-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
+            args=[str(Path(exe).resolve()),"-config_path",str(config),"-dvd_path",str(disc),"-snapshot","-nic","none",*unattended_display_args(),"-qmp",f"tcp:127.0.0.1:{port},server=on,wait=off"]
             progress("Running original-resolution diagnostics in xemu…")
             log=work/"emulator.log"
+            try:evidence=Evidence(folder,row["patched_sha256"],profile)
+            except OSError:evidence=None
             with log.open("wb") as stream:
-                proc=subprocess.Popen(args,**quiet_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
+                proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
+                background_windows(proc)
                 try:
                     started=time.monotonic();until=started+seconds;last="No diagnostic counters observed"
                     best=None;count=0;first=None;last_sample=None;next_progress=started+5
@@ -120,6 +124,9 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                             with QMP(port,row["patched_sha256"],row["path"].stat().st_size) as monitor:
                                 # Avoid replaying the expensive analyzer before the title starts.
                                 guest_status=str(monitor.cmd("query-status").get("status","unknown"))
+                                if evidence is not None and evidence.capture_due(time.monotonic()-started):
+                                    # Use the current monitor connection; screenshot failure is optional.
+                                    evidence.capture(monitor,time.monotonic()-started)
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
                                 identity_reads+=1
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
@@ -135,7 +142,9 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                             progress("Collecting "+row["kind"].replace("_"," ")+" · "+str(min(seconds,int(time.monotonic()-started)))+"/"+str(seconds)+" seconds · "+str(count)+" useful samples")
                             next_progress=time.monotonic()+5
                         time.sleep(.5)
-                    quality={"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                    visual=evidence.finish(log,unattended_display_args()[-1],proc.poll()) if evidence is not None else {"screen_capture_status":"unavailable"}
+                    progress("Emulator display evidence: "+visual["screen_capture_status"].replace("_"," "))
+                    quality={"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and proc.poll() is None and log.stat().st_size<32*1024*1024
                         return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}

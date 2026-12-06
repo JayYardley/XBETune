@@ -4,7 +4,7 @@ Xemu generates the original security block. Never edit the user's EEPROM.
 """
 import struct,subprocess,time
 from pathlib import Path
-from .process_utils import quiet_process_kwargs
+from .process_utils import background_process_kwargs,background_windows
 
 MASK=0xffffffff
 NTSC={0x00400100:"NTSC-M",0x00400200:"NTSC-J"}
@@ -42,7 +42,8 @@ def prepare_private(path,config,exe,*,stopped=lambda:False,progress=lambda _:Non
         if not exe:raise ValueError("Xemu executable is required to create the automatic test EEPROM")
         progress("Generating private xemu EEPROM before boot…")
         with (path.parent/"eeprom-setup.log").open("wb") as log:
-            proc=subprocess.Popen([str(Path(exe).resolve()),"-config_path",str(config),"-S","-snapshot","-nic","none","-display","none"],cwd=path.parent,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**quiet_process_kwargs())
+            proc=subprocess.Popen([str(Path(exe).resolve()),"-config_path",str(config),"-S","-snapshot","-nic","none","-display","none"],cwd=path.parent,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**background_process_kwargs())
+            background_windows(proc)
             try:
                 deadline=time.monotonic()+seconds
                 while not stopped() and time.monotonic()<deadline:

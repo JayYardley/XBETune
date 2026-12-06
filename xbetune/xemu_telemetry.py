@@ -102,10 +102,15 @@ def run_unattended_xemu(executable: str | Path, image: str | Path, *, seconds: i
         if config is not None:
             args.extend(['-config_path',str(config),'-nic','none'])
         if headless:
-            args.extend(['-display','none'])
+            from .process_utils import unattended_display_args
+            args.extend(unattended_display_args())
         started=time.monotonic()
         with log_file.open('wb') as stream:
-            proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
+            if headless:
+                from .process_utils import background_process_kwargs,background_windows
+                proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,**background_process_kwargs())
+                background_windows(proc)
+            else:proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
             timed_out=False
             try:
                 proc.wait(timeout=seconds)
