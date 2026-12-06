@@ -85,7 +85,7 @@ def sample_quality(result):
             sum(v.get("returns") or 0 for v in result.get("allocation_sites",[]) if isinstance(v,dict)),
             result.get("memory_samples") or 0)
 
-def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None):
+def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None,suite=None):
     """One verified disc per exact candidate within a private retry scope."""
     from .auto_pipeline import source_game,checked_source
     from .bridge_xemu import build_test_xiso
@@ -100,6 +100,31 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None):
         progress("Reusing verified XISO for the same diagnostic executable")
         return disc,True
     work=cache["work"] if cache is not None else work
+    identity=None
+    if suite is not None:
+        from . import diagnostic_disc_cache as D
+        try:identity=(key[0],key[1],key[3],key[4],D.fingerprint(s["source"]))
+        except (OSError,ValueError):pass
+        if identity is not None:
+            work=suite.work
+            disc=work/"test.iso"
+            if suite.identity==identity:
+                try:
+                    st=disc.stat()
+                    if disc.is_symlink() or (st.st_size,st.st_mtime_ns)!=suite.stat:raise ValueError("Cached disc changed")
+                    if suite.candidate!=row["patched_sha256"]:
+                        D.swap(disc,packer,row["path"],suite.candidate,row["patched_sha256"],stopped)
+                    else:D.readback(disc,packer,row["patched_sha256"])
+                    st=disc.stat();suite.stat=(st.st_size,st.st_mtime_ns);suite.candidate=row["patched_sha256"]
+                    if cache is not None:cache.update(identity=key,disc=disc,stat=suite.stat)
+                    progress("Reusing game assets; verified diagnostic XBE is ready")
+                    return disc,True
+                except (OSError,ValueError,subprocess.SubprocessError):
+                    suite.invalidate()
+                    progress("Cached image cannot be reused; preparing a fresh verified disc")
+            else:suite.invalidate()
+        else:suite=None
+    if stopped():raise DebugError("Cancelled")
     disc=work/"test.iso"
     with source_game(s["source"],packer,converter) as (original,media):
         checked_source(s,original)
@@ -111,12 +136,19 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None):
             progress(stage)
         result=build_test_xiso(media,row["path"],disc,packer,manifest_path=manifest,progress=status,baseline_confirmed=True)
         if not result.get("xbe_readback_verified"):raise DebugError("Diagnostic disc readback failed")
+    st=disc.stat()
+    if suite is not None:
+        suite.identity=identity;suite.candidate=row["patched_sha256"];suite.stat=(st.st_size,st.st_mtime_ns)
     if cache is not None:
-        st=disc.stat()
         cache.update(identity=key,disc=disc,stat=(st.st_size,st.st_mtime_ns))
     return disc,False
 
 def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=lambda:False,seconds=45,media_cache=None):
+    from .diagnostic_disc_cache import scope
+    with scope(folder,s) as suite:
+        return _run(folder,s,exe,firmware,packer,converter,progress=progress,stopped=stopped,seconds=seconds,media_cache=media_cache,suite=suite)
+
+def _run(folder,s,exe,firmware,packer,converter,*,progress,stopped,seconds,media_cache,suite):
     from .native_continuation import selected
     from .native_overlay import prepare_capture
     from .xemu_firmware import private_config
@@ -127,7 +159,7 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
     profile=firmware.evidence()
     with tempfile.TemporaryDirectory(prefix="xbt-native-",dir=folder) as temp:
         work=Path(temp)
-        disc,reused=prepare_disc(work,s,row,packer,converter,progress=progress,stopped=stopped,cache=media_cache)
+        disc,reused=prepare_disc(work,s,row,packer,converter,progress=progress,stopped=stopped,cache=media_cache,suite=suite)
         if disc is None:return {"status":"unavailable","reason":"Complete game folder or disc image required"}
         if stopped():return {"status":"cancelled"}
         progress("Validating diagnostic code before starting xemu…")
@@ -145,9 +177,14 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
             try:evidence=Evidence(folder,row["patched_sha256"],profile)
             except OSError:evidence=None
             with log.open("wb") as stream:
-                proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
-                background_windows(proc)
+                from .xemu_navigation import Navigation
+                nav=Navigation(enabled=row["kind"] not in ("loader_entry","private_scratch_selftest","display_mode_entry_observation"))
+                if nav.pad is not None:seconds=max(seconds,70)
+                try:proc=subprocess.Popen(args,**background_process_kwargs(),cwd=work,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT)
+                except BaseException:
+                    nav.close();raise
                 try:
+                    background_windows(proc)
                     started=time.monotonic();until=started+seconds+45;last="No diagnostic counters observed"
                     hard_deadline=until
                     best=None;count=0;first=None;last_sample=None;next_progress=started+5
@@ -162,6 +199,7 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                                     evidence.capture(monitor,time.monotonic()-started)
                                 monitor.hash_running_xbe(monitor.running_image(),row["path"].stat().st_size)
                                 identity_reads+=1
+                                if guest_status=="running":nav.tick(time.monotonic())
                                 obs=sample(monitor,stopped=lambda:stopped() or time.monotonic()>=until or proc.poll() is not None)
                                 verified_reads+=1
                                 if useful(obs,row["kind"]):
@@ -183,15 +221,16 @@ def run(folder,s,exe,firmware,packer,converter,*,progress=lambda _:None,stopped=
                         time.sleep(.5)
                     visual=evidence.finish(log,unattended_display_args()[-1],proc.poll()) if evidence is not None else {"screen_capture_status":"unavailable"}
                     progress("Emulator display evidence: "+visual["screen_capture_status"].replace("_"," "))
-                    quality={"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                    quality={"navigation":nav.report(),"media_reused":reused,"media_candidate_sha256":row["patched_sha256"],"visual_evidence":visual,"candidate_kind":row["kind"],"candidate_sha256":row["patched_sha256"],"identity_reads":identity_reads,"verified_reads":verified_reads,"guest_status":guest_status,"sample_errors":dict(errors.most_common(8)),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if not stopped() and best is not None:
                         complete=time.monotonic()>=until and time.monotonic()-started-first>=seconds and proc.poll() is None and log.stat().st_size<32*1024*1024
-                        return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
+                        return {**quality,**best,"status":"observed","environment":"xemu","firmware_profile":profile,"disc_readback_verified":True,"useful":True,"physical_hardware_verified":False,"original_game_sha256":s["source_sha256"],"diagnostic_storage_parent_sha256":row["source_sha256"],"ram_profile_mib":s["hardware"]["ram_mb"],"video_profile":video,"sample_scope":"automated controller exploration; gameplay coverage unverified" if nav.actions else "unattended startup/intro; gameplay coverage unverified","sample_window_complete":complete,"sample_count":count,"first_sample_seconds":round(first,2),"last_sample_seconds":round(last_sample,2),"run_seconds":round(time.monotonic()-started,2),"emulator_exit_code":proc.poll()}
                     if proc.poll() is not None and not stopped():last="Xemu exited before useful diagnostic readback (exit code "+str(proc.returncode)+"). "+last
                     elif log.stat().st_size>=32*1024*1024:last="Xemu diagnostic log size limit reached."
                     if not stopped() and time.monotonic()>=until:last="Diagnostic sampling window expired. "+last
                     return {**quality,"status":"cancelled" if stopped() else "inconclusive","reason":last,"firmware_profile":profile,"video_profile":video,"physical_hardware_verified":False}
                 finally:
+                    nav.close()
                     if proc.poll() is None:
                         proc.terminate()
                         try:proc.wait(timeout=4)

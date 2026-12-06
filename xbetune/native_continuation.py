@@ -260,3 +260,6 @@ def record_emulation(folder,s,result):
         state["suite_status"]="no_observations"
     append(folder,"native_emulator_result",result=result)
     save(folder,s)
+    if state.get("completed") or state.get("emulator_paused"):
+        from .diagnostic_disc_cache import release
+        release(folder,s)
