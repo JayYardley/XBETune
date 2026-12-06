@@ -60,3 +60,46 @@ def compare(control,candidate,sites):
     return {"differences":results,"first_observed_failure":results[0] if results else None,
             "control_records":len(control["events"]),"candidate_records":len(candidate["events"]),
             "identity_verified":False,"note":"First observed typed return difference, not necessarily ultimate cause."}
+
+def failure_snapshots(raw,*,variant,sites):
+    """Decode bounded failure-only traces with a local, reviewed site map.
+
+    A kernel free-page sample is not contiguous capacity. Pool internal free
+    bytes are not system free bytes. Earliest recorded failure need not be
+    fatal, and absent records do not establish success or absence of failure.
+    """
+    if type(variant)!=int or not 1<=variant<=0xffffffff:raise ValueError("Invalid trace variant")
+    if not isinstance(sites,(list,tuple)) or not 1<=len(sites)<=19:raise ValueError("Invalid local site map")
+    kinds={"device_return","pool_failure","allocator_null"}
+    if any(k not in kinds for k in sites):raise ValueError("Unknown failure trace site kind")
+    if len(set(sites))!=len(sites):raise ValueError("Ambiguous failure trace site map")
+    decoded=decode(raw,variant=variant,site_count=len(sites))
+    observations=[]
+    for e in decoded["events"]:
+        if e["phase"]!="return" or e["entered"]!=1 or e["returned"]!=1:
+            raise ValueError("Unexpected failure trace record")
+        k=sites[e["site"]];args=e["stack_words"];pages=args[5]
+        if pages!=0xffffffff and pages>32768:raise ValueError("Invalid sampled physical pages")
+        r={"sequence":e["sequence"],"kind":k,
+           "available_pages":None if pages==0xffffffff else pages,
+           "sampled_available_bytes":None if pages==0xffffffff else pages*4096}
+        if k=="device_return":
+            r["hresult"]=e["eax"]
+        else:
+            if e["eax"]!=0:raise ValueError("Failure trace contains non-null result")
+            r.update(requested_bytes=args[0],allocation_flags=args[1])
+            if k=="pool_failure":
+                cap,free,peak=args[2:5]
+                valid=0<cap<=128*1024*1024 and free<=cap and peak<=cap
+                r.update(pool_capacity_bytes=cap if valid else None,
+                         pool_internal_free_bytes=free if valid else None,
+                         pool_peak_accounted_bytes=peak if valid else None,
+                         pool_fields_plausible=valid,
+                         request_exceeds_reported_pool_free=bool(valid and args[0]>free))
+            else:r["caller_return_va"]=args[2]
+        observations.append(r)
+    return {"variant":variant,"observations":observations,
+            "missing_site_kinds":[k for k in sites if not any(v["kind"]==k for v in observations)],
+            "valid_prefix_bytes":decoded["valid_prefix_bytes"],"tail_problem":decoded["tail_problem"],
+            "identity_verified":False,"complete":False,"qualified":False,
+            "note":"First recorded visits only. Free pages sampled after the call or failure; pool fields are internal accounting. A missing record or sufficient total free bytes cannot exclude fragmentation, uninstrumented allocation failure or non-memory faults."}

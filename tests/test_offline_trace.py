@@ -33,3 +33,23 @@ def test_compare_distinguishes_hresult_from_raw_eax():
     out=compare(trace([1,0,0]),trace([0x80004005,0x80004005,0x80004005]),sites)
     assert out["first_observed_failure"]["site"]==1
     assert len(out["differences"])==2 and not out["identity_verified"]
+
+def test_failure_snapshots_separate_pool_and_kernel_pages():
+    from xbetune.offline_trace import failure_snapshots
+    def row(seq,site,eax,words):
+        raw=struct.pack("<15I",MAGIC,9,seq,site,1,1,1,eax,*words,0)
+        return raw+struct.pack("<I",checksum(raw))
+    a=row(0,0,0,[0,0,0,0,0,512])
+    b=row(1,1,0,[8192,1,24*1024*1024,4096,23*1024*1024,512])
+    out=failure_snapshots(a+b,variant=9,sites=["device_return","pool_failure","allocator_null"])
+    p=out["observations"][1]
+    assert p["sampled_available_bytes"]==2*1024*1024
+    assert p["pool_internal_free_bytes"]==4096 and p["request_exceeds_reported_pool_free"]
+    assert out["missing_site_kinds"]==["allocator_null"] and not out["complete"] and not out["qualified"]
+    c=row(2,2,0,[8192,1,0x11000,0,0,0xffffffff])
+    out=failure_snapshots(a+b+c,variant=9,sites=["device_return","pool_failure","allocator_null"])
+    assert out["observations"][2]["available_pages"] is None
+    assert not out["identity_verified"]
+    bad=row(1,1,0,[8192,1,0,0,0,512])
+    out=failure_snapshots(a+bad,variant=9,sites=["device_return","pool_failure","allocator_null"])
+    assert out["observations"][1]["pool_internal_free_bytes"] is None
