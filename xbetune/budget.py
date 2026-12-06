@@ -81,3 +81,49 @@ def compare(width, height, baseline=(640, 480), **kw):
     a = estimate(*baseline, **kw)
     b = estimate(width, height, **kw)
     return {"baseline": a, "target": b, "delta_MB": b["video_total_MB"] - a["video_total_MB"]}
+
+def preparation_budget(res,target=(1280,720)):
+    """Model full presentation allocation, including front buffer.
+    
+    Linked setup fields can refine the estimate; ambiguous or missing
+    fields retain conservative defaults, never a proof of RAM sufficiency.
+    Report the aligned/overhead estimate separately from nominal pixels.
+    """
+    from .textures import BPP
+    rows=[f.data for f in getattr(res,"findings",[]) if f.category=="resolution_setup"
+          and (f.data.get("linked") or any(v.get("symbol_confirmed") for v in f.data.get("ltcg_display_leads",[])))]
+    configs=[];assumptions=[]
+    for row in rows:
+        w,h=row.get("width"),row.get("height")
+        if type(w)!=int or type(h)!=int or not 320<=w<=1920 or not 200<=h<=1080:continue
+        f=row.get("fields") or {}
+        color=BPP.get(f.get("BackBufferFormat"),4)
+        depth=BPP.get(f.get("AutoDepthStencilFormat"),4)
+        color=color if color in (2,4) else 4
+        depth=depth if depth in (2,4) else 4
+        if f.get("EnableAutoDepthStencil")==0:depth=0
+        count=f.get("BackBufferCount")
+        count=count if type(count)==int and 1<=count<=3 else 1
+        sample=f.get("MultiSampleType")
+        sample=msaa_samples(sample) if type(sample)==int else 1
+        configs.append((w,h,color,count,depth,sample))
+    if not configs:
+        configs=[(640,480,4,1,4,1)]
+        assumptions.append("No linked presentation fields: assume 640x480, one front and one back buffer, 32-bit colour/depth, no MSAA.")
+    else:
+        assumptions.append("Linked presentation fields where recognized; missing/unsupported formats use 32-bit, missing count uses one backbuffer. Alternate paths evaluated separately.")
+    entries=[]
+    tw,th=target
+    for w,h,color,count,depth,sample in sorted(set(configs)):
+        per_pixel=color+(color*count+depth)*sample
+        nominal=max(0,(tw*th-w*h)*per_pixel)
+        a=video_bytes(w,h,color,count,depth,sample)
+        z=video_bytes(tw,th,color,count,depth,sample)
+        entries.append({"baseline":[w,h],"target":[tw,th],"color_bpp":color,
+                        "front_buffers":1,"back_buffers":count,"depth_bpp":depth,"msaa_samples":sample,
+                        "nominal_increase_bytes":nominal,
+                        "estimated_aligned_increase_bytes":max(0,round(sum(z.values())-sum(a.values())))})
+    return {"paths":entries,"nominal_increase_bytes":max(v["nominal_increase_bytes"] for v in entries),
+            "estimated_aligned_increase_bytes":max(v["estimated_aligned_increase_bytes"] for v in entries),
+            "assumptions":assumptions+["Other targets, contiguous physical constraints, FMV and game allocations are not included."],
+            "qualified":False}

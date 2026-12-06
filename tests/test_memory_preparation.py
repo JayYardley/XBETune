@@ -45,3 +45,20 @@ def test_memory_preflight_not_repeated_after_hd_history():
     s=state();s["baseline_overlay_result"]={"visibility":"visible"}
     s["history"].append({"key":"plan:hd","outcome":"black_screen"})
     assert not M.due(s) and not M.prefer_lean(s)
+
+def test_preparation_budget_includes_front_buffer():
+    from xbetune.budget import preparation_budget
+    b=preparation_budget(None)
+    assert b["nominal_increase_bytes"]==(1280*720-640*480)*12
+    assert b["estimated_aligned_increase_bytes"]>=b["nominal_increase_bytes"]
+    assert b["paths"][0]["front_buffers"]==1
+    assert not b["qualified"]
+
+def test_preparation_budget_linked_count_and_depth():
+    from xbetune.budget import preparation_budget
+    f=SimpleNamespace(category="resolution_setup",data={"linked":True,"width":640,"height":480,
+      "fields":{"BackBufferCount":2,"EnableAutoDepthStencil":0,"BackBufferFormat":6,"MultiSampleType":0x11}})
+    b=preparation_budget(SimpleNamespace(findings=[f]))
+    assert b["paths"][0]["back_buffers"]==2
+    assert b["paths"][0]["depth_bpp"]==0
+    assert b["nominal_increase_bytes"]==(1280*720-640*480)*12
