@@ -53,8 +53,8 @@ class QMP:
         # for counter readback, not for gameplay timing measurements.
         if self.cmd("query-status").get("status")!="running":
             yield;return
-        self.cmd("stop")
         try:
+            self.cmd("stop")
             if self.cmd("query-status").get("running") is True:raise DebugError("Guest did not pause for coherent read")
             yield
         finally:
@@ -64,6 +64,7 @@ class QMP:
                 with QMP(self.port,self.sha,self.size) as retry:retry.cmd("cont")
     def readable_regions(self):return None
     def read_probe_bytes(self,va,n,regions):return self.read(va,n)
+    probe_read_chunk=256
 
 def needs_full_game(source):
     p=Path(source)
@@ -162,6 +163,12 @@ def prepare_disc(work,s,row,packer,converter,*,progress,stopped,cache=None,suite
         if not result.get("xbe_readback_verified"):raise DebugError("Diagnostic disc readback failed")
     st=disc.stat()
     if suite is not None:
+        # Do not reuse a packed snapshot if game assets changed during packing.
+        try:unchanged=D.fingerprint(s["source"])==identity[-1]
+        except (OSError,ValueError):unchanged=False
+        if not unchanged:
+            suite.invalidate()
+            raise DebugError("Game source changed while preparing diagnostic media")
         suite.identity=identity;suite.candidate=row["patched_sha256"];suite.stat=(st.st_size,st.st_mtime_ns);suite.base_size=st.st_size
     if cache is not None:
         cache.update(identity=key,disc=disc,stat=(st.st_size,st.st_mtime_ns))

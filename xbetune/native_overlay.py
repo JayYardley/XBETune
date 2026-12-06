@@ -366,7 +366,8 @@ def prepare_capture(descriptor,*,stopped=lambda:False):
         if monitor.hash_running_xbe(running,local.stat().st_size,stopped=stopped)!=candidate.sha256():raise DebugError("Running executable disk identity differs")
         regions=monitor.readable_regions()
         def read(va,n):
-            return b"".join(monitor.read_probe_bytes(va+i,min(64,n-i),regions) for i in range(0,n,64))
+            chunk=min(256,max(64,getattr(monitor,"probe_read_chunk",64)))
+            return b"".join(monitor.read_probe_bytes(va+i,min(chunk,n-i),regions) for i in range(0,n,chunk))
         def verify():
             if stopped():raise DebugError("Cancelled")
             if (hook is not None and read(call,len(hook))!=hook) or read(cave,len(code))!=code or monitor.running_image()!=running:raise DebugError("Live native trampoline differs")

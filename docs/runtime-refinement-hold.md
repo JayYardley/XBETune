@@ -1,6 +1,6 @@
 # Runtime refinement development hold
 
-This branch is not a release and has no build authorization.
+Historical development hold. The user authorized a debug prerelease after revision 172; CI and packaging must pass before publication. Hardware qualification is still outstanding.
 
 ## Implemented paths
 
@@ -51,3 +51,6 @@ Retain successful independent original-mode trials while exploring additional mu
 
 ## Revision 172: variable-size checked arena observations and recurring graphics graphs
 The scanner accepts exact register-sized unsigned ADD EAX bumps with the original carry/end guards; the capacity-edit path still rejects unbounded variable increments. Graphics graph decoding rejects duplicate completion stamps, flags role conflicts and stale creation/description relations, and requires two recurring pointer-free graphs within the same boot before automatic target reconstruction. This reduces stale-graph false positives but does not establish complete resource ownership or native raster.
+
+## Revision 173: debug release preparation
+User-authorized prerelease v0.7.0-debug.700 preserves all held changes and increments the actual source revision rather than rolling it back to 160. The main-branch workflow recognizes the exact release commit subject and publishes the requested tag only after Linux and Windows tests and package validation. QMP reads use bounded larger chunks on the emulator only; paused guest recovery includes failed stop requests. Source metadata is rechecked after ISO packing before caching.
