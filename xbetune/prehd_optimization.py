@@ -145,6 +145,15 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
             A.atomic(Path(str(out)+".xbetune-lab.json"),meta)
             path=inventory["members"][0]["path"]
             cfg=C.write(directory,[C.single_row(path,meta)],media,name=C.choose_name(media),hardware=s["hardware"])
+            if "fmv_native_format" in exp.touched and s["hardware"].get("environment")=="original_xbox":
+                from .fmv_native_pair import prepare as prepare_pair
+                try:
+                    progress("Preparing optional matched native FMV memory captures…")
+                    pair=prepare_pair(x,res,exp,directory/"fmv-memory-pair",stopped=stopped)
+                    meta["fmv_memory_pair"]={"directory":"fmv-memory-pair",**pair}
+                    A.atomic(Path(str(out)+".xbetune-lab.json"),meta)
+                except (PatchError,ValueError,OSError,KeyError,TypeError,AttributeError,RuntimeError) as exc:
+                    m["fmv_memory_pair_blocker"]=str(exc)[:240]
             if stopped():shutil.rmtree(directory);return False
         except (PatchError,C.ConfigError,ValueError,OSError) as exc:
             shutil.rmtree(directory,ignore_errors=True);m["optimization_blocker"]=str(exc)[:240];continue
@@ -153,6 +162,9 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
             "configuration":cfg,"configuration_path":path}
         if "fmv_native_format" in exp.touched:
             s["current"]["media_note"]="Movie-only format experiment at original resolution. Play the same in-game cinematic to the end, check colours, audio and gameplay afterward. Mark Gameplay and Cinematic playback in the existing checklist only if tested. Unchecked playback will remain unqualified."
+        if meta.get("fmv_memory_pair"):
+            s["current"]["fmv_memory_pair"]=meta["fmv_memory_pair"]
+            s["current"]["media_note"]+=" Optional XBDM memory comparison files are in fmv-memory-pair. The ordinary uninstrumented test remains available."
         m["research_scheduling"]=audit(s,key,family_preferences=preferences)
         s["phase"]="test";m["optimization_status"]="awaiting_original_mode_test";s["development_revision"]=A.DEVELOPMENT_REVISION
         A.save(folder,s)

@@ -384,7 +384,15 @@ def prepare_capture(descriptor,*,stopped=lambda:False,memory_stream=False):
               Recipe("native-selftest-hook","Redirect one reviewed presentation call",call,old,hook,category="diagnostics")]
         session=checked_session(parent,recs)
     else:raise DebugError("Unknown native qualification kind")
-    if len(code)!=m.get("code_bytes") or len(code)>pair[0].raw_size or session.xbe.sha256()!=candidate.sha256():raise DebugError("Native candidate reconstruction differs")
+    variant_signatures=[]
+    expected=session.xbe
+    if "fmv_pair_variant" in m or "fmv_pair_plan_sha256" in m:
+        if kind!="memory_timing_observation" or not memory_stream:raise DebugError("Matched FMV variant requires native memory recording")
+        from .fmv_native_pair import apply_variant
+        original,_=verified_parent(storage,parent)
+        original_res=Analyzer(original,learn=False,cancel=stopped).run()
+        expected,variant_signatures=apply_variant(original,original_res,session.xbe,m.get("fmv_pair_plan_sha256"),m.get("fmv_pair_variant"),code,hooks,cave,state)
+    if len(code)!=m.get("code_bytes") or len(code)>pair[0].raw_size or expected.sha256()!=candidate.sha256():raise DebugError("Native candidate reconstruction differs")
     if memory_stream:
         from .native_memory_capture import Stream
         from . import native_live as Live
@@ -408,7 +416,7 @@ def prepare_capture(descriptor,*,stopped=lambda:False,memory_stream=False):
         restored=verified_parent(storage,parent)
         if not restored:raise DebugError("Original identity unavailable")
         original,_=restored
-        return Stream(original.sha256(),candidate.sha256(),kind,local.stat().st_size,address,full,quick)
+        return Stream(original.sha256(),candidate.sha256(),kind,local.stat().st_size,address,[*full,*variant_signatures],[*quick,*variant_signatures])
     from .tagged_pool import Tracker
     pool_tracker=Tracker();pool_last=0.0
     def sample(monitor,*,stopped=lambda:False):
