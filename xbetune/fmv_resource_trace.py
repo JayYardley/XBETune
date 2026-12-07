@@ -193,6 +193,7 @@ def summarize(raw):
     counts={"creations":0,"creation_failures":0,"views":0,"locks":0,"copies":0,
         "matched_view_returns":0,"matched_lock_returns":0,"ordered_copy_entries":0,"compatible_copy_entries":0,
         "ambiguous_events":0}
+    compatible32=0
     tex=surf=None;dims=None;pending=False
     for kind,a,b,c,d,e,f,g in struct.iter_unpack("<8I",raw[HEADER:HEADER+n*ROW]):
         if kind==1 and g==0:
@@ -226,16 +227,17 @@ def summarize(raw):
                     flags,bpp=B.FORMATS[fmt]
                     if a and w*bpp<=b<2**31 and c==h and d==flags and not (e or f):
                         counts["compatible_copy_entries"]+=1
+                        if fmt==0x1e:compatible32+=1
             else:counts["ambiguous_events"]+=1
             pending=False
         else:counts["ambiguous_events"]+=1;tex=surf=dims=None;pending=False
-    return result(n,bool(fault),bool(full),counts)
+    return result(n,bool(fault),bool(full),counts,compatible32)
 
-def result(n,fault,full,counts):
+def result(n,fault,full,counts,compatible32=0):
     status="coverage_fault" if fault else "ambiguous_sequence" if counts["ambiguous_events"] else (
         "mixed_copy_compatibility" if 0<counts["compatible_copy_entries"]<counts["ordered_copy_entries"] else
         "selected_ordered_chain_observed" if counts["compatible_copy_entries"] else "insufficient_or_incompatible_observations")
-    return {"mode":MODE,"events":n,"coverage_fault":fault,"prefix_full":full,"counts":counts,"status":status,
+    return {"mode":MODE,"events":n,"coverage_fault":fault,"prefix_full":full,"counts":counts,"compatible_32bit_copy_entries":compatible32,"status":status,
         "runtime_resource_identity_verified":False,"lock_success_verified":False,"copy_completed_verified":False,
         "complete_lifetime_verified":False,"physical_memory_verified":False,"patch_eligible":False}
 
@@ -250,7 +252,9 @@ def clean(v):
     if c["matched_view_returns"] and not c["creations"] or c["matched_lock_returns"] and not c["matched_view_returns"]:return None
     for k in ("runtime_resource_identity_verified","lock_success_verified","copy_completed_verified","complete_lifetime_verified","physical_memory_verified","patch_eligible"):
         if v.get(k) is not False:return None
-    return result(n,fault,full,{k:c[k] for k in keys})
+    compatible32=v.get("compatible_32bit_copy_entries",0)
+    if type(compatible32)!=int or not 0<=compatible32<=c["compatible_copy_entries"]:return None
+    return result(n,fault,full,{k:c[k] for k in keys},compatible32)
 
 def capture(read,state):
     raw=read(state,SIZE)

@@ -142,7 +142,7 @@ def baseline(s):
         if not _healthy(r):continue
         if r.get("kind")==F.MODE:
             v=F.clean(r)
-            if v and not v["coverage_fault"] and v["status"]=="selected_ordered_chain_observed" and not v["counts"]["creation_failures"]:
+            if v and not v["coverage_fault"] and v["status"]=="selected_ordered_chain_observed" and not v["counts"]["creation_failures"] and v["compatible_32bit_copy_entries"]>0:
                 return True
         elif r.get("kind")=="fmv_continuous_observation":
             v=clean_continuous(r)
