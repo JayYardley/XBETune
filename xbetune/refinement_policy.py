@@ -13,7 +13,7 @@ from .memory_trial_policy import effective_trials,retained_working
 FAILURES=frozenset(("black_screen","freeze","crash","distorted","hud","fmv","slow","no_improvement"))
 HARD_FAILURES=frozenset(("black_screen","freeze","crash"))
 MEMORY_CATEGORIES=frozenset(("original-mode tagged pool capacity","original-mode heap capacity",
-    "original-mode pushbuffer memory","original-mode graphics memory"))
+    "original-mode pushbuffer memory","original-mode graphics memory","original-mode movie texture memory"))
 POOL="original-mode tagged pool capacity"
 
 def trials(s):
@@ -45,7 +45,7 @@ def rejection(candidate,s):
     A later failure of an HD combination alone is not a standalone result.
     Legacy unknown outcomes are not treated as numeric capacity evidence.
     """
-    bad=[t for t in trials(s) if t.get("outcome") in HARD_FAILURES]
+    bad=[t for t in trials(s) if t.get("outcome") in HARD_FAILURES or (t.get("settings")==["fmv_native_format"] and t.get("outcome") in FAILURES)]
     if not bad:return None
     for rows in groups(candidate):
         key=plan_hash(rows)

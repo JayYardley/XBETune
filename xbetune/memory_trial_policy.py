@@ -74,8 +74,12 @@ def effective_trials(memory,history=(),qualification=()):
     rejected={r.get("sha256") for r in (*history,*qualification)
               if r.get("outcome") in failed and isinstance(r.get("sha256"),str)
               and len(r["sha256"])==64}
+    # A specific FMV failure on the same standalone executable also revokes
+    # its reported compatibility. Do not infer failure from a combined HD SHA.
+    fmv_failed={r.get("sha256") for r in (*history,*qualification)
+                if r.get("outcome") in ("black_screen","freeze","crash","distorted","hud","fmv","slow","no_improvement")}
     return [{**t,"outcome":"freeze","revoked_by_exact_retest":True}
-            if t.get("outcome")=="works" and t.get("patched_sha256") in rejected
+            if t.get("outcome")=="works" and (t.get("patched_sha256") in rejected or (t.get("settings")==["fmv_native_format"] and t.get("patched_sha256") in fmv_failed))
             else t for t in memory.get("optimization_trials",[])]
 
 def retained_working(tried):

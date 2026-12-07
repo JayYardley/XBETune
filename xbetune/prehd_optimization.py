@@ -196,6 +196,10 @@ def record(folder,s,report_dir,meta,obs):
     info=meta["original_mode_optimization"]
     row={"plan_sha256":key,"patched_sha256":c["sha256"],"directory":c["directory"],"outcome":obs["outcome"],
          "report_id":r["report_id"],"matching_hd_plans":info["matching_hd_plans"],"settings":info["settings"],"family":info.get("family"),"capacity_cut_bytes":info.get("capacity_cut_bytes")}
+    if info.get("settings")==["fmv_native_format"]:
+        from .fmv_retention import receipt
+        evidence=receipt(s,meta,obs,r)
+        if evidence:row["fmv_compatibility"]=evidence
     if not any(t["plan_sha256"]==key for t in m["optimization_trials"]):m["optimization_trials"].append(row)
     if r["report_id"] not in s["reports"]:s["reports"].append(r["report_id"])
     m["optimization_status"]="continue_trials" if len(m["optimization_trials"])<budget(m) else terminal(m["optimization_trials"])

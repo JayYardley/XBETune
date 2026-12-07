@@ -176,6 +176,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test" and m.get("stage")=="storage-expansion-control":
         from .storage_control import record
         return record(folder,s,report_dir,m,outcome,obs)
+    if phase=="test":
+        from .fmv_retention import combined_outcome
+        outcome=combined_outcome(s,m.get("stage"),outcome)
+        obs["outcome"]=outcome
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
     if phase=="test":
         c=s["current"]
@@ -427,6 +431,12 @@ def generated_candidates(xbe,res,s,evidence):
             candidates.append(c);scores[R.plan_hash(c.recipes)]=170
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         blocked.append("Tagged root pool composition: "+str(exc)[:180])
+    from .fmv_retention import compose as compose_fmv
+    try:
+        for c in compose_fmv(xbe,res,s,candidates):
+            candidates.append(c);scores[R.plan_hash(c.recipes)]=157
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        blocked.append("Native movie format composition: "+str(exc)[:180])
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
@@ -772,6 +782,9 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s);return s,analysis
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
+        from .fmv_retention import is_combined
+        if is_combined(meta.get("stage")):
+            s["current"]["media_note"]+=" Combined native 720p and movie-format experiment: complete the same cinematic, check colours/audio and gameplay, then mark both Gameplay and Cinematic playback. Untested movie playback remains unqualified."
         s["current"].update(configuration=configuration,configuration_path=config_path,debug_coverage="debug-coverage.json")
         s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)
         if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):
