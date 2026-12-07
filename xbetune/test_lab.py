@@ -205,12 +205,13 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     problems.extend(allocation_preflight(xbe,res,experiment.recipes))
     from .surface_dependency_groups import preflight as paired_preflight
     problems.extend(paired_preflight(xbe,res,experiment.recipes))
+    from .fmv_retention import split as split_fmv
     # Validate independent heap edits on the full plan before running the
     # existing strict native/composite reconstruction against its HD subset.
     from .runtime_refinement import split_heap
     from .pushbuffer_recovery import split as split_pushbuffer
     from .tagged_pool_recovery import split as split_pool
-    try:graphics_experiment=split_heap(xbe,res,split_pushbuffer(xbe,res,split_pool(xbe,res,experiment)))
+    try:graphics_experiment=split_heap(xbe,res,split_pushbuffer(xbe,res,split_pool(xbe,res,split_fmv(xbe,res,experiment))))
     except (PatchError,ValueError) as exc:
         problems.append(str(exc));graphics_experiment=experiment
     from .internal_composite_experiment import preflight as composite_preflight

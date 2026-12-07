@@ -8,7 +8,7 @@ from .session_log import read_json,append
 from .reports import hashval
 
 ORDER=("unified_observation","memory_timing_observation","allocation_metrics_observation","allocation_observation","allocation_lifetime_observation","display_mode_observation","display_mode_entry_observation","scanout_observation","arena_highwater_observation","surface_graph_observation","loader_entry","private_scratch_selftest")
-SUITE_REVISION=191
+SUITE_REVISION=216
 
 def physical_supported(s):
     h=s.get("hardware",{})
@@ -44,6 +44,8 @@ def pending(folder,s,*,automatic=False):
     first_unified=next((i for i,v in enumerate(attempts) if v.get("kind")=="unified_observation" and v.get("verified_observation")),len(attempts))
     fallback_count=sum(v.get("kind")!="unified_observation" for v in attempts[first_unified+1:])
     choices=[]
+    from .research_scheduler import probe_order
+    fallback_order=probe_order(s) if unified else {}
     for row in report.get("controls",[]):
         kind=row.get("kind")
         if kind not in ORDER or row.get("patched_sha256") in observed or row.get("patched_sha256") in blocked:continue
@@ -75,9 +77,7 @@ def pending(folder,s,*,automatic=False):
         # Spend limited post-unified retries on missing actionable memory
         # ownership/high-water evidence, not duplicate counter-only boots.
         if unified:
-            if kind=="arena_highwater_observation":rank=0
-            elif kind=="allocation_lifetime_observation":rank=1
-            elif kind=="surface_graph_observation":rank=2
+            if kind in fallback_order:rank=fallback_order[kind]
             else:rank+=10
         file=row.get("file","")
         if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue
@@ -128,7 +128,7 @@ def record(folder,s,result):
         from .native_xemu import useful
         state.setdefault("observations",[]).extend({**v,"sample_window_complete":False,"physical_hardware_verified":True,"original_game_sha256":s.get("source_sha256")} for v in projected(evidence) if useful(v,v.get("kind")))
         state["physical_unified_result"]=evidence
-    else:state.setdefault("observations",[]).append(evidence)
+    else:state.setdefault("observations",[]).append({**evidence,"original_game_sha256":s.get("source_sha256"),"physical_hardware_verified":True})
     state["completed"]=True
     if s.get("diagnostic_route")=="hardware":s["hardware_diagnostic_reviewed"]=True
     append(folder,"native_continuation_observed",observation=evidence)

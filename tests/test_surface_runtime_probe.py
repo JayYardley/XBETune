@@ -106,3 +106,57 @@ def test_release_results_preserve_original_call_and_do_not_claim_memory_reclaime
     assert not v["physical_memory_reclaimed_verified"]
     assert S.clean({"mode":"surface_observation",**v}) is not None
     assert S.clean({"mode":"surface_observation",**v,"physical_memory_reclaimed_verified":True}) is None
+
+
+def test_fmv_texture_creation_seven_argument_abi():
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as U
+    em=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32);em.mem_map(0x10000,0x10000)
+    cave,target,state,sp,stop=0x11000,0x12000,0x13000,0x18000,0x19000
+    em.mem_write(cave,S.blob(cave,target,state,"fmv_texture_result"))
+    em.mem_write(target,b"\xc2\x1c\x00")
+    args=(640,480,1,0,0x1e,0,0xdeadbeef);hr=0
+    def hook(m,address,size,user):
+        if address==target:
+            top=m.reg_read(U.UC_X86_REG_ESP)
+            assert struct.unpack("<7I",bytes(m.mem_read(top+4,28)))==args
+            m.reg_write(U.UC_X86_REG_EAX,hr)
+            m.reg_write(U.UC_X86_REG_ECX,0x1234)
+            m.reg_write(U.UC_X86_REG_EFLAGS,0x247)
+    em.hook_add(u.UC_HOOK_CODE,hook)
+    for args,hr in [((640,480,1,0,0x1e,0,0xdeadbeef),0),
+                    ((1280,720,1,0,0x11,0,0xdeadbeef),0x80004005)]:
+        em.mem_write(sp,struct.pack("<8I",stop,*args))
+        em.reg_write(U.UC_X86_REG_ESP,sp)
+        em.emu_start(cave,stop,count=2000)
+        assert em.reg_read(U.UC_X86_REG_EAX)==hr
+        assert em.reg_read(U.UC_X86_REG_ECX)==0x1234
+        assert em.reg_read(U.UC_X86_REG_ESP)==sp+32
+        assert em.reg_read(U.UC_X86_REG_EFLAGS)&0x8d5==0x247&0x8d5
+    v=S.summarize(bytes(em.mem_read(state,S.RESULT_SIZE)),"fmv_texture_result")
+    assert v["surface_kind"]=="fmv_texture_result"
+    assert v["last_successful_request_dimensions"]==[640,480]
+    assert v["last_successful_request_format"]==0x1e
+    assert v["failed_hresult_returns"]==1 and not v["output_resource_verified"]
+    assert S.clean({"mode":"surface_observation",**v}) is not None
+
+def test_fmv_site_selection_requires_unique_complete_link(monkeypatch):
+    from xbetune import fmv_selector,fmv_copy_flow,fmv_resource_link
+    monkeypatch.setattr(fmv_selector,"inspect",lambda *a,**k:{"truncated":False})
+    monkeypatch.setattr(fmv_copy_flow,"inspect",lambda *a,**k:{"truncated":False})
+    rows=[{"creation_call_va":0x20000}]
+    monkeypatch.setattr(fmv_resource_link,"inspect",lambda *a,**k:{"links":rows,"truncated":False})
+    assert S.fmv_sites(None,None)==[0x20000]
+    rows.append({"creation_call_va":0x20000})
+    assert S.fmv_sites(None,None)==[]
+    rows.pop()
+    rows[0]["multiple_indexed_accessor_leads"]=True
+    assert S.fmv_sites(None,None)==[]
+    rows[0].clear();rows[0]["creation_call_va"]=0x20000
+    monkeypatch.setattr(fmv_copy_flow,"inspect",lambda *a,**k:{"truncated":True})
+    assert S.fmv_sites(None,None)==[]
+
+def test_fmv_sample_clean_rejects_false_output_proof():
+    v=S.summarize(struct.pack("<10I",0,1,1,0,640,480,0x11,0,1,0),"fmv_texture_result")
+    assert v["last_successful_request_format"]==0x11
+    assert S.clean({"mode":"surface_observation",**v,"output_resource_verified":True}) is None

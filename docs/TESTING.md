@@ -2,6 +2,31 @@
 
 This portable build is a **test candidate**, not a feature-complete HD patcher. Use only a successful debug prerelease or matching completed workflow. Extract the entire ZIP; run XBETune-Debug.exe. Include BUILD-IDENTITY.json when reporting a problem. The version label may be historical; the development revision and commit identify the actual build. Local builds are marked unverified source.
 
+## Revision 216 — FMV memory-first testing
+
+Use the normal automatic game workflow. No additional mandatory diagnostic
+screen has been added. For a movie-format experiment, test the same in-game
+cinematic to the end, check colour, audio, transitions and resumed gameplay,
+and mark Gameplay and Cinematic playback only if tested. A menu-only success
+does not qualify this experiment. If the movie is unavailable, continue
+without qualifying the change. XBETune retains the original-mode result
+separately from any native 720p combination.
+
+Optional debug-console memory research: More test options → Open optional
+FMV memory comparison files, if present. Keep the pair folder and its
+descriptors intact. On a separate backed-up working game installation,
+deploy the matching baseline/candidate XBE under the title's launch filename,
+with the same hardware and game settings. Record native FMV memory in the
+debugger, mark movie start/end, and finish after returning to gameplay.
+Allow at least ten distinct samples and five seconds per phase; slow or
+missing reads may require a repeat. Compare matched captures in the
+debugger; at least two independent runs per variant are needed for an
+exploratory repeatable result. Imported captures do not qualify patches.
+
+Unsupported titles and non-debug consoles continue the normal testing path.
+No guaranteed RGB565 compatibility, RAM savings, native 720p or FPS gain.
+Do not upload commercial game executables or firmware.
+
 ## Revision 80 — incremental physical Xbox testing
 
 Choose the overlay (or none) at baseline, then confirm the original works. The normal physical Xbox output is now a small `changes` folder: one uniquely named XBE and its matching static metadata INI, not a full copied game. Select Transfer test files to Xbox, enter the existing game folder (e.g. `F:\Games\My Game`), and launch the exact reported XBE. The installed original executable must match the source checksum. Existing identical test files are reused; conflicting names are refused. FTP requires a trusted local network and exclusive use of the destination during transfer. The renamed INI is not a runtime configuration reader. Linked/multi-XBE games export changed original relative filenames and an INI; apply to a separate existing working copy and restore original executable files before independent tests. Do not rename launch targets or replace the original installation. Full disc generation remains necessary for xemu; advanced full-media controls remain separate. Selected overlays are attempted before presenting a test; unsupported or linked cases are clearly reported. Overlay controls still retain a clean comparison.

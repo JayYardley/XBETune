@@ -7,8 +7,10 @@ import queue
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.mode_requests=queue.Queue(maxsize=1)
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None,companion_analysis=None,native_memory=None,native_comparison=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.companion_analysis=companion_analysis;self.native_memory=native_memory;self.native_comparison=native_comparison;self.mode_requests=queue.Queue(maxsize=1)
+        import threading
+        self.memory_finish=threading.Event();self.memory_lock=threading.Lock();self.memory_stage_index=0
     def request_overlay_mode(self,mode,identity=None):
         if mode not in (0,1,2) or not (self.heartbeat or self.multi_live and self.multi_live[2] and identity):return
         if self.multi_live:mode=(*identity,mode)
@@ -16,8 +18,28 @@ class QueryWorker(QtCore.QThread):
         except queue.Empty:pass
         try:self.mode_requests.put_nowait(mode)
         except queue.Full:pass
+    memory_progress=QtCore.Signal(str)
+    def memory_stage(self):
+        from .native_memory_capture import STAGES
+        with self.memory_lock:return STAGES[self.memory_stage_index]
+    def advance_memory_stage(self):
+        with self.memory_lock:self.memory_stage_index=min(2,self.memory_stage_index+1)
     def run(self):
         try:
+            if self.native_comparison:
+                from .fmv_native_pair import open_comparison
+                self.success.emit(open_comparison(*self.native_comparison));return
+            if self.native_memory:
+                from .native_overlay import prepare_capture
+                from .native_memory_capture import record
+                stream=prepare_capture(self.native_memory,stopped=self.isInterruptionRequested,memory_stream=True)
+                with Monitor(self.host) as monitor:
+                    result=record(stream,monitor,stage=self.memory_stage,finish=self.memory_finish.is_set,
+                                  stopped=self.isInterruptionRequested,progress=self.memory_progress.emit)
+                self.success.emit(result);return
+            if self.companion_analysis:
+                from .companion_research import open_report
+                self.success.emit(open_report(*self.companion_analysis));return
             if self.surface_prepare:
                 from .surface_runtime_probe import prepare
                 path,out,kind=self.surface_prepare
@@ -33,6 +55,12 @@ class QueryWorker(QtCore.QThread):
                 elif kind=="ledger":
                     from .guarded_surface_ledger import prepare as prepare_guarded
                     result=prepare_guarded(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
+                elif kind=="fmv_resource_trace":
+                    from .fmv_resource_trace import prepare as prepare_trace
+                    result=prepare_trace(path,out,reviewed=True,stopped=self.isInterruptionRequested)
+                elif kind=="fmv_combined_observation":
+                    from .fmv_combined_observation import prepare as prepare_fmv
+                    result=prepare_fmv(path,out,reviewed=True,stopped=self.isInterruptionRequested)
                 elif kind=="lifetime":
                     from .surface_lifetime import prepare as prepare_pair
                     result=prepare_pair(path,out,reviewed=True,stopped=self.isInterruptionRequested)
@@ -155,6 +183,10 @@ class DebuggerTab(W.QWidget):
         self.live_status=W.QLabel("Not connected");self.live_identity=None;row.addWidget(self.live_status,1);v.addLayout(row)
         self.overlay_read_btn=W.QPushButton("Check whether overlay is executing (read-only)…");self.overlay_read_btn.clicked.connect(self.read_overlay);v.addWidget(self.overlay_read_btn)
         self.native_read_btn=W.QPushButton("Read native renderer qualification…");self.native_read_btn.clicked.connect(self.read_native);v.addWidget(self.native_read_btn)
+        row=W.QHBoxLayout();self.native_memory_btn=W.QPushButton("Record native FMV memory…");self.native_memory_btn.clicked.connect(self.start_native_memory);row.addWidget(self.native_memory_btn)
+        self.native_stage_btn=W.QPushButton("Movie begins");self.native_stage_btn.setEnabled(False);self.native_stage_btn.clicked.connect(self.advance_native_memory);row.addWidget(self.native_stage_btn)
+        self.native_finish_btn=W.QPushButton("Finish capture");self.native_finish_btn.setEnabled(False);self.native_finish_btn.clicked.connect(self.finish_native_memory);row.addWidget(self.native_finish_btn);v.addLayout(row)
+        self.native_compare_btn=W.QPushButton("Compare matched native FMV captures…");self.native_compare_btn.clicked.connect(self.compare_native_memory);v.addWidget(self.native_compare_btn)
         self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
         row=W.QHBoxLayout()
@@ -163,7 +195,65 @@ class DebuggerTab(W.QWidget):
         row=W.QHBoxLayout()
         self.checkpoint_btn=W.QPushButton("Record memory checkpoint…");self.checkpoint_btn.clicked.connect(self.record_checkpoint);row.addWidget(self.checkpoint_btn)
         self.reset_checkpoint_btn=W.QPushButton("New memory run");self.reset_checkpoint_btn.clicked.connect(self.reset_checkpoints);row.addWidget(self.reset_checkpoint_btn);v.addLayout(row)
+        row=W.QHBoxLayout();self.companion_import=W.QPushButton("Open Companion capture…");self.companion_import.clicked.connect(lambda:self.open_companion(False));row.addWidget(self.companion_import)
+        self.companion_compare=W.QPushButton("Compare Companion captures…");self.companion_compare.clicked.connect(lambda:self.open_companion(True));row.addWidget(self.companion_compare);v.addLayout(row)
+        self.companion_alloc=W.QPushButton("Analyze Companion allocation trace…");self.companion_alloc.clicked.connect(lambda:self.open_companion(False,True));v.addWidget(self.companion_alloc)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
+    def compare_native_memory(self):
+        if self.busy():return
+        manifest,_=W.QFileDialog.getOpenFileName(self,"Select matched FMV pair manifest","","Pair manifest (fmv-pair.json)")
+        if not manifest:return
+        base,_=W.QFileDialog.getOpenFileNames(self,"Select 1–4 baseline native captures","","JSON (*.json)")
+        if not base:return
+        candidate,_=W.QFileDialog.getOpenFileNames(self,"Select 1–4 candidate native captures","","JSON (*.json)")
+        if not candidate:return
+        if len(base)>4 or len(candidate)>4:
+            W.QMessageBox.warning(self,"Capture limit","Select at most four captures per variant.");return
+        self.snapshot=None;self.native_compare_btn.setEnabled(False)
+        self.worker=QueryWorker("",self,native_comparison=(manifest,base,candidate))
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
+    def start_native_memory(self):
+        if self.busy():return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select running native memory diagnostic descriptor","","Native diagnostic (*.xbetune-native.json)")
+        if not p:return
+        self.snapshot=None;self.native_memory_btn.setEnabled(False)
+        self.native_stage_btn.setText("Movie begins");self.native_stage_btn.setEnabled(False);self.native_finish_btn.setEnabled(False)
+        self.out.setPlainText("Reconstructing native diagnostic. Start in gameplay before the movie. Use the stage buttons during playback; export the finished capture.")
+        self.worker=QueryWorker(self.host.text(),self,native_memory=p)
+        self.worker.memory_progress.connect(self.native_memory_progress)
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
+    def native_memory_progress(self,message):
+        if not self.worker or not self.worker.native_memory or self.worker.memory_finish.is_set():return
+        self.out.setPlainText(message)
+        self.native_stage_btn.setEnabled(self.worker.memory_stage()!="gameplay_after")
+        self.native_finish_btn.setEnabled(True)
+    def advance_native_memory(self):
+        if not self.worker or not self.worker.native_memory:return
+        self.worker.advance_memory_stage()
+        after=self.worker.memory_stage()=="gameplay_after"
+        self.native_stage_btn.setText("Movie ended" if not after else "Returned to gameplay")
+        self.native_stage_btn.setEnabled(not after)
+    def finish_native_memory(self):
+        if not self.worker or not self.worker.native_memory:return
+        self.worker.memory_finish.set();self.native_stage_btn.setEnabled(False);self.native_finish_btn.setEnabled(False)
+        self.out.setPlainText("Finishing native capture and verifying executable identity…")
+    def open_companion(self,compare=False,allocations=False):
+        if self.busy():return
+        base,_=W.QFileDialog.getOpenFileName(self,"Open baseline capture" if compare else "Open Companion capture","","Companion capture (*.json)" if compare or allocations else "Companion capture (*.json *.xbt)")
+        if not base:return
+        candidate=None
+        if compare:
+            candidate,_=W.QFileDialog.getOpenFileName(self,"Open candidate capture","","Companion capture (*.json)")
+            if not candidate:return
+        allocation=None
+        if allocations:
+            allocation,_=W.QFileDialog.getOpenFileName(self,"Open associated allocation trace","","Allocation trace (*.json)")
+            if not allocation:return
+        self.snapshot=None;self.companion_import.setEnabled(False);self.companion_compare.setEnabled(False);self.companion_alloc.setEnabled(False)
+        self.out.setPlainText("Analyzing offline Companion observations…")
+        self.worker=QueryWorker("",self,companion_analysis=(base,candidate,allocation));self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def apply_live_mode(self):
         if self.worker and self.live_apply.isEnabled():
             self.worker.request_overlay_mode(self.live_mode.currentIndex(),self.live_identity);self.live_status.setText("Awaiting game acknowledgement")
@@ -207,6 +297,8 @@ class DebuggerTab(W.QWidget):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True);self.native_read_btn.setEnabled(True)
         self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected");self.live_identity=None
+        self.companion_import.setEnabled(True);self.companion_compare.setEnabled(True);self.companion_alloc.setEnabled(True)
+        self.native_memory_btn.setEnabled(True);self.native_stage_btn.setEnabled(False);self.native_finish_btn.setEnabled(False);self.native_compare_btn.setEnabled(True)
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -233,7 +325,7 @@ class DebuggerTab(W.QWidget):
         from uuid import uuid4
         source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
         if not source:return
-        choices=["Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)","SD-to-720p offscreen textured draw (separate test)","SD-to-720p private pixel readback (restart after test)","SDK deferred render-state normalization (separate test)","SDK sampler-state normalization (separate test)","SD-to-720p normalized offscreen draw (separate test)","SD-to-720p normalized pixel readback (restart required)","Observe repeated frame boundaries and device lifecycle","Reuse private SD targets across three presentations (separate test)","Reuse SD and 720p targets for three offscreen draws (separate test)","Replay selected original game geometry into private 720p composite (separate test)","Copy original SD backbuffer into private 720p composite (separate test)","Request HD backbuffer and composite SD viewport (experimental 720p output)"]
+        choices=["FMV resource correlation (finite passive trace)","FMV combined creation and decoder observation (passive, separate test)","FMV texture creation results (passive, separate test)","FMV decoder pitch and conversion (passive, separate test)","Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)","SD-to-720p offscreen textured draw (separate test)","SD-to-720p private pixel readback (restart after test)","SDK deferred render-state normalization (separate test)","SDK sampler-state normalization (separate test)","SD-to-720p normalized offscreen draw (separate test)","SD-to-720p normalized pixel readback (restart required)","Observe repeated frame boundaries and device lifecycle","Reuse private SD targets across three presentations (separate test)","Reuse SD and 720p targets for three offscreen draws (separate test)","Replay selected original game geometry into private 720p composite (separate test)","Copy original SD backbuffer into private 720p composite (separate test)","Request HD backbuffer and composite SD viewport (experimental 720p output)"]
         selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
         if not ok:return
         root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
@@ -273,6 +365,21 @@ class DebuggerTab(W.QWidget):
             message=("Run a separate three-presentation color-copy test? It checks the actual SD backbuffer and private texture layouts, copies the full color surface and submits a private 720p composite without replaying game draws. Extra memory and GPU waits may stall; copied pixels and HD output are not verified. Restart after test.")
         if selected==choices[-1]:
             message=("Request a real 1280x720 backbuffer with a preserved SD viewport? Use a separate offline copy, a 720p-capable component output and enabled dashboard 720p. Only narrow progressive depthless setups are eligible. This may black-screen, increase memory usage or alter framing. Three bounded composites, then original behavior with the HD mode still requested. Restart the original title to revert. No physical scanout verified.")
+        if selected==choices[2]:
+            message=("Observe one uniquely linked original movie texture creation call in a separate diagnostic copy? "
+                     "The probe preserves all seven original arguments and records completed HRESULTs, width, height and format only. "
+                     "No output pointer dereference, texture format modification or new graphics allocation occurs. "
+                     "Successful requests do not establish actual allocation size, movie playback or physical RAM savings.")
+        if selected==choices[3]:
+            message=("Observe pitch, destination height, conversion flags and destination non-nullness at one uniquely recognized Bink copy call? "
+                     "The original call and stack cleanup are preserved. No destination memory is read or changed by the probe. "
+                     "These are entry arguments, not proof of successful lock or completed copy.")
+        if selected==choices[1]:
+            message=("Create one isolated passive diagnostic with linked original movie texture creation and decoder copy observations? "
+                     "No extra allocations, output reads or argument changes. Same-capture arguments do not prove runtime resource identity or successful playback.")
+        if selected==choices[0]:
+            message=("Create one finite four-site FMV resource observation? Only the fixed reviewed output slot is read; "
+                     "no resource pointers are dereferenced. Records selected call order, not successful locks, decoded pixels or complete lifetimes.")
         generation=False
         if selected==choices[-5]:
             generation=W.QMessageBox.question(self,"Optional reset recreation test","After three successful binding/restoration rounds and returned releases, allow one more fresh allocation batch following a successful original game Reset? Never reuse an invalidated reference. This is a separate experimental copy. No GPU retirement or complete state restoration is proven.")==W.QMessageBox.Yes
@@ -282,7 +389,7 @@ class DebuggerTab(W.QWidget):
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,"persistent_scene_recreation" if generation else ("binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,"persistent_scene_recreation" if generation else ("fmv_resource_trace","fmv_combined_observation","fmv_texture_result","fmv_copy_arguments","binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_multi_live(self):
@@ -401,6 +508,15 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def show_result(self,result):
+        if result.get("schema")=="xbetune-fmv-native-comparison-v1":
+            self.snapshot=result
+            self.out.setPlainText("Matched FMV memory research — "+result["status"].replace("_"," ")+"\n\n"+json.dumps(result,indent=2));return
+        if result.get("schema")=="xbetune-native-memory-result-v1":
+            self.snapshot=result["capture"]
+            self.out.setPlainText("Native FMV memory capture — export snapshot to keep the raw observations.\n\n"+json.dumps(result["summary"],indent=2)+("\n"+result["error"] if result.get("error") else ""));return
+        if result.get("schema") in ("xbetune-companion-research-plan-v1","xbetune-companion-xbt1-observation-v1"):
+            from .companion_research import display
+            self.snapshot=result;self.out.setPlainText(display(result));return
         if self.pending_checkpoint is not None:
             from .memory_checkpoints import append
             from pathlib import Path
@@ -448,6 +564,10 @@ class DebuggerTab(W.QWidget):
             self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-stage-sample-v1":
             message=""
+            if result.get("mode")=="frame_timing":
+                from .sync_research import guidance
+                finding=guidance(result)
+                if finding:message="\n".join(finding)+"\nCPU elapsed wait only; displayed FPS and GPU execution time are unknown.\n\n"
             if result.get("mode")=="runtime_scale_trial":
                 from .runtime_scale_trial import assessment
                 decision=assessment(result);status=decision["status"]

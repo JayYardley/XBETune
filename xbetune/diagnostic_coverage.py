@@ -9,6 +9,7 @@ MIN_SAMPLES=3
 class Coverage:
     def __init__(self,parts,started):
         self.expected={i:p["kind"] for i,p in enumerate(parts) if p["kind"]!="input_observation"}
+        self.optional={i for i,k in self.expected.items() if k in ("fmv_resource_trace","fmv_continuous_observation")}
         self.started=started;self.first=None;self.changed=started;self.latest={}
         self.counts={};self.recent={};self.faults=set();self.signatures={};self.graphs={};self.first_by={};self.changed_by={};self.counters={};self.reset=False
     def observe(self,now,rows,useful):
@@ -21,7 +22,7 @@ class Coverage:
             if not useful(row,k):continue
             if self.first is None:self.first=now
             self.first_by.setdefault(i,now)
-            counters={k:row[k] for k in ("panel_updates","presentation_entries","observations","surface_event_count") if type(row.get(k))==int}
+            counters={k:row[k] for k in ("panel_updates","presentation_entries","observations","surface_event_count","fmv_trace_events") if type(row.get(k))==int}
             if any(v<self.counters.get(i,{}).get(k,0) for k,v in counters.items()):self.reset=True
             self.counters[i]=counters
             self.counts[i]=self.counts.get(i,0)+1;self.recent[i]=now
@@ -32,16 +33,17 @@ class Coverage:
             if self.signatures.get(i)!=signature:self.changed=now;self.changed_by[i]=now;self.signatures[i]=signature
             self.latest[i]=row
     def ready(self,now):
-        healthy=set(self.expected)-self.faults
+        healthy=set(self.expected)-self.faults-self.optional
         # Sticky component faults cannot be repaired by waiting. Complete
         # independent healthy streams, then schedule the failed probe alone.
         return bool(healthy and self.first is not None and not self.reset and now-self.first>=MIN_SECONDS and all(self.counts.get(i,0)>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 for i in healthy))
     def expired(self,now):return now-self.started>=MAX_SECONDS
     def results(self,now,completed):
-        return [{**row,"sample_count":self.counts[i],"sample_window_complete":bool(completed and not self.reset and self.counts[i]>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 and i not in self.faults),
+        return [{**row,"sample_count":self.counts[i],"sample_window_complete":bool(completed and not self.reset and self.counts[i]>=MIN_SAMPLES and now-self.first_by[i]>=MIN_SECONDS and now-self.changed_by[i]>=QUIET_SECONDS and now-self.recent[i]<=20 and i not in self.faults and i not in self.optional),
                  "component_runtime_fault":i in self.faults or self.reset} for i,row in sorted(self.latest.items())]
     def report(self,now):
         return {"planned_components":len(self.expected),"observed_components":len(self.latest),"missing_components":[k for i,k in self.expected.items() if i not in self.latest],
+                "optional_components":[self.expected[i] for i in sorted(self.optional)],
                 "elapsed_seconds":round(now-self.started,2),"quiet_seconds":round(now-self.changed,2),"gameplay_coverage_verified":False,"guest_reset":self.reset}
 
 def projected(result):

@@ -93,6 +93,14 @@ def useful(result,kind=None):
     if kind=="scanout_observation":return result.get("scanout_observed") is True
     if kind=="arena_highwater_observation":return result.get("peak_observed_bytes") is not None and result.get("observations",0)>0 and not result.get("fault_flags")
     if kind=="surface_graph_observation":return result.get("surface_event_count",0)>0 and not result.get("fault_flags")
+    if kind=="fmv_continuous_observation":
+        from .fmv_continuous import clean
+        row=clean(result)
+        return bool(row and row["total_selected_events"]>0 and not row["coverage_fault"] and not result.get("fault_flags"))
+    if kind=="fmv_resource_trace":
+        from .fmv_resource_trace import clean
+        row=clean(result)
+        return bool(row and row["events"]>0 and not row["coverage_fault"] and not result.get("fault_flags"))
     if kind=="loader_entry":return result.get("bootstrap_execution_observed") is True
     if kind=="private_scratch_selftest":return result.get("selftest_passed") is True
     return bool(result.get("bootstrap_execution_observed") is True or result.get("selftest_passed") is True or result.get("observed_site_count",0)>0 or result.get("memory_sample_valid") is True or (result.get("presentation_calls_per_second") or 0)>0 or result.get("last_completed_request") or result.get("last_entered_request") or result.get("scanout_observed") is True)

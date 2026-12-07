@@ -69,6 +69,16 @@ def descriptor(source,patched,filename,call,cave,storage,mode,*,pair_info=None):
         if not isinstance(pair_info,dict):raise PatchError("Missing direct scene allocation identity")
         d.update({k:pair_info[k] for k in ("scene_configuration","scene_apis","scene_target","scene_presentation_argc")})
         validate(patched,d)
+    if mode=="fmv_resource_trace":
+        from .fmv_resource_trace import validate,KEYS
+        if not isinstance(pair_info,dict):raise PatchError("Missing FMV trace identity")
+        d.update({k:pair_info[k] for k in KEYS})
+        validate(patched,d)
+    if mode=="fmv_combined_observation":
+        from .fmv_combined_observation import validate,KEYS
+        if not isinstance(pair_info,dict):raise PatchError("Missing paired FMV identity")
+        d.update({k:pair_info[k] for k in KEYS})
+        validate(patched,d)
     if mode=="surface_observation":
         from .surface_runtime_probe import validate
         if not isinstance(pair_info,dict):raise PatchError("Missing surface observation identity")
@@ -155,6 +165,14 @@ def validate_descriptor(path):
     if mode in ("direct_scene_allocation","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels"):
         from .direct_scene_probe import validate
         return d,*validate(x,d)
+    if mode=="fmv_resource_trace":
+        from .fmv_resource_trace import validate
+        hook,stub,_=validate(x,d)
+        return d,hook,stub
+    if mode=="fmv_combined_observation":
+        from .fmv_combined_observation import validate
+        hook,stub,_=validate(x,d)
+        return d,hook,stub
     if mode=="surface_observation":
         from .surface_runtime_probe import validate
         return d,*validate(x,d)
@@ -347,6 +365,28 @@ def capture(path,monitor):
         return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
                 "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),
                 "mode":d["mode"],**result}
+    if d["mode"]=="fmv_resource_trace":
+        from .fmv_resource_trace import validate,capture as capture_trace
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,hooks=validate(x,d)
+        def verify_trace():
+            if any(read(va,len(h))!=h for va,h in hooks) or read(d["cave"],len(stub))!=stub:
+                raise DebugError("FMV resource trace hook differs")
+        verify_trace();result=capture_trace(read,d["storage"]);verify_trace()
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
+                "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
+    if d["mode"]=="fmv_combined_observation":
+        from .fmv_combined_observation import validate,capture as capture_fmv
+        x=Xbe.load(str(Path(path).with_name(d["output_filename"])))
+        if x.sha256()!=d["patched_sha256"]:raise DebugError("Instrumented XBE changed")
+        _,_,other=validate(x,d)
+        def verify_fmv():
+            if read(d["call"],len(hook))!=hook or read(d["cave"],len(stub))!=stub or read(d["copy_call"],len(other))!=other:
+                raise DebugError("Paired FMV hook differs")
+        verify_fmv();result=capture_fmv(read,d["storage"]);verify_fmv()
+        return {"schema":"xbetune-stage-sample-v1","source_sha256":d["source_sha256"],
+                "patched_sha256":d["patched_sha256"],"utc":datetime.now(timezone.utc).isoformat(),**result}
     if d["mode"]=="surface_observation":
         from .surface_runtime_probe import capture as capture_surface
         result=capture_surface(read,d["storage"],d["surface_kind"])

@@ -20,6 +20,11 @@ def for_report(report):
     from .frame_analysis import clean as clean_timing
     probe=report.get("stage_probe")
     out=[]
+    from .sync_research import guidance,single
+    timing_wait=single(probe)
+    if timing_wait:
+        finding=guidance(probe)
+        out.append(advice(timing_wait["classification"],85 if timing_wait["classification"]=="selected_wait_dominant" else 65,*finding))
     pressure=R.clean_allocation_pressure(probe)
     counts=clean_counts(probe)
     if pressure and pressure["failure_observed"]:

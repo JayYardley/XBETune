@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=212
+MEMORY_SCAN_REVISION=216
 
 def supported(s):
     h=s.get("hardware",{})
@@ -42,7 +42,7 @@ def awaiting(s):
     return (s.get("phase")=="prepare" and first_hd(s) and m.get("source_sha256")==s.get("source_sha256")
             and m.get("status")=="awaiting_measurement")
 
-def scan(x,res,s):
+def scan(x,res,s,*,media=None,stopped=lambda:False):
     from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool,pushbuffer_recovery,tagged_pool_recovery
     out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
          "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
@@ -58,9 +58,9 @@ def scan(x,res,s):
     out["eligible_arena_count"]=len(choices)
     out["expanded_arena_count"]=sum(isinstance(c,(tuple,list)) and len(c)==5 and c[3] is None for c in choices)
     out["memory_scan_revision"]=MEMORY_SCAN_REVISION
-    from . import frame_analysis,nv2a_dependencies,render_dependencies
+    from . import frame_analysis,nv2a_dependencies,render_dependencies,simulation_risk
     out["performance_preparation"]={"status":"static_analysis_only","frame_pacing":None,"gpu":None,"render_dependencies":None}
-    for key,fn in (("frame_pacing",frame_analysis.summary),("gpu",nv2a_dependencies.summary),("render_dependencies",render_dependencies.inventory)):
+    for key,fn in (("frame_pacing",frame_analysis.summary),("gpu",nv2a_dependencies.summary),("render_dependencies",render_dependencies.inventory),("simulation_risk",simulation_risk.inventory)):
         try:out["performance_preparation"][key]=fn(res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(key+": "+str(exc)[:160])
     out["performance_preparation"]["note"]="Original-mode timing and GPU dependency analysis. No measured performance improvement or blind timing edits."
@@ -72,6 +72,32 @@ def scan(x,res,s):
     from .fmv_memory import summary as fmv_summary
     try:out["fmv_memory_inventory"]=fmv_summary(x,res)
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append("FMV memory: "+str(exc)[:160])
+    from . import fmv_texture_research as movie
+    try:
+        asset_inventory=movie.assets(media,stopped=stopped)
+        path_inventory=movie.paths(res,stopped=stopped)
+        # Session logs may be shared; do not include game asset filenames.
+        out["fmv_asset_inventory"]={k:v for k,v in asset_inventory.items() if k!="assets"}
+        out["fmv_texture_paths"]=path_inventory
+        out["fmv_texture_review"]=movie.review(asset_inventory,path_inventory)
+        from .fmv_selector import inspect as selector_inspect
+        out["fmv_selector_leads"]=selector_inspect(x,res,stopped=stopped)
+        from . import fmv_copy_flow
+        out["fmv_copy_flow"]=fmv_copy_flow.inspect(x,res,stopped=stopped)
+        out["fmv_format_dependency_review"]=fmv_copy_flow.review(out["fmv_selector_leads"],out["fmv_copy_flow"])
+        from . import fmv_resource_link
+        out["fmv_resource_links"]=fmv_resource_link.inspect(x,res,out["fmv_selector_leads"],out["fmv_copy_flow"],stopped=stopped)
+        from . import fmv_lifetime_audit
+        out["fmv_lifetime_audit"]=fmv_lifetime_audit.inspect(x,res,out["fmv_resource_links"],stopped=stopped)
+        link_rows=out["fmv_resource_links"]["links"]
+        complete=not any(out[k].get("truncated") for k in ("fmv_selector_leads","fmv_copy_flow","fmv_resource_links"))
+        out["fmv_runtime_plan"]={"status":"unique_creation_observation_lead" if complete and len(link_rows)==1 and not stopped() else "additional_linkage_required",
+            "probe_kind":"fmv_texture_result","copy_probe_kind":"fmv_copy_arguments","combined_probe_kind":"fmv_combined_observation","resource_trace_kind":"fmv_resource_trace",
+            "unique_copy_observation_lead":not out["fmv_copy_flow"].get("truncated") and len(out["fmv_copy_flow"]["leads"])==1 and not stopped(),"static_only":True,
+            "probe_placement_verified":False,"patch_eligible":False,
+            "note":"Optional passive creation observation in the existing debugger; no new mandatory test."}
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        errors.append("FMV texture research: "+type(exc).__name__)
     from .video_table import report
     out["video_mode_investigation"]=report(res,s)
     # Current guided capture is supported on real hardware with an XBDM
@@ -145,6 +171,19 @@ def scan(x,res,s):
             out["optimization_trials"]=trials
             out["optimization_generation_start"]=len(trials)
             out["working_optimization_count"]=sum(t.get("outcome")=="works" for t in trials)
+    from .native_research import plan as research_plan
+    research=research_plan(s,nominal_hd_bytes=out["nominal_color_depth_increase_bytes"])
+    if research["observations"]:out["native_research"]=research
+    from .fmv_format_trial import baseline as fmv_baseline,eligible as fmv_candidates
+    out["fmv_baseline_observed"]=fmv_baseline(s)
+    out["runtime_fmv_trial_count"]=0
+    if out["fmv_baseline_observed"] and not stopped():
+        try:out["runtime_fmv_trial_count"]=len(fmv_candidates(x,res,s))
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:out["fmv_trial_blocker"]=str(exc)[:200]
+        if out["runtime_fmv_trial_count"] and out["status"]=="no_supported_reduction":
+            out.update(status="runtime_trial_ready",note="Original movie format has a compatible selected runtime observation and a structurally eligible independent trial. Physical savings unverified.")
+        elif not out["runtime_fmv_trial_count"]:
+            out.setdefault("fmv_trial_blocker","Selected runtime evidence exists, but no complete independent native movie format group passed reconstruction.")
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

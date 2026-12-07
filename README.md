@@ -9,6 +9,17 @@ XBETune gratefully acknowledges two important contributions to original Xbox res
 
 These acknowledgements are permanent and must remain visible in the application and README in every future revision. Original authorship remains with the respective creators.
 
+## Revision 216 — FMV memory-first development preview
+
+The next Windows debug prerelease includes optional automatic movie texture
+and lifecycle diagnostics, a narrowly gated original-resolution FMV format
+experiment, matched native memory captures and compatibility-gated native
+720p composition. These are experimental paths, not verified commercial-game
+compatibility or measured physical RAM recovery. See
+[Revision 216 testing instructions](docs/TESTING.md#revision-216--fmv-memory-first-testing).
+The separate XBETune | Companion project is not required for the ordinary
+workflow and is not bundled by this change.
+
 ## Automatic game testing (Beta 11)
 
 **Open original game → confirm it works → test the automatically produced output → select the result.** XBETune automatically selects the next experiment, saves reports and remembers the session across restarts. The old workbench is only available through Settings → Advanced research tools. Select a complete extracted game folder for a ready-to-transfer copy, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune cannot generate a defensible patch, it records a no-patch report and stops rather than guessing. Optional public report drafts open in the user's browser; actual posting requires confirmation.

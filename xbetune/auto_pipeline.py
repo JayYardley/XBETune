@@ -176,6 +176,10 @@ def report(folder,s,report_dir,outcome,*,when="unknown",audio="unknown",signal="
     if phase=="test" and m.get("stage")=="storage-expansion-control":
         from .storage_control import record
         return record(folder,s,report_dir,m,outcome,obs)
+    if phase=="test":
+        from .fmv_retention import combined_outcome
+        outcome=combined_outcome(s,m.get("stage"),outcome)
+        obs["outcome"]=outcome
     r=R.manifest_report(m,obs,s["hardware"],{"title_id":s["title_id"]})
     if phase=="test":
         c=s["current"]
@@ -427,6 +431,12 @@ def generated_candidates(xbe,res,s,evidence):
             candidates.append(c);scores[R.plan_hash(c.recipes)]=170
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         blocked.append("Tagged root pool composition: "+str(exc)[:180])
+    from .fmv_retention import compose as compose_fmv
+    try:
+        for c in compose_fmv(xbe,res,s,candidates):
+            candidates.append(c);scores[R.plan_hash(c.recipes)]=157
+    except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        blocked.append("Native movie format composition: "+str(exc)[:180])
     unique={}
     for c in candidates:
         if not c.ready or lab.preflight(xbe,res,c)[0]:continue
@@ -544,9 +554,11 @@ def select_next(candidates,s,diagnosis=None):
     from .quality_selection import fallback_tier
     # A useful prior edit is a preference, not a hard dependency. Keep the
     # diagnostic/quality tier ahead of retention so rollback remains possible.
+    from .research_scheduler import signals,hd_hint
+    research_signals=signals(s) if not last else frozenset()
     def ranked(c):
         rank=priority(c)
-        return (-fallback_tier(c),RP.pool_backoff(c,parent,diagnosis),rank[0],RP.retention(c,retained),rank[1:])
+        return (-fallback_tier(c),RP.pool_backoff(c,parent,diagnosis),rank[0],RP.retention(c,retained),rank[1:],hd_hint(c,research_signals))
     return max(pending,key=ranked),"test",""
 
 def set_scaled_fallback(folder,s,enabled):
@@ -614,6 +626,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s)
         if M.awaiting(s):return s,analysis
         if M.due(s):
+            from .native_continuation import refresh_partial_suite
+            if refresh_partial_suite(s):save(folder,s)
             progress("Checking heaps, arena capacities and allocation lifetimes before 720p…")
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
@@ -627,7 +641,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             if s.get("diagnostic_route")=="hardware" and not s.get("hardware_diagnostic_reviewed"):
                 s.pop("hardware_probe_requested",None);save(folder,s);return s,analysis
             if stopped():return s,analysis
-            memory=M.scan(xbe,analysis,s)
+            memory=M.scan(xbe,analysis,s,media=media,stopped=stopped)
             if stopped():return s,analysis
             s["memory_preparation"]=memory
             atomic(folder/"memory-preparation.json",memory)
@@ -641,7 +655,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 from .analysis import Analyzer
                 analysis=Analyzer(xbe,learn=False,cancel=stopped).run()
             if stopped():return s,analysis
-            if O.prepare(folder,s,xbe,analysis,media,inventory,packer,progress,stopped):return s,analysis
+            if O.prepare(folder,s,xbe,analysis,media,inventory,packer,progress,stopped,diagnostic_helper=diagnostic_helper):return s,analysis
             if stopped():return s,analysis
         memory=s.get("memory_preparation") or {}
         if memory and not memory.get("heap_recovery_verified"):
@@ -770,6 +784,10 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s);return s,analysis
         # Persist XBE before optional pack. Never lose a valid output due to missing tooling.
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
+        from .fmv_retention import is_combined
+        if is_combined(meta.get("stage")):
+            s["current"]["fmv_playback_required"]=True
+            s["current"]["media_note"]+=" Combined native 720p and movie-format experiment: complete the same cinematic, check colours/audio and gameplay, then mark both Gameplay and Cinematic playback. Untested movie playback remains unqualified."
         s["current"].update(configuration=configuration,configuration_path=config_path,debug_coverage="debug-coverage.json")
         s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)
         if media or (s.get("incremental_output") is True and s["hardware"].get("environment")=="original_xbox"):

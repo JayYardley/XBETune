@@ -21,7 +21,7 @@ def capacities(cap,first):
     delta=cap-first
     return tuple(dict.fromkeys(cap-cut for d in (1,2,4) if (cut:=delta//d//PAGE*PAGE)>=MIN_CUT))
 
-def eligible(rows,tried,plan_hash):
+def eligible(rows,tried,plan_hash,*,family_preferences=None):
     """Prefer independent families, then bounded measured capacity escalation.
 
     A working capacity is retained as fallback; a failed larger capacity
@@ -47,6 +47,7 @@ def eligible(rows,tried,plan_hash):
         bad=min((t["capacity_cut_bytes"] for t in history if t.get("outcome")!="works"),default=2**31)
         return working<cut<bad
     pending=[r for r in rows if admissible(r)]
+    preferences=family_preferences or {}
     def priority(r):
         family=r.get("family");cut=r.get("capacity_cut_bytes")
         measured=r.get("measured_capacity_ladder") is True and type(cut)==int
@@ -54,7 +55,7 @@ def eligible(rows,tried,plan_hash):
         # Keep independent methods before repeats; preserve existing order for
         # older linear arena and unrelated graphics trials.
         rank=cut if measured else r.get("retry_rank",0)
-        return (family in failed or family in good,0 if set(r["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,rank)
+        return (family in failed or family in good,0 if set(r["experiment"].touched)&{"arena_capacity","tagged_pool_capacity"} else 1,-preferences.get(family,0),rank)
     return sorted(pending,key=priority)
 
 def terminal(tried):
@@ -73,8 +74,12 @@ def effective_trials(memory,history=(),qualification=()):
     rejected={r.get("sha256") for r in (*history,*qualification)
               if r.get("outcome") in failed and isinstance(r.get("sha256"),str)
               and len(r["sha256"])==64}
+    # A specific FMV failure on the same standalone executable also revokes
+    # its reported compatibility. Do not infer failure from a combined HD SHA.
+    fmv_failed={r.get("sha256") for r in (*history,*qualification)
+                if r.get("outcome") in ("black_screen","freeze","crash","distorted","hud","fmv","slow","no_improvement")}
     return [{**t,"outcome":"freeze","revoked_by_exact_retest":True}
-            if t.get("outcome")=="works" and t.get("patched_sha256") in rejected
+            if t.get("outcome")=="works" and (t.get("patched_sha256") in rejected or (t.get("settings")==["fmv_native_format"] and t.get("patched_sha256") in fmv_failed))
             else t for t in memory.get("optimization_trials",[])]
 
 def retained_working(tried):

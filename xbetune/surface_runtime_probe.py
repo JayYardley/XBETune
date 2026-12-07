@@ -17,18 +17,24 @@ from .engine_discovery import PlacementIndex
 KINDS={"binding":("D3DDevice_SetRenderTarget",("pRenderTarget","pNewZStencil")),
        "creation":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer")),
        "creation_result":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer")),
-       "release_result":("D3DResource_Release",("pThis",))}
+       "release_result":("D3DResource_Release",("pThis",)),
+       "fmv_texture_result":("D3DDevice_CreateTexture",("Width","Height","Levels","Usage","Format","Pool","ppTexture")),
+       "fmv_copy_arguments":("BinkCopyToBuffer",("bink","dest","pitch","height","x","y","flags"))}
+RESULT_KINDS=("creation_result","fmv_texture_result")
 SIZE=32
 LOCK,COUNT,CHANGES,FAULT,A,B,C,RESERVED=range(0,SIZE,4)
 RESULT_SIZE=40
 # For creation_result: COUNT is completed calls, CHANGES is successful
 # HRESULT returns, A/B/C last successful request, RESERVED last HRESULT.
 # Extra DWORDs: observation marker and reserved zero.
-def size_for(kind):return RESULT_SIZE if kind=="creation_result" else SIZE
+def size_for(kind):return RESULT_SIZE if kind in RESULT_KINDS else SIZE
 
 def blob(cave,target,state,kind):
     if kind not in KINDS or state%4:raise PatchError("Invalid surface probe layout")
-    if kind=="creation_result":return result_blob(cave,target,state)
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import blob as copy_blob
+        return copy_blob(cave,target,state)
+    if kind in RESULT_KINDS:return result_blob(cave,target,state,kind)
     if kind=="release_result":return release_blob(cave,target,state)
     c=Code(cave)
     def a(off):return u32(state+off)
@@ -57,15 +63,17 @@ def blob(cave,target,state,kind):
     c.emit(b"\xe9"+_rel32(cave+len(c.data),target))
     return c.finish()
 
-def result_blob(cave,target,state):
+def result_blob(cave,target,state,kind="creation_result"):
     """Observe completed conventional HRESULT stdcall, without output dereference.
     ABI reference: Cxbx-Reloaded Direct3D9.h D3DDevice_CreateImageSurface.
     """
     c=Code(cave)
     def a(off):return u32(state+off)
-    # Duplicate original four arguments in reverse order, preserving the
-    # caller's register/flag inputs. Callee pops the copied arguments.
-    c.emit(b"\xff\x74\x24\x10"*4)
+    if kind not in RESULT_KINDS:raise PatchError("Unsupported completed creation ABI")
+    argc=len(KINDS[kind][1])
+    # Duplicate original arguments in reverse order, preserving registers
+    # and flags. The original stdcall callee pops its copies.
+    c.emit((b"\xff\x74\x24"+bytes([argc*4]))*argc)
     c.emit(b"\xe8"+_rel32(cave+len(c.data),target))
     # Preserve the original callee's result and flags across observation.
     c.emit(b"\x9c\x60\x89\xc3\xb8"+u32(1)+b"\x87\x05"+a(LOCK)+b"\x85\xc0")
@@ -75,7 +83,8 @@ def result_blob(cave,target,state):
     c.emit(b"\xff\x05"+a(COUNT)+b"\x89\x1d"+a(RESERVED)+b"\x85\xdb")
     c.jump(b"\x0f\x88","mark")
     # Original parameters are still in the caller's stack.
-    c.emit(b"\xff\x05"+a(CHANGES)+b"\x8b\x44\x24\x28\x8b\x54\x24\x2c\x8b\x4c\x24\x30")
+    fmt_offset=0x38 if kind=="fmv_texture_result" else 0x30
+    c.emit(b"\xff\x05"+a(CHANGES)+b"\x8b\x44\x24\x28\x8b\x54\x24\x2c\x8b\x4c\x24"+bytes([fmt_offset]))
     c.emit(b"\xa3"+a(A)+b"\x89\x15"+a(B)+b"\x89\x0d"+a(C))
     c.label("mark");c.emit(b"\xc7\x05"+a(32)+u32(1))
     c.jump(b"\xe9","unlock")
@@ -83,7 +92,7 @@ def result_blob(cave,target,state):
     c.label("unlock");c.emit(b"\xc7\x05"+a(LOCK)+u32(0))
     c.jump(b"\xe9","done")
     c.label("contention");c.emit(b"\xc7\x05"+a(FAULT)+u32(1))
-    c.label("done");c.emit(b"\x61\x9d\xc2\x10\x00")
+    c.label("done");c.emit(b"\x61\x9d\xc2"+struct.pack("<H",argc*4))
     return c.finish()
 
 def release_blob(cave,target,state):
@@ -111,26 +120,54 @@ def release_blob(cave,target,state):
 
 def probe_symbol(res,target):
     sy=getattr(res,"symbols",{}).get(target)
-    if sy and not sy.ltcg and sy.base=="D3DResource_Release" and sy.sig and sy.sig.get("conv")=="stdcall":
+    if sy and not sy.ltcg and sy.base in ("D3DResource_Release","D3DDevice_CreateTexture") and sy.sig and sy.sig.get("conv")=="stdcall":
         return sy.base,tuple(p["name"] for p in sy.sig["params"])
     return symbol(res,target)
 
-def sites(x,res,kind):
+def fmv_sites(x,res,*,stopped=lambda:False):
+    from . import fmv_selector,fmv_copy_flow,fmv_resource_link
+    a=fmv_selector.inspect(x,res,stopped=stopped)
+    b=fmv_copy_flow.inspect(x,res,stopped=stopped)
+    links=fmv_resource_link.inspect(x,res,a,b,stopped=stopped)
+    # A partial scan cannot establish a unique candidate.
+    if stopped() or any(v.get("truncated") for v in (a,b,links)):return []
+    rows=links.get("links",[])
+    candidates={v["creation_call_va"] for v in rows}
+    if len(rows)!=1 or len(candidates)!=1:return []
+    if any(v.get("multiple_indexed_creation_leads") or v.get("multiple_indexed_accessor_leads") for v in rows):return []
+    return sorted(candidates)
+
+def sites(x,res,kind,*,stopped=lambda:False):
     if kind not in KINDS or res.xbe.sha256()!=x.sha256():
         raise PatchError("Select the exact analyzed XBE and supported surface API")
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import sites as copy_sites
+        return copy_sites(x,res,stopped=stopped)
+    allowed=set(fmv_sites(x,res,stopped=stopped)) if kind=="fmv_texture_result" else None
+    if allowed is not None and not allowed:return []
     candidates=set()
     for f in res.funcs.values():
+        if stopped():return []
         for call,target in f.calls:
-            if probe_symbol(res,target)==KINDS[kind]:
+            if (allowed is None or call in allowed) and probe_symbol(res,target)==KINDS[kind]:
                 candidates.add(call)
                 if len(candidates)>64:raise PatchError("Too many ambiguous surface call sites")
     return sorted(candidates)
 
-def recipes(x,res,call,cave,state,kind):
-    if call not in sites(x,res,kind):raise PatchError("No exact conventional surface API symbol")
+def recipes(x,res,call,cave,state,kind,*,stopped=lambda:False):
+    if call not in sites(x,res,kind,stopped=stopped):raise PatchError("No exact conventional surface API symbol")
+    return _selected_recipes(x,res,call,cave,state,kind)
+
+def _selected_recipes(x,res,call,cave,state,kind):
+    # Only internal placement callers may reuse the freshly derived site.
     old,target=direct_target(x,res,call)
-    stack_abi(res,target,4*len(KINDS[kind][1]))
-    if probe_symbol(res,target)!=KINDS[kind] or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import check_target
+        recognized=check_target(res,target)
+    else:
+        stack_abi(res,target,4*len(KINDS[kind][1]))
+        recognized=probe_symbol(res,target)==KINDS[kind]
+    if not recognized or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
         raise PatchError("Ambiguous surface call instruction or ABI")
     payload=blob(cave,target,state,kind)
     for va,n,execute in ((call,5,True),(cave,len(payload),True),(state,size_for(kind),False),(target,1,True)):
@@ -140,15 +177,16 @@ def recipes(x,res,call,cave,state,kind):
             raise PatchError("Requires disjoint preloaded code and writable data")
     return hook_recipes(x,res,call,cave,payload,"surface-observation",(state,bytes(size_for(kind))))
 
-def select(x,res,kind):
-    calls=sites(x,res,kind)
+def select(x,res,kind,*,stopped=lambda:False):
+    calls=sites(x,res,kind,stopped=stopped)
     if len(calls)!=1:raise PatchError("Requires one recognized surface call; ambiguous sites remain uninstrumented")
     call=calls[0];_,target=direct_target(x,res,call)
     n=len(blob(call,target,call,kind));idx=PlacementIndex(res)
     avoid=[(call,call+5),(target,target+1)]
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size_for(kind),writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
-            try:return (call,cave,state,target),recipes(x,res,call,cave,state,kind)
+            if stopped():raise PatchError("Surface observation cancelled")
+            try:return (call,cave,state,target),_selected_recipes(x,res,call,cave,state,kind)
             except (PatchError,ValueError):continue
     raise PatchError("No safe reviewed surface observation placement")
 
@@ -169,7 +207,10 @@ def validate(x,d):
 
 def summarize(raw,kind):
     if kind not in KINDS or len(raw)!=size_for(kind):raise PatchError("Invalid surface sample")
-    if kind=="creation_result":return summarize_result(raw)
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import summarize as copy_summary
+        return copy_summary(raw)
+    if kind in RESULT_KINDS:return summarize_result(raw,kind)
     if kind=="release_result":return summarize_release(raw)
     lock,count,changes,fault,a,b,c,reserved=struct.unpack("<8I",raw)
     if lock or reserved or fault not in (0,1) or changes>max(0,count-1) or (not count and (a or b or c)) or (kind=="binding" and c):
@@ -183,14 +224,14 @@ def summarize(raw,kind):
         result.update(last_requested_dimensions=dims,last_requested_format=c if dims else None)
     return result
 
-def summarize_result(raw):
+def summarize_result(raw,kind="creation_result"):
     lock,count,success,fault,w,h,fmt,hr,marker,reserved=struct.unpack("<10I",raw)
     if (lock or reserved or fault not in (0,1) or success>count or marker!=int(bool(count))
         or (not count and hr) or (not success and (w or h or fmt)) or (count and not hr&0x80000000 and not success)
         or (count and hr&0x80000000 and success==count)):
         raise PatchError("Unstable or invalid completed surface sample")
     dims=[w,h] if success and 1<=w<=4096 and 1<=h<=4096 else None
-    return {"surface_kind":"creation_result","completed_calls":count,"successful_hresult_returns":success,
+    return {"surface_kind":kind,"completed_calls":count,"successful_hresult_returns":success,
             "failed_hresult_returns":count-success,"last_hresult":hr if count else None,
             "last_successful_request_dimensions":dims,"last_successful_request_format":fmt if dims else None,
             "coverage_incomplete":bool(fault),"actual_render_target_verified":False,
@@ -239,7 +280,10 @@ def clean(v):
     """Fixed-field public observation, without addresses or arbitrary text."""
     if not isinstance(v,dict) or v.get("mode")!="surface_observation" or v.get("surface_kind") not in KINDS:return None
     kind=v["surface_kind"]
-    if kind=="creation_result":return clean_result(v)
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import clean as copy_clean
+        return copy_clean(v)
+    if kind in RESULT_KINDS:return clean_result(v)
     if kind=="release_result":return clean_release(v)
     n=v.get("observed_requests");changes=v.get("argument_changes")
     if (type(n)!=int or not 0<=n<=0xffffffff or type(changes)!=int or not 0<=changes<=max(0,n-1)
@@ -273,7 +317,7 @@ def prepare(path,out,kind,*,reviewed=False,stopped=lambda:False):
     if not src.is_file() or src.stat().st_size>256*1024*1024 or out.exists() or out.resolve()==src.resolve():
         raise PatchError("Choose an isolated new output folder")
     x=Xbe.load(str(src));res=Analyzer(x,learn=False,cancel=stopped).run()
-    (call,cave,state,target),recs=select(x,res,kind)
+    (call,cave,state,target),recs=select(x,res,kind,stopped=stopped)
     trial=checked_session(x,recs)
     if stopped() or Xbe.load(str(src)).sha256()!=x.sha256():raise PatchError("Cancelled or source changed")
     out.mkdir()

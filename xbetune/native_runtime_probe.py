@@ -193,9 +193,11 @@ def surface_blob(va,target,state,row,name):
     else:c.emit(b"\xc2"+struct.pack("<H",argc*4) if argc else b"\xc3")
     return c.finish()
 
-def surface_session(x,res,cave,state,rows,input_sites=None,*,sub=False):
+def surface_session(x,res,cave,state,rows,input_sites=None,*,sub=False,exclude_calls=()):
     p=workspace(x,res,cave,state,sub=sub)
-    if not rows or rows!=surface_sites(x,res):raise PatchError("Surface ABI or call set changed")
+    if exclude_calls and not sub:raise PatchError("Surface exclusions require internal workspace composition")
+    expected=[v for v in surface_sites(x,res) if v[0] not in exclude_calls]
+    if not rows or rows!=expected:raise PatchError("Surface ABI or call set changed")
     code=bytearray();hooks=[];recipes=[]
     for i,(call,target,name) in enumerate(rows):
         va=cave+len(code)
