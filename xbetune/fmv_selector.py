@@ -81,13 +81,12 @@ def caller_argument(ins,call,target,arg,*,external_joins=()):
     if p[5][2]!="add" or split_ops(p[5][3]) not in (["esp","0x10"],["esp","16"]):return None
     if any(v[2]!="push" or len(split_ops(v[3]))!=1 for v in p[:4]):return None
     selected=p[3-arg];value=parse_imm(selected[3])
-    joins=set(external_joins)
-    joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
-    if any(v[0] in joins for v in p[1:5]):return None
+    joins={t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None}
+    if any(v[0] in joins or v[0] in external_joins for v in p[1:5]):return None
     definition=None
     if value is None and selected[3] in REGS and i>=5:
         prior=ins[i-5]
-        if not _contiguous(prior,p[0]) or p[0][0] in joins:return None
+        if not _contiguous(prior,p[0]) or p[0][0] in joins or p[0][0] in external_joins:return None
         operands=split_ops(prior[3])
         if len(operands)!=2 or operands[0]!=selected[3]:return None
         if prior[2]=="xor" and operands[0]==operands[1]:value=0
@@ -117,9 +116,9 @@ def format_consumer(ins,diamond,res):
     if p[7][1:3]!=(5,"call"):return None
     target=branch_target("call",p[7][3])
     if target is None or api(res,target)!="D3DDevice_CreateTexture":return None
-    joins=set(getattr(res,"branch_destinations",()))
-    joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
-    if any(v[0] in joins for v in p[1:]):return None
+    external=getattr(res,"branch_destinations",())
+    joins={t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None}
+    if any(v[0] in joins or v[0] in external for v in p[1:]):return None
     return {"call_va":p[7][0],"format_push_va":p[2][0],"api":"D3DDevice_CreateTexture",
             "conditional_register_flow_observed":True,"allocation_success_verified":False}
 
