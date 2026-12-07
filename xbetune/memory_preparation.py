@@ -85,6 +85,8 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
         from . import fmv_copy_flow
         out["fmv_copy_flow"]=fmv_copy_flow.inspect(x,res,stopped=stopped)
         out["fmv_format_dependency_review"]=fmv_copy_flow.review(out["fmv_selector_leads"],out["fmv_copy_flow"])
+        from . import fmv_resource_link
+        out["fmv_resource_links"]=fmv_resource_link.inspect(x,res,out["fmv_selector_leads"],out["fmv_copy_flow"],stopped=stopped)
     except (OSError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         errors.append("FMV texture research: "+type(exc).__name__)
     from .video_table import report
