@@ -2,6 +2,8 @@
 #include "xbt/payload.hpp"
 #include "xbt/diagnostic.hpp"
 #include "xbt/presentation.hpp"
+#include "xbt/monitor.hpp"
+#include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
 #include <fstream>
@@ -67,6 +69,50 @@ struct Temp{
     ~Temp(){std::error_code e;fs::remove_all(path,e);}
 };
 void write(const fs::path& p,View b){std::ofstream f(p,std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));require(bool(f),"fixture write");}
+// Simulated read-only monitor, driven by actual candidate bytes and live
+// state. Answers only the exact protocol commands used by the capture.
+struct Guest:MonitorTransport{
+    Xbe candidate;
+    std::uint32_t state;
+    Bytes pending;
+    std::size_t pos{};
+    bool change_code=false,change_title=false,change_disk=false,torn=false;
+    unsigned file_reads=0,path_reads=0,state_reads=0;
+    explicit Guest(Bytes b,std::uint32_t va):candidate(std::move(b)),state(va){reply("201- connected\r\n");}
+    void reply(std::string_view s){pending.assign(s.begin(),s.end());pos=0;}
+    std::size_t read(std::span<std::uint8_t> b,Deadline,std::stop_token)override{
+        auto n=std::min({b.size(),pending.size()-pos,std::size_t(997)});
+        std::copy_n(pending.begin()+static_cast<std::ptrdiff_t>(pos),n,b.begin());pos+=n;return n;
+    }
+    void send(View wire,Deadline,std::stop_token)override{
+        require(pos==pending.size(),"unconsumed mock response");
+        std::string cmd(wire.begin(),wire.end());
+        if(cmd=="xbeinfo running\r\n"){
+            ++path_reads;reply(change_title&&path_reads>=5?"202- multi\r\nname=\"E:\\Other\\default.xbe\"\r\n.\r\n":
+                "202- multi\r\nname=\"E:\\Games\\Test\\default.xbe\"\r\n.\r\n");return;
+        }
+        if(cmd=="walkmem\r\n"){reply("202- maps\r\nbase=0x10000 size=0x100000 protect=0x40\r\n.\r\n");return;}
+        if(cmd=="getfile name=\"E:\\Games\\Test\\default.xbe\"\r\n"){
+            ++file_reads;reply("203- binary\r\n");auto n=static_cast<std::uint32_t>(candidate.bytes().size());
+            for(unsigned i=0;i<4;++i)pending.push_back(static_cast<std::uint8_t>(n>>(8*i)));
+            pending.insert(pending.end(),candidate.bytes().begin(),candidate.bytes().end());
+            if(change_disk&&file_reads==2)pending.back()^=1;
+            return;
+        }
+        constexpr std::string_view prefix="getmem addr=0x",split=" length=0x";
+        require(cmd.starts_with(prefix)&&cmd.ends_with("\r\n"),"unexpected mock command");
+        auto args=std::string_view(cmd).substr(prefix.size());args.remove_suffix(2);auto sep=args.find(split);
+        require(sep!=std::string_view::npos,"missing mock read length");
+        auto parse=[](std::string_view v){std::uint32_t n{};auto [p,e]=std::from_chars(v.data(),v.data()+v.size(),n,16);
+            require(e==std::errc{}&&p==v.data()+v.size(),"mock hex number");return n;};
+        auto va=parse(args.substr(0,sep)),n=parse(args.substr(sep+split.size()));
+        auto view=candidate.read(va,n);require(view.has_value(),"mock unmapped read");
+        Bytes b(view->begin(),view->end());
+        if(va==state&&n==4){++state_reads;b[0]=static_cast<std::uint8_t>(torn?state_reads:42);}
+        else if(change_code&&va==0x11001)b[0]^=1;
+        reply("202- data\r\n"+hex(b)+"\r\n.\r\n");
+    }
+};
 void diagnostic(){
     auto b=source();
     // NOP; direct call to leaf; NOP; second call to same leaf; RET.
@@ -100,6 +146,20 @@ void diagnostic(){
     auto verified=verify_diagnostic_export(temp.path/"diagnostic");
     require(verified.source==x.hash()&&verified.candidate==exported.candidate&&verified.workspace==exported.workspace,"diagnostic export");
     require(load(input)==b,"export source unchanged");
+    auto candidate_file=load(temp.path/"diagnostic"/"default.xbe");
+    auto capture=[&](bool code_changed,bool title_changed,bool disk_changed,bool torn){
+        auto guest=std::make_unique<Guest>(candidate_file,exported.state_va);
+        auto ptr=guest.get();ptr->change_code=code_changed;ptr->change_title=title_changed;ptr->change_disk=disk_changed;ptr->torn=torn;
+        Monitor m(std::move(guest));
+        auto proof=capture_diagnostic(m,temp.path/"diagnostic",req,"e:\\games\\test\\default.xbe");
+        require(ptr->file_reads==2,"both backing disk boundaries");return proof;
+    };
+    auto proof=capture(false,false,false,false);
+    require(proof.coherent&&proof.counter==42&&proof.candidate==exported.candidate,"end-to-end capture");
+    require(!capture(false,false,false,true).coherent,"torn capture");
+    rejects([&]{capture(true,false,false,false);});
+    rejects([&]{capture(false,true,false,false);});
+    rejects([&]{capture(false,false,true,false);});
     rejects([&]{export_diagnostic(input,temp.path/"diagnostic",req,mock);});
     auto corrupt=load(temp.path/"diagnostic"/"default.xbe");corrupt.back()^=1;
     write(temp.path/"diagnostic"/"default.xbe",corrupt);

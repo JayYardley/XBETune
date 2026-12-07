@@ -221,3 +221,11 @@ continuous stage recording, native debugger UI and missing imports remain
 outstanding. Protocol tests use a fragmented mock transport; real console
 network tests are not yet available. Fixed Windows helper build by removing
 obsolete hard-coded VS2022 generator selection (CMake selects installed VS).
+
+The capture integration regression drives a simulated RDCP guest from the
+actual exported candidate, checks both backing-file boundaries, rejects
+live code/title/disk mutations and treats torn counter reads as incoherent.
+Wire line parsing avoids per-byte vector allocations; capture uses an outer
+120-second cooperative budget in addition to command deadlines (an in-flight
+command may finish after the outer deadline). Uses the actual reported path
+for file retrieval, comparing the expected path case-insensitively.

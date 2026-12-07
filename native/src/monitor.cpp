@@ -78,7 +78,12 @@ Bytes Monitor::exact(std::size_t n,Deadline end){
 std::string Monitor::line(Deadline end){
     std::string s;
     for(std::size_t i=0;i<8192;++i){
-        auto c=exact(1,end)[0];
+        require(!failed_&&!stop_.stop_requested()&&std::chrono::steady_clock::now()<end,"Monitor cancelled or timed out");
+        if(position_==buffer_.size()){
+            buffer_.resize(8192);auto k=io_->read(buffer_,end,stop_);
+            require(k>0&&k<=buffer_.size(),"Truncated monitor reply");buffer_.resize(k);position_=0;
+        }
+        auto c=buffer_[position_++];
         if(c=='\n'){
             require(!s.empty()&&s.back()=='\r',"Invalid monitor line framing");s.pop_back();return s;
         }

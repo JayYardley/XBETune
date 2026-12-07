@@ -13,6 +13,8 @@ Bytes local(const std::filesystem::path& p,std::size_t cap){
 CaptureProof capture_diagnostic(Monitor& m,const std::filesystem::path& dir,const DiagnosticRequest& req,
                               std::string_view expected,const Limits& limits,std::stop_token stop){
     auto path=folded(console_path(expected));
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
+    auto budget=[&]{require(!stop.stop_requested()&&std::chrono::steady_clock::now()<deadline,"Capture cancelled or deadline exceeded");};
     Xbe candidate(local(dir/"default.xbe",32u*1024u*1024u));
     auto journal=decode_journal(local(dir/"diagnostic.xbtj",34u*1024u*1024u));
     Xbe storage(restore(candidate.bytes(),journal));
@@ -20,11 +22,13 @@ CaptureProof capture_diagnostic(Monitor& m,const std::filesystem::path& dir,cons
     // Rebuild exact experiment. Manifest JSON and arbitrary addresses are never used.
     auto result=install_diagnostic(storage,receipt,req,limits,stop);
     require(result.transaction.candidate==candidate.hash()&&encode_journal(result.transaction)==encode_journal(journal),"Local diagnostic reconstruction differs");
-    auto regions=m.regions();
-    auto check=[&]{require(!stop.stop_requested()&&folded(m.running_image())==path,"Running title changed or capture cancelled");};
+    budget();auto running=m.running_image();
+    require(folded(running)==path,"Running title differs");
+    budget();auto regions=m.regions();
+    auto check=[&]{budget();require(folded(m.running_image())==path,"Running title changed");};
     auto read=[&](std::uint32_t va,std::size_t n){
         Bytes b;for(std::size_t i=0;i<n;i+=64){
-            require(!stop.stop_requested(),"Capture cancelled");
+            budget();
             auto v=m.memory(va+static_cast<std::uint32_t>(i),std::min<std::size_t>(64,n-i),regions);b.insert(b.end(),v.begin(),v.end());
         }return b;
     };
@@ -38,11 +42,11 @@ CaptureProof capture_diagnostic(Monitor& m,const std::filesystem::path& dir,cons
         }
         check();
     };
-    check();require(m.running_hash(path,candidate.bytes().size())==candidate.hash(),"Running XBE disk identity differs");
+    check();require(m.running_hash(running,candidate.bytes().size())==candidate.hash(),"Running XBE disk identity differs");
     signatures();auto first=read(result.state_va,result.state_bytes);auto second=read(result.state_va,result.state_bytes);signatures();
-    require(m.running_hash(path,candidate.bytes().size())==candidate.hash(),"Running XBE disk identity differs at end");
+    require(m.running_hash(running,candidate.bytes().size())==candidate.hash(),"Running XBE disk identity differs at end");
     signatures();
-    CaptureProof proof;proof.source=req.original_source;proof.candidate=candidate.hash();
+    budget();CaptureProof proof;proof.source=req.original_source;proof.candidate=candidate.hash();
     proof.state_va=result.state_va;proof.state_bytes=result.state_bytes;
     if(req.mode==DiagnosticMode::counter){proof.coherent=first==second;if(proof.coherent)proof.counter=u32(first,0);}
     else{proof.metrics=coherent_metrics(first,second);proof.coherent=proof.metrics.has_value();}
