@@ -24,7 +24,7 @@ def trace(a):
         dropped_events=0,sites=[dict(site_id=1,domain="movie_texture",label="texture"),
         dict(site_id=2,domain="movie_decoder",label="decoder")],events=[
         event(0,12000,"allocate",1,1,1024**2),event(1,13000,"allocate",2,1,512*1024),
-        event(2,14000,"failed",0,2,256*1024),event(3,23000,"release",1),
+        event(2,14000,"failed",0,2,256*1024),event(3,24000,"release",1),
         event(4,25000,"release",2)])
 
 def test_scoped_lifetime_and_research():
@@ -106,3 +106,8 @@ def test_boundary_ambiguity_never_assigns_fmv():
     t["events"][0]["elapsed_ms"]=11000
     x=L.analyze(a,t)
     assert x["sites"][0]["fmv_peak_requested_bytes"]==512*1024
+
+def test_release_at_last_fmv_sample_is_still_fmv():
+    a=cap();t=trace(a)
+    t["events"][3]["elapsed_ms"]=23000
+    assert L.analyze(a,t)["sites"][0]["cross_stage_releases"]==1

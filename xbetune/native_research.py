@@ -23,7 +23,7 @@ def _items(value, limit):
     return value[:limit] if isinstance(value,list) else []
 
 def _healthy(row):
-    return (row.get("fault_flags",0)==0
+    return (uint(row.get("fault_flags",0)) and row.get("fault_flags",0)==0
             and row.get("runtime_fault_observed",False) is False
             and row.get("component_runtime_fault",False) is False)
 
@@ -81,7 +81,7 @@ def _memory(row,ram):
     return {"reported_total_bytes":t*4096,"available_bytes":f*4096,"minimum_available_bytes":m*4096}
 
 def _ledger(row):
-    if not isinstance(row,dict) or row.get("fault_flags")!=0:return None
+    if not isinstance(row,dict) or not uint(row.get("fault_flags")) or row.get("fault_flags")!=0:return None
     keys=("events","allocation_returns","null_returns","release_returns","matched_releases",
           "live_allocations","observed_current_requested_bytes","observed_peak_requested_bytes")
     if not all(uint(row.get(k)) for k in keys):return None
@@ -94,7 +94,7 @@ def _arena(row):
     counts=row.get("writer_observations")
     if not all(uint(v) for v in (cap,peak,n,seen)) or not 0<peak<=cap or not 1<=n<=64:return None
     if not isinstance(counts,list) or len(counts)!=n or not all(uint(v) for v in counts):return None
-    if seen!=sum(v>0 for v in counts):return None
+    if seen!=sum(v>0 for v in counts) or not seen:return None
     return {"capacity_bytes":cap,"observed_peak_bytes":peak,"observed_writers":seen,"writer_count":n,
             "all_writers_observed":seen==n}
 

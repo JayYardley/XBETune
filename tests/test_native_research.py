@@ -90,3 +90,11 @@ def test_imported_companion_capture_is_not_native_state():
     s=state(memory())
     s["native_continuation"]={"companion_capture":{"patch_qualification_authorized":True}}
     assert not N.plan(s)["actions"]
+
+def test_invalid_fault_word_and_empty_arena_writers():
+    r=memory()
+    r["fault_flags"]=False
+    assert N.plan(state(r))["actions"][0]["key"]=="probe_coverage"
+    a=result("arena_highwater_observation",capacity_bytes=1024,peak_observed_bytes=512,
+             writer_count=2,observed_writers=0,writer_observations=[0,0])
+    assert N.plan(state(a))["actions"][0]["key"]=="probe_coverage"

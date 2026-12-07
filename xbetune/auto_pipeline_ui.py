@@ -950,7 +950,7 @@ class AutomaticWindow(W.QMainWindow):
     def diagnostic_results_panel(self):
         from .diagnostic_summary import summary
         v=summary(self.session)
-        if not v["rows"]:return
+        if not v["rows"] and not v.get("research_actions"):return
         panel=W.QGroupBox(tr("Diagnostic results — original resolution"))
         layout=W.QFormLayout(panel)
         layout.addRow(tr("Verified runs"),W.QLabel(str(v["verified"])))
@@ -966,7 +966,9 @@ class AutomaticWindow(W.QMainWindow):
         layout.addRow(tr("Screen capture"),W.QLabel(tr("Image collected" if v["screen_captured"] else "No non-black image recorded")))
         if v["reason"] and v["status"] in ("interrupted","partial","no_observations"):
             reason=WrappingNote(tr("Diagnostic limitation: ")+str(v["reason"]));layout.addRow(reason)
-        note=WrappingNote(tr("Emulator evidence collected; no physical RAM savings or HD improvement established. Missing screen capture does not mean the game failed."))
+        for action in v.get("research_actions",[])[:3]:
+            lead=WrappingNote(tr(action["title"])+": "+tr(action["next_step"]));layout.addRow(lead);lead.schedule_height()
+        note=WrappingNote(tr("Diagnostic observations do not establish RAM savings or HD improvement. Missing screen capture does not mean the game failed."))
         layout.addRow(note);panel.setMaximumWidth(760)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter);note.schedule_height()
 

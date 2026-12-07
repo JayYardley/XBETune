@@ -26,3 +26,6 @@ snapshots are not continuous windows. Existing physical observations gain
 explicit original-game SHA on new recordings; old unscoped isolated results
 are excluded rather than guessed. Faulted components produce coverage leads,
 not memory savings. No Companion runtime code or wire changes.
+
+The normal guided original-mode results panel shows the top three research
+leads without introducing another user decision or requiring Companion.
