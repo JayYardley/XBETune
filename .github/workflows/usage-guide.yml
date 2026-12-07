@@ -1,4 +1,4 @@
-name: Build visual usage guide PDF
+name: Build XBETune Suite visual usage guide PDF
 
 on:
   push:
@@ -35,11 +35,11 @@ jobs:
           weasyprint docs/XBETune-Usage-Guide.html docs/XBETune-Usage-Guide.pdf
           pdfinfo docs/XBETune-Usage-Guide.pdf
           pdftotext docs/XBETune-Usage-Guide.pdf /tmp/xbetune-guide.txt
-          grep -qi 'XBETune' /tmp/xbetune-guide.txt
+          grep -qi 'XBETune Suite' /tmp/xbetune-guide.txt
           test -s docs/XBETune-Usage-Guide.pdf
       - uses: actions/upload-artifact@v5
         with:
-          name: XBETune-Usage-Guide
+          name: XBETune-Suite-Usage-Guide
           path: |
             docs/XBETune-Usage-Guide.html
             docs/XBETune-Usage-Guide.pdf

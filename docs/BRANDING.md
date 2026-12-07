@@ -14,3 +14,10 @@ channel after testing old updater interoperability. The HTML guide is
 rebranded, but the historical PDF remains revision 78 until its existing
 generation workflow runs on main. No change to existing hardware
 evidence or third-party credits. No new Python features.
+
+Legacy Windows EXEs retain their original filenames and internal names but
+carry Suite product and file-description properties. Build identity JSON
+also carries product_name; schema and application identifiers are unchanged.
+Translation keys are unchanged; only visible translated strings are branded.
+File version 0.7.0 development is a family label; exact revision/commit
+remains in BUILD-IDENTITY.json. Native RC metadata identifies prototype 0.1.

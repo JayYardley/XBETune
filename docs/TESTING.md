@@ -1,4 +1,4 @@
-# XBETune — current Windows hardware testing checklist
+# XBETune Suite — current Windows hardware testing checklist
 
 This portable build is a **test candidate**, not a feature-complete HD patcher. Use only a successful debug prerelease or matching completed workflow. Extract the entire ZIP; run XBETune-Debug.exe. Include BUILD-IDENTITY.json when reporting a problem. The version label may be historical; the development revision and commit identify the actual build. Local builds are marked unverified source.
 
@@ -9,7 +9,7 @@ screen has been added. For a movie-format experiment, test the same in-game
 cinematic to the end, check colour, audio, transitions and resumed gameplay,
 and mark Gameplay and Cinematic playback only if tested. A menu-only success
 does not qualify this experiment. If the movie is unavailable, continue
-without qualifying the change. XBETune retains the original-mode result
+without qualifying the change. XBETune Suite retains the original-mode result
 separately from any native 720p combination.
 
 Optional debug-console memory research: More test options → Open optional
@@ -37,7 +37,7 @@ The visual HTML/PDF guide currently illustrates revision 78; this section supers
 
 1. Select the complete original extracted game folder. Keep all files including other XBEs. XISO/CCI extraction and rebuilding are optional. A loose XBE does not make a standalone playable game.
 2. Confirm actual hardware and environment (stock 64 MB, upgrades, video connection, encoder, BIOS and region); select unknown where uncertain. Enable 720p on compatible hardware.
-3. Confirm the unmodified original runs. Leave scaled fallback off unless you specifically accept lower-detail alternatives. XBETune prefers native, followed by available higher-detail alternatives; unchanged-SD scaling is last.
+3. Confirm the unmodified original runs. Leave scaled fallback off unless you specifically accept lower-detail alternatives. XBETune Suite prefers native, followed by available higher-detail alternatives; unchanged-SD scaling is last.
 4. Test the clean generated game copy first. Never overwrite the original or use it as an output directory. For a missing dependency, retry with complete original media. Missing debug-only XBE references are advisory; only found eligible executable members can be patched.
 5. Check boot/logo, intro and FMV, menus, HUD and input, same-scene gameplay, level transitions, save/reload. Compare screenshots with the original. A 720p signal is not proof of 720p scene rendering.
 6. Record the exact result in the app. It selects another eligible candidate or explains why it cannot. Keep the last working output even if later tests fail. Save the local report bundle; do not upload commercial XBE files, BIOS/MCPX, private SDK material, or private data.
