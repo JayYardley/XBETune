@@ -1,6 +1,6 @@
-# Overlay companion integration — foundation
+# XBETune | Companion integration — foundation
 
-The desktop app owns analysis, safe patch construction, deployment, evidence
+Canonical console repository: https://github.com/JayYardley/XBETune-Companion .\n\nThe desktop app owns analysis, safe patch construction, deployment, evidence
 qualification and refinement. A console companion owns measured runtime
 observations and launch/instrumentation capabilities. The existing standalone
 XBE + INI, manual transfer, and optional emulator workflow remain available.

@@ -1,6 +1,6 @@
-# XBS1 companion session proposal (desktop-owned, NOT an Overlay release)
+# XBS1 companion session proposal (desktop-owned, NOT a Companion release)
 
-Pinned reference: XBETune-Overlay main 9a4828702165a7f6eed0b1476eccac948dfa88dc,
+Pinned historical reference: XBETune | Companion (formerly XBETune-Overlay) main 9a4828702165a7f6eed0b1476eccac948dfa88dc,
 existing XBT1 telemetry v1. Do not change the Xbox runtime in this branch.
 Coordinate this proposed wire contract with the parallel Overlay work before
 adding a listener or claiming compatibility. Desktop codec and synthetic
@@ -47,7 +47,7 @@ coverage evidence are still required to qualify patches.
 
 ## Next coordinated milestones
 
-* Agree on pairing/crypto feasibility and protocol revision with Overlay
+* Agree on pairing/crypto feasibility and protocol revision with Companion
   before implementing a guest network worker or a desktop listener.
 * Preserve existing XBDM and standalone XBE/INI paths. Add companion UI as a
   separate capability, not a second competing implementation of XBDM.

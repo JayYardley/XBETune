@@ -7,8 +7,8 @@ import queue
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.mode_requests=queue.Queue(maxsize=1)
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None,companion_analysis=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.companion_analysis=companion_analysis;self.mode_requests=queue.Queue(maxsize=1)
     def request_overlay_mode(self,mode,identity=None):
         if mode not in (0,1,2) or not (self.heartbeat or self.multi_live and self.multi_live[2] and identity):return
         if self.multi_live:mode=(*identity,mode)
@@ -18,6 +18,9 @@ class QueryWorker(QtCore.QThread):
         except queue.Full:pass
     def run(self):
         try:
+            if self.companion_analysis:
+                from .companion_research import open_report
+                self.success.emit(open_report(*self.companion_analysis));return
             if self.surface_prepare:
                 from .surface_runtime_probe import prepare
                 path,out,kind=self.surface_prepare
@@ -163,7 +166,20 @@ class DebuggerTab(W.QWidget):
         row=W.QHBoxLayout()
         self.checkpoint_btn=W.QPushButton("Record memory checkpoint…");self.checkpoint_btn.clicked.connect(self.record_checkpoint);row.addWidget(self.checkpoint_btn)
         self.reset_checkpoint_btn=W.QPushButton("New memory run");self.reset_checkpoint_btn.clicked.connect(self.reset_checkpoints);row.addWidget(self.reset_checkpoint_btn);v.addLayout(row)
+        row=W.QHBoxLayout();self.companion_import=W.QPushButton("Open Companion capture…");self.companion_import.clicked.connect(lambda:self.open_companion(False));row.addWidget(self.companion_import)
+        self.companion_compare=W.QPushButton("Compare Companion captures…");self.companion_compare.clicked.connect(lambda:self.open_companion(True));row.addWidget(self.companion_compare);v.addLayout(row)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
+    def open_companion(self,compare=False):
+        if self.busy():return
+        base,_=W.QFileDialog.getOpenFileName(self,"Open baseline capture" if compare else "Open Companion capture","","Companion capture (*.json)" if compare else "Companion capture (*.json *.xbt)")
+        if not base:return
+        candidate=None
+        if compare:
+            candidate,_=W.QFileDialog.getOpenFileName(self,"Open candidate capture","","Companion capture (*.json)")
+            if not candidate:return
+        self.snapshot=None;self.companion_import.setEnabled(False);self.companion_compare.setEnabled(False)
+        self.out.setPlainText("Analyzing offline Companion observations…")
+        self.worker=QueryWorker("",self,companion_analysis=(base,candidate));self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def apply_live_mode(self):
         if self.worker and self.live_apply.isEnabled():
             self.worker.request_overlay_mode(self.live_mode.currentIndex(),self.live_identity);self.live_status.setText("Awaiting game acknowledgement")
@@ -207,6 +223,7 @@ class DebuggerTab(W.QWidget):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True);self.native_read_btn.setEnabled(True)
         self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected");self.live_identity=None
+        self.companion_import.setEnabled(True);self.companion_compare.setEnabled(True)
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -401,6 +418,9 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def show_result(self,result):
+        if result.get("schema") in ("xbetune-companion-research-plan-v1","xbetune-companion-xbt1-observation-v1"):
+            from .companion_research import display
+            self.snapshot=result;self.out.setPlainText(display(result));return
         if self.pending_checkpoint is not None:
             from .memory_checkpoints import append
             from pathlib import Path
