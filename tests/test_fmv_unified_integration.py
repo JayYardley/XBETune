@@ -26,8 +26,8 @@ def test_workspace_fmv_uses_disjoint_reservation(tmp_path,monkeypatch):
     for a,b in zip(calls,targets):
         struct.pack_into("<Bi",original,a-0x10000,0xe8,b-a-5)
         original[b-0x10000]=0xc3
-    slot=0x12040
-    original[0x2040:0x2044]=bytes(4)
+    slot=0x13040
+    original[0x3040:0x3044]=bytes(4)
     path=tmp_path/"game.xbe";path.write_bytes(original)
     helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
     expanded,_,_=X.shared_workspace(path,[("code","code",24576),("data","data",4096)],helper,runner=fake,capacity=65536)
@@ -41,6 +41,10 @@ def test_workspace_fmv_uses_disjoint_reservation(tmp_path,monkeypatch):
     assert trial.xbe.read_va(slot,4)==bytes(4)
     assert path.read_bytes()==original
     with pytest.raises(PatchError):F.workspace_session(x,res,c.vaddr,d.vaddr,{**spec,"copy_call":calls[0]})
+    readonly={**spec,"texture_slot":0x12040}
+    monkeypatch.setattr(F,"discover",lambda *a,**k:readonly)
+    with pytest.raises(PatchError,match="non-preloaded FMV trace spans"):F.workspace_session(x,res,c.vaddr,d.vaddr,readonly)
+    monkeypatch.setattr(F,"discover",lambda *a,**k:spec)
     with pytest.raises(PatchError):F.workspace_session(x,res,c.vaddr,d.vaddr+d.raw_size-16,spec)
 
 def test_optional_fmv_mixed_compatibility_not_all_compatible():
