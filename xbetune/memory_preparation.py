@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=219
+MEMORY_SCAN_REVISION=220
 
 def supported(s):
     h=s.get("hardware",{})
@@ -89,6 +89,8 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
         out["fmv_wrapper_flow"]=fmv_wrapper_flow.inspect(x,res,stopped=stopped)
         from . import fmv_wrapper_creation
         out["fmv_wrapper_creation"]=fmv_wrapper_creation.inspect(x,res,out["fmv_wrapper_flow"],stopped=stopped)
+        from . import fmv_wrapper_table
+        out["fmv_wrapper_table"]=fmv_wrapper_table.inspect(x,res,stopped=stopped)
         from . import fmv_resource_link
         out["fmv_resource_links"]=fmv_resource_link.inspect(x,res,out["fmv_selector_leads"],out["fmv_copy_flow"],stopped=stopped)
         from . import fmv_lifetime_audit

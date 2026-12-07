@@ -7,9 +7,14 @@ from xbetune.xbe import Xbe
 from tests.synth import build
 
 def fixture(bad=None,selector=0,shape="inline"):
+    table_mode=shape in ("table","split")
     if D.capstone is None:pytest.skip("Capstone unavailable")
     raw=bytearray(build());raw[0x1000:0x2000]=bytes(4096)
     root,init,create,view,lock,bink,adapter=range(0x11000,0x11700,0x100)
+    table_va=0x12300;slot_va=0x13300
+    if table_mode:
+        struct.pack_into("<4I",raw,0x2300,3,1,2,9 if bad=="mapping" else 10)
+        if bad=="writable":table_va=0x13340;struct.pack_into("<4I",raw,0x3340,3,1,2,10)
     blocks={}
     def put(va,b):
         raw[va-0x10000:va-0x10000+len(b)]=b;blocks[va]=D.disasm(bytes(b),va)
@@ -19,9 +24,9 @@ def fixture(bad=None,selector=0,shape="inline"):
     def fix(b,p,t):b[p]=(t-p-1)&255
     b=bytearray.fromhex("55 8bec 56 8b7508 837d1403")
     equal=j(b,0x74)
-    b.extend(bytes.fromhex("b81e000000 c7461003000000"))
+    b.extend(bytes.fromhex("b81e000000 c7461000000000" if table_mode else "b81e000000 c7461003000000"))
     join=j(b,0xeb);fix(b,equal,len(b))
-    b.extend(bytes.fromhex("b811000000 c746100a000000" if bad!="mode" else "b811000000 c7461003000000"))
+    b.extend(bytes.fromhex("b811000000 c7461003000000" if table_mode else "b811000000 c746100a000000" if bad!="mode" else "b811000000 c7461003000000"))
     fix(b,join,len(b))
     b.extend(bytes.fromhex("8d4e14 51 6a00 50 6a00 6a01 ff7510 ff750c"))
     call(init,b,create)
@@ -37,10 +42,20 @@ def fixture(bad=None,selector=0,shape="inline"):
     b.extend(bytes.fromhex("68e0010000 6880020000 57" if bad=="object" else "68e0010000 6880020000 56"))
     call(root,b,init);b.extend(bytes.fromhex("83c410 85c0"))
     guard=j(b,0x74)
+    if shape=="split":
+        creator=0x11700
+        c=bytearray.fromhex("55 8bec 56 8b35")+struct.pack("<I",slot_va+(4 if bad=="slot" else 0))+bytes.fromhex("85f6")
+        skip=j(c,0x74);c.extend(bytes([0x6a,selector]));c.extend(bytes.fromhex("68e0010000 6880020000 56"));call(creator,c,init);c.extend(bytes.fromhex("83c410"));fix(c,skip,len(c));c.extend(bytes.fromhex("5e 5d c3"));put(creator,c)
+        b=bytearray.fromhex("55 8bec 83ec10 56 8b35")+struct.pack("<I",slot_va)+bytes.fromhex("85f6")
+        guard=j(b,0x74)
     if bad=="intervening":b.extend(bytes.fromhex("31f6"))
-    if shape=="inline":
+    table_guard=None
+    if shape=="inline" or table_mode:
         b.extend(bytes.fromhex("8d45f8 6a00 6a00 50 ff7618"));call(root,b,lock)
-        b.extend(bytes.fromhex("ff7610"))
+        if table_mode:
+            b.extend(bytes.fromhex("8b4610 83f803"));table_guard=j(b,0x7f if bad=="signed" else 0x77)
+            b.extend(bytes.fromhex("8b0485")+struct.pack("<I",table_va)+b"\x50")
+        else:b.extend(bytes.fromhex("ff7610"))
     else:
         helper=bytearray.fromhex("55 8bec 56 8b7508 6a00 6a00 ff750c ff7618")
         call(adapter,helper,lock);helper.extend(bytes.fromhex("8b4d10 8b5610 8911 5e 5d c3"));put(adapter,helper)
@@ -48,6 +63,7 @@ def fixture(bad=None,selector=0,shape="inline"):
         b.extend(bytes.fromhex("83c40c ff75f4"))
     b.extend(bytes.fromhex("6a00 6a00 68e0010000 ff75f8 ff75fc ff750c" if bad!="height" else "6a00 6a00 6880010000 ff75f8 ff75fc ff750c"))
     call(root,b,bink);b.extend(bytes.fromhex("83c41c"));fix(b,guard,len(b))
+    if table_guard is not None:fix(b,table_guard,len(b))
     b.extend(bytes.fromhex("5e c9 c3"));put(root,b)
     put(create,bytes.fromhex("c21c00" if bad!="abi" else "c21800"))
     put(view,bytes.fromhex("c20800"));put(lock,bytes.fromhex("c21000"));put(bink,b"\xc3")

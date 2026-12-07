@@ -30,18 +30,20 @@ def cmp_zero(row,reg):
     p=split_ops(row[3])
     return row[2]=="cmp" and len(p)==2 and W.field(p[0],reg) and parse_imm(p[1])==0
 
-def mode_arm(rows,reg):
+def mode_arm(rows,reg,table=None):
     p,q=map(W.mov,rows)
     if not p or not q or p[0]!="eax":return None
-    fmt,conversion=parse_imm(p[1]),parse_imm(q[1]);field=W.field(q[0],reg)
+    fmt,mode=parse_imm(p[1]),parse_imm(q[1]);field=W.field(q[0],reg)
+    if mode is None:return None
+    conversion=mode if table is None else table[mode] if 0<=mode<len(table) else None
     if not field or (fmt,conversion) not in ((0x1e,3),(0x11,10)):return None
-    return fmt,conversion,field[1]
+    return fmt,conversion,field[1],mode
 
 def abi(rows,n):
     ret=[o for _,_,m,o in rows if m=="ret"]
     return bool(ret and all((parse_imm(o) if o else 0)==n for o in ret))
 
-def initializer(x,res,ins,decode):
+def initializer(x,res,ins,decode,table=None):
     if len(ins)!=33 or not exact(x,ins):return None
     if [v[2:] for v in ins[:2]]!=[("push","ebp"),("mov","ebp, esp")]:return None
     reg=ins[2][3];p=W.mov(ins[3])
@@ -49,7 +51,7 @@ def initializer(x,res,ins,decode):
     p=split_ops(ins[4][3]);selector=parse_imm(p[1]) if len(p)==2 else None
     if ins[4][2]!="cmp" or len(p)!=2 or not W.arg(p[0],20) or selector is None or selector>15:return None
     if not branch(ins[5],("je","jz"),ins[9][0]) or not branch(ins[8],("jmp",),ins[11][0]):return None
-    a,b=mode_arm(ins[6:8],reg),mode_arm(ins[9:11],reg)
+    a,b=mode_arm(ins[6:8],reg,table),mode_arm(ins[9:11],reg,table)
     if not a or not b or a[2]!=b[2] or a[:2]!=(0x1e,3) or b[:2]!=(0x11,10):return None
     p=split_ops(ins[11][3])
     if ins[11][2]!="lea" or len(p)!=2 or p[0]!="ecx" or ":" in p[1]:return None
@@ -77,15 +79,16 @@ def initializer(x,res,ins,decode):
     return {"initializer_va":ins[0][0],"selector_compare_va":ins[4][0],"alternate_selector_value":selector,
             "texture_field_offset":tex[3],"mode_field_offset":a[2],"surface_field_offset":surface[1],
             "creation_call_va":ins[19][0],"accessor_call_va":ins[26][0],
-            "format_pairs":[{"selector_relation":"not_equal","native_format":a[0],"decoder_conversion":a[1]},
-                            {"selector_relation":"equal","native_format":b[0],"decoder_conversion":b[1]}],
+            "format_pairs":[{"selector_relation":"not_equal","native_format":a[0],"decoder_conversion":a[1],"stored_mode":a[3]},
+                            {"selector_relation":"equal","native_format":b[0],"decoder_conversion":b[1],"stored_mode":b[3]}],
             "negative_hresult_branch_present":True,"texture_null_branch_present":True}
 
 def link(x,res,ins,row,decode):
     if len(ins)>MAX_INSNS or not exact(x,ins):return None
     i=next((i for i,v in enumerate(ins) if v[0]==row["copy_call_va"]),-1)
-    if row["shape"] not in ("inline_object_lock","object_lock_adapter"):return None
-    start=i-(13 if row["shape"]=="inline_object_lock" else 14)
+    offsets={"inline_object_lock":13,"object_lock_adapter":14,"table_inline_object_lock":17}
+    if row["shape"] not in offsets:return None
+    start=i-offsets[row["shape"]]
     # Four pushes, direct cdecl initializer call, cleanup, test, null branch.
     if start<11:return None
     p=ins[start-8:start]
@@ -100,13 +103,13 @@ def link(x,res,ins,row,decode):
     # No intervening clobber or alternate indexed entry into guarded region.
     joins=W.joins(ins,getattr(res,"branch_destinations",()))
     if any(v[0] in joins or v[0] in getattr(res,"xrefs",{}) for v in ins[start-7:end]):return None
-    a=initializer(x,res,decode(target),decode)
+    a=initializer(x,res,decode(target),decode,row.get("conversion_table_values"))
     if not a or a["surface_field_offset"]!=row["surface_field_offset"] or a["mode_field_offset"]!=row["mode_field_offset"]:return None
     if parse_imm(ins[i-4][3])!=height:return None
     pair=a["format_pairs"][int(selector==a["alternate_selector_value"])]
     return {**a,"function_va":row["function_va"],"initializer_call_va":p[4][0],"copy_call_va":row["copy_call_va"],
             "lock_call_va":row["lock_call_va"],"object_register":row["object_register"],
-            "selector_value":selector,"selected_native_format":pair["native_format"],"selected_decoder_conversion":pair["decoder_conversion"],
+            "selector_value":selector,"selected_native_format":pair["native_format"],"selected_decoder_conversion":pair["decoder_conversion"],"selected_stored_mode":pair["stored_mode"],
             "literal_width":width,"literal_height":height,
             "same_caller_object_argument_lead":True,"null_return_guard_present":True,
             "lock_success_verified":False,"runtime_object_identity_verified":False,
