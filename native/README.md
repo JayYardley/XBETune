@@ -173,3 +173,32 @@ hook selection or public export command yet. Coherent 200-byte metrics
 reader requires two identical unlocked records; reports call rate rather
 than verified FPS. No Xbox memory savings or boot claims. Persistent SQLite
 analysis cache and Windows payload packaging remain outstanding.
+
+## Native presentation research and diagnostic exports
+
+Fixed false address match at raw offset 0x10f: byte windows crossing aligned
+fixed-header DWORDs are not pointer fields. Aligned fixed header words and
+all remaining original bytes are still checked. Raw literal scanning is
+conservative; numeric coincidences can still cause refusal, and computed
+aliases remain unknown.
+
+Native Windows runner shares bounded job/timeout management for both
+XboxImageXploder and the pinned XbSymbolDatabase helper. New helper output
+mode has exact revision/completion markers; existing stdout JSON is unchanged.
+Research binds source and helper SHA, parses bounded output and recognizes
+conventional named D3D8/D3DX8 Present/Swap direct-call groups, rejects
+LTCG/conflicting/ambiguous targets, alternate entries and excessive groups.
+No symbol match constitutes patch or presentation proof. CI packages the
+pinned helper and MIT licence. The helper is trusted local code, not sandboxed.
+
+`presentation original.xbe xbsym.exe` reports leads only.
+`counter-test original.xbe new-directory XboxImageXploder.exe xbsym.exe --reviewed-experiment`
+requires one unblocked lead and explicit experiment flag. It exports default.xbe,
+workspace.xbtw, diagnostic.xbtj and informational diagnostic.json. No original
+file overwrite or automatic deployment. The library also supports metrics
+export with separately trusted payload and context review. `verify-diagnostic`
+reconstructs storage and source using receipts; this proves exact rollback,
+not authorization, live state identity or runtime compatibility. Metadata
+JSON is not trusted for verification. Real-title discovery and hardware
+verification remain outstanding. Missing import extension, XBDM, persistent
+SQLite storage and Windows payload artifact bundling remain outstanding.

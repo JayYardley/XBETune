@@ -1,4 +1,5 @@
 #include "xbt/allocator.hpp"
+#include "xbt/presentation.hpp"
 #include <algorithm>
 #include <fstream>
 #include <random>
@@ -47,6 +48,38 @@ struct Handle{
     ~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
     Handle(const Handle&)=delete;
 };
+void run_helper(const fs::path& exe,std::wstring cmd,const fs::path& cwd,
+                std::chrono::milliseconds timeout,std::stop_token stop,
+                const fs::path& bounded_output={}){
+    check_stop(stop);
+    Handle job(CreateJobObjectW(nullptr,nullptr));
+    if(!job.h)throw Error("Cannot create helper process job");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if(!SetInformationJobObject(job.h,JobObjectExtendedLimitInformation,&info,sizeof(info)))throw Error("Cannot configure helper job");
+    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+    if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,cwd.c_str(),&si,&pi))
+        throw Error("Cannot launch trusted helper");
+    Handle process(pi.hProcess),thread(pi.hThread);
+    if(!AssignProcessToJobObject(job.h,process.h)){
+        TerminateProcess(process.h,1);WaitForSingleObject(process.h,2000);throw Error("Cannot contain helper process");
+    }
+    if(ResumeThread(thread.h)==DWORD(-1))throw Error("Cannot resume helper process");
+    auto deadline=std::chrono::steady_clock::now()+timeout;
+    for(;;){
+        bool oversized=!bounded_output.empty()&&fs::exists(bounded_output)&&fs::file_size(bounded_output)>8u*1024u*1024u;
+        if(stop.stop_requested()||oversized||std::chrono::steady_clock::now()>=deadline){
+            TerminateJobObject(job.h,1);WaitForSingleObject(process.h,2000);
+            throw Error(stop.stop_requested()?"Helper cancelled":oversized?"Helper output exceeds budget":"Helper timed out");
+        }
+        auto wait=WaitForSingleObject(process.h,25);
+        if(wait==WAIT_OBJECT_0)break;
+        if(wait!=WAIT_TIMEOUT)throw Error("Helper wait failed");
+    }
+    DWORD code=1;
+    if(!GetExitCodeProcess(process.h,&code)||code!=0)throw Error("Helper failed");
+    TerminateJobObject(job.h,0);check_stop(stop);
+}
 Bytes invoke(const fs::path& exe,const Xbe& x,Role role,std::uint32_t bytes,
              std::chrono::milliseconds timeout,std::stop_token stop){
     check_stop(stop);Scratch scratch;
@@ -56,43 +89,32 @@ Bytes invoke(const fs::path& exe,const Xbe& x,Role role,std::uint32_t bytes,
     // arguments beyond the explicit executable path and bounded role/size.
     std::wstring cmd=L"XboxImageXploder.exe input.xbe ";
     cmd+=role==Role::code?L".xbtcod ":L".xbtdat ";cmd+=std::to_wstring(bytes);
-    Handle job(CreateJobObjectW(nullptr,nullptr));
-    if(!job.h)throw Error("Cannot create allocator process job");
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-    info.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if(!SetInformationJobObject(job.h,JobObjectExtendedLimitInformation,&info,sizeof(info)))
-        throw Error("Cannot configure allocator job");
-    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-    if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,
-         CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,scratch.path.c_str(),&si,&pi))
-        throw Error("Cannot launch trusted XboxImageXploder");
-    Handle process(pi.hProcess),thread(pi.hThread);
-    if(!AssignProcessToJobObject(job.h,process.h)){
-        TerminateProcess(process.h,1);WaitForSingleObject(process.h,2000);
-        throw Error("Cannot contain allocator process");
-    }
-    if(ResumeThread(thread.h)==DWORD(-1))throw Error("Cannot resume allocator process");
-    const auto deadline=std::chrono::steady_clock::now()+timeout;
-    for(;;){
-        if(stop.stop_requested()||std::chrono::steady_clock::now()>=deadline){
-            TerminateJobObject(job.h,1);WaitForSingleObject(process.h,2000);
-            throw Error(stop.stop_requested()?"Workspace allocation cancelled":"XboxImageXploder timed out");
-        }
-        auto wait=WaitForSingleObject(process.h,25);
-        if(wait==WAIT_OBJECT_0)break;
-        if(wait!=WAIT_TIMEOUT)throw Error("Allocator wait failed");
-    }
-    DWORD code=1;
-    if(!GetExitCodeProcess(process.h,&code)||code!=0)throw Error("XboxImageXploder failed");
-    // Ensure descendants cannot keep modifying the candidate after the parent exits.
-    TerminateJobObject(job.h,0);
-    check_stop(stop);
+    run_helper(exe,std::move(cmd),scratch.path,timeout,stop);
     if(fs::is_symlink(input)||!fs::is_regular_file(input)||fs::file_size(input)!=x.bytes().size()+bytes)
         throw Error("XboxImageXploder did not produce exact append");
     auto result=load(input);
     if(result.size()!=x.bytes().size()+bytes)throw Error("Allocator output changed during read");
     return result;
 }
+#endif
+}
+SymbolScan windows_symbol_scan(const Xbe& x,const fs::path& helper,std::chrono::milliseconds timeout,std::stop_token stop){
+    if(timeout<=std::chrono::milliseconds::zero()||timeout>std::chrono::seconds(180)||x.bytes().size()>64u*1024u*1024u)
+        throw Error("Invalid symbol scan budget");
+#ifdef _WIN32
+    auto exe=fs::canonical(helper);
+    if(!fs::is_regular_file(exe)||fs::file_size(exe)>32u*1024u*1024u||_wcsicmp(exe.extension().c_str(),L".exe")!=0)
+        throw Error("Choose a trusted local xbsym.exe");
+    auto identity=sha256(load(exe));check_stop(stop);
+    Scratch scratch;auto input=scratch.path/"input.xbe",output=scratch.path/"symbols.ndjson";
+    write_file(input,x.bytes());
+    run_helper(exe,L"xbsym.exe input.xbe --output symbols.ndjson",scratch.path,timeout,stop,output);
+    if(sha256(load(exe))!=identity||sha256(load(input))!=x.hash()||fs::is_symlink(output)||
+       !fs::is_regular_file(output)||fs::file_size(output)>8u*1024u*1024u)throw Error("Symbol scan identity or output differs");
+    auto bytes=load(output);if(bytes.size()>8u*1024u*1024u)throw Error("Symbol scan exceeds budget");
+    return parse_symbol_scan(x.hash(),identity,{reinterpret_cast<const char*>(bytes.data()),bytes.size()});
+#else
+    (void)helper;(void)stop;throw Error("Native symbol helper execution is Windows-only");
 #endif
 }
 AllocationRunner windows_allocator(const fs::path& helper,std::chrono::milliseconds timeout){

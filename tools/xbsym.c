@@ -25,7 +25,20 @@ int main(int argc, char **argv) {
         printf("XbSymbolDatabase %u (20eced544726f5558c5a408458f38a086cc4e543)\n", XbSDB_LibraryVersion());
         return 0;
     }
-    if (argc != 2) { fprintf(stderr, "usage: xbsym game.xbe\n"); return 2; }
+    bool protocol = false;
+#ifdef _WIN32
+    if (argc == 4 && wcscmp(argv[2], L"--output")==0) {
+        if (!_wfreopen(argv[3], L"wb", stdout)) return 2;
+        protocol = true;
+    }
+#else
+    if (argc == 4 && strcmp(argv[2], "--output")==0) {
+        if (!freopen(argv[3], "wb", stdout)) return 2;
+        protocol = true;
+    }
+#endif
+    if (argc != 2 && !protocol) { fprintf(stderr, "usage: xbsym game.xbe [--output file]\n"); return 2; }
+    if (protocol) puts("XBT-SYMBOLS 20eced544726f5558c5a408458f38a086cc4e543");
 #ifdef _WIN32
     FILE *f = _wfopen(argv[1], L"rb");
 #else
@@ -42,5 +55,7 @@ int main(int argc, char **argv) {
     XbSDB_SetOutputMessage(on_msg);
     bool ok = XbSDB_Scan(buf, on_symbol, true);
     free(buf);
+    if (protocol && ok) puts("XBT-SYMBOLS-COMPLETE");
+    if (fflush(stdout) || ferror(stdout)) return 1;
     return ok ? 0 : 1;
 }

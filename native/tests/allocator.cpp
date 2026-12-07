@@ -1,6 +1,7 @@
 #include "xbt/allocator.hpp"
 #include "xbt/payload.hpp"
 #include "xbt/diagnostic.hpp"
+#include "xbt/presentation.hpp"
 #include "fixture.hpp"
 #include <algorithm>
 #include <fstream>
@@ -78,11 +79,31 @@ void diagnostic(){
     auto receipt=encode_workspace_receipt(allocation.receipt);
     DiagnosticRequest req;req.original_source=x.hash();req.calls={0x11007,0x11001};req.original_target=0x11020;
     req.wrapper_component="wrapper";req.state_component="metrics";req.reviewed=true;
+    const auto head=std::string("XBT-SYMBOLS ")+std::string(symbol_revision)+"\n";
+    const auto row=std::string("{\"lib\":\"D3D8\",\"name\":\"D3DDevice_Present_5849\",\"va\":69664,\"build\":5849}\n");
+    const auto complete=std::string("XBT-SYMBOLS-COMPLETE\n");
+    auto scan=parse_symbol_scan(x.hash(),sha256(Bytes{'h'}),head+row+complete);
+    auto leads=discover_presentation(x,scan);
+    require(leads.leads.size()==1&&leads.leads[0].target==0x11020&&leads.leads[0].calls.size()==2&&leads.blockers.empty(),"symbol presentation leads");
+    rejects([&]{parse_symbol_scan(x.hash(),scan.helper,head+row);});
+    rejects([&]{parse_symbol_scan(x.hash(),scan.helper,head+row+complete+"extra\n");});
+    auto conflict=scan;conflict.symbols.push_back({0x11020,5849,"D3D8LTCG","D3DDevice_Present__LTCG"});
+    require(discover_presentation(x,conflict).leads.empty(),"LTCG conflict");
+    conflict=scan;conflict.source[0]^=1;rejects([&]{discover_presentation(x,conflict);});
     auto counter=install_diagnostic(y,receipt,req);Xbe patched(counter.transaction.image);
     require(counter.calls==std::vector<std::uint32_t>({0x11001,0x11007})&&counter.state_bytes==4,"counter hook metadata");
     require(patched.entry()==x.entry()&&patched.read(counter.wrapper_va,14)&&
         (*patched.read(counter.wrapper_va,14))[0]==0x9c,"counter wrapper");
     require(restore(patched.bytes(),counter.transaction)==allocation.image,"counter rollback");
+    Temp temp;auto input=temp.path/"source.xbe";write(input,b);
+    auto exported=export_diagnostic(input,temp.path/"diagnostic",req,mock);
+    auto verified=verify_diagnostic_export(temp.path/"diagnostic");
+    require(verified.source==x.hash()&&verified.candidate==exported.candidate&&verified.workspace==exported.workspace,"diagnostic export");
+    require(load(input)==b,"export source unchanged");
+    rejects([&]{export_diagnostic(input,temp.path/"diagnostic",req,mock);});
+    auto corrupt=load(temp.path/"diagnostic"/"default.xbe");corrupt.back()^=1;
+    write(temp.path/"diagnostic"/"default.xbe",corrupt);
+    rejects([&]{verify_diagnostic_export(temp.path/"diagnostic");});
     auto bad=req;bad.reviewed=false;rejects([&]{install_diagnostic(y,receipt,bad);});
     bad=req;bad.original_source[0]^=1;rejects([&]{install_diagnostic(y,receipt,bad);});
     bad=req;bad.calls={0x11002};rejects([&]{install_diagnostic(y,receipt,bad);});

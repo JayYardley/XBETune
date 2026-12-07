@@ -118,7 +118,13 @@ void scan_literals(const Xbe& original,const WorkspaceReceipt& r,const std::set<
     // Scan every byte offset in the original file, including undecoded
     // code and data; literal leads are conservative, computed aliases unknown.
     auto b=original.bytes();require(b.size()<=64u*1024u*1024u,"Diagnostic literal scan exceeds budget");
+    const auto fixed=u32(b,0x110);
+    require(fixed==0x178||fixed==0x180||fixed==0x184,"Unsupported literal scan header");
     for(std::size_t i=0;i+4<=b.size();++i){
+        // Fixed XBE header fields are aligned DWORDs. Cross-field byte
+        // windows (e.g. 0x10f) are not encoded pointer fields. All mapped
+        // section bytes and remaining header bytes still receive bytewise scans.
+        if(i>=0x104&&i+4<=fixed&&i%4!=0)continue;
         if((i&0xffff)==0)check(stop);
         auto v=u32(b,i);
         if((v>=r.code_va&&std::uint64_t(v)-r.code_va<r.code_bytes)||

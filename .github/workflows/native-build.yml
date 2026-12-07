@@ -2,9 +2,9 @@ name: XBETune Suite native C++ foundation
 on:
   push:
     branches: [main, 'dev/**']
-    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', '.github/workflows/native-build.yml']
+    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', 'scripts/build-xbsym.ps1', 'tools/xbsym.c', '.github/workflows/native-build.yml']
   pull_request:
-    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', '.github/workflows/native-build.yml']
+    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', 'scripts/build-xbsym.ps1', 'tools/xbsym.c', '.github/workflows/native-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,9 @@ jobs:
           ./scripts/build-xploder.ps1 -OutputDirectory build/native/Release/tools/XboxImageXploder
           $helper = (Resolve-Path build/native/Release/tools/XboxImageXploder/XboxImageXploder.exe).Path
           "XBT_TEST_XPLODER=$helper" >> $env:GITHUB_ENV
+      - name: Build pinned XbSymbolDatabase helper
+        shell: pwsh
+        run: ./scripts/build-xbsym.ps1 -OutputDirectory build/native/Release/tools/XbSymbolDatabase
       - run: ctest --test-dir build/native -C Release --output-on-failure
       - name: Verify Suite executable identity
         shell: pwsh
@@ -43,6 +46,7 @@ jobs:
             build/native/Release/licenses/Capstone-LICENSE.TXT
             build/native/Release/licenses/Capstone-LICENSE_LLVM.TXT
             build/native/Release/tools/XboxImageXploder/
+            build/native/Release/tools/XbSymbolDatabase/
           if-no-files-found: error
   linux:
     runs-on: ubuntu-latest
