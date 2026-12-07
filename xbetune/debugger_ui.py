@@ -36,6 +36,9 @@ class QueryWorker(QtCore.QThread):
                 elif kind=="ledger":
                     from .guarded_surface_ledger import prepare as prepare_guarded
                     result=prepare_guarded(path,out,reviewed=True,helper=str(QtCore.QSettings("xbetune","xbetune").value("xploder_path","")),stopped=self.isInterruptionRequested)
+                elif kind=="fmv_resource_trace":
+                    from .fmv_resource_trace import prepare as prepare_trace
+                    result=prepare_trace(path,out,reviewed=True,stopped=self.isInterruptionRequested)
                 elif kind=="fmv_combined_observation":
                     from .fmv_combined_observation import prepare as prepare_fmv
                     result=prepare_fmv(path,out,reviewed=True,stopped=self.isInterruptionRequested)
@@ -258,7 +261,7 @@ class DebuggerTab(W.QWidget):
         from uuid import uuid4
         source,_=W.QFileDialog.getOpenFileName(self,"Select XBE for separate surface diagnostic copy","","Xbox executable (*.xbe)")
         if not source:return
-        choices=["FMV combined creation and decoder observation (passive, separate test)","FMV texture creation results (passive, separate test)","FMV decoder pitch and conversion (passive, separate test)","Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)","SD-to-720p offscreen textured draw (separate test)","SD-to-720p private pixel readback (restart after test)","SDK deferred render-state normalization (separate test)","SDK sampler-state normalization (separate test)","SD-to-720p normalized offscreen draw (separate test)","SD-to-720p normalized pixel readback (restart required)","Observe repeated frame boundaries and device lifecycle","Reuse private SD targets across three presentations (separate test)","Reuse SD and 720p targets for three offscreen draws (separate test)","Replay selected original game geometry into private 720p composite (separate test)","Copy original SD backbuffer into private 720p composite (separate test)","Request HD backbuffer and composite SD viewport (experimental 720p output)"]
+        choices=["FMV resource correlation (finite passive trace)","FMV combined creation and decoder observation (passive, separate test)","FMV texture creation results (passive, separate test)","FMV decoder pitch and conversion (passive, separate test)","Render-target binding requests","Surface creation dimensions and format","Completed surface creation results (HRESULT)","Completed resource release reference counts","Paired resource lifetime and nominal pixel footprint","Continuous selected surface memory ledger","SD scene allocation feasibility (separate test)","SD target binding and restoration (separate test)","SD graphics state-block restoration (separate test)","SD-to-720p offscreen textured draw (separate test)","SD-to-720p private pixel readback (restart after test)","SDK deferred render-state normalization (separate test)","SDK sampler-state normalization (separate test)","SD-to-720p normalized offscreen draw (separate test)","SD-to-720p normalized pixel readback (restart required)","Observe repeated frame boundaries and device lifecycle","Reuse private SD targets across three presentations (separate test)","Reuse SD and 720p targets for three offscreen draws (separate test)","Replay selected original game geometry into private 720p composite (separate test)","Copy original SD backbuffer into private 720p composite (separate test)","Request HD backbuffer and composite SD viewport (experimental 720p output)"]
         selected,ok=W.QInputDialog.getItem(self,"Surface diagnostic","Choose a measurement",choices,0,False)
         if not ok:return
         root=W.QFileDialog.getExistingDirectory(self,"Choose output directory for isolated test copy")
@@ -298,18 +301,21 @@ class DebuggerTab(W.QWidget):
             message=("Run a separate three-presentation color-copy test? It checks the actual SD backbuffer and private texture layouts, copies the full color surface and submits a private 720p composite without replaying game draws. Extra memory and GPU waits may stall; copied pixels and HD output are not verified. Restart after test.")
         if selected==choices[-1]:
             message=("Request a real 1280x720 backbuffer with a preserved SD viewport? Use a separate offline copy, a 720p-capable component output and enabled dashboard 720p. Only narrow progressive depthless setups are eligible. This may black-screen, increase memory usage or alter framing. Three bounded composites, then original behavior with the HD mode still requested. Restart the original title to revert. No physical scanout verified.")
-        if selected==choices[1]:
+        if selected==choices[2]:
             message=("Observe one uniquely linked original movie texture creation call in a separate diagnostic copy? "
                      "The probe preserves all seven original arguments and records completed HRESULTs, width, height and format only. "
                      "No output pointer dereference, texture format modification or new graphics allocation occurs. "
                      "Successful requests do not establish actual allocation size, movie playback or physical RAM savings.")
-        if selected==choices[2]:
+        if selected==choices[3]:
             message=("Observe pitch, destination height, conversion flags and destination non-nullness at one uniquely recognized Bink copy call? "
                      "The original call and stack cleanup are preserved. No destination memory is read or changed by the probe. "
                      "These are entry arguments, not proof of successful lock or completed copy.")
-        if selected==choices[0]:
+        if selected==choices[1]:
             message=("Create one isolated passive diagnostic with linked original movie texture creation and decoder copy observations? "
                      "No extra allocations, output reads or argument changes. Same-capture arguments do not prove runtime resource identity or successful playback.")
+        if selected==choices[0]:
+            message=("Create one finite four-site FMV resource observation? Only the fixed reviewed output slot is read; "
+                     "no resource pointers are dereferenced. Records selected call order, not successful locks, decoded pixels or complete lifetimes.")
         generation=False
         if selected==choices[-5]:
             generation=W.QMessageBox.question(self,"Optional reset recreation test","After three successful binding/restoration rounds and returned releases, allow one more fresh allocation batch following a successful original game Reset? Never reuse an invalidated reference. This is a separate experimental copy. No GPU retirement or complete state restoration is proven.")==W.QMessageBox.Yes
@@ -319,7 +325,7 @@ class DebuggerTab(W.QWidget):
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
         self.stop_btn.setEnabled(True);self.out.setPlainText("Scanning exact executable for a compatible surface observation hook…")
-        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,"persistent_scene_recreation" if generation else ("fmv_combined_observation","fmv_texture_result","fmv_copy_arguments","binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite")[choices.index(selected)]))
+        self.worker=QueryWorker(self.host.text(),self,surface_prepare=(source,out,"persistent_scene_recreation" if generation else ("fmv_resource_trace","fmv_combined_observation","fmv_texture_result","fmv_copy_arguments","binding","creation","creation_result","release_result","lifetime","ledger","direct_scene","direct_scene_binding","direct_scene_state","direct_scene_draw","direct_scene_pixels","direct_scene_render","direct_scene_sampler","direct_scene_normalized","direct_scene_normalized_pixels","frame_lifecycle","persistent_scene_reuse","persistent_scene_draw","persistent_game_draw","persistent_frame_copy","hd_region_composite")[choices.index(selected)]))
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
         self.worker.finished.connect(self.ready);self.worker.start()
     def start_multi_live(self):

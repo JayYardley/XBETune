@@ -92,7 +92,7 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
         link_rows=out["fmv_resource_links"]["links"]
         complete=not any(out[k].get("truncated") for k in ("fmv_selector_leads","fmv_copy_flow","fmv_resource_links"))
         out["fmv_runtime_plan"]={"status":"unique_creation_observation_lead" if complete and len(link_rows)==1 and not stopped() else "additional_linkage_required",
-            "probe_kind":"fmv_texture_result","copy_probe_kind":"fmv_copy_arguments","combined_probe_kind":"fmv_combined_observation",
+            "probe_kind":"fmv_texture_result","copy_probe_kind":"fmv_copy_arguments","combined_probe_kind":"fmv_combined_observation","resource_trace_kind":"fmv_resource_trace",
             "unique_copy_observation_lead":not out["fmv_copy_flow"].get("truncated") and len(out["fmv_copy_flow"]["leads"])==1 and not stopped(),"static_only":True,
             "probe_placement_verified":False,"patch_eligible":False,
             "note":"Optional passive creation observation in the existing debugger; no new mandatory test."}

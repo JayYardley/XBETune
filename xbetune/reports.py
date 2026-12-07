@@ -629,6 +629,13 @@ def add_probe_sample(report,sample):
         if result is None:return False
         report["stage_probe"]=result
         return True
+    if mode=="fmv_resource_trace":
+        from .fmv_resource_trace import clean
+        if sample.get("source_sha256")!=report.get("source_sha256"):return False
+        result=clean(sample)
+        if result is None:return False
+        report["stage_probe"]=result
+        return True
     if mode=="fmv_combined_observation":
         from .fmv_combined_observation import clean
         if sample.get("source_sha256")!=report.get("source_sha256"):return False
