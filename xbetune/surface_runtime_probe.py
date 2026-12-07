@@ -18,7 +18,8 @@ KINDS={"binding":("D3DDevice_SetRenderTarget",("pRenderTarget","pNewZStencil")),
        "creation":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer")),
        "creation_result":("D3DDevice_CreateImageSurface",("Width","Height","Format","ppBackBuffer")),
        "release_result":("D3DResource_Release",("pThis",)),
-       "fmv_texture_result":("D3DDevice_CreateTexture",("Width","Height","Levels","Usage","Format","Pool","ppTexture"))}
+       "fmv_texture_result":("D3DDevice_CreateTexture",("Width","Height","Levels","Usage","Format","Pool","ppTexture")),
+       "fmv_copy_arguments":("BinkCopyToBuffer",("bink","dest","pitch","height","x","y","flags"))}
 RESULT_KINDS=("creation_result","fmv_texture_result")
 SIZE=32
 LOCK,COUNT,CHANGES,FAULT,A,B,C,RESERVED=range(0,SIZE,4)
@@ -30,6 +31,9 @@ def size_for(kind):return RESULT_SIZE if kind in RESULT_KINDS else SIZE
 
 def blob(cave,target,state,kind):
     if kind not in KINDS or state%4:raise PatchError("Invalid surface probe layout")
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import blob as copy_blob
+        return copy_blob(cave,target,state)
     if kind in RESULT_KINDS:return result_blob(cave,target,state,kind)
     if kind=="release_result":return release_blob(cave,target,state)
     c=Code(cave)
@@ -136,6 +140,9 @@ def fmv_sites(x,res,*,stopped=lambda:False):
 def sites(x,res,kind,*,stopped=lambda:False):
     if kind not in KINDS or res.xbe.sha256()!=x.sha256():
         raise PatchError("Select the exact analyzed XBE and supported surface API")
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import sites as copy_sites
+        return copy_sites(x,res,stopped=stopped)
     allowed=set(fmv_sites(x,res,stopped=stopped)) if kind=="fmv_texture_result" else None
     if allowed is not None and not allowed:return []
     candidates=set()
@@ -149,9 +156,18 @@ def sites(x,res,kind,*,stopped=lambda:False):
 
 def recipes(x,res,call,cave,state,kind,*,stopped=lambda:False):
     if call not in sites(x,res,kind,stopped=stopped):raise PatchError("No exact conventional surface API symbol")
+    return _selected_recipes(x,res,call,cave,state,kind)
+
+def _selected_recipes(x,res,call,cave,state,kind):
+    # Only internal placement callers may reuse the freshly derived site.
     old,target=direct_target(x,res,call)
-    stack_abi(res,target,4*len(KINDS[kind][1]))
-    if probe_symbol(res,target)!=KINDS[kind] or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import check_target
+        recognized=check_target(res,target)
+    else:
+        stack_abi(res,target,4*len(KINDS[kind][1]))
+        recognized=probe_symbol(res,target)==KINDS[kind]
+    if not recognized or any(call<r<call+5 for r in set(res.xrefs)|set(res.branch_destinations)):
         raise PatchError("Ambiguous surface call instruction or ABI")
     payload=blob(cave,target,state,kind)
     for va,n,execute in ((call,5,True),(cave,len(payload),True),(state,size_for(kind),False),(target,1,True)):
@@ -170,7 +186,7 @@ def select(x,res,kind,*,stopped=lambda:False):
     for cave in idx.find(n,executable=True,exclude=avoid,limit=12):
         for state in idx.find(size_for(kind),writable=True,exclude=avoid+[(cave,cave+n)],limit=12):
             if stopped():raise PatchError("Surface observation cancelled")
-            try:return (call,cave,state,target),recipes(x,res,call,cave,state,kind,stopped=stopped)
+            try:return (call,cave,state,target),_selected_recipes(x,res,call,cave,state,kind)
             except (PatchError,ValueError):continue
     raise PatchError("No safe reviewed surface observation placement")
 
@@ -191,6 +207,9 @@ def validate(x,d):
 
 def summarize(raw,kind):
     if kind not in KINDS or len(raw)!=size_for(kind):raise PatchError("Invalid surface sample")
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import summarize as copy_summary
+        return copy_summary(raw)
     if kind in RESULT_KINDS:return summarize_result(raw,kind)
     if kind=="release_result":return summarize_release(raw)
     lock,count,changes,fault,a,b,c,reserved=struct.unpack("<8I",raw)
@@ -261,6 +280,9 @@ def clean(v):
     """Fixed-field public observation, without addresses or arbitrary text."""
     if not isinstance(v,dict) or v.get("mode")!="surface_observation" or v.get("surface_kind") not in KINDS:return None
     kind=v["surface_kind"]
+    if kind=="fmv_copy_arguments":
+        from .fmv_copy_observation import clean as copy_clean
+        return copy_clean(v)
     if kind in RESULT_KINDS:return clean_result(v)
     if kind=="release_result":return clean_release(v)
     n=v.get("observed_requests");changes=v.get("argument_changes")
