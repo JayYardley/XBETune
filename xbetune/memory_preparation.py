@@ -80,6 +80,8 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
         out["fmv_asset_inventory"]={k:v for k,v in asset_inventory.items() if k!="assets"}
         out["fmv_texture_paths"]=path_inventory
         out["fmv_texture_review"]=movie.review(asset_inventory,path_inventory)
+        from .fmv_selector import inspect as selector_inspect
+        out["fmv_selector_leads"]=selector_inspect(x,res,stopped=stopped)
     except (OSError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         errors.append("FMV texture research: "+type(exc).__name__)
     from .video_table import report

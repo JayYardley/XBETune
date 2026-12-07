@@ -1,0 +1,59 @@
+from types import SimpleNamespace as N
+from xbetune import fmv_selector as F
+
+def body(base=0x20000):
+    return [(base,1,"push","ebp"),(base+1,2,"mov","ebp, esp"),
+        (base+3,4,"cmp","dword ptr [ebp + 0x14], 3"),
+        (base+7,2,"je",hex(base+16)),
+        (base+9,5,"mov","eax, 0x1e"),(base+14,2,"jmp",hex(base+21)),
+        (base+16,5,"mov","eax, 0x11"),(base+21,1,"nop"),
+        (base+22,1,"pop","ebp"),(base+23,1,"ret","")]
+
+def caller(base=0x30000,target=0x20000):
+    return [(base,2,"push","0"),(base+2,1,"push","eax"),
+        (base+3,1,"push","ecx"),(base+4,1,"push","edx"),
+        (base+5,5,"call",hex(target)),(base+10,3,"add","esp, 0x10")]
+
+def test_relocated_literal_diamond():
+    for base in (0x20000,0x50000):
+        r=F.diamonds(body(base))
+        assert len(r)==1 and r[0]["argument_index"]==3
+        assert r[0]["tested_selector"]==3 and r[0]["equal_literal"]==0x11
+        assert r[0]["other_literal"]==0x1e
+
+def test_wrong_branch_register_and_cleanup_refused():
+    a=body();a[3]=(a[3][0],2,"je","0x20015")
+    assert not F.diamonds(a)
+    a=body();a[6]=(a[6][0],5,"mov","ecx, 0x11")
+    assert not F.diamonds(a)
+    a=body();a[-1]=(a[-1][0],3,"ret","0x10")
+    assert not F.diamonds(a)
+
+def test_literal_caller_and_unresolved_register():
+    a=caller()
+    assert F.caller_argument(a,0x30005,0x20000,3)["selector_value"]==0
+    assert F.caller_argument(a,0x30005,0x20000,0) is None
+    a[-1]=(a[-1][0],3,"add","esp, 0xc")
+    assert F.caller_argument(a,0x30005,0x20000,3) is None
+
+def test_unnamed_helper_inventory_never_authorizes():
+    a,b=0x20000,0x30000
+    x=N(sha256=lambda:"a"*64,read_va=lambda va,n:b"\x55\x8b\xec" if va==a else b"\x90"*n)
+    res=N(xbe=x,funcs={a:N(size=24,name=None,calls=[]),b:N(size=13,name=None,calls=[(b+5,a)])},
+          disasm_function=lambda va:body(a) if va==a else caller(b,a))
+    r=F.inspect(x,res)
+    assert len(r["leads"])==1
+    lead=r["leads"][0]
+    assert lead["literal_callers"][0]["selector_value"]==0
+    assert not lead["movie_context_lead"] and not lead["patch_eligible"]
+    assert not lead["all_callers_verified"] and not lead["decoder_conversion_verified"]
+
+def test_identity_and_decode_budget(monkeypatch):
+    x=N(sha256=lambda:"a"*64,read_va=lambda va,n:b"\x55\x8b\xec")
+    res=N(xbe=N(sha256=lambda:"b"*64),funcs={})
+    assert F.inspect(x,res)["status"]=="analysis_identity_unavailable"
+    res.xbe=x;res.funcs={0x20000:N(size=24,name=None,calls=[])}
+    res.disasm_function=lambda va:body()
+    monkeypatch.setattr(F,"MAX_DECODE_BYTES",1)
+    r=F.inspect(x,res)
+    assert r["truncated"] and not r["leads"]
