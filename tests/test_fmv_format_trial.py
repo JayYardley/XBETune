@@ -61,3 +61,74 @@ def test_continuous_matching_pair_not_future_generation():
     assert C.summarize(sample([CREATE,VIEW,release(VIEW[3]),LOCK,COPY]))["recent_compatible_32bit_pairs"]==0
     v["recent_compatible_32bit_pairs"]=2
     assert C.clean(v) is None
+
+
+def test_complete_synthetic_xbe_discovery_atomic_trial(monkeypatch):
+    """Real decoded bytes and mapped slots; supply synthetic symbol identities."""
+    import struct
+    from xbetune import disasm as D
+    from xbetune.xbe import Xbe
+    from xbetune.runtime_graphics import checked_session
+    from tests.synth import build
+    if D.capstone is None:pytest.skip("Capstone unavailable")
+    raw=bytearray(build())
+    raw[0x1000:0x2000]=bytes(0x1000)
+    tex,surf=0x13300,0x13304
+    raw[0x3300:0x3308]=bytes(8)
+    caller,helper,view,copy,cleanup=range(0x11000,0x11500,0x100)
+    create,access,lock,bink,release,bind=range(0x11500,0x11b00,0x100)
+    blocks={}
+    def u(v):return struct.pack("<I",v)
+    def call(base,code,target):
+        return code+b"\xe8"+struct.pack("<i",target-base-len(code)-5)
+    def push_slot(a):return b"\xff\x35"+u(a)
+    def put(va,code):
+        raw[va-0x10000:va-0x10000+len(code)]=code
+        blocks[va]=D.disasm(code,va)
+    put(caller,call(caller,b"\x6a\x00\x6a\x00\x68"+u(480)+b"\x68"+u(640),helper)+b"\x83\xc4\x10\xc3")
+    prefix=bytes.fromhex("55 8b ec 83 7d 14 03 74 07 b8 1e000000 eb 05 b8 11000000")
+    args=b"\x68"+u(tex)+bytes.fromhex("6a00 50 6a00 6a01 ff750c ff7508")
+    put(helper,call(helper,prefix+args,create)+b"\x5d\xc3")
+    put(view,call(view,b"\x6a\x00"+push_slot(tex),access)+b"\xa3"+u(surf)+b"\xc3")
+    c=call(copy,bytes.fromhex("55 8bec 83ec08 8d45f8 6a00 6a00 50")+push_slot(surf),lock)
+    c+=bytes.fromhex("6a03 6a00 6a00")+b"\x68"+u(480)+bytes.fromhex("ff75f8 ff75fc ff7508")
+    put(copy,call(copy,c,bink)+bytes.fromhex("83c41c c9 c3"))
+    c=call(cleanup,push_slot(tex)+b"\x6a\x00",bind)
+    c=call(cleanup,c+push_slot(surf),release)
+    c=call(cleanup,c+push_slot(tex),release)
+    put(cleanup,c+b"\xc3")
+    for va,n in ((create,28),(access,8),(lock,16),(release,4),(bind,8)):
+        put(va,b"\xc2"+struct.pack("<H",n))
+    put(bink,b"\xc3")
+    x=Xbe(raw)
+    names={create:("D3DDevice_CreateTexture",("Width","Height","Levels","Usage","Format","Pool","ppTexture")),
+        access:("D3DTexture_GetSurfaceLevel2",("pThis","Level")),
+        lock:("D3DSurface_LockRect",("pThis","pLockedRect","pRect","Flags")),
+        release:("D3DResource_Release",("pThis",)),
+        bind:("D3DDevice_SetTexture",("Stage","pTexture"))}
+    symbols={va:N(base=name,ltcg=False,sig={"conv":"stdcall","params":[{"name":k} for k in args]})
+             for va,(name,args) in names.items()}
+    funcs={}
+    for va,ins in blocks.items():
+        funcs[va]=N(va=va,size=ins[-1][0]+ins[-1][1]-va,
+            name=names[va][0] if va in names else "BinkCopyToBuffer" if va==bink else None,
+            calls=[(a,D.branch_target(m,o)) for a,n,m,o in ins if m=="call"])
+    def func_at(va):return next((f for f in funcs.values() if f.va<=va<f.va+f.size),None)
+    def decoded(va):
+        f=func_at(va)
+        return blocks[f.va] if f else []
+    branches={t for ins in blocks.values() for _,_,m,o in ins if m!="call" and (t:=D.branch_target(m,o)) is not None}
+    res=N(xbe=x,funcs=funcs,symbols=symbols,func_at=func_at,disasm_function=decoded,
+        xrefs={},branch_destinations=branches,findings=[])
+    exps=T.candidates(x,res)
+    assert len(exps)==1
+    e=exps[0]
+    assert [r.expected for r in e.recipes]==[b"\x6a\x00",b"\x6a\x03"]
+    assert [r.new for r in e.recipes]==[b"\x6a\x03",b"\x6a\x0a"]
+    assert T.preflight(x,res,e)==[]
+    trial=checked_session(x,e.recipes)
+    assert trial.xbe.sha256()!=x.sha256()
+    assert all(trial.xbe.read_va(r.va,len(r.new))==r.new for r in e.recipes)
+    assert bytes(x.data)==bytes(raw)
+    res.xrefs={helper:[0x11c00]}
+    assert not T.candidates(x,res)
