@@ -18,6 +18,7 @@ MAX_EDGES=131072
 MAX_LEADS=32
 MAX_TABLE_ENTRIES=16
 MAX_LITERAL_SCAN=32*1024*1024
+MAX_SLOT_CANDIDATE_CHECKS=65536
 
 def table(x,va,count):
     if type(va)!=int or type(count)!=int or va%4 or not 2<=count<=MAX_TABLE_ENTRIES:return None
@@ -59,7 +60,7 @@ def flow(x,res,ins,call,target,abi,decode):
     if not address or address[:3]!=(None,"eax",4):return None
     values=table(x,address[3],limit+1)
     if values is None:return None
-    if not W.contiguous(q+r+p) or any(v[0] in W.joins(ins,ext) or v[0] in getattr(res,"xrefs",{}) for v in (q+r+p)[1:]):return None
+    if not W.contiguous(q+r+p) or any(v[0] in W.joins(ins,ext) or v[0] in getattr(res,"xrefs",{}) for v in q+r+p):return None
     return {"shape":"table_inline_object_lock","copy_call_va":call,"lock_call_va":q[5][0],
         "object_register":sf[0],"surface_field_offset":sf[1],"mode_field_offset":mf[1],
         "locked_rect_frame_offset":pitch,"conversion_push_va":p[0][0],"pitch_push_va":p[4][0],
@@ -134,7 +135,7 @@ def inspect(x,res,*,stopped=lambda:False):
     owner=getattr(res,"xbe",None);funcs=getattr(res,"funcs",{})
     if owner is None or owner.sha256()!=x.sha256() or not isinstance(funcs,dict):
         out["status"]="analysis_identity_unavailable";return out
-    cache={};roots=[];edges=0;direct=[]
+    cache={};roots=[];edges=0;direct=[];slot_checks=0
     def decode(fn):
         if fn in cache:return cache[fn]
         f=funcs.get(fn)
@@ -173,7 +174,8 @@ def inspect(x,res,*,stopped=lambda:False):
                 word=struct.pack("<I",address)
                 candidates=[]
                 for parent,site,callee in direct:
-                    if stopped() or out["truncated"]:out["truncated"]=True;break
+                    if stopped() or out["truncated"] or slot_checks>=MAX_SLOT_CANDIDATE_CHECKS:out["truncated"]=True;break
+                    slot_checks+=1
                     f=funcs[parent];raw=x.read_va(parent,f.size)
                     if raw is None or word not in raw:continue
                     v=separate_initializer(x,res,decode(parent),site,callee,decode,row,address,height)
@@ -189,7 +191,7 @@ def inspect(x,res,*,stopped=lambda:False):
                             "complete_consumer_coverage_verified":False})
                     elif refs is None:out["truncated"]=True
         if len(out["leads"])>=MAX_LEADS:out["truncated"]=True;break
-    out["root_scan_edges"]=edges
+    out["root_scan_edges"]=edges;out["slot_candidate_checks"]=slot_checks
     out["status"]="guarded_table_conversion_leads" if out["leads"] else "no_supported_table_flow"
     out["note"]="Immutable table and local range guard only. Shared slots do not prove object generation, ordering, ownership or successful lock/copy. Never authorizes edits."
     return out
