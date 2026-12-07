@@ -65,3 +65,30 @@ def test_bounded_graph(monkeypatch):
     monkeypatch.setattr(R,"MAX_NODES",1)
     res=SimpleNamespace(funcs={1:f(1,"main",[(10,2)]),2:f(2,"D3DDevice_Present")})
     assert R.inventory(res)["truncated"]
+
+
+def test_root_scan_is_bounded(monkeypatch):
+    monkeypatch.setattr(R,"MAX_ROOT_SCAN_EDGES",1)
+    res=SimpleNamespace(funcs={1:f(1,"main",[(10,2),(11,2)]),2:f(2,"unknown")})
+    out=R.inventory(res)
+    assert out["truncated"] and out["root_scan_edges"]==1
+    assert not out["render_only_verified"]
+
+def test_exported_profile_recomputed(tmp_path):
+    import json
+    path=tmp_path/"profile.json"
+    data=dict(source_sha256=SRC,patched_sha256=PATCH,same_run_attested=True,
+              rows=[row(1),row(2)])
+    path.write_text(json.dumps(data))
+    assert len(S.load_profile(path)["observations"])==1
+    data["gpu_busy_time_verified"]=True
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError):S.load_profile(path)
+    path.write_text('{"rows":[],"rows":[]}')
+    with pytest.raises(ValueError):S.load_profile(path)
+
+def test_invalid_initialized_boundary_not_timing_evidence():
+    s=sample(2);s["boundary_entries"]=0
+    assert S.single(s) is None
+    r=run([row(1),{"stage":"gameplay","sample":s}])
+    assert r["faults"]==["invalid_device_boundary"]

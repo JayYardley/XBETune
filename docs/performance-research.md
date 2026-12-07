@@ -21,3 +21,10 @@ No automatic interval rewrite, fence bypass, update skipping or timing
 constant changes. Keep original timing. Use exact matched simulation
 counters, gameplay tests, effects/FMVs, physics, audio, input and mission
 timers before review of a faster candidate. No Xbox Companion code changed.
+
+Offline analysis CLI: python -m xbetune.sync_research profile.json .
+The input has exactly source_sha256, patched_sha256, same_run_attested and
+rows (each with a stage and original stage sample). It is not authenticated.
+The root discovery itself is limited to 131072 direct edges and 65536
+functions in addition to the reachable graph bounds. A truncated graph is
+never a render-only certification.

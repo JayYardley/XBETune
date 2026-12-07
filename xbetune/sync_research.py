@@ -4,17 +4,21 @@ The existing probe publishes only the latest matched interval and cumulative
 counts. Polling does not reconstruct a contiguous frame trace. Never turn
 cycles into seconds without an independently established clock rate.
 """
+import argparse
+import json
+from pathlib import Path
 from statistics import median
 from .frame_timing_probe import clean
 from .reports import hashval
 
 MAX_SNAPSHOTS=256
+MAX_FILE_BYTES=2*1024*1024
 COUNTERS=("presentation_entries","original_wait_returns","matched_intervals","rejected_intervals")
 STAGES=("startup","menu","loading","gameplay","fmv","heavy_effects","pause","mission_end","other")
 
 def single(sample):
     v=clean(sample)
-    if not v or v["fault_flags"] or not v["matched_intervals"]:return None
+    if not v or v["fault_flags"] or v["boundary_entries"]!=1 or not v["matched_intervals"]:return None
     interval=v["last_presentation_interval_ticks"]
     wait=v["last_original_wait_ticks"]
     return {"selected_wait_fraction":wait/interval,
@@ -56,6 +60,8 @@ def profile(rows,*,source,patched,same_run_attested=False):
         if stage!=last_stage:segment+=1
         if v["fault_flags"]:
             faults.append("probe_fault");break
+        if v["boundary_entries"]!=1 and v["matched_intervals"]:
+            faults.append("invalid_device_boundary");break
         if previous is None:
             previous=v;last_stage=stage;continue
         if v["boundary_entries"]!=previous["boundary_entries"] or any(v[k]<previous[k] for k in COUNTERS):
@@ -103,3 +109,36 @@ def guidance(sample):
                 "Inspect other CPU, streaming, simulation and graphics work. Other waits may be unobserved.")
     return ("Selected synchronization wait contributed to the last matched interval.",
             "Repeat equivalent gameplay and effects scenes before attributing the bottleneck.")
+
+
+def load_profile(path):
+    with Path(path).open("rb") as stream:
+        raw=stream.read(MAX_FILE_BYTES+1)
+    if len(raw)>MAX_FILE_BYTES:raise ValueError("Timing profile exceeds file limit")
+    def pairs(items):
+        out={}
+        for k,v in items:
+            if k in out:raise ValueError("Duplicate JSON key")
+            out[k]=v
+        return out
+    try:
+        d=json.loads(raw,object_pairs_hook=pairs)
+    except (UnicodeError,RecursionError) as exc:
+        raise ValueError("Invalid timing JSON") from exc
+    if not isinstance(d,dict) or set(d)!={"source_sha256","patched_sha256","same_run_attested","rows"}:
+        raise ValueError("Invalid timing profile fields")
+    return profile(d["rows"],source=d["source_sha256"],patched=d["patched_sha256"],
+                   same_run_attested=d["same_run_attested"])
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile",type=Path)
+    args=parser.parse_args(argv)
+    try:result=load_profile(args.profile)
+    except (OSError,ValueError) as exc:parser.exit(2,f"Timing profile refused: {exc}\n")
+    print(json.dumps(result,indent=2))
+
+
+if __name__=="__main__":
+    main()

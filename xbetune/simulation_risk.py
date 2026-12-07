@@ -8,6 +8,8 @@ import re
 from collections import deque,Counter
 
 MAX_ROOTS=64
+MAX_ROOT_SCAN_EDGES=131072
+MAX_ROOT_SCAN_FUNCTIONS=65536
 MAX_NODES=512
 MAX_EDGES=8192
 MAX_DEPTH=4
@@ -32,15 +34,21 @@ def categories(name):
 def inventory(res):
     funcs=getattr(res,"funcs",{}) or {}
     roots=[]
-    for f in funcs.values():
+    scanned=0
+    truncated=False
+    for index,f in enumerate(funcs.values()):
+        if index>=MAX_ROOT_SCAN_FUNCTIONS:
+            truncated=True;break
         for _,target in getattr(f,"calls",()):
+            if scanned>=MAX_ROOT_SCAN_EDGES:
+                truncated=True;break
+            scanned+=1
             dest=funcs.get(target)
             name=normalized(getattr(dest,"name",None))
             if "d3d" in name and ("present" in name or "swap" in name):
                 if f.va not in roots:roots.append(f.va)
-                if len(roots)>MAX_ROOTS:break
-        if len(roots)>MAX_ROOTS:break
-    truncated=len(roots)>MAX_ROOTS
+                if len(roots)>MAX_ROOTS:truncated=True;break
+        if truncated:break
     queue=deque((r,0) for r in roots[:MAX_ROOTS])
     seen=set()
     counts=Counter()
@@ -63,7 +71,7 @@ def inventory(res):
                 else:queue.append((target,depth+1))
         if edges>MAX_EDGES:break
     return {"schema":"xbetune-simulation-risk-v1","presentation_parent_count":min(len(roots),MAX_ROOTS),
-            "functions_examined":len(seen),"direct_edges_examined":min(edges,MAX_EDGES),
+            "functions_examined":len(seen),"root_scan_edges":scanned,"direct_edges_examined":min(edges,MAX_EDGES),
             "unresolved_direct_edges":unresolved,"named_side_effect_leads":dict(counts),
             "truncated":truncated,"render_only_verified":False,
             "simulation_timing_verified":False,"automatic_timing_edit_authorized":False,
