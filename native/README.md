@@ -34,3 +34,18 @@ Credits: mulzoffh (Xbox HD Patcher research), Grimdoomer
 (XboxImageXploder), XbSymbolDatabase/Cxbx-Reloaded and xemu contributors
 including xemu HDD image. See existing third-party notices. The native
 foundation does not bundle those upstream tools yet.
+
+## Native analysis 0.2 development
+
+Pinned Capstone 5.0.3 source (exact commit), x86-only static C library;
+CMake fetches it at configure time. No Python binding. Recursive entry and
+call-root decoding, optional explicit seeds, sorted instruction/reference
+indexes, conditional branch edges, absolute memory/address literal leads,
+kernel import slot references, bounded per-root reachable instruction counts.
+Overlapping instructions, unresolved transfers, cancellation and exhausted
+budgets are explicit. No full CFG ownership, indirect branch resolution or
+code patch authorization. CLI `analyze` emits counts and status; `benchmark`
+runs three fresh analyses on the same local XBE, excluding load/hash time.
+CI also runs a 256 KiB synthetic reachable-code benchmark. No Python speedup
+is asserted without matched measurements. Persistent cache and parallel
+analysis are subsequent work. Capstone BSD license must ship with artifacts.

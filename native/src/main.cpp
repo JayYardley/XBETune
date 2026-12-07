@@ -1,4 +1,6 @@
 #include "xbt/core.hpp"
+#include "xbt/analysis.hpp"
+#include <chrono>
 #include <iostream>
 namespace {
 using namespace xbt;
@@ -22,8 +24,19 @@ void inspect(const Xbe& x){
 int run(const std::vector<std::filesystem::path>& args){
     try{
         if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune native foundation 0.1.0\n";return 0;}
-        if(args.size()!=3||args[1]!="inspect"){std::cerr<<"Usage: xbetune-native inspect <original.xbe>\n";return 2;}
-        inspect(Xbe::open(args[2]));return 0;
+        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark")){
+            std::cerr<<"Usage: xbetune-native inspect|analyze|benchmark <original.xbe>\n";return 2;
+        }
+        auto x=Xbe::open(args[2]);
+        if(args[1]=="inspect"){inspect(x);return 0;}
+        if(args[1]=="analyze"){auto a=analyze(x);std::cout<<analysis_json(a)<<'\n';return a.cancelled||a.budget_exhausted?3:0;}
+        for(unsigned i=0;i<3;++i){
+            auto start=std::chrono::steady_clock::now();auto a=analyze(x);
+            auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+            std::cout<<"{\"run\":"<<i+1<<",\"analysis_us\":"<<us<<",\"result\":"<<analysis_json(a)<<"}\n";
+            if(a.cancelled||a.budget_exhausted)return 3;
+        }
+        return 0;
     }catch(const std::exception& e){std::cerr<<"XBETune: "<<e.what()<<'\n';return 1;}
 }
 }

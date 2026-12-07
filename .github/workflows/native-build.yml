@@ -21,6 +21,7 @@ jobs:
       - run: cmake --build build/native --config Release --parallel
       - run: ctest --test-dir build/native -C Release --output-on-failure
       - run: build/native/Release/xbetune-native.exe --version
+      - run: build/native/Release/xbt_benchmark.exe
       - uses: actions/upload-artifact@v5
         with:
           name: XBETune-native-foundation-windows-x64
@@ -39,3 +40,5 @@ jobs:
       - run: cmake --build build/native --parallel 2
       - run: ctest --test-dir build/native --output-on-failure
       - run: build/native/xbetune-native --version
+      - if: matrix.sanitize == 'OFF'
+        run: build/native/xbt_benchmark
