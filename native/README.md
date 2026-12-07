@@ -85,3 +85,21 @@ canonical file-offset spans and an envelope SHA256. Size, overlap, exact
 bytes and restored source identity are checked. The checksum is not a
 signature. Legacy Python JSON journal interchange is still outstanding.
 No source game files or journal payloads are uploaded automatically.
+
+## Native shared workspace qualification
+
+Compatible 32/64 KiB workspace planning: unique named components, 16-byte
+alignment, page-aligned code/data split, extra pages assigned to data.
+Native normalization validates one externally produced RWX append before
+restricting it to RX or RW and refreshing the section digest/image extent.
+Final qualification independently verifies both appended empty sections,
+original file body, mappings, imports, full certificate and known relocated
+header metadata; exact source rollback from original header and body.
+No native process launcher yet: callers must provide the actual helper
+output from a disposable copy. Some valid header layouts may be refused;
+unknown metadata and hidden loader dependencies are not proven safe.
+No injection, automatic game patches or guest boot qualification. Native
+workspace receipt is currently in-memory, separate from XBTJ same-size
+journal and legacy schema-4 JSON. Persistent analysis database is still
+outstanding. XboxImageXploder is credited to Grimdoomer; no upstream code
+copied or redistributed in this batch.

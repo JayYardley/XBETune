@@ -158,7 +158,7 @@ def test_active_setup_and_dark_mode(app, tmp_path):
     assert branch() == {"1280x720": False, "720x480": True}             # only the branch serving the chosen setup
     assert not any(r.include for r in pl.rows if r.kind == "mode-table")
     assert "per video mode" in w.sum_text.toPlainText()
-    assert w.windowTitle() == "XBETune"    # beginner-friendly title; KB details live in Advanced Research
+    assert w.windowTitle() == "XBETune Suite"    # beginner-friendly title; KB details live in Advanced Research
     w.dark_chk.setChecked(True)
     assert app.palette().color(QtGui.QPalette.Window).lightness() < 80
     w.dark_chk.setChecked(False)
