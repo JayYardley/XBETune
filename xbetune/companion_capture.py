@@ -34,7 +34,7 @@ SCOPE_FIELDS = ("title_id", "source_sha256", "candidate_sha256", "ini_sha256",
 ROW_FIELDS = ("elapsed_ms", "stage", "segment", "sample", "missing",
               "physical_bytes", "free_bytes", "minimum_free_bytes",
               "frame_us", "kernel_build")
-END_STATES = ("finished", "disconnected", "failed", "stale", "capacity")
+END_STATES = ("finished", "disconnected", "failed", "stale", "capacity", "incomplete")
 MIN_SAMPLES = 10
 MIN_SPAN_MS = 5000
 MAX_GAP_MS = 2500
@@ -158,6 +158,8 @@ class Recorder:
     def mark(self, stage):
         require(self.end_state is None and stage in STAGES, "Invalid stage or ended capture")
         require(self.segment < MAX_ROWS, "Stage limit reached")
+        require(self.session.samples == (self.rows[-1]["sample"] if self.rows else 0),
+                "Observe pending samples before changing stage")
         self.segment += 1
         self.stage = stage
 
@@ -195,6 +197,10 @@ class Recorder:
                 reason = state
             elif state == "closed" and reason == "finished":
                 reason = "disconnected"
+            if reason == "finished" and (not self.rows or
+                    self.rows[-1]["sample"] != self.session.samples or
+                    self.rows[-1]["segment"] != self.segment):
+                reason = "incomplete"
             self.end_state = reason
         return validate({"schema": SCHEMA, "run_id": self.run_id, "scope": self.scope,
                          "end_state": self.end_state, "rows": self.rows})
@@ -212,7 +218,9 @@ def load(path):
         return result
     try:
         return validate(json.loads(raw, object_pairs_hook=pairs))
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+    except CompanionError:
+        raise
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise CompanionError("Malformed capture JSON") from exc
 
 
@@ -267,8 +275,35 @@ def summarize(document):
         prior = last
     return {"schema": "xbetune-companion-research-summary-v1", "run_id": doc["run_id"],
             "scope": doc["scope"], "end_state": doc["end_state"],
-            "segments": result, "candidate_identity_verified": False,
-            "patch_qualification_authorized": False}
+            "segments": result, "fmv_transitions": _fmv_transitions(result),
+            "candidate_identity_verified": False, "patch_qualification_authorized": False}
+
+
+def _fmv_transitions(segments):
+    """Research lead: adjacent annotated gameplay / FMV / gameplay windows.
+
+    Medians reduce dependence on isolated samples; minima are phase-local.
+    No causal attribution, allocator identity, or guaranteed reclaimable bytes.
+    """
+    result = []
+    for before, movie, after in zip(segments, segments[1:], segments[2:]):
+        if (before["stage"], movie["stage"], after["stage"]) != ("gameplay", "fmv", "gameplay"):
+            continue
+        complete = (movie["segment"] == before["segment"] + 1 and
+                    after["segment"] == movie["segment"] + 1 and
+                    all(x["memory_coverage"] for x in (before, movie, after)))
+        drop = recovery = retained = None
+        if complete:
+            b = before["free_bytes"]["median"]
+            low = movie["free_bytes"]["min"]
+            a = after["free_bytes"]["median"]
+            drop, recovery, retained = b-low, a-low, a-b
+        result.append({"fmv_segment": movie["segment"], "coverage": complete,
+                       "pre_gameplay_to_fmv_min_drop_bytes": drop,
+                       "fmv_min_to_post_gameplay_recovery_bytes": recovery,
+                       "post_minus_pre_gameplay_median_bytes": retained,
+                       "research_only": True})
+    return result
 
 
 def compare(baseline, candidate):

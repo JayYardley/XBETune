@@ -181,3 +181,42 @@ def test_finish_idempotent():
     assert r.finish()==r.finish("failed")
     with pytest.raises(c.CompanionError):
         r.mark("menu")
+
+def test_unobserved_tail_and_unobserved_stage_are_incomplete():
+    session,r,clock=make()
+    add(session,r,clock,0)
+    clock.now+=1
+    packet=struct.pack("<4sHH14I",b"XBT1",1,64,1,TITLE,15,2000,
+        16384,1000,1000,10,10,10,10,33333,5838,4096)
+    session.accept(s.encode_frame(KEY,session.challenge,3,2,packet))
+    with pytest.raises(c.CompanionError,match="pending"):
+        r.mark("fmv")
+    assert r.finish()["end_state"]=="incomplete"
+    session,r,clock=make()
+    add(session,r,clock,0)
+    r.mark("fmv")
+    assert r.finish()["end_state"]=="incomplete"
+
+
+def test_fmv_transition_is_observed_not_heap_saving():
+    # Use valid lifetime minimum retained after FMV, not a phase reset.
+    session,r,clock=make()
+    seq=0
+    for stage,free,minimum in (("gameplay",1000,1000),("fmv",600,600),("gameplay",950,600)):
+        r.mark(stage)
+        for i in range(12):
+            clock.now+=1
+            raw=struct.pack("<4sHH14I",b"XBT1",1,64,seq,TITLE,15,
+                int(clock.now*1000),16384,free,minimum,10,10,10,10,33333,5838,4096)
+            session.accept(s.encode_frame(KEY,session.challenge,3,seq+1,raw))
+            assert r.observe()
+            seq+=1
+    doc=r.finish()
+    x=c.summarize(doc)["fmv_transitions"][0]
+    assert x["coverage"] and x["research_only"]
+    assert x["pre_gameplay_to_fmv_min_drop_bytes"]==400*4096
+    assert x["fmv_min_to_post_gameplay_recovery_bytes"]==350*4096
+    assert x["post_minus_pre_gameplay_median_bytes"]==-50*4096
+    doc["end_state"]="incomplete"
+    x=c.summarize(doc)["fmv_transitions"][0]
+    assert not x["coverage"] and x["pre_gameplay_to_fmv_min_drop_bytes"] is None

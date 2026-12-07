@@ -50,3 +50,12 @@ investigation leads only, never game-specific offsets or executable edits.
 * Reuse the existing memory ledger, FMV discovery, frame timing and
   structural strategy modules when real compatible evidence arrives. No
   automatic candidate promotion or KB write from this prototype.
+
+A normal finish with an unrecorded tail or an empty final annotated stage
+is demoted to incomplete. Observe each pending sample before changing the
+stage. Adjacent gameplay / FMV / gameplay segments additionally report the
+pre-gameplay median to FMV minimum free-memory dip, recovery to the
+post-gameplay median, and post-minus-pre difference, only when all three
+have sufficient coverage. These values do not identify the owner, heap,
+or reclaimable memory; caching, loading and unrelated allocations may
+explain the same pattern.
