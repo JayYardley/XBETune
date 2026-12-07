@@ -93,6 +93,10 @@ def useful(result,kind=None):
     if kind=="scanout_observation":return result.get("scanout_observed") is True
     if kind=="arena_highwater_observation":return result.get("peak_observed_bytes") is not None and result.get("observations",0)>0 and not result.get("fault_flags")
     if kind=="surface_graph_observation":return result.get("surface_event_count",0)>0 and not result.get("fault_flags")
+    if kind=="fmv_continuous_observation":
+        from .fmv_continuous import clean
+        row=clean(result)
+        return bool(row and row["total_selected_events"]>0 and not row["coverage_fault"] and not result.get("fault_flags"))
     if kind=="fmv_resource_trace":
         from .fmv_resource_trace import clean
         row=clean(result)

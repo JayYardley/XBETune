@@ -95,8 +95,16 @@ def build(x,res,*,start=None,protected=None,overlay_entry=None,overlay_calls=())
     except (PatchError,ValueError,KeyError,TypeError,AttributeError) as exc:
         movie=None
         blocked.append({"kind":F.MODE,"reason":str(exc)[:180]})
-    if movie and add(F.MODE,{"fmv_spec":movie},F.SIZE,lambda c,d:F.workspace_session(x,res,c,d,movie)):
-        excluded=sorted(movie[k] for k in ("call","view_call","lock_call","copy_call"))
+    if movie:
+        from . import fmv_continuous as FC
+        try:continuous=FC.discover(x,res)
+        except (PatchError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            continuous=None
+            blocked.append({"kind":FC.MODE,"reason":str(exc)[:180]})
+        if continuous and add(FC.MODE,{"fmv_spec":continuous},FC.SIZE,lambda c,d:FC.session(x,res,c,d,continuous)):
+            excluded=sorted(FC.calls(continuous))
+        elif add(F.MODE,{"fmv_spec":movie},F.SIZE,lambda c,d:F.workspace_session(x,res,c,d,movie)):
+            excluded=sorted(movie[k] for k in ("call","view_call","lock_call","copy_call"))
     try:surfaces=[v for v in R.surface_sites(x,res) if v[0] not in excluded]
     except (PatchError,ValueError):surfaces=[]
     if surfaces:
@@ -147,6 +155,9 @@ def decode(x,parts,read,*,coherent=None):
                     if first!=last and k!="input_observation":raise DebugError("Component changing")
                     if k=="arena_highwater_observation":v=R.arena_decode(last,p["arena_spec"])
                     elif k=="surface_graph_observation":v=R.surface_decode(last,p["surface_sites"])
+                    elif k=="fmv_continuous_observation":
+                        from .fmv_continuous import summarize
+                        v=summarize(last);v["fault_flags"]=int(v["coverage_fault"]);v["fmv_trace_events"]=v["total_selected_events"]
                     elif k=="fmv_resource_trace":
                         from .fmv_resource_trace import summarize
                         v=summarize(last);v["fault_flags"]=int(v["coverage_fault"]);v["fmv_trace_events"]=v["events"]

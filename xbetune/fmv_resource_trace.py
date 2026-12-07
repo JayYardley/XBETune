@@ -23,10 +23,10 @@ SIZE=HEADER+CAPACITY*ROW
 KEYS=("view_call","lock_call","copy_call","creation_target","view_target","lock_target","copy_target","texture_slot")
 # Header: active, sticky overlap fault, published count, prefix full.
 # Row: kind, seven DWORDs. No timestamps, no release or device boundaries.
-def blob(cave,target,state,kind,texture_slot):
-    if kind not in (1,2,3,4) or state%4 or texture_slot%4:
+def blob(cave,target,state,kind,texture_slot,*,rolling=False):
+    if kind not in ((1,2,3,4,5) if rolling else (1,2,3,4)) or state%4 or texture_slot%4:
         raise PatchError("Invalid FMV trace layout")
-    argc={1:7,2:2,3:4,4:7}[kind]
+    argc={1:7,2:2,3:4,4:7,5:1}[kind]
     c=Code(cave)
     def a(n):return u32(state+n)
     def fault():c.emit(b"\xf0\x83\x0d"+a(4)+b"\x01")
@@ -46,7 +46,12 @@ def blob(cave,target,state,kind,texture_slot):
     c.emit(b"\x9c\x60")
     c.emit(b"\x83\x3d"+a(4)+b"\x00");c.jump(b"\x0f\x85","done")
     c.emit(b"\x83\x3d"+a(0)+b"\x01");c.jump(b"\x0f\x85","bad")
-    c.emit(b"\xa1"+a(8)+b"\x83\xf8"+bytes([CAPACITY]));c.jump(b"\x0f\x83","full")
+    c.emit(b"\xa1"+a(8))
+    if rolling:
+        c.emit(b"\x83\xf8\xff");c.jump(b"\x0f\x84","bad")
+        c.emit(b"\x83\xe0"+bytes([CAPACITY-1]))
+    else:
+        c.emit(b"\x83\xf8"+bytes([CAPACITY]));c.jump(b"\x0f\x83","full")
     c.emit(b"\xc1\xe0\x05\x05"+u32(state+HEADER)+b"\x89\xc7")
     for off in range(0,ROW,4):store(off,kind if not off else 0)
     if kind==1:
@@ -60,9 +65,22 @@ def blob(cave,target,state,kind,texture_slot):
         for off,src in ((4,40),(8,44),(12,28)):stack(off,src)
     elif kind==3:
         for off,src in ((4,40),(8,44),(12,48),(16,52)):stack(off,src)
-    else:
+    elif kind==4:
         for off,src in ((4,44),(8,48),(12,52),(16,64),(20,56),(24,60)):stack(off,src)
-    c.label("publish");c.emit(b"\xff\x05"+a(8));c.jump(b"\xe9","done")
+    else:
+        # D3DResource_Release: original argument and returned reference count.
+        stack(4,40);stack(8,28)
+    c.label("publish")
+    if rolling:
+        # One-based event sequence published with the ring row. Lifecycle
+        # prefix retains creation, accessor and release, not lock/copy churn.
+        c.emit(b"\xa1"+a(8)+b"\x40\x89\x47\x1c")
+        if kind in (1,2,5):
+            c.emit(b"\xa1"+a(12)+b"\x83\xf8"+bytes([CAPACITY]))
+            c.jump(b"\x0f\x83","life_count")
+            c.emit(b"\x89\xfe\xc1\xe0\x05\x05"+u32(state+SIZE)+b"\x89\xc7\xb9"+u32(8)+b"\xfc\xf3\xa5")
+            c.label("life_count");c.emit(b"\xff\x05"+a(12))
+    c.emit(b"\xff\x05"+a(8));c.jump(b"\xe9","done")
     c.label("full");c.emit(b"\xc7\x05"+a(12)+u32(1));c.jump(b"\xe9","done")
     c.label("bad");fault()
     c.label("done");c.emit(b"\xf0\xff\x0d"+a(0)+b"\x61\x9d")
@@ -71,7 +89,7 @@ def blob(cave,target,state,kind,texture_slot):
     else:c.emit(b"\xc2"+struct.pack("<H",argc*4))
     return c.finish()
 
-def discover(x,res,*,stopped=lambda:False):
+def discover(x,res,*,stopped=lambda:False,with_link=False):
     if res.xbe.sha256()!=x.sha256():raise PatchError("FMV analysis identity differs")
     a=fmv_selector.inspect(x,res,stopped=stopped)
     b=fmv_copy_flow.inspect(x,res,stopped=stopped)
@@ -93,7 +111,8 @@ def discover(x,res,*,stopped=lambda:False):
     ts=r["texture_slot_va"]
     if slot(x,f"dword ptr [{ts:#x}]")!=ts or x.read_va(ts,4)!=bytes(4):
         raise PatchError("Requires initially zero mapped movie texture output slot")
-    return dict(zip(("call","view_call","lock_call","copy_call","creation_target","view_target","lock_target","copy_target","texture_slot"),calls+targets+[ts]))
+    spec=dict(zip(("call","view_call","lock_call","copy_call","creation_target","view_target","lock_target","copy_target","texture_slot"),calls+targets+[ts]))
+    return (spec,r) if with_link else spec
 
 def payload(d):
     cave=d["cave"];parts=[];hooks=[]

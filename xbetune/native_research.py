@@ -131,9 +131,9 @@ def plan(state, *, nominal_hd_bytes=None):
     for env,r in accepted(state):
         kind=r.get("kind")
         if kind not in ("private_live_panel","memory_timing_observation","allocation_metrics_observation",
-            "allocation_observation","allocation_lifetime_observation","arena_highwater_observation","surface_graph_observation","fmv_resource_trace"):continue
+            "allocation_observation","allocation_lifetime_observation","arena_highwater_observation","surface_graph_observation","fmv_resource_trace","fmv_continuous_observation"):continue
         i=len(records)
-        complete=kind!="fmv_resource_trace" and env=="xemu" and r.get("sample_window_complete") is True and uint(r.get("sample_count")) and r["sample_count"]>=3
+        complete=kind not in ("fmv_resource_trace","fmv_continuous_observation") and env=="xemu" and r.get("sample_window_complete") is True and uint(r.get("sample_count")) and r["sample_count"]>=3
         record={"environment":env,"candidate_sha256":r["patched_sha256"],"kind":kind,
                 "scope":"sample_window" if complete else "snapshot_or_partial",
                 "gameplay_coverage_verified":False,"metrics":{}}
@@ -167,6 +167,21 @@ def plan(state, *, nominal_hd_bytes=None):
                     add("arena",80,"All recorded writers observed in an emulator window; use existing exact capacity checks.",i)
                 else:add("probe_coverage",85,"Arena writer or sampling coverage incomplete.",i)
             else:add("probe_coverage",85,"No consistent arena high-water observation.",i)
+        if kind=="fmv_continuous_observation":
+            from .fmv_continuous import clean
+            trace=clean(r)
+            if not trace or trace["coverage_fault"] or not trace["total_selected_events"]:
+                add("probe_coverage",80,"No healthy continuous FMV observation.",i)
+            else:
+                record["metrics"]["fmv_lifecycle"]=trace
+                counts=trace["counts"]
+                if counts["creation_failures"]:
+                    add("fmv_creation_failure",90,"Selected movie texture creation returned failure.",i)
+                if counts["ambiguous_lifecycle_events"] or trace["lifecycle_events_omitted"]:
+                    add("fmv_resource_ambiguity",80,"Selected movie lifecycle is ambiguous or its prefix is full.",i)
+                elif counts["matched_texture_zero_returns"] or counts["matched_surface_zero_returns"]:
+                    add("fmv_resource_chain",75,"Selected movie resource has a matching zero-reference release return; inspect cleanup and other aliases.",i)
+                else:add("fmv_resource_ambiguity",65,"No selected matching zero-reference return yet.",i)
         if kind=="fmv_resource_trace":
             from .fmv_resource_trace import clean
             trace=clean(r)

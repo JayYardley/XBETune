@@ -9,7 +9,7 @@ MIN_SAMPLES=3
 class Coverage:
     def __init__(self,parts,started):
         self.expected={i:p["kind"] for i,p in enumerate(parts) if p["kind"]!="input_observation"}
-        self.optional={i for i,k in self.expected.items() if k=="fmv_resource_trace"}
+        self.optional={i for i,k in self.expected.items() if k in ("fmv_resource_trace","fmv_continuous_observation")}
         self.started=started;self.first=None;self.changed=started;self.latest={}
         self.counts={};self.recent={};self.faults=set();self.signatures={};self.graphs={};self.first_by={};self.changed_by={};self.counters={};self.reset=False
     def observe(self,now,rows,useful):
