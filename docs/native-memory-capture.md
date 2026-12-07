@@ -15,7 +15,7 @@ Start in gameplay, mark movie start/end, finish after gameplay resumes.
 Only distinct memory publications become rows. Host time and missed poll
 counts are explicit; no invented producer timestamp, kernel build or
 FPS. The 360-second cap and cancellation keep the debugger bounded.
-A stage transition during read discards that poll. Three comparable
+A stage transition during a successful read discards that poll and records its boundary identity. At most one such discard per adjacent observed stage change can explain a missed poll, only within the existing time-gap limit. All other misses remain disqualifying. Old captures without this evidence retain the strict original interpretation. Three comparable
 covered phases yield a phase-local minimum, pre-to-movie dip and
 post-minus-pre median, not an inferred heap size. Slow XBDM reads,
 missing/unstable publications and insufficient coverage remain visible.

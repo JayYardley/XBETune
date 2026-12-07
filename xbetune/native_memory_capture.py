@@ -72,8 +72,9 @@ class Stream:
         self._verify(m,self.full,stopped)
 
 def validate(doc):
-    if not isinstance(doc,dict) or set(doc)!={"schema","run_id","source_sha256","patched_sha256",
-            "kind","end_state","boundary_identity_verified","rows","missed_polls"} or doc["schema"]!=SCHEMA:
+    required={"schema","run_id","source_sha256","patched_sha256",
+            "kind","end_state","boundary_identity_verified","rows","missed_polls"}
+    if not isinstance(doc,dict) or set(doc) not in (required,required|{"boundary_discards"}) or doc["schema"]!=SCHEMA:
         raise ValueError("Invalid native capture document")
     if not isinstance(doc["run_id"],str) or len(doc["run_id"])!=32 or any(c not in "0123456789abcdef" for c in doc["run_id"]):
         raise ValueError("Invalid native run ID")
@@ -84,6 +85,8 @@ def validate(doc):
     if doc["boundary_identity_verified"]!=(doc["end_state"]=="finished"):raise ValueError("Invalid native boundary verification")
     if not uint(doc["missed_polls"],MAX_ROWS) or not isinstance(doc["rows"],list) or len(doc["rows"])>MAX_ROWS:
         raise ValueError("Native capture exceeds bounds")
+    boundaries=doc.get("boundary_discards",[])
+    if not isinstance(boundaries,list) or len(boundaries)>2:raise ValueError("Invalid discarded transition reads")
     fields=("elapsed_ms","stage","total_physical_pages","available_pages",
             "minimum_available_pages","memory_samples","presentation_entries","missed_polls")
     previous=None;rows=[]
@@ -102,6 +105,17 @@ def validate(doc):
                 or r["missed_polls"]<previous["missed_polls"]):
                 raise ValueError("Native counters or stage order regressed")
         previous=r;rows.append(dict(r))
+    # A discarded read may explain one missing poll only at the immediately
+    # surrounding observed stage change. It cannot hide other missing polls.
+    seen=set()
+    for event in boundaries:
+        if not isinstance(event,dict) or set(event)!={"elapsed_ms","from","to","missed_poll"}:
+            raise ValueError("Invalid discarded transition read")
+        elapsed=event["elapsed_ms"];before=event["from"];after=event["to"];miss=event["missed_poll"]
+        if (before not in STAGES or after not in STAGES or STAGES.index(after)!=STAGES.index(before)+1
+            or before in seen or not uint(elapsed,MAX_SECONDS*1000) or not uint(miss,doc["missed_polls"]) or miss<1):
+            raise ValueError("Invalid discarded transition identity")
+        seen.add(before)
     return {**doc,"rows":rows}
 
 def summarize(doc):
@@ -115,12 +129,20 @@ def summarize(doc):
         if prior:gaps.append(first["elapsed_ms"]-prior["elapsed_ms"])
         missed=last["missed_polls"]-(prior["missed_polls"] if prior else 0)
         if stage==STAGES[-1]:missed+=d["missed_polls"]-last["missed_polls"]
+        boundary_discard=0
+        if prior:
+            for event in d.get("boundary_discards",[]):
+                if (event["from"]==prior["stage"] and event["to"]==stage
+                    and prior["elapsed_ms"]<=event["elapsed_ms"]<=first["elapsed_ms"]
+                    and prior["missed_polls"]<event["missed_poll"]<=first["missed_polls"]):
+                    boundary_discard=1;break
         values=[r["available_pages"]*4096 for r in rows]
         segments.append({"stage":stage,"samples":len(rows),"span_ms":span,
             "max_observed_gap_ms":max(gaps,default=0),"missed_polls":missed,
+            "boundary_discards":boundary_discard,"unexplained_missed_polls":missed-boundary_discard,
             "minimum_bytes":min(values),"median_bytes":median(values),
             "coverage":bool(d["end_state"]=="finished" and len(rows)>=MIN_ROWS
-                            and span>=MIN_SPAN_MS and not missed and max(gaps,default=0)<=MAX_GAP_MS)})
+                            and span>=MIN_SPAN_MS and missed==boundary_discard and max(gaps,default=0)<=MAX_GAP_MS)})
         prior=last
     complete=[r["stage"] for r in segments]==list(STAGES) and all(r["coverage"] for r in segments)
     movie=None
@@ -137,7 +159,7 @@ def summarize(doc):
 def record(stream,monitor,*,stage,finish,stopped=lambda:False,clock=time.monotonic,
            sleep=time.sleep,progress=lambda _:None):
     """The worker owns the monitor; stage callback returns a monotonic host label."""
-    rows=[];missed=0;reason="incomplete";verified=False
+    rows=[];missed=0;boundaries=[];reason="incomplete";verified=False
     stream.begin(monitor,stopped=stopped)
     started=clock()
     error=None
@@ -147,8 +169,12 @@ def record(stream,monitor,*,stage,finish,stopped=lambda:False,clock=time.monoton
             v=stream.poll(monitor,stopped=stopped)
             elapsed=int((clock()-started)*1000)
             if elapsed>MAX_SECONDS*1000:break
-            if label!=stage() or v is None:
+            after=stage()
+            if label!=after or v is None:
                 missed+=1
+                if (v is not None and label in STAGES and after in STAGES and STAGES.index(after)==STAGES.index(label)+1
+                    and len(boundaries)<2 and not any(e["from"]==label for e in boundaries)):
+                    boundaries.append({"elapsed_ms":elapsed,"from":label,"to":after,"missed_poll":missed})
             elif rows and v["memory_samples"]==rows[-1]["memory_samples"]:
                 # A duplicate publication is not a second memory sample.
                 if any(v[k]!=rows[-1][k] for k in ("total_physical_pages","available_pages","minimum_available_pages")):
@@ -177,7 +203,7 @@ def record(stream,monitor,*,stage,finish,stopped=lambda:False,clock=time.monoton
         reason="cancelled" if stopped() else "failed";error=str(exc)[:200]
     doc=validate({"schema":SCHEMA,"run_id":uuid.uuid4().hex,"source_sha256":stream.source,
         "patched_sha256":stream.candidate,"kind":stream.kind,"end_state":reason,
-        "boundary_identity_verified":verified,"rows":rows,"missed_polls":missed})
+        "boundary_identity_verified":verified,"rows":rows,"missed_polls":missed,"boundary_discards":boundaries})
     return {"schema":"xbetune-native-memory-result-v1","capture":doc,"summary":summarize(doc),"error":error}
 
 def load(path):

@@ -1,4 +1,4 @@
-XBETune Beta 11.2 (0.6.2-beta.11.2) - Windows x64
+XBETune - Windows x64 debug testing build
 =========================================
 
 1. Extract ALL files from XBETune-Debug-windows-x64.zip.
@@ -22,6 +22,10 @@ The portable CI package includes the pinned XbSymbolDatabase scanner and
 XboxImageXploder helper. See TESTING.md for the current checklist and
 BUILD-IDENTITY.json for the exact commit and development revision.
 Hardware and emulator launch behavior is not verified by CI.
+Revision 216: original-resolution FMV memory experiments precede HD when
+supported. Play the same in-game movie and check gameplay before marking
+success. Optional matched native diagnostics require compatible XBDM.
+See TESTING.md for instructions. No measured RAM recovery is claimed.
 Testing tools: use Download and install all missing tools in Settings. Verified downloads
 are stored in tools beside the app, or in the per-user local tools folder if needed.
 Use Import official download if HTTPS is unavailable. The packaged executable's

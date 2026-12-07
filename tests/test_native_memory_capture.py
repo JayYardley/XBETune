@@ -77,3 +77,28 @@ def test_record_independent_publications_and_finish():
                clock=lambda:t[0],sleep=sleep)
     assert r["capture"]["end_state"]=="finished" and len(r["capture"]["rows"])==4
     assert m.hashes==2 and r["summary"]["movie"] is None
+
+
+def test_one_documented_boundary_discard_is_not_transport_loss():
+    d=document()
+    for r in d["rows"][12:]:r["elapsed_ms"]+=1000;r["missed_polls"]=1
+    d["missed_polls"]=1
+    assert N.summarize(d)["movie"] is None
+    d["boundary_discards"]=[{"elapsed_ms":13000,"from":"gameplay_before","to":"fmv","missed_poll":1}]
+    v=N.summarize(d)
+    assert v["movie"] is not None and v["segments"][1]["boundary_discards"]==1
+    assert v["segments"][1]["missed_polls"]==1
+    for r in d["rows"][12:]:r["elapsed_ms"]+=3000
+    assert N.summarize(d)["movie"] is None
+
+def test_boundary_discard_cannot_mask_unrelated_or_multiple_losses():
+    d=document()
+    for r in d["rows"][12:]:r["missed_polls"]=2
+    d["missed_polls"]=2
+    e={"elapsed_ms":12500,"from":"gameplay_before","to":"fmv","missed_poll":1}
+    d["boundary_discards"]=[e]
+    assert N.summarize(d)["movie"] is None
+    d["boundary_discards"]=[e,e]
+    with pytest.raises(ValueError,match="transition identity"):N.validate(d)
+    d["boundary_discards"]=[{**e,"elapsed_ms":3000}]
+    assert N.summarize(d)["movie"] is None
