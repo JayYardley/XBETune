@@ -83,7 +83,8 @@ def proposals(x,res,ram,s=None):
     if s is not None:
         from .runtime_refinement import arena_trials
         from .tagged_pool_recovery import candidates as pool_candidates
-        methods.extend((("linear arenas",lambda:arena_trials(x,res,s)),("tagged root pools",lambda:pool_candidates(x,res,s))))
+        from .fmv_format_trial import eligible as fmv_candidates
+        methods.extend((("linear arenas",lambda:arena_trials(x,res,s)),("tagged root pools",lambda:pool_candidates(x,res,s)),("native FMV textures",lambda:fmv_candidates(x,res,s))))
     counts={}
     for name,fn in methods:
         rows=attempt(name,fn);counts[name]=len(rows)
@@ -150,6 +151,8 @@ def prepare(folder,s,x,res,media,inventory,packer,progress,stopped):
         s["current"]={"directory":directory.name,"key":PREFIX+key,"sha256":sha,"title":exp.title,"author":"XBETune","disc":"",
             "media_pending":bool(media),"media_note":"Original-resolution memory-only test; no overlay or HD edits. Complete a sequence/level transition, not just menu and gameplay; report unavailable stages as untested. If you can see free RAM, note intro FMV minimum, main menu, gameplay, transitions and after the video separately. Whole-MiB display readings cannot resolve sub-MiB savings.",
             "configuration":cfg,"configuration_path":path}
+        if "fmv_native_format" in exp.touched:
+            s["current"]["media_note"]="Movie-only format experiment at original resolution. Play the same in-game cinematic to the end, check colours, audio and gameplay afterward. Mark Gameplay and Cinematic playback in the existing checklist only if tested. Unchecked playback will remain unqualified."
         m["research_scheduling"]=audit(s,key,family_preferences=preferences)
         s["phase"]="test";m["optimization_status"]="awaiting_original_mode_test";s["development_revision"]=A.DEVELOPMENT_REVISION
         A.save(folder,s)
@@ -165,6 +168,9 @@ def record(folder,s,report_dir,meta,obs):
     from . import auto_pipeline as A
     m=s["memory_preparation"];c=s["current"];key=meta["plan_sha256"]
     if c["key"]!=PREFIX+key or meta.get("stage")!=STAGE or meta.get("target_resolution")!=[] or m.get("optimization_status")!="awaiting_original_mode_test":raise PatchError("Invalid original-mode optimization result")
+    if "fmv_native_format" in meta.get("original_mode_optimization",{}).get("settings",[]):
+        from .fmv_format_trial import outcome
+        obs=outcome(s,obs)
     r=R.manifest_report(meta,obs,s["hardware"],{"title_id":s["title_id"]})
     R.bind_configuration(r,c["configuration"],c["configuration_path"])
     r["report_id"]=R.sha256((s["id"]+":"+c["key"]).encode()).hexdigest()[:32]

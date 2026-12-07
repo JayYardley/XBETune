@@ -205,6 +205,8 @@ def preflight(xbe: Xbe, res, experiment: Experiment) -> tuple[list[str], list[st
     problems.extend(allocation_preflight(xbe,res,experiment.recipes))
     from .surface_dependency_groups import preflight as paired_preflight
     problems.extend(paired_preflight(xbe,res,experiment.recipes))
+    from .fmv_format_trial import preflight as fmv_preflight
+    problems.extend(fmv_preflight(xbe,res,experiment))
     # Validate independent heap edits on the full plan before running the
     # existing strict native/composite reconstruction against its HD subset.
     from .runtime_refinement import split_heap

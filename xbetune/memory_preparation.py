@@ -174,6 +174,8 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
     from .native_research import plan as research_plan
     research=research_plan(s,nominal_hd_bytes=out["nominal_color_depth_increase_bytes"])
     if research["observations"]:out["native_research"]=research
+    from .fmv_format_trial import baseline as fmv_baseline
+    out["fmv_baseline_observed"]=fmv_baseline(s)
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

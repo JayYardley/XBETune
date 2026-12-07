@@ -144,14 +144,35 @@ def summarize(raw):
             elif a==tex:
                 c["matched_texture_zero_returns"]+=1;tex=surf=None
             else:c["unmatched_zero_returns"]+=1;c["ambiguous_lifecycle_events"]+=1
-    return result(total,life,bool(fault),c,sum(r[0]==3 for r in ring),sum(r[0]==4 for r in ring))
+    pairs=0
+    if not fault and life<=F.CAPACITY and not c["ambiguous_lifecycle_events"]:
+        # Reconstruct only from retained selected lifecycle records strictly
+        # preceding each adjacent lock/copy pair, never from future events.
+        for lock,copy in zip(ring,ring[1:]):
+            if lock[0]!=3 or copy[0]!=4:continue
+            before=[r for r in prefix if r[-1]<lock[-1]]
+            tex=surf=None;dims=None
+            for k,a,b,w,fmt,hr,old,_ in before:
+                if k==1:
+                    tex=a if not hr&0x80000000 else None;surf=None
+                    dims=(b,w,fmt) if tex else None
+                elif k==2:surf=w if a==tex and b==0 else None
+                elif k==5 and not b:
+                    if a==surf:surf=None
+                    if a==tex:tex=surf=dims=None
+            if (dims and dims[2]==0x1e and surf and lock[1]==surf and lock[2]
+                and not (lock[3] or lock[4] or lock[5] or lock[6])
+                and copy[1] and dims[0]*4<=copy[2]<2**31 and copy[3]==dims[1]
+                and copy[4]==3 and not (copy[5] or copy[6])):
+                pairs+=1
+    return result(total,life,bool(fault),c,sum(r[0]==3 for r in ring),sum(r[0]==4 for r in ring),pairs)
 
-def result(total,life,fault,c,locks,copies):
+def result(total,life,fault,c,locks,copies,pairs=0):
     return {"mode":MODE,"total_selected_events":total,"lifecycle_events":life,
         "recent_events":min(total,F.CAPACITY),"retained_lifecycle_events":min(life,F.CAPACITY),
         "rolling_events_overwritten":max(0,total-F.CAPACITY),
         "lifecycle_events_omitted":max(0,life-F.CAPACITY),
-        "recent_lock_returns":locks,"recent_copy_entries":copies,"coverage_fault":fault,"counts":c,
+        "recent_lock_returns":locks,"recent_copy_entries":copies,"recent_compatible_32bit_pairs":pairs,"coverage_fault":fault,"counts":c,
         "runtime_resource_identity_verified":False,"complete_lifetime_verified":False,
         "lock_success_verified":False,"copy_completed_verified":False,
         "physical_memory_verified":False,"patch_eligible":False}
@@ -166,4 +187,6 @@ def clean(v):
     if sum(c[k] for k in KEYS[5:8])!=c["zero_release_returns"]:return None
     for k in ("runtime_resource_identity_verified","complete_lifetime_verified","lock_success_verified","copy_completed_verified","physical_memory_verified","patch_eligible"):
         if v.get(k) is not False:return None
-    return result(t,l,fault,{k:c[k] for k in KEYS},locks,copies)
+    pairs=v.get("recent_compatible_32bit_pairs",0)
+    if type(pairs)!=int or not 0<=pairs<=min(locks,copies) or pairs and (fault or l>F.CAPACITY or c["ambiguous_lifecycle_events"] or not c["observed_texture_generations"]):return None
+    return result(t,l,fault,{k:c[k] for k in KEYS},locks,copies,pairs)
