@@ -202,3 +202,22 @@ not authorization, live state identity or runtime compatibility. Metadata
 JSON is not trusted for verification. Real-title discovery and hardware
 verification remain outstanding. Missing import extension, XBDM, persistent
 SQLite storage and Windows payload artifact bundling remain outstanding.
+
+## Native read-only XBDM capture
+
+Native Winsock/POSIX TCP uses nonblocking I/O, absolute deadlines and
+cancellation; explicit RFC1918/loopback IPv4 only. No discovery, authentication
+bypass, writes, execution controls or arbitrary command interface. RDCP
+running path, walkmem, bounded 64-byte getmem and exact backing XBE getfile
+(up to 32 MiB) are supported. Malformed/truncated streams are not reused.
+The capture library reconstructs the reviewed diagnostic experiment from
+local artifacts, compares exact journal and candidate identity, checks
+reported running path and backing SHA256 at both boundaries and verifies
+live code bytes around two state reads. No addresses are trusted from
+informational JSON. Reports call entries, not verified FPS; no proof of
+uninterrupted execution, physical hardware type or successful gameplay.
+Explicit reviewed request still required by library; standalone capture CLI,
+continuous stage recording, native debugger UI and missing imports remain
+outstanding. Protocol tests use a fragmented mock transport; real console
+network tests are not yet available. Fixed Windows helper build by removing
+obsolete hard-coded VS2022 generator selection (CMake selects installed VS).
