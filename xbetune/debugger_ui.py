@@ -7,8 +7,10 @@ import queue
 class QueryWorker(QtCore.QThread):
     success=QtCore.Signal(object)
     failure=QtCore.Signal(str)
-    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None,companion_analysis=None):
-        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.companion_analysis=companion_analysis;self.mode_requests=queue.Queue(maxsize=1)
+    def __init__(self,host,parent=None,probe=None,arena=None,configuration=None,verify_remote=False,runtime=None,heartbeat=None,surface_prepare=None,multi_live=None,overlay_read=None,native_read=None,companion_analysis=None,native_memory=None):
+        super().__init__(parent);self.host=host;self.probe=probe;self.arena=arena;self.configuration=configuration;self.verify_remote=verify_remote;self.runtime=runtime;self.heartbeat=heartbeat;self.surface_prepare=surface_prepare;self.multi_live=multi_live;self.overlay_read=overlay_read;self.native_read=native_read;self.companion_analysis=companion_analysis;self.native_memory=native_memory;self.mode_requests=queue.Queue(maxsize=1)
+        import threading
+        self.memory_finish=threading.Event();self.memory_lock=threading.Lock();self.memory_stage_index=0
     def request_overlay_mode(self,mode,identity=None):
         if mode not in (0,1,2) or not (self.heartbeat or self.multi_live and self.multi_live[2] and identity):return
         if self.multi_live:mode=(*identity,mode)
@@ -16,8 +18,22 @@ class QueryWorker(QtCore.QThread):
         except queue.Empty:pass
         try:self.mode_requests.put_nowait(mode)
         except queue.Full:pass
+    memory_progress=QtCore.Signal(str)
+    def memory_stage(self):
+        from .native_memory_capture import STAGES
+        with self.memory_lock:return STAGES[self.memory_stage_index]
+    def advance_memory_stage(self):
+        with self.memory_lock:self.memory_stage_index=min(2,self.memory_stage_index+1)
     def run(self):
         try:
+            if self.native_memory:
+                from .native_overlay import prepare_capture
+                from .native_memory_capture import record
+                stream=prepare_capture(self.native_memory,stopped=self.isInterruptionRequested,memory_stream=True)
+                with Monitor(self.host) as monitor:
+                    result=record(stream,monitor,stage=self.memory_stage,finish=self.memory_finish.is_set,
+                                  stopped=self.isInterruptionRequested,progress=self.memory_progress.emit)
+                self.success.emit(result);return
             if self.companion_analysis:
                 from .companion_research import open_report
                 self.success.emit(open_report(*self.companion_analysis));return
@@ -164,6 +180,9 @@ class DebuggerTab(W.QWidget):
         self.live_status=W.QLabel("Not connected");self.live_identity=None;row.addWidget(self.live_status,1);v.addLayout(row)
         self.overlay_read_btn=W.QPushButton("Check whether overlay is executing (read-only)…");self.overlay_read_btn.clicked.connect(self.read_overlay);v.addWidget(self.overlay_read_btn)
         self.native_read_btn=W.QPushButton("Read native renderer qualification…");self.native_read_btn.clicked.connect(self.read_native);v.addWidget(self.native_read_btn)
+        row=W.QHBoxLayout();self.native_memory_btn=W.QPushButton("Record native FMV memory…");self.native_memory_btn.clicked.connect(self.start_native_memory);row.addWidget(self.native_memory_btn)
+        self.native_stage_btn=W.QPushButton("Movie begins");self.native_stage_btn.setEnabled(False);self.native_stage_btn.clicked.connect(self.advance_native_memory);row.addWidget(self.native_stage_btn)
+        self.native_finish_btn=W.QPushButton("Finish capture");self.native_finish_btn.setEnabled(False);self.native_finish_btn.clicked.connect(self.finish_native_memory);row.addWidget(self.native_finish_btn);v.addLayout(row)
         self.multi_live_btn=W.QPushButton("Follow game executables automatically…");self.multi_live_btn.clicked.connect(self.start_multi_live);v.addWidget(self.multi_live_btn)
         self.surface_btn=W.QPushButton("Prepare surface diagnostic copy…");self.surface_btn.clicked.connect(self.prepare_surface);v.addWidget(self.surface_btn)
         row=W.QHBoxLayout()
@@ -176,6 +195,32 @@ class DebuggerTab(W.QWidget):
         self.companion_compare=W.QPushButton("Compare Companion captures…");self.companion_compare.clicked.connect(lambda:self.open_companion(True));row.addWidget(self.companion_compare);v.addLayout(row)
         self.companion_alloc=W.QPushButton("Analyze Companion allocation trace…");self.companion_alloc.clicked.connect(lambda:self.open_companion(False,True));v.addWidget(self.companion_alloc)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
+    def start_native_memory(self):
+        if self.busy():return
+        p,_=W.QFileDialog.getOpenFileName(self,"Select running native memory diagnostic descriptor","","Native diagnostic (*.xbetune-native.json)")
+        if not p:return
+        self.snapshot=None;self.native_memory_btn.setEnabled(False)
+        self.native_stage_btn.setText("Movie begins");self.native_stage_btn.setEnabled(False);self.native_finish_btn.setEnabled(False)
+        self.out.setPlainText("Reconstructing native diagnostic. Start in gameplay before the movie. Use the stage buttons during playback; export the finished capture.")
+        self.worker=QueryWorker(self.host.text(),self,native_memory=p)
+        self.worker.memory_progress.connect(self.native_memory_progress)
+        self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText)
+        self.worker.finished.connect(self.ready);self.worker.start()
+    def native_memory_progress(self,message):
+        if not self.worker or not self.worker.native_memory or self.worker.memory_finish.is_set():return
+        self.out.setPlainText(message)
+        self.native_stage_btn.setEnabled(self.worker.memory_stage()!="gameplay_after")
+        self.native_finish_btn.setEnabled(True)
+    def advance_native_memory(self):
+        if not self.worker or not self.worker.native_memory:return
+        self.worker.advance_memory_stage()
+        after=self.worker.memory_stage()=="gameplay_after"
+        self.native_stage_btn.setText("Movie ended" if not after else "Returned to gameplay")
+        self.native_stage_btn.setEnabled(not after)
+    def finish_native_memory(self):
+        if not self.worker or not self.worker.native_memory:return
+        self.worker.memory_finish.set();self.native_stage_btn.setEnabled(False);self.native_finish_btn.setEnabled(False)
+        self.out.setPlainText("Finishing native capture and verifying executable identity…")
     def open_companion(self,compare=False,allocations=False):
         if self.busy():return
         base,_=W.QFileDialog.getOpenFileName(self,"Open baseline capture" if compare else "Open Companion capture","","Companion capture (*.json)" if compare or allocations else "Companion capture (*.json *.xbt)")
@@ -235,6 +280,7 @@ class DebuggerTab(W.QWidget):
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True);self.native_read_btn.setEnabled(True)
         self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected");self.live_identity=None
         self.companion_import.setEnabled(True);self.companion_compare.setEnabled(True);self.companion_alloc.setEnabled(True)
+        self.native_memory_btn.setEnabled(True);self.native_stage_btn.setEnabled(False);self.native_finish_btn.setEnabled(False)
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
@@ -444,6 +490,9 @@ class DebuggerTab(W.QWidget):
         self.worker=QueryWorker(self.host.text(),self,probe=p,configuration=configuration,verify_remote=self.remote_check.isChecked())
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def show_result(self,result):
+        if result.get("schema")=="xbetune-native-memory-result-v1":
+            self.snapshot=result["capture"]
+            self.out.setPlainText("Native FMV memory capture — export snapshot to keep the raw observations.\n\n"+json.dumps(result["summary"],indent=2)+("\n"+result["error"] if result.get("error") else ""));return
         if result.get("schema") in ("xbetune-companion-research-plan-v1","xbetune-companion-xbt1-observation-v1"):
             from .companion_research import display
             self.snapshot=result;self.out.setPlainText(display(result));return
