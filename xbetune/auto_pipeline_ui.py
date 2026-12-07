@@ -1,4 +1,4 @@
-"""Default XBETune experience: original -> one test -> result -> next test."""
+"""Default XBETune Suite experience: original -> one test -> result -> next test."""
 from pathlib import Path
 import json,shutil,copy
 from PySide6 import QtCore as C,QtGui as G,QtWidgets as W
@@ -231,11 +231,11 @@ class AutomaticWindow(W.QMainWindow):
         if raw:
             try:self.profile.update(json.loads(raw))
             except (ValueError,TypeError):pass
-        self.setWindowTitle("XBETune — "+tr("Automatic game testing"))
+        self.setWindowTitle("XBETune Suite — "+tr("Automatic game testing"))
         self.resize(850,760);self.setMinimumSize(630,500);self.setAcceptDrops(True)
         shell=W.QWidget();self.setCentralWidget(shell);outer=W.QVBoxLayout(shell);outer.setContentsMargins(24,18,24,18);outer.setSpacing(12)
         from .revision import DEVELOPMENT_REVISION
-        top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand)
+        top=W.QHBoxLayout();brand=W.QLabel("XBETune Suite");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand)
         revision=W.QLabel("Rev. "+str(DEVELOPMENT_REVISION));revision.setStyleSheet("color:#8795a8;font-size:12px");top.addWidget(revision);top.addStretch()
         self.overlay_btn=W.QPushButton(tr("Prepare overlay + INI…"));self.overlay_btn.clicked.connect(self.independent_overlay);top.addWidget(self.overlay_btn)
         self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
@@ -327,7 +327,7 @@ class AutomaticWindow(W.QMainWindow):
         self.actions.addWidget(b,0,C.Qt.AlignHCenter if self._center_actions else C.Qt.AlignLeft);return b
     def lock_folder(self,folder):
         lock=C.QLockFile(str(Path(folder)/"session.lock"))
-        if not lock.tryLock(0):raise P.PipelineError("This test session is open in another XBETune window.")
+        if not lock.tryLock(0):raise P.PipelineError("This test session is open in another XBETune Suite window.")
         if self.lock:self.lock.unlock()
         self.lock=lock
     def resume_session(self,folder):
@@ -1548,7 +1548,7 @@ class AutomaticWindow(W.QMainWindow):
             self.hardware_debugger=DebuggerTab(self)
             self.hardware_debugger.native_observation.connect(self.native_continuation_result)
             self.hardware_debugger.setWindowFlag(C.Qt.Window,True)
-            self.hardware_debugger.setWindowTitle("XBETune — Xbox debugger")
+            self.hardware_debugger.setWindowTitle("XBETune Suite — Xbox debugger")
             self.hardware_debugger.resize(760,650)
         self.hardware_debugger.show();self.hardware_debugger.raise_();self.hardware_debugger.activateWindow()
     def return_from_advanced(self,*_):

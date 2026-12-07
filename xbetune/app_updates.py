@@ -10,11 +10,12 @@ import hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile,zipfile,time,threa
 from contextlib import contextmanager
 from .process_utils import quiet_process_kwargs
 from .release_download import download,digest
+from .branding import APPLICATION_NAMES
 
 REPO="JayYardley/XBETune"
 API="https://api.github.com/repos/"+REPO
 BASE="https://github.com/"+REPO+"/releases/download/"
-APPS={"XBETune-Debug":"XBETune","diag-overlay-patcher":"Diagnostic overlay patcher","xbetune-ini-editor":"INI editor"}
+APPS=dict(APPLICATION_NAMES)
 INDEX="XBETune-updates.json"
 MAX_ZIP=1024**3
 MAX_EXPANDED=2*1024**3

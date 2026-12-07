@@ -7,10 +7,10 @@ from .localization import tr
 class IniWindow(W.QWidget):
     def __init__(self):
         super().__init__();self.doc=None;self.path=None;self.active=None;self.loading=False;self.dirty=False;self.changed_fields=False
-        self.setWindowTitle("XBETune — INI Editor");self.resize(720,520);self.setAcceptDrops(True)
+        self.setWindowTitle("XBETune Suite — INI Editor");self.resize(720,520);self.setAcceptDrops(True)
         layout=W.QVBoxLayout(self)
         from .credits import about_button
-        layout.addWidget(about_button(self,"XBETune INI Editor"))
+        layout.addWidget(about_button(self,"XBETune Suite — INI Editor"))
         from .app_updates_ui import show_updates
         updates=W.QPushButton(tr("Check for updates…"));updates.clicked.connect(lambda:show_updates(self,"xbetune-ini-editor"));layout.addWidget(updates)
         title=W.QLabel(tr("XBETune INI editor"));font=title.font();font.setPointSize(18);font.setBold(True);title.setFont(font);layout.addWidget(title)

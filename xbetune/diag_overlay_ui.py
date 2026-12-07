@@ -42,7 +42,7 @@ class OverlayWindow(W.QWidget):
         super().__init__()
         self.worker=None;self.info=None;self.guided_folder="";self.embedded=embedded
         self.settings=Q.QSettings("xbetune","xbetune")
-        self.setWindowTitle("XBETune — Diagnostic Overlay Patcher");self.resize(560,340);self.setAcceptDrops(True)
+        self.setWindowTitle("XBETune Suite — Diagnostic Overlay Patcher");self.resize(560,340);self.setAcceptDrops(True)
         layout=W.QVBoxLayout(self);layout.setContentsMargins(16,14,16,12);layout.setSpacing(10)
         header=W.QHBoxLayout()
         title=W.QLabel(tr("Overlay patcher"));font=title.font();font.setPointSize(18);font.setBold(True);title.setFont(font);header.addWidget(title,1)
@@ -86,7 +86,7 @@ class OverlayWindow(W.QWidget):
         # Preserve the maintainer's mandatory front-page attribution and
         # complete About credits without a long stack of unrelated buttons.
         from .credits import credits_panel,about_button
-        footer=W.QHBoxLayout();footer.addWidget(credits_panel(self,compact=True),1);footer.addWidget(about_button(self,"XBETune Diagnostic Overlay Patcher"));layout.addLayout(footer)
+        footer=W.QHBoxLayout();footer.addWidget(credits_panel(self,compact=True),1);footer.addWidget(about_button(self,"XBETune Suite — Diagnostic Overlay Patcher"));layout.addLayout(footer)
 
         self.helper=self.settings.value("xploder_path","",type=str)
         self.details_text=""
