@@ -42,7 +42,7 @@ def awaiting(s):
     return (s.get("phase")=="prepare" and first_hd(s) and m.get("source_sha256")==s.get("source_sha256")
             and m.get("status")=="awaiting_measurement")
 
-def scan(x,res,s):
+def scan(x,res,s,*,media=None,stopped=lambda:False):
     from . import heap_inventory,arena_capacity,allocation_inventory,recovery_workspace,tagged_pool,pushbuffer_recovery,tagged_pool_recovery
     out={"source_sha256":x.sha256(),"status":"no_supported_reduction",
          "ram_mib":s["hardware"]["ram_mb"],"heap_recovery_verified":False,
@@ -72,6 +72,16 @@ def scan(x,res,s):
     from .fmv_memory import summary as fmv_summary
     try:out["fmv_memory_inventory"]=fmv_summary(x,res)
     except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append("FMV memory: "+str(exc)[:160])
+    from . import fmv_texture_research as movie
+    try:
+        asset_inventory=movie.assets(media,stopped=stopped)
+        path_inventory=movie.paths(res,stopped=stopped)
+        # Session logs may be shared; do not include game asset filenames.
+        out["fmv_asset_inventory"]={k:v for k,v in asset_inventory.items() if k!="assets"}
+        out["fmv_texture_paths"]=path_inventory
+        out["fmv_texture_review"]=movie.review(asset_inventory,path_inventory)
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
+        errors.append("FMV texture research: "+type(exc).__name__)
     from .video_table import report
     out["video_mode_investigation"]=report(res,s)
     # Current guided capture is supported on real hardware with an XBDM

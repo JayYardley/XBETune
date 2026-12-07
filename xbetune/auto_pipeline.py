@@ -629,7 +629,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             if s.get("diagnostic_route")=="hardware" and not s.get("hardware_diagnostic_reviewed"):
                 s.pop("hardware_probe_requested",None);save(folder,s);return s,analysis
             if stopped():return s,analysis
-            memory=M.scan(xbe,analysis,s)
+            memory=M.scan(xbe,analysis,s,media=media,stopped=stopped)
             if stopped():return s,analysis
             s["memory_preparation"]=memory
             atomic(folder/"memory-preparation.json",memory)
