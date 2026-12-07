@@ -44,6 +44,8 @@ def pending(folder,s,*,automatic=False):
     first_unified=next((i for i,v in enumerate(attempts) if v.get("kind")=="unified_observation" and v.get("verified_observation")),len(attempts))
     fallback_count=sum(v.get("kind")!="unified_observation" for v in attempts[first_unified+1:])
     choices=[]
+    from .research_scheduler import probe_order
+    fallback_order=probe_order(s) if unified else {}
     for row in report.get("controls",[]):
         kind=row.get("kind")
         if kind not in ORDER or row.get("patched_sha256") in observed or row.get("patched_sha256") in blocked:continue
@@ -75,9 +77,7 @@ def pending(folder,s,*,automatic=False):
         # Spend limited post-unified retries on missing actionable memory
         # ownership/high-water evidence, not duplicate counter-only boots.
         if unified:
-            if kind=="arena_highwater_observation":rank=0
-            elif kind=="allocation_lifetime_observation":rank=1
-            elif kind=="surface_graph_observation":rank=2
+            if kind in fallback_order:rank=fallback_order[kind]
             else:rank+=10
         file=row.get("file","")
         if not isinstance(file,str) or Path(file).name!=file or not file.startswith("native-selftest-") or not hashval(row.get("patched_sha256")):continue

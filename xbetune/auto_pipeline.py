@@ -544,9 +544,11 @@ def select_next(candidates,s,diagnosis=None):
     from .quality_selection import fallback_tier
     # A useful prior edit is a preference, not a hard dependency. Keep the
     # diagnostic/quality tier ahead of retention so rollback remains possible.
+    from .research_scheduler import signals,hd_hint
+    research_signals=signals(s) if not last else frozenset()
     def ranked(c):
         rank=priority(c)
-        return (-fallback_tier(c),RP.pool_backoff(c,parent,diagnosis),rank[0],RP.retention(c,retained),rank[1:])
+        return (-fallback_tier(c),RP.pool_backoff(c,parent,diagnosis),rank[0],RP.retention(c,retained),rank[1:],hd_hint(c,research_signals))
     return max(pending,key=ranked),"test",""
 
 def set_scaled_fallback(folder,s,enabled):
