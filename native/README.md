@@ -147,3 +147,29 @@ sections and entry point, updates digests and verifies rollback. Existing
 not activate the code, allocate runtime state, install a hook or qualify
 hardware. No automatic imports, trampoline or persistent analysis database
 in this batch.
+
+## Native direct-call diagnostic experiments
+
+Explicitly reviewed original direct E8 sites (1–16, same target) in
+preloaded executable sections can now be redirected to a qualified
+workspace wrapper. Minimal counter mode only preserves EFLAGS and atomically
+increments a private aligned word. Metrics mode uses the existing 200-byte
+headless runtime ABI, serializes sampling with LOCK CMPXCHG, saves/restores
+GPRs, EFLAGS and x87/MMX/SSE via an aligned FXSAVE area, and tail-jumps to
+the original target. It requires existing exact clock/query/IRQL imports
+(125/181/103), trusted payload record identity and explicit FXSAVE context
+review. No automatic import extension or startup/display draw. The caller's
+original return address and arguments remain untouched. Actual stack and
+FPU context compatibility still require guest/hardware verification.
+
+Reconstruct original via workspace receipt, require reachable exact
+instruction sites, reject alternate entries and original raw literal
+references to hook bytes or workspace, independently decode generated
+wrapper skeleton, reparse and analyze candidate, check original instruction
+coverage and tail target, and verify rollback. Computed aliases, complete
+control flow and presentation semantics are not established. Conservative
+64 MiB raw scan and analysis budgets may reject real games. No automatic
+hook selection or public export command yet. Coherent 200-byte metrics
+reader requires two identical unlocked records; reports call rate rather
+than verified FPS. No Xbox memory savings or boot claims. Persistent SQLite
+analysis cache and Windows payload packaging remain outstanding.

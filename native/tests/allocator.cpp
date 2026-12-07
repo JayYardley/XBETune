@@ -1,5 +1,6 @@
 #include "xbt/allocator.hpp"
 #include "xbt/payload.hpp"
+#include "xbt/diagnostic.hpp"
 #include "fixture.hpp"
 #include <algorithm>
 #include <fstream>
@@ -65,7 +66,56 @@ struct Temp{
     ~Temp(){std::error_code e;fs::remove_all(path,e);}
 };
 void write(const fs::path& p,View b){std::ofstream f(p,std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));require(bool(f),"fixture write");}
+void diagnostic(){
+    auto b=source();
+    // NOP; direct call to leaf; NOP; second call to same leaf; RET.
+    const Bytes game{0x90,0xe8,0x1a,0,0,0,0x90,0xe8,0x14,0,0,0,0xc3};
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);b[0x1020]=0xc3;
+    put(b,0x2008,0x80000067); // IRQL ordinal, original terminator follows
+    Xbe x(b);
+    std::vector<Component> parts{{"wrapper",Role::code,256},{"payload",Role::code,4096},{"metrics",Role::data,200}};
+    auto allocation=allocate_workspace(x,parts,mock);Xbe y(allocation.image);
+    auto receipt=encode_workspace_receipt(allocation.receipt);
+    DiagnosticRequest req;req.original_source=x.hash();req.calls={0x11007,0x11001};req.original_target=0x11020;
+    req.wrapper_component="wrapper";req.state_component="metrics";req.reviewed=true;
+    auto counter=install_diagnostic(y,receipt,req);Xbe patched(counter.transaction.image);
+    require(counter.calls==std::vector<std::uint32_t>({0x11001,0x11007})&&counter.state_bytes==4,"counter hook metadata");
+    require(patched.entry()==x.entry()&&patched.read(counter.wrapper_va,14)&&
+        (*patched.read(counter.wrapper_va,14))[0]==0x9c,"counter wrapper");
+    require(restore(patched.bytes(),counter.transaction)==allocation.image,"counter rollback");
+    auto bad=req;bad.reviewed=false;rejects([&]{install_diagnostic(y,receipt,bad);});
+    bad=req;bad.original_source[0]^=1;rejects([&]{install_diagnostic(y,receipt,bad);});
+    bad=req;bad.calls={0x11002};rejects([&]{install_diagnostic(y,receipt,bad);});
+    bad=req;bad.calls={0x11001,0x11001};rejects([&]{install_diagnostic(y,receipt,bad);});
+    bad=req;bad.original_target=0x11021;rejects([&]{install_diagnostic(y,receipt,bad);});
+    rejects([&]{install_diagnostic(patched,receipt,req);});
+    std::stop_source stop;stop.request_stop();rejects([&]{install_diagnostic(y,receipt,req,{},stop.get_token());});
+    // ABI-shaped synthetic payload only; the actual bundle is independently
+    // linked and tested in the separate payload build job.
+    Bytes code{0xc3};Payload p{"xbt_native_metrics_tick",sha256(Bytes{'s'}),sha256(code),code,0,{}};
+    req.mode=DiagnosticMode::metrics;req.payload_component="payload";req.payload_record=encode_payload(p);
+    req.expected_record_hash=sha256(req.payload_record);req.fx_context_reviewed=true;
+    auto m=install_diagnostic(y,receipt,req);require(m.state_bytes==200&&m.payload_entry==m.wrapper_va+256,"metrics hook");
+    require(restore(m.transaction.image,m.transaction)==allocation.image,"metrics rollback");
+    bad=req;bad.fx_context_reviewed=false;rejects([&]{install_diagnostic(y,receipt,bad);});
+    bad=req;bad.expected_record_hash[0]^=1;rejects([&]{install_diagnostic(y,receipt,bad);});
+    // Missing existing import cannot trigger automatic thunk extension.
+    put(b,0x2008,0);Xbe missing(b);auto z=allocate_workspace(missing,parts,mock);
+    req.original_source=missing.hash();rejects([&]{install_diagnostic(Xbe(z.image),encode_workspace_receipt(z.receipt),req);});
+    // Literal to an interior byte rejects an otherwise reachable call.
+    put(b,0x3300,0x11002);Xbe alias(b);auto aa=allocate_workspace(alias,parts,mock);
+    req.original_source=alias.hash();req.mode=DiagnosticMode::counter;req.payload_component.clear();req.payload_record.clear();
+    rejects([&]{install_diagnostic(Xbe(aa.image),encode_workspace_receipt(aa.receipt),req);});
+    Bytes sample(200);require(coherent_metrics(sample,sample)&&!coherent_metrics(sample,sample)->memory_valid,"empty sample");
+    put(sample,0,80);put(sample,8,1);put(sample,24,2);put(sample,36,60);put(sample,52,16);
+    put(sample,156,1);put(sample,160,16384);put(sample,164,2048);put(sample,168,1024);put(sample,172,2);
+    auto snapshot=coherent_metrics(sample,sample);require(snapshot&&snapshot->memory_valid&&snapshot->calls_per_second==60&&snapshot->free_pages==2048,"metrics decode");
+    auto torn=sample;put(torn,0,81);require(!coherent_metrics(sample,torn),"torn record");
+    put(torn,4,1);require(!coherent_metrics(torn,torn),"locked record");
+    put(sample,168,4096);require(!coherent_metrics(sample,sample),"minimum free invariant");
+}
 void run(){
+    diagnostic();
     const std::vector<Component> parts{{"code",Role::code,4097},{"overlay",Role::code,2048},{"state",Role::data,7000}};
     Xbe x(source());auto result=allocate_workspace(x,parts,mock);Xbe y(result.image);
     require(y.bytes().size()==x.bytes().size()+32768&&result.receipt.code_bytes==8192,"allocation");
