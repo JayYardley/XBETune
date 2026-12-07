@@ -126,7 +126,7 @@ def inspect(x,res,selector,copy,*,stopped=lambda:False):
                     else s["other_literal"])==expected})
                 result["links"].append({"selector_function_va":s["function_va"],
                     "creation_call_va":s["local_format_consumer"]["call_va"],**v,
-                    "copy_function_va":c["function_va"],"copy_call_va":c["copy_call_va"],
+                    "copy_function_va":c["function_va"],"copy_call_va":c["copy_call_va"],"lock_call_va":c["lock_call_va"],
                     "conversion_value":c["conversion_value"],
                     "locally_compatible_selector_values":modes,
                     "multiple_indexed_creation_leads":len(creations[tex])>1,
@@ -135,7 +135,7 @@ def inspect(x,res,selector,copy,*,stopped=lambda:False):
                     "selector_conversion_link_verified":False,
                     "runtime_object_identity_verified":False,
                     "resource_lifetime_verified":False,"patch_eligible":False})
-            if len(result["links"])>=MAX_LINKS:break
+            if len(result["links"])>=MAX_LINKS:result["truncated"]=True;break
         if len(result["links"])>=MAX_LINKS:break
     result["status"]="conditional_slot_links" if result["links"] else "no_supported_absolute_slot_chain"
     return result
