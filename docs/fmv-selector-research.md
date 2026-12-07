@@ -21,3 +21,10 @@ port or an automatic selector change.
 Integrated in original-resolution memory preparation; cancellation and
 bounds preserve the hands-off path. No extra hardware test or Companion
 requirement. Synthetic relocated fixtures test recognition and rejection.
+
+A second narrow pass recognizes adjacent register definitions (literal MOV
+or self-XOR), rejecting branch entries into the push region. It also traces
+the joined format register through seven contiguous pushes into a recognized
+standard CreateTexture call, using the existing signature checker. This
+is conditional local flow only; decoder format, pitch and lifetime remain
+unresolved. No general optimized ABI or register propagation is claimed.

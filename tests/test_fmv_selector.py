@@ -57,3 +57,27 @@ def test_identity_and_decode_budget(monkeypatch):
     monkeypatch.setattr(F,"MAX_DECODE_BYTES",1)
     r=F.inspect(x,res)
     assert r["truncated"] and not r["leads"]
+
+
+def test_adjacent_register_definition_and_join_refusal():
+    a=caller()
+    a[0]=(a[0][0],2,"push","ebx")
+    a.insert(0,(a[0][0]-2,2,"xor","ebx, ebx"))
+    r=F.caller_argument(a,0x30005,0x20000,3)
+    assert r["selector_value"]==0 and r["definition_va"]==0x2fffe
+    assert F.caller_argument(a,0x30005,0x20000,3,external_joins={0x30000}) is None
+    a[0]=(a[0][0],2,"xor","ebx, ecx")
+    assert F.caller_argument(a,0x30005,0x20000,3) is None
+
+def test_local_named_format_consumer(monkeypatch):
+    from xbetune import texture_composite_paths as T
+    a=body()
+    a=a[:7]+[(0x20015+i,1,"push","eax" if i==2 else "ecx") for i in range(7)]
+    a.append((0x2001c,5,"call","0x40000"))
+    a.append((0x20021,1,"ret",""))
+    d=F.diamonds(a)[0]
+    monkeypatch.setattr(T,"api",lambda res,t:"D3DDevice_CreateTexture" if t==0x40000 else None)
+    assert F.format_consumer(a,d,N())["format_push_va"]==0x20017
+    assert not F.format_consumer(a,d,N(branch_destinations={0x20017}))
+    a[9]=(0x20017,1,"push","edx")
+    assert F.format_consumer(a,d,N()) is None

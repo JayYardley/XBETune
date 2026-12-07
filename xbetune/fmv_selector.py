@@ -65,11 +65,11 @@ def diamonds(ins):
             "literal_format_pair_observed":True})
     return out
 
-def caller_argument(ins,call,target,arg):
+def caller_argument(ins,call,target,arg,*,external_joins=()):
     """Only exact adjacent literal pushes and explicit cdecl cleanup.
 
-    Register pushes are unresolved, never inferred to be zero. Four pushes
-    may contain register arguments, but the selected argument must be literal.
+    A register push is recognized only from an adjacent exact immediate
+    definition or self-XOR preceding the complete push sequence.
     This is local call shape evidence, not complete ABI or caller coverage.
     """
     positions={v[0]:i for i,v in enumerate(ins)}
@@ -81,8 +81,47 @@ def caller_argument(ins,call,target,arg):
     if p[5][2]!="add" or split_ops(p[5][3]) not in (["esp","0x10"],["esp","16"]):return None
     if any(v[2]!="push" or len(split_ops(v[3]))!=1 for v in p[:4]):return None
     selected=p[3-arg];value=parse_imm(selected[3])
+    joins=set(external_joins)
+    joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
+    if any(v[0] in joins for v in p[1:5]):return None
+    definition=None
+    if value is None and selected[3] in REGS and i>=5:
+        prior=ins[i-5]
+        if not _contiguous(prior,p[0]) or p[0][0] in joins:return None
+        operands=split_ops(prior[3])
+        if len(operands)!=2 or operands[0]!=selected[3]:return None
+        if prior[2]=="xor" and operands[0]==operands[1]:value=0
+        elif prior[2]=="mov":value=parse_imm(operands[1])
+        else:return None
+        definition=prior[0]
     if value is None or value>15:return None
-    return {"call_va":call,"selector_push_va":selected[0],"selector_value":value}
+    return {"call_va":call,"selector_push_va":selected[0],"selector_value":value,
+            "definition_va":definition,"argument_source":"immediate_push" if definition is None else "adjacent_register_definition"}
+
+
+def format_consumer(ins,diamond,res):
+    """Trace the selected register only through seven contiguous pushes.
+
+    Standard named CreateTexture ABI must match the existing signature
+    checker. No intervening instructions, external joins, or guessed ABI.
+    This is a local value-flow lead, not end-to-end decoder compatibility.
+    """
+    from .texture_composite_paths import api
+    positions={v[0]:i for i,v in enumerate(ins)}
+    i=positions.get(diamond["join_va"],-1)
+    if i<0 or i+8>len(ins):return None
+    p=ins[i:i+8]
+    if not all(_contiguous(a,b) for a,b in zip(p,p[1:])):return None
+    if any(v[2]!="push" for v in p[:7]):return None
+    if p[2][3]!=diamond["result_register"]:return None
+    if p[7][1:3]!=(5,"call"):return None
+    target=branch_target("call",p[7][3])
+    if target is None or api(res,target)!="D3DDevice_CreateTexture":return None
+    joins=set(getattr(res,"branch_destinations",()))
+    joins.update(t for _,_,m,o in ins if m!="call" and (t:=branch_target(m,o)) is not None)
+    if any(v[0] in joins for v in p[1:]):return None
+    return {"call_va":p[7][0],"format_push_va":p[2][0],"api":"D3DDevice_CreateTexture",
+            "conditional_register_flow_observed":True,"allocation_success_verified":False}
 
 def inspect(x,res,*,stopped=lambda:False):
     out={"schema":"xbetune-fmv-selector-leads-v1","leads":[],"truncated":False,
@@ -130,7 +169,7 @@ def inspect(x,res,*,stopped=lambda:False):
             local=callers[va]
             known=[];unknown=0
             for parent,call in local[:MAX_CALLERS]:
-                row=caller_argument(decode(parent),call,va,d["argument_index"])
+                row=caller_argument(decode(parent),call,va,d["argument_index"],external_joins=getattr(res,"branch_destinations",()))
                 if row:known.append(row)
                 else:unknown+=1
             # External joins and references remain unresolved, even if
@@ -139,7 +178,9 @@ def inspect(x,res,*,stopped=lambda:False):
             external=any(p in branch_set for p in d["branch_vas"])
             related=named_edges(funcs[va])
             for parent,_ in local[:MAX_CALLERS]:related.update(named_edges(funcs[parent]))
+            consumer=format_consumer(ins,d,res)
             out["leads"].append({**d,"function_va":va,"indexed_direct_callers":len(local),
+                "local_format_consumer":consumer,
                 "literal_callers":known,"unresolved_indexed_callers":unknown,
                 "caller_count_capped":len(local)>MAX_CALLERS,
                 "branch_destination_references_present":external,
