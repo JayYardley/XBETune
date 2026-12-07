@@ -20,7 +20,14 @@ jobs:
       - run: cmake -S native -B build/native -A x64 -DBUILD_TESTING=ON
       - run: cmake --build build/native --config Release --parallel
       - run: ctest --test-dir build/native -C Release --output-on-failure
-      - run: build/native/Release/XBETune-Suite-native.exe --version
+      - name: Verify Suite executable identity
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/native/Release/XBETune-Suite-native.exe
+          if ($exe.VersionInfo.ProductName -ne 'XBETune Suite') { throw 'Native product name differs' }
+          if ($exe.VersionInfo.OriginalFilename -ne 'XBETune-Suite-native.exe') { throw 'Native filename metadata differs' }
+          $version = & $exe.FullName --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^XBETune Suite ') { throw 'Native CLI brand differs' }
       - run: build/native/Release/xbt_benchmark.exe
       - uses: actions/upload-artifact@v5
         with:

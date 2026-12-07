@@ -313,6 +313,10 @@ jobs:
           Copy-Item $helper 'dist/XBETune-Debug/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DEBUG.txt' 'dist/XBETune-Debug/README-DEBUG.txt' -Force
           Copy-Item 'docs/TESTING.md' 'dist/XBETune-Debug/TESTING.md' -Force
+          foreach ($app in @('XBETune-Debug','diag-overlay-patcher','xbetune-ini-editor')) {
+            $exe = Get-Item "dist/$app/$app.exe"
+            if ($exe.VersionInfo.ProductName -ne 'XBETune Suite' -or $exe.VersionInfo.OriginalFilename -ne "$app.exe") { throw "Suite branding mismatch: $app" }
+          }
           python -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
           python scripts/package_portable.py --split dist

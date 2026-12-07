@@ -21,3 +21,7 @@ also carries product_name; schema and application identifiers are unchanged.
 Translation keys are unchanged; only visible translated strings are branded.
 File version 0.7.0 development is a family label; exact revision/commit
 remains in BUILD-IDENTITY.json. Native RC metadata identifies prototype 0.1.
+
+New branded source-launcher aliases call the unchanged legacy launchers.
+CI verifies actual Windows ProductName and OriginalFilename fields in all
+three legacy EXEs and in the native prototype. No package IDs are renamed.

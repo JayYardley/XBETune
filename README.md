@@ -55,7 +55,7 @@ Automatic preparation now inventories every XBE in complete media and records a 
 
 # XBETune v0.6.2 — Guided usability preview
 
-**For source-edition users only:** On Windows, extract the source archive, then double-click **Start XBETune.bat**. On first launch it will run **Setup XBETune.bat** to create a local Python environment and install the requirements. This is a *source edition*, **not** a prebuilt Windows executable. The GitHub Actions workflow is prepared to build a portable Windows x64 debug EXE **once the source is pushed to the repository**. Python 3.11 and internet access are necessary for first-time source setup.
+**For source-edition users only:** On Windows, extract the source archive, then double-click **Start XBETune Suite.bat** (legacy launcher names remain supported). On first launch it will run the setup script to create a local Python environment and install the requirements. This is a *source edition*, **not** a prebuilt Windows executable. The GitHub Actions workflow is prepared to build a portable Windows x64 debug EXE **once the source is pushed to the repository**. Python 3.11 and internet access are necessary for first-time source setup.
 
 ## Everyday workflow
 
