@@ -140,7 +140,7 @@ def summarize(stream: BinaryIO, *, expected_title_id: int | None = None) -> dict
         return None if pages is None else pages * PAGE_BYTES
 
     return {
-        "schema": "xbetune-overlay-observation-v1",
+        "schema": "xbetune-companion-xbt1-observation-v1",
         "state": "unbound_observation",
         "title_id": title, "title_id_matched": expected_title_id is not None,
         "record_count": count, "first_sequence": first_sequence,
