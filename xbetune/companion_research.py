@@ -85,12 +85,13 @@ def plan(capture, candidate=None, allocation_trace=None):
             "native_720p_verified":False,"timing_compatibility_verified":False}
 
 
-def open_report(path, comparison_path=None):
+def open_report(path, comparison_path=None, allocation_path=None):
     if str(path).lower().endswith(".xbt"):
-        C.require(comparison_path is None,"Raw telemetry has no paired session scope")
+        C.require(comparison_path is None and allocation_path is None,"Raw telemetry has no paired session scope")
         with open(path,"rb") as stream: report=raw_summary(stream)
         return report
-    return plan(C.load(path),C.load(comparison_path) if comparison_path else None)
+    return plan(C.load(path),C.load(comparison_path) if comparison_path else None,
+                L.load(allocation_path) if allocation_path else None)
 
 
 def display(report):
@@ -118,6 +119,15 @@ def display(report):
             delta=seg["sampled_p95_frame_delta_us"]
             out.append(f"  {seg['stage']}: free RAM delta {mib(seg['minimum_sampled_free_delta_bytes'])}; "
                        +("frame delta unavailable" if delta is None else f"sampled p95 delta {delta/1000:+.2f} ms"))
+    if report["allocation"]:
+        allocation=report["allocation"]
+        out.extend(["","Selected allocator observations",
+                    "  Peak requested bytes: "+mib(allocation["observed_peak_requested_bytes"]),
+                    "  Live requested bytes: "+mib(allocation["observed_live_requested_bytes"])])
+        if allocation["faults"]:out.append("  Incomplete: "+", ".join(allocation["faults"]))
+        for site in allocation["sites"][:32]:
+            out.append(f"  {site['label']} ({site['domain']}): peak "+mib(site["peak_requested_bytes"])+f"; failures {site['failed']}")
+        if len(allocation["sites"])>32:out.append("  Additional sites in exported snapshot.")
     out.extend(["","Suggested investigations"])
     for row in report["actions"]:out.extend([row["title"],"  "+row["next_step"]])
     if not report["actions"]:out.append("No specific lead from these observations.")

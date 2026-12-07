@@ -40,3 +40,7 @@ imported research plan alters eligibility, scores in the verified KB,
 or executable bytes. Next integrate adapters from verified probes before
 automating candidate scheduling. Preserve native/adaptive/hybrid/scaled
 priority, memory/performance first, and stand-alone XBE+INI fallback.
+
+The Debugger also accepts an explicit associated allocation JSON trace. The
+capture digest must match; no automatic sidecar discovery or trust. The
+stage lookup is logarithmic, and coincident stage endpoints stay unassigned.

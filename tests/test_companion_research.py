@@ -87,3 +87,22 @@ def test_missing_metrics_no_false_memory_lead():
     for r in a["rows"]:r["free_bytes"]=None
     p=R.plan(a)
     assert [q["key"] for q in p["actions"]]==["repeat_capture"]
+
+def test_open_allocation_trace_and_display(tmp_path):
+    import json
+    a=cap();p=tmp_path/"capture.json";q=tmp_path/"alloc.json"
+    C.save(p,a)
+    q.write_text(json.dumps(trace(a)))
+    report=R.open_report(p,allocation_path=q)
+    assert "Selected allocator observations" in R.display(report)
+    assert "texture (movie_texture)" in R.display(report)
+    assert not report["memory_reclamation_authorized"]
+
+
+def test_boundary_ambiguity_never_assigns_fmv():
+    a=cap()
+    a["rows"][12]["elapsed_ms"]=11000
+    t=trace(a)
+    t["events"][0]["elapsed_ms"]=11000
+    x=L.analyze(a,t)
+    assert x["sites"][0]["fmv_peak_requested_bytes"]==512*1024

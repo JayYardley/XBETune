@@ -4,6 +4,7 @@ Opaque allocation IDs replace raw guest pointers. Selected allocator domains
 are disjoint by producer declaration only. Never sum these into physical RAM.
 A missing release, truncation, or nonempty initial scope is not proof of leaks.
 """
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 import hashlib
 import json
@@ -67,10 +68,13 @@ def analyze(capture, trace):
     C.require(bool(cap["rows"]), "Allocation trace needs a nonempty capture")
     windows = [(group[0]["elapsed_ms"], group[-1]["elapsed_ms"],
                 group[0]["stage"], group[0]["segment"]) for group in C._segments(cap)]
+    starts = [w[0] for w in windows]
+    ends = [w[1] for w in windows]
     def stage_at(t):
-        # Same host clock only; gaps and boundary ambiguity stay unassigned.
-        matches = [w for w in windows if w[0] <= t <= w[1]]
-        return (matches[0][2], matches[0][3]) if len(matches) == 1 else (None,None)
+        # Sorted, non-overlapping interiors: logarithmic lookup even at the
+        # maximum number of segments. Shared endpoints remain ambiguous.
+        first, stop = bisect_left(ends,t), bisect_right(starts,t)
+        return (windows[first][2],windows[first][3]) if stop-first == 1 else (None,None)
     live = {}
     stats = defaultdict(lambda: {"allocations":0,"failed":0,"released":0,
         "current_requested_bytes":0,"peak_requested_bytes":0,
@@ -100,7 +104,6 @@ def analyze(capture, trace):
         stage,segment = stage_at(t)
         if kind in ("allocate","failed"):
             C.require(sid in manifest, "Unknown allocation site")
-            domain = manifest[sid]["domain"]
             row = stats[sid]
             if kind == "failed":
                 C.require(aid == 0, "Failed allocation must have zero ID")

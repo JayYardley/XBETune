@@ -168,18 +168,23 @@ class DebuggerTab(W.QWidget):
         self.reset_checkpoint_btn=W.QPushButton("New memory run");self.reset_checkpoint_btn.clicked.connect(self.reset_checkpoints);row.addWidget(self.reset_checkpoint_btn);v.addLayout(row)
         row=W.QHBoxLayout();self.companion_import=W.QPushButton("Open Companion capture…");self.companion_import.clicked.connect(lambda:self.open_companion(False));row.addWidget(self.companion_import)
         self.companion_compare=W.QPushButton("Compare Companion captures…");self.companion_compare.clicked.connect(lambda:self.open_companion(True));row.addWidget(self.companion_compare);v.addLayout(row)
+        self.companion_alloc=W.QPushButton("Analyze Companion allocation trace…");self.companion_alloc.clicked.connect(lambda:self.open_companion(False,True));v.addWidget(self.companion_alloc)
         b=W.QPushButton("Export snapshot…");b.clicked.connect(self.save);v.addWidget(b)
-    def open_companion(self,compare=False):
+    def open_companion(self,compare=False,allocations=False):
         if self.busy():return
-        base,_=W.QFileDialog.getOpenFileName(self,"Open baseline capture" if compare else "Open Companion capture","","Companion capture (*.json)" if compare else "Companion capture (*.json *.xbt)")
+        base,_=W.QFileDialog.getOpenFileName(self,"Open baseline capture" if compare else "Open Companion capture","","Companion capture (*.json)" if compare or allocations else "Companion capture (*.json *.xbt)")
         if not base:return
         candidate=None
         if compare:
             candidate,_=W.QFileDialog.getOpenFileName(self,"Open candidate capture","","Companion capture (*.json)")
             if not candidate:return
-        self.snapshot=None;self.companion_import.setEnabled(False);self.companion_compare.setEnabled(False)
+        allocation=None
+        if allocations:
+            allocation,_=W.QFileDialog.getOpenFileName(self,"Open associated allocation trace","","Allocation trace (*.json)")
+            if not allocation:return
+        self.snapshot=None;self.companion_import.setEnabled(False);self.companion_compare.setEnabled(False);self.companion_alloc.setEnabled(False)
         self.out.setPlainText("Analyzing offline Companion observations…")
-        self.worker=QueryWorker("",self,companion_analysis=(base,candidate));self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
+        self.worker=QueryWorker("",self,companion_analysis=(base,candidate,allocation));self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def apply_live_mode(self):
         if self.worker and self.live_apply.isEnabled():
             self.worker.request_overlay_mode(self.live_mode.currentIndex(),self.live_identity);self.live_status.setText("Awaiting game acknowledgement")
@@ -223,7 +228,7 @@ class DebuggerTab(W.QWidget):
         self.connect_btn.setEnabled(True);self.probe_btn.setEnabled(True);self.arena_btn.setEnabled(True);self.stop_btn.setEnabled(False)
         self.checkpoint_btn.setEnabled(True);self.reset_checkpoint_btn.setEnabled(True);self.runtime_btn.setEnabled(True);self.heartbeat_btn.setEnabled(True);self.surface_btn.setEnabled(True);self.multi_live_btn.setEnabled(True);self.pending_checkpoint=None;self.overlay_read_btn.setEnabled(True);self.native_read_btn.setEnabled(True)
         self.live_mode.setEnabled(False);self.live_apply.setEnabled(False);self.live_status.setText("Not connected");self.live_identity=None
-        self.companion_import.setEnabled(True);self.companion_compare.setEnabled(True)
+        self.companion_import.setEnabled(True);self.companion_compare.setEnabled(True);self.companion_alloc.setEnabled(True)
     def read_arena(self):
         if self.busy():return
         p,_=W.QFileDialog.getOpenFileName(self,"Select exact running game XBE","","Xbox executable (*.xbe)")
