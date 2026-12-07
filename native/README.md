@@ -127,3 +127,23 @@ No trusted placement addresses are serialized; decode recalculates them.
 Checksums detect corruption, not authenticity. No executable payload or
 hardware qualification yet. Linux exercises mock runner and receipt tests;
 real process integration is Windows only. Persistent analysis database deferred.
+
+## Native diagnostic payload build and staging
+
+Repository-owned freestanding i386 runtime is compiled with GCC/ld/objcopy
+in Linux CI, with no Python or runtime compiler. Native ELF32 importer checks
+allocated read-only sections, exact flat bytes, executable named entry,
+internal R_386_32/R_386_PC32 relocations, symbol definitions and nonoverlap.
+All 15 entry records are linked at 0x40000 and independently compared with
+links at 0x123400 and 0x20a00000. XBTP v1
+records bind canonical source hash, code hash, entry and relocation offsets
+with envelope checksum. CI publishes separate payload artifact and manifest;
+Windows packaging integration is deferred. A caller must supply an exact
+trusted record hash (checksums alone do not establish authenticity).
+Native staging requalifies empty workspace receipt, restricts placement to
+named RX components with 256-byte aligned bases, preserves original game
+sections and entry point, updates digests and verifies rollback. Existing
+16-byte workspace plan may need explicit alignment padding. Staging does
+not activate the code, allocate runtime state, install a hook or qualify
+hardware. No automatic imports, trampoline or persistent analysis database
+in this batch.

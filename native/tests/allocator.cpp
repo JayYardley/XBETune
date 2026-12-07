@@ -1,4 +1,5 @@
 #include "xbt/allocator.hpp"
+#include "xbt/payload.hpp"
 #include "fixture.hpp"
 #include <algorithm>
 #include <fstream>
@@ -70,6 +71,22 @@ void run(){
     require(y.bytes().size()==x.bytes().size()+32768&&result.receipt.code_bytes==8192,"allocation");
     auto receipt=encode_workspace_receipt(result.receipt);auto decoded=decode_workspace_receipt(y,receipt);
     require(restore_workspace(y,decoded)==source()&&decoded.components.size()==3,"receipt roundtrip");
+    Bytes machine{0xb8,5,0,4,0,0xc3};
+    Payload payload{"xbt_load_enabled",sha256(Bytes{'s'}),sha256(machine),machine,0,{1}};
+    auto record=encode_payload(payload);
+    PayloadRequest request{"code",record,sha256(record)};
+    auto stage=stage_payloads(y,receipt,std::span(&request,1));
+    require(stage.entries.size()==1&&stage.entries[0].second==decoded.code_va,"staged entry");
+    auto staged=Xbe(stage.transaction.image);
+    require(staged.entry()==x.entry()&&staged.read(decoded.code_va,6)&&
+        u32(*staged.read(decoded.code_va,6),1)==decoded.code_va+5,"staged relocation");
+    require(restore(staged.bytes(),stage.transaction)==result.image,"staged rollback");
+    rejects([&]{stage_payloads(staged,receipt,std::span(&request,1));});
+    auto wrong=request;wrong.expected_record_hash[0]^=1;
+    rejects([&]{stage_payloads(y,receipt,std::span(&wrong,1));});
+    wrong=request;wrong.component="state";rejects([&]{stage_payloads(y,receipt,std::span(&wrong,1));});
+    wrong=request;wrong.component="overlay"; // 16-byte aligned, not 256-byte aligned
+    rejects([&]{stage_payloads(y,receipt,std::span(&wrong,1));});
     auto bad=receipt;bad[80]^=1;rejects([&]{decode_workspace_receipt(y,bad);});
     bad=receipt;put(bad,84,0xffffffff);auto digest=sha256(View(bad).first(bad.size()-32));
     std::copy(digest.begin(),digest.end(),bad.end()-32);rejects([&]{decode_workspace_receipt(y,bad);});

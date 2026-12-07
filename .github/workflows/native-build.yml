@@ -2,9 +2,9 @@ name: XBETune Suite native C++ foundation
 on:
   push:
     branches: [main, 'dev/**']
-    paths: ['native/**', '.github/workflows/native-build.yml']
+    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', '.github/workflows/native-build.yml']
   pull_request:
-    paths: ['native/**', '.github/workflows/native-build.yml']
+    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', '.github/workflows/native-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,3 +59,12 @@ jobs:
       - run: build/native/XBETune-Suite-native --version
       - if: matrix.sanitize == 'OFF'
         run: build/native/xbt_benchmark
+      - if: matrix.sanitize == 'OFF'
+        name: Build and independently verify all repository i386 payloads without Python
+        run: bash native/scripts/build-payloads.sh build/native/xbt_payload_tool runtime/ini_reader.c build/native/runtime-payloads
+      - if: matrix.sanitize == 'OFF'
+        uses: actions/upload-artifact@v5
+        with:
+          name: XBETune-Suite-native-i386-payloads
+          path: build/native/runtime-payloads/
+          if-no-files-found: error
