@@ -11,13 +11,15 @@ struct Instruction{
     Flow flow{};
     std::optional<std::uint32_t> target;
     std::uint8_t imm_offset{},imm_size{},disp_offset{},disp_size{};
+    bool operator==(const Instruction&)const=default;
 };
-struct Reference{std::uint32_t from{},to{};RefKind kind{};};
-struct Issue{std::uint32_t va{};IssueKind kind{};};
+struct Reference{std::uint32_t from{},to{};RefKind kind{};bool operator==(const Reference&)const=default;};
+struct Issue{std::uint32_t va{};IssueKind kind{};bool operator==(const Issue&)const=default;};
 struct FunctionLead{
     std::uint32_t entry{};
     std::size_t reachable_instructions{};
     bool partial{};
+    bool operator==(const FunctionLead&)const=default;
 };
 struct Limits{
     std::size_t instructions=1000000, references=2000000, roots=65536,

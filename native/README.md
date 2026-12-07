@@ -65,3 +65,23 @@ while the caller inventories sections. Results are deterministic and source
 bound, not patch authorization or actual Xbox RAM measurement. Benchmark
 includes 10,000 cache lookups and serial/parallel result parity. Capstone
 licence and LLVM notice are now included with the Windows artifact.
+
+## Native immediate experiments and rollback journals
+
+Explicit reviewed code experiments can now change entire indexed, unprefixed
+32-bit MOV/PUSH/CMP immediate instructions in preloaded executable sections.
+The whitelist excludes stack/frame register writes, opcode/operand-shape
+changes, pointer literals, branch edits, entry into instruction interiors,
+address-taken instruction starts and unresolved control flow (except exact
+kernel-slot calls). The source and actual candidate are independently
+analyzed; their instruction, reference and function topology must match.
+Ordinary data transactions cannot edit code. No mixed code/data edits,
+new executable output command, injection, automatic game recipes or hardware
+qualification. This is intentionally narrow and will reject most complex
+retail control-flow graphs pending better provenance analysis.
+
+Native binary XBTJ v1 rollback journals carry source/candidate SHA256,
+canonical file-offset spans and an envelope SHA256. Size, overlap, exact
+bytes and restored source identity are checked. The checksum is not a
+signature. Legacy Python JSON journal interchange is still outstanding.
+No source game files or journal payloads are uploaded automatically.

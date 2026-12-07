@@ -1,4 +1,5 @@
-#include "xbt/core.hpp"
+#include "xbt/patch.hpp"
+#include "patch_internal.hpp"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -7,17 +8,19 @@ namespace {
 bool eq(View a,View b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin());}
 struct Planned{std::size_t off;const Recipe* r;};
 }
-Transaction apply(const Xbe& x,const Sha256& source,std::span<const Recipe> rows){
+Transaction detail::apply_transaction(const Xbe& x,const Sha256& source,std::span<const Recipe> rows,bool code,std::stop_token stop){
+    if(stop.stop_requested())throw Error("Patch cancelled");
     if(x.hash()!=source||!x.imports_resolved())throw Error("Source identity or thunk inventory unresolved");
     if(rows.empty()||rows.size()>max_recipes)throw Error("Invalid recipe count");
     std::map<std::string,const Recipe*> ids;std::vector<Planned> plan;std::set<std::size_t> changed;
     std::size_t total=0;
     for(auto& r:rows){
+        if(stop.stop_requested())throw Error("Patch cancelled");
         if(r.id.empty()||r.id.size()>256||r.group.size()>256||!ids.emplace(r.id,&r).second)throw Error("Invalid or duplicate ID");
         if(r.expected.empty()||r.expected.size()!=r.replacement.size()||r.expected==r.replacement||!within(total,r.expected.size(),16u*1024u*1024u))throw Error("Invalid patch size");
         total+=r.expected.size();
         auto s=x.section(r.va);auto off=x.offset(r.va,r.expected.size());
-        if(!s||!off||s->executable()||!s->preloaded())throw Error("Only mapped preloaded non-executable data edits supported");
+        if(!s||!off||s->executable()!=code||!s->preloaded())throw Error("Patch section type or backing differs");
         auto thunk_end=std::uint64_t(x.thunk())+(x.imports().size()+1)*4;
         if(r.va<thunk_end&&x.thunk()<std::uint64_t(r.va)+r.expected.size())throw Error("Kernel thunk overlap");
         if(!eq(slice(x.bytes(),*off,r.expected.size()),r.expected))throw Error("Expected bytes differ");
@@ -51,7 +54,12 @@ Transaction apply(const Xbe& x,const Sha256& source,std::span<const Recipe> rows
         tx.journal.push_back({off,Bytes(before.begin(),before.end()),Bytes(digest.begin(),digest.end())});
         std::copy(digest.begin(),digest.end(),tx.image.begin()+static_cast<std::ptrdiff_t>(off));
     }
-    tx.candidate=sha256(tx.image);return tx;
+    tx.candidate=sha256(tx.image);
+    if(stop.stop_requested())throw Error("Patch cancelled");
+    return tx;
+}
+Transaction apply(const Xbe& x,const Sha256& source,std::span<const Recipe> rows){
+    return detail::apply_transaction(x,source,rows,false,{});
 }
 Bytes restore(View candidate,const Transaction& tx){
     if(candidate.size()>max_file||sha256(candidate)!=tx.candidate||tx.journal.empty()||tx.journal.size()>max_recipes+1024)throw Error("Invalid candidate or journal");

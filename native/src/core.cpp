@@ -46,7 +46,7 @@ Xbe::Xbe(Bytes b):data_(std::move(b)){
     auto count=u32(d,0x11c),table=u32(d,0x120);
     if(headers_<0x178||headers_>d.size()||image_size_<headers_||
        !within(base_,image_size_,0x100000000ull)||!count||count>1024||
-       table<base_||!within(std::uint64_t(table)-base_,std::uint64_t(count)*56,headers_))throw Error("Invalid image or section table");
+       table<base_||std::uint64_t(table)-base_<0x178||!within(std::uint64_t(table)-base_,std::uint64_t(count)*56,headers_))throw Error("Invalid image or section table");
     auto off=std::size_t(table-base_);
     for(std::uint32_t i=0;i<count;++i){
         auto h=off+std::size_t(i)*56;
