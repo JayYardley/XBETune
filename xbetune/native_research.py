@@ -16,6 +16,9 @@ ACTIONS_LOCAL = {
     "arena": ("Inspect measured arena high-water", "Reconstruct checked writers and exclusive bounds; use existing capacity trial preflight."),
     "surface_graph": ("Close render-target dependencies", "Match creation, description, binding, viewport and consumers against the original XBE."),
     "surface_unknown": ("Resolve render-target ambiguity", "Repeat scoped surface observation; do not enlarge unclassified or texture-backed targets."),
+    "fmv_resource_chain": ("Investigate native movie texture mode", "Match selector, decoder conversion, pitch and lifetime; no automatic format change from a finite trace."),
+    "fmv_resource_ambiguity": ("Resolve movie resource ambiguity", "Review generation, release, lock output and decoder path; do not infer physical memory savings."),
+    "fmv_creation_failure": ("Investigate movie texture creation failure", "Inspect original HRESULT and allocation pressure in the matching scenario; a failure is not automatically out of memory."),
     "probe_coverage": ("Complete missing diagnostic coverage", "Use the existing isolated probe fallback when available; do not infer gameplay completion."),
 }
 
@@ -128,9 +131,9 @@ def plan(state, *, nominal_hd_bytes=None):
     for env,r in accepted(state):
         kind=r.get("kind")
         if kind not in ("private_live_panel","memory_timing_observation","allocation_metrics_observation",
-            "allocation_observation","allocation_lifetime_observation","arena_highwater_observation","surface_graph_observation"):continue
+            "allocation_observation","allocation_lifetime_observation","arena_highwater_observation","surface_graph_observation","fmv_resource_trace"):continue
         i=len(records)
-        complete=env=="xemu" and r.get("sample_window_complete") is True and uint(r.get("sample_count")) and r["sample_count"]>=3
+        complete=kind!="fmv_resource_trace" and env=="xemu" and r.get("sample_window_complete") is True and uint(r.get("sample_count")) and r["sample_count"]>=3
         record={"environment":env,"candidate_sha256":r["patched_sha256"],"kind":kind,
                 "scope":"sample_window" if complete else "snapshot_or_partial",
                 "gameplay_coverage_verified":False,"metrics":{}}
@@ -164,6 +167,19 @@ def plan(state, *, nominal_hd_bytes=None):
                     add("arena",80,"All recorded writers observed in an emulator window; use existing exact capacity checks.",i)
                 else:add("probe_coverage",85,"Arena writer or sampling coverage incomplete.",i)
             else:add("probe_coverage",85,"No consistent arena high-water observation.",i)
+        if kind=="fmv_resource_trace":
+            from .fmv_resource_trace import clean
+            trace=clean(r)
+            if trace is None or trace["coverage_fault"] or not trace["events"]:
+                add("probe_coverage",80,"No healthy selected FMV prefix.",i)
+            else:
+                record["metrics"]["fmv_prefix"]={"events":trace["events"],"prefix_full":trace["prefix_full"],
+                    "counts":trace["counts"],"status":trace["status"]}
+                if trace["counts"]["creation_failures"]:
+                    add("fmv_creation_failure",90,"Selected movie texture creation returned failure.",i)
+                if trace["status"]=="selected_ordered_chain_observed":
+                    add("fmv_resource_chain",75,"Selected movie creation, view, lock and compatible decoder entries were ordered.",i)
+                else:add("fmv_resource_ambiguity",80,"Selected FMV prefix is incomplete, mixed or ambiguous.",i)
         if kind=="surface_graph_observation":
             surface=_surface(r)
             if surface:

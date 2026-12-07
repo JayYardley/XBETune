@@ -98,3 +98,26 @@ def test_invalid_fault_word_and_empty_arena_writers():
     a=result("arena_highwater_observation",capacity_bytes=1024,peak_observed_bytes=512,
              writer_count=2,observed_writers=0,writer_observations=[0,0])
     assert N.plan(state(a))["actions"][0]["key"]=="probe_coverage"
+
+
+def test_fmv_prefix_is_research_only_even_after_repeated_polls():
+    from xbetune.fmv_resource_trace import summarize
+    from tests.test_fmv_resource_trace import raw,CREATE,VIEW,LOCK,COPY
+    v=summarize(raw([CREATE,VIEW,LOCK,COPY]))
+    p=N.plan(state(result("unified_observation",components=[{**v,"kind":"fmv_resource_trace",
+        "sample_window_complete":True,"sample_count":100}])))
+    assert p["observations"][0]["scope"]=="snapshot_or_partial"
+    assert p["actions"][0]["key"]=="fmv_resource_chain"
+    assert not p["patch_qualification_authorized"]
+    assert not p["memory_reclamation_authorized"]
+    v["patch_eligible"]=True
+    p=N.plan(state(result("unified_observation",components=[{**v,"kind":"fmv_resource_trace"}])))
+    assert p["actions"][0]["key"]=="probe_coverage"
+
+def test_fmv_prefix_only_useful_when_valid_and_executed():
+    from xbetune.native_xemu import useful
+    from xbetune.fmv_resource_trace import summarize,MODE
+    from tests.test_fmv_resource_trace import raw,CREATE
+    assert useful(summarize(raw([CREATE])),MODE)
+    assert not useful(summarize(raw([])),MODE)
+    assert not useful(summarize(raw([CREATE],fault=1)),MODE)

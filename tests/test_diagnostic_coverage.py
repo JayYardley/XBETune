@@ -30,3 +30,18 @@ def test_independent_component_can_complete_at_deadline():
     assert c.results(360,True)[0]["sample_window_complete"]
     c.observe(361,[{**row,"panel_updates":0}],useful)
     assert not c.results(361,True)[0]["sample_window_complete"]
+
+
+def test_optional_fmv_does_not_hold_up_normal_window_or_claim_coverage():
+    c=Coverage([{"kind":"memory_timing_observation"},{"kind":"fmv_resource_trace"}],0)
+    mem={"component":0,"kind":"memory_timing_observation","observed":True}
+    for t in (1,120,130):c.observe(t,[mem],useful)
+    assert c.ready(130)
+    assert c.report(130)["missing_components"]==["fmv_resource_trace"]
+    assert c.report(130)["optional_components"]==["fmv_resource_trace"]
+    movie={"component":1,"kind":"fmv_resource_trace","observed":True,"fmv_trace_events":32}
+    for t in (131,132,133):c.observe(t,[movie,mem],useful)
+    assert c.ready(133)
+    assert not c.results(133,True)[1]["sample_window_complete"]
+    c.observe(134,[{**movie,"fmv_trace_events":1}],useful)
+    assert c.reset and not c.ready(134)

@@ -86,9 +86,23 @@ def build(x,res,*,start=None,protected=None,overlay_entry=None,overlay_calls=())
     except (PatchError,ValueError):arenas=[]
     for spec in arenas:
         add("arena_highwater_observation",{"arena_spec":spec},R.arena_size(spec),lambda c,d:R.arena_session(x,res,c,d,spec,sub=True))
-    try:surfaces=R.surface_sites(x,res)
+    # FMV prefix is optional and never claims complete gameplay coverage.
+    # Give it priority over only the exact overlapping generic surface sites.
+    # The full graph remains an independent fallback.
+    from . import fmv_resource_trace as F
+    excluded=[]
+    try:movie=F.discover(x,res)
+    except (PatchError,ValueError,KeyError,TypeError,AttributeError) as exc:
+        movie=None
+        blocked.append({"kind":F.MODE,"reason":str(exc)[:180]})
+    if movie and add(F.MODE,{"fmv_spec":movie},F.SIZE,lambda c,d:F.workspace_session(x,res,c,d,movie)):
+        excluded=sorted(movie[k] for k in ("call","view_call","lock_call","copy_call"))
+    try:surfaces=[v for v in R.surface_sites(x,res) if v[0] not in excluded]
     except (PatchError,ValueError):surfaces=[]
-    if surfaces:add("surface_graph_observation",{"surface_sites":surfaces},R.surface_size(surfaces),lambda c,d:R.surface_session(x,res,c,d,surfaces,sub=True))
+    if surfaces:
+        meta={"surface_sites":surfaces}
+        if excluded:meta["fmv_excluded_calls"]=excluded
+        add("surface_graph_observation",meta,R.surface_size(surfaces),lambda c,d:R.surface_session(x,res,c,d,surfaces,sub=True,exclude_calls=excluded))
     try:inputs=I.sites(x,res)
     except (PatchError,ValueError):inputs=[]
     if inputs:
@@ -133,6 +147,9 @@ def decode(x,parts,read,*,coherent=None):
                     if first!=last and k!="input_observation":raise DebugError("Component changing")
                     if k=="arena_highwater_observation":v=R.arena_decode(last,p["arena_spec"])
                     elif k=="surface_graph_observation":v=R.surface_decode(last,p["surface_sites"])
+                    elif k=="fmv_resource_trace":
+                        from .fmv_resource_trace import summarize
+                        v=summarize(last);v["fault_flags"]=int(v["coverage_fault"]);v["fmv_trace_events"]=v["events"]
                     elif k=="input_observation":input_result=I.decode(last,poll_only=True);continue
                     else:raise DebugError("Unknown unified component")
             results.append({"component":i,"kind":k,**v})

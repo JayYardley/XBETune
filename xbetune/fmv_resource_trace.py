@@ -114,6 +114,24 @@ def check_spans(x,d,n):
             or va+size>sec.vaddr+min(sec.vsize,sec.raw_size) or any(va<b+m and b<va+size for b,m,_ in spans[:i])):
             raise PatchError("Invalid overlapping or non-preloaded FMV trace spans")
 
+def workspace_session(x,res,cave,state,spec):
+    """Internal reserved workspace composition; rederive original hook set."""
+    from .native_runtime_probe import workspace
+    from .workspace_reuse import fits
+    pair=workspace(x,res,cave,state,sub=True)
+    if spec!=discover(x,res):raise PatchError("FMV trace discovery differs")
+    d={**spec,"cave":cave,"storage":state}
+    code,hooks=payload(d)
+    if not fits(pair,cave,state,len(code),SIZE):raise PatchError("FMV trace workspace exhausted")
+    check_spans(x,d,len(code))
+    pad=storage_check(x,res,cave,len(code),exec=True)
+    storage_check(x,res,state,SIZE,write=True)
+    key="fmv-resource-trace"
+    recs=[Recipe(key+"-code","Finite passive FMV resource trace",cave,pad,code,category="diagnostics")]
+    recs.extend(Recipe(f"{key}-{i}","Observe original FMV call",va,x.read_va(va,5),hook,
+        category="diagnostics",depends_on=[key+"-code"]) for i,(va,hook) in enumerate(hooks))
+    return checked_session(x,recs),code,hooks
+
 def select(x,res,*,stopped=lambda:False):
     base=discover(x,res,stopped=stopped)
     n=len(payload({**base,"cave":base["call"],"storage":base["texture_slot"]})[0])
@@ -196,6 +214,7 @@ def summarize(raw):
 
 def result(n,fault,full,counts):
     status="coverage_fault" if fault else "ambiguous_sequence" if counts["ambiguous_events"] else (
+        "mixed_copy_compatibility" if 0<counts["compatible_copy_entries"]<counts["ordered_copy_entries"] else
         "selected_ordered_chain_observed" if counts["compatible_copy_entries"] else "insufficient_or_incompatible_observations")
     return {"mode":MODE,"events":n,"coverage_fault":fault,"prefix_full":full,"counts":counts,"status":status,
         "runtime_resource_identity_verified":False,"lock_success_verified":False,"copy_completed_verified":False,
