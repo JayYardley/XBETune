@@ -626,6 +626,8 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
             save(folder,s)
         if M.awaiting(s):return s,analysis
         if M.due(s):
+            from .native_continuation import refresh_partial_suite
+            if refresh_partial_suite(s):save(folder,s)
             progress("Checking heaps, arena capacities and allocation lifetimes before 720p…")
             if analysis is None or getattr(getattr(analysis,"xbe",None),"sha256",lambda:None)()!=xbe.sha256():
                 from .analysis import Analyzer
@@ -653,7 +655,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
                 from .analysis import Analyzer
                 analysis=Analyzer(xbe,learn=False,cancel=stopped).run()
             if stopped():return s,analysis
-            if O.prepare(folder,s,xbe,analysis,media,inventory,packer,progress,stopped):return s,analysis
+            if O.prepare(folder,s,xbe,analysis,media,inventory,packer,progress,stopped,diagnostic_helper=diagnostic_helper):return s,analysis
             if stopped():return s,analysis
         memory=s.get("memory_preparation") or {}
         if memory and not memory.get("heap_recovery_verified"):
@@ -784,6 +786,7 @@ def advance(folder,s,report_dir,kb_path,packer="",converter="",progress=lambda t
         s["current"]={"directory":directory.name,"key":candidate.key,"sha256":meta["patched_sha256"],"title":candidate.title,"author":meta.get("author","XBETune"),"disc":"","media_pending":bool(media),"media_note":"Use this XBE with a separate copy of the complete original game. It is not a standalone game."}
         from .fmv_retention import is_combined
         if is_combined(meta.get("stage")):
+            s["current"]["fmv_playback_required"]=True
             s["current"]["media_note"]+=" Combined native 720p and movie-format experiment: complete the same cinematic, check colours/audio and gameplay, then mark both Gameplay and Cinematic playback. Untested movie playback remains unqualified."
         s["current"].update(configuration=configuration,configuration_path=config_path,debug_coverage="debug-coverage.json")
         s["development_revision"]=DEVELOPMENT_REVISION;s["phase"]="test";save(folder,s)

@@ -6,7 +6,7 @@ a heap experiment. No arbitrary free calls or blind heap-size reductions.
 """
 from .patch import PatchError
 
-MEMORY_SCAN_REVISION=212
+MEMORY_SCAN_REVISION=216
 
 def supported(s):
     h=s.get("hardware",{})
@@ -174,8 +174,16 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
     from .native_research import plan as research_plan
     research=research_plan(s,nominal_hd_bytes=out["nominal_color_depth_increase_bytes"])
     if research["observations"]:out["native_research"]=research
-    from .fmv_format_trial import baseline as fmv_baseline
+    from .fmv_format_trial import baseline as fmv_baseline,eligible as fmv_candidates
     out["fmv_baseline_observed"]=fmv_baseline(s)
+    out["runtime_fmv_trial_count"]=0
+    if out["fmv_baseline_observed"] and not stopped():
+        try:out["runtime_fmv_trial_count"]=len(fmv_candidates(x,res,s))
+        except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:out["fmv_trial_blocker"]=str(exc)[:200]
+        if out["runtime_fmv_trial_count"] and out["status"]=="no_supported_reduction":
+            out.update(status="runtime_trial_ready",note="Original movie format has a compatible selected runtime observation and a structurally eligible independent trial. Physical savings unverified.")
+        elif not out["runtime_fmv_trial_count"]:
+            out.setdefault("fmv_trial_blocker","Selected runtime evidence exists, but no complete independent native movie format group passed reconstruction.")
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

@@ -57,3 +57,41 @@ def test_baseline_variant_keeps_original_bytes(monkeypatch):
     x=NS(read_va=lambda va,n:b"\x6a\x00" if va==0x20000 else b"\x90")
     image,sig=P.apply_variant(None,None,x,"plan","baseline",b"\x90",[],0x40000,0x30000)
     assert image is x and sig==[(0x20000,b"\x6a\x00")]
+
+
+def test_matched_pair_prepare_reconstruct_and_reject_tamper(tmp_path,monkeypatch):
+    """Exercise real workspace, journals, session writes, descriptors and reconstruction.
+    Only recognition, external allocator and payload compiler are fixtures.
+    """
+    import struct,json
+    from xbetune import native_overlay as O,native_live as L,overlay_hooks
+    from xbetune.xbe import Xbe
+    from tests.test_xploder_adapter import fixture,fake
+    raw=fixture()
+    va=0x11d00;target=0x11d80
+    raw[va-0x10000:va-0x10000+5]=b"\xe8"+struct.pack("<i",target-va-5)
+    raw[target-0x10000]=0xc3
+    raw[0x1e00:0x1e04]=b"\x6a\x00\x6a\x03"
+    struct.pack_into("<4I",raw,0x2000,0x8000007d,0x800000b5,0x80000067,0)
+    x=Xbe(raw);res=NS(xbe=x)
+    from xbetune import fmv_format_trial as F
+    monkeypatch.setattr(F,"structural",lambda *_:[(0x11e00,b"\x6a\x00",b"\x6a\x03"),(0x11e02,b"\x6a\x03",b"\x6a\x0a")])
+    exp=F.candidates(x,res)[0]
+    monkeypatch.setattr(overlay_hooks,"presentation_group",lambda *a,**k:[(va,x.read_va(va,5),target)])
+    monkeypatch.setattr(O,"Analyzer",lambda original,**kw:NS(run=lambda:NS(xbe=original)))
+    monkeypatch.setattr(L,"payload",lambda *a,**kw:b"\x90\xc3")
+    helper=tmp_path/"helper.exe";helper.write_bytes(b"fixture")
+    out=tmp_path/"pair"
+    m=P.prepare(x,res,exp,out,helper=helper,runner=fake)
+    b=Xbe.load(str(out/P.BASE));c=Xbe.load(str(out/P.TRIAL))
+    assert b.sha256()==m["baseline_sha256"] and c.sha256()==m["candidate_sha256"]
+    assert b.read_va(0x11e00,4)==b"\x6a\x00\x6a\x03"
+    assert c.read_va(0x11e00,4)==b"\x6a\x03\x6a\x0a"
+    assert b.read_va(va,5)==c.read_va(va,5)
+    assert bytes(x.data)==bytes(raw)
+    assert P._read_manifest(out/P.MANIFEST)==m
+    dp=out/(P.TRIAL+".xbetune-native.json")
+    stream=O.prepare_capture(dp,memory_stream=True)
+    assert (0x11e00,b"\x6a\x03") in stream.quick
+    d=json.loads(dp.read_text());d["fmv_pair_variant"]="baseline";dp.write_text(json.dumps(d))
+    with pytest.raises(Exception,match="reconstruction differs"):O.prepare_capture(dp,memory_stream=True)

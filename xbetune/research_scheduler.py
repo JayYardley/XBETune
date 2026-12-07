@@ -41,6 +41,8 @@ def memory_family_preferences(rows,state):
     for family,types in groups.items():
         if "arena" in active and all("arena_capacity" in t for t in types):
             result[family]=2
+        elif "fmv_resource_chain" in active and all(t=={"fmv_native_format"} for t in types):
+            result[family]=2
         elif "memory_pressure" in active and all(t and t<={
             "BackBufferCount","MultiSampleType"} for t in types):
             result[family]=1

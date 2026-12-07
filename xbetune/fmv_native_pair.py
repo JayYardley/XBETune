@@ -46,7 +46,7 @@ def apply_variant(original,res,instrumented,plan,variant,code,hooks,cave,state):
         raise PatchError("Matched memory instrumentation changed")
     return image,signatures
 
-def prepare(x,res,exp,out,*,helper=None,stopped=lambda:False):
+def prepare(x,res,exp,out,*,helper=None,runner=None,stopped=lambda:False):
     """Called after original-mode eligibility and preflight by the scheduler."""
     from .diagnostic_workspace import allocate,rebase_analysis
     from .workspace_reuse import reservation
@@ -68,7 +68,7 @@ def prepare(x,res,exp,out,*,helper=None,stopped=lambda:False):
         with tempfile.TemporaryDirectory(prefix="xbt-fmv-pair-") as temp:
             src=Path(temp)/"original.xbe";src.write_bytes(x.data)
             parent,_,journal=allocate(src,x,[("memory-code","code",4096),
-                ("memory-state","data",4096)],helper,stopped=stopped)
+                ("memory-state","data",4096)],helper,runner=runner,stopped=stopped)
         r=rebase_analysis(res,x,parent)
         pair=reservation(parent);cave,state=(v.vaddr for v in pair)
         extended=False;resolve=False

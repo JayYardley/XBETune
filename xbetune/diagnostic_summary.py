@@ -1,5 +1,5 @@
 """Presentation-only, identity-bound results; never authorizes patches."""
-NAMES={"memory_timing_observation":"Memory and timing","allocation_metrics_observation":"Allocator memory","allocation_observation":"Allocation tracking","allocation_lifetime_observation":"Allocation lifetimes","display_mode_observation":"Display mode","display_mode_entry_observation":"Display entry","scanout_observation":"Framebuffer scanout","arena_highwater_observation":"Heap high-water mark","surface_graph_observation":"Render-target graph"}
+NAMES={"memory_timing_observation":"Memory and timing","allocation_metrics_observation":"Allocator memory","allocation_observation":"Allocation tracking","allocation_lifetime_observation":"Allocation lifetimes","display_mode_observation":"Display mode","display_mode_entry_observation":"Display entry","scanout_observation":"Framebuffer scanout","arena_highwater_observation":"Heap high-water mark","surface_graph_observation":"Render-target graph","fmv_resource_trace":"Movie texture and decoder","fmv_continuous_observation":"Movie resource lifecycle"}
 def summary(s):
     state=s.get("native_continuation") or {}
     trials=state.get("emulator_trials") or []

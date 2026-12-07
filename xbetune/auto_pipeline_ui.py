@@ -996,10 +996,12 @@ class AutomaticWindow(W.QMainWindow):
         from .test_guidance import GUIDANCE
         from .workflow_view import CHECKS
         s=self.session;c=s["current"];key=c["directory"]
-        panel=W.QGroupBox(tr("Testing checklist (optional)"));layout=W.QVBoxLayout(panel)
+        movie_required=c.get("fmv_playback_required") is True
+        panel=W.QGroupBox(tr("Testing checklist — gameplay and cinematic required" if movie_required else "Testing checklist (optional)"));layout=W.QVBoxLayout(panel)
         panel.setObjectName("testingChecklist")
         layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetMinimumSize)
         note=WrappingNote(tr("Use the same Xbox and video setup. Tick only checks performed; unchecked items remain unverified. Stop at the first problem.")+"\n\n"+tr("Menus alone do not prove gameplay works. Appearance alone does not prove native resolution or FPS."))
+        if movie_required:note.setText(tr("Play the same in-game cinematic to the end. Check picture, colour, audio and return to gameplay. Tick Gameplay and Cinematic playback only if tested. Without both, a working result remains unqualified."))
         note.setObjectName("testingChecklistInstructions");layout.addWidget(note)
         selected=set((s.get("ui_checklists") or {}).get(key,[]))
         def change(check,on):
@@ -1081,6 +1083,8 @@ class AutomaticWindow(W.QMainWindow):
         s=self.session;c=s["current"];p=Path(self.folder)/c["directory"]
         button=W.QPushButton(tr("More test options…"));menu=W.QMenu(button)
         menu.addAction(tr("Open test workspace (logs and patch metadata)"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p))))
+        if c.get("fmv_memory_pair",{}).get("directory")=="fmv-memory-pair" and (p/"fmv-memory-pair"/"fmv-pair.json").is_file():
+            menu.addAction(tr("Open optional FMV memory comparison files"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p/"fmv-memory-pair"))))
         if c.get("deployment",{}).get("backup_local"):
             menu.addAction(tr("Open PC backup folder"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(c["deployment"]["backup_local"])))
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)

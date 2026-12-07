@@ -62,3 +62,13 @@ def test_hd_hint_cannot_select_known_or_unrelated_candidate():
 def test_no_preference_for_mixed_family(monkeypatch):
     monkeypatch.setattr(S,"signals",lambda s:{"arena"})
     assert not S.memory_family_preferences([row("a","A","arena_capacity"),row("b","A","BackBufferCount")],{})
+
+
+def test_eligible_fmv_gets_priority_over_unrelated_graphics_not_heaps(monkeypatch):
+    rows=[row("ring","R","pushbuffer_capacity"),row("buf","B","BackBufferCount"),
+          row("movie","F","fmv_native_format"),row("heap","H","arena_capacity")]
+    monkeypatch.setattr(S,"signals",lambda s:{"fmv_resource_chain","memory_pressure"})
+    prefs=S.memory_family_preferences(rows,{})
+    assert prefs=={"B":1,"F":2}
+    assert order(rows,[],prefs)==["heap","movie","buf","ring"]
+    assert order(rows,[{"plan_sha256":"movie","family":"F","outcome":"works"}],prefs)==["heap","buf","ring"]
