@@ -19,6 +19,12 @@ jobs:
       - uses: actions/checkout@v5
       - run: cmake -S native -B build/native -A x64 -DBUILD_TESTING=ON
       - run: cmake --build build/native --config Release --parallel
+      - name: Build pinned XboxImageXploder
+        shell: pwsh
+        run: |
+          ./scripts/build-xploder.ps1 -OutputDirectory build/native/Release/tools/XboxImageXploder
+          $helper = (Resolve-Path build/native/Release/tools/XboxImageXploder/XboxImageXploder.exe).Path
+          "XBT_TEST_XPLODER=$helper" >> $env:GITHUB_ENV
       - run: ctest --test-dir build/native -C Release --output-on-failure
       - name: Verify Suite executable identity
         shell: pwsh
@@ -36,6 +42,7 @@ jobs:
             build/native/Release/XBETune-Suite-native.exe
             build/native/Release/licenses/Capstone-LICENSE.TXT
             build/native/Release/licenses/Capstone-LICENSE_LLVM.TXT
+            build/native/Release/tools/XboxImageXploder/
           if-no-files-found: error
   linux:
     runs-on: ubuntu-latest

@@ -1,0 +1,100 @@
+#include "xbt/allocator.hpp"
+#include "fixture.hpp"
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <cstdlib>
+#include <random>
+using namespace xbt;
+using namespace xbt::test;
+namespace fs=std::filesystem;
+namespace {
+void require(bool b,const char* why){if(!b)throw Error(why);}
+template<class F>void rejects(F f){try{f();}catch(const Error&){return;}throw Error("Expected refusal");}
+// Disjoint metadata regions, matching the legacy synthetic real-helper test.
+Bytes source(){
+    auto b=fixture();auto old=b;
+    std::fill(b.begin()+0x178,b.begin()+0x1000,0);
+    std::copy_n(old.begin()+0x178,0xb0,b.begin()+0x184);
+    std::copy_n(old.begin()+0x280,3*56,b.begin()+0x400);
+    std::copy_n(old.begin()+0x400,32,b.begin()+0x540);
+    for(unsigned i=0;i<3;++i){
+        auto h=0x400+i*56;put(b,h+20,0x10500+i*8);put(b,h+28,0x10600+i*2);put(b,h+32,0x10602+i*2);
+        str(b,0x500+i*8,i==0?".text":i==1?".rdata":".data");
+    }
+    const std::string full="C:\\synthetic\\test.xbe";
+    str(b,0x580,full);const std::string shortname="test.xbe";
+    for(std::size_t i=0;i<shortname.size();++i)b[0x5c0+2*i]=static_cast<std::uint8_t>(shortname[i]);
+    b[0x640]=1;b[0x641]=2;b[0x642]=3;b[0x643]=4;
+    for(auto [o,v]:std::array<std::pair<std::size_t,std::uint32_t>,15>{{
+        {0x108,0x700},{0x10c,0x5000},{0x110,0x184},{0x118,0x10184},{0x120,0x10400},
+        {0x14c,0x10580},{0x150,0x10580+static_cast<std::uint32_t>(full.size()-shortname.size())},
+        {0x154,0x105c0},{0x164,0x10540},{0x168,0x10540},{0x16c,0x10550},
+        {0x170,0x10640},{0x174,4},{0x178,0x10650},{0x17c,1}}})put(b,o,v);
+    put(b,0x180,0x11000);str(b,0x650,"FEATURE");
+    return b;
+}
+Bytes mock(const Xbe& a,Role role,std::uint32_t bytes,std::stop_token){
+    Bytes b(a.bytes().begin(),a.bytes().end());auto raw=static_cast<std::uint32_t>(b.size());
+    auto count=static_cast<std::uint32_t>(a.sections().size());
+    auto table=0x700u+count*0x100u; // place new table only within first mapped page
+    // Instead use separate fixed region, relocate existing rows (including pointers).
+    table=0x300; // would overlap certificate: use original table at 0x400 and
+    // move all names into an unused reserved 0x800 region; libraries stay 0x540.
+    table=0x800; // second stage can reuse table, no overlap with metadata.
+    auto name_base=0x980u;
+    std::vector<std::string> names;
+    for(auto& s:a.sections())names.push_back(s.name);
+    for(std::size_t i=0;i<a.sections().size();++i){
+        auto& s=a.sections()[i];auto h=table+i*56;
+        std::copy_n(a.bytes().begin()+static_cast<std::ptrdiff_t>(s.header),56,b.begin()+static_cast<std::ptrdiff_t>(h));
+        put(b,h+20,0x10000+name_base+static_cast<std::uint32_t>(i)*8);
+        std::fill_n(b.begin()+name_base+static_cast<std::ptrdiff_t>(i)*8,8,0);str(b,name_base+i*8,names[i]);
+    }
+    auto va=(a.sections().back().va+a.sections().back().vsize+4095u)&~4095u;
+    auto h=table+count*56;b.resize(b.size()+bytes);
+    std::fill_n(b.begin()+h,56,0);
+    put(b,0x108,0x1000);put(b,0x120,0x10800);put(b,0x11c,count+1);put(b,0x10c,va+bytes-a.base());
+    put(b,h,7);put(b,h+4,va);put(b,h+8,bytes);put(b,h+12,raw);put(b,h+16,bytes);put(b,h+20,0x10000+name_base+count*8);
+    str(b,name_base+count*8,role==Role::code?".xbtcod":".xbtdat");return b;
+}
+struct Temp{
+    fs::path path;
+    Temp(){std::random_device r;path=fs::temp_directory_path()/("xbt-allocator-test-"+std::to_string(r())+"-"+std::to_string(r()));require(fs::create_directory(path),"scratch");}
+    ~Temp(){std::error_code e;fs::remove_all(path,e);}
+};
+void write(const fs::path& p,View b){std::ofstream f(p,std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));require(bool(f),"fixture write");}
+void run(){
+    const std::vector<Component> parts{{"code",Role::code,4097},{"overlay",Role::code,2048},{"state",Role::data,7000}};
+    Xbe x(source());auto result=allocate_workspace(x,parts,mock);Xbe y(result.image);
+    require(y.bytes().size()==x.bytes().size()+32768&&result.receipt.code_bytes==8192,"allocation");
+    auto receipt=encode_workspace_receipt(result.receipt);auto decoded=decode_workspace_receipt(y,receipt);
+    require(restore_workspace(y,decoded)==source()&&decoded.components.size()==3,"receipt roundtrip");
+    auto bad=receipt;bad[80]^=1;rejects([&]{decode_workspace_receipt(y,bad);});
+    bad=receipt;put(bad,84,0xffffffff);auto digest=sha256(View(bad).first(bad.size()-32));
+    std::copy(digest.begin(),digest.end(),bad.end()-32);rejects([&]{decode_workspace_receipt(y,bad);});
+    int calls=0;
+    auto fail=[&](const Xbe& a,Role role,std::uint32_t n,std::stop_token stop){
+        if(++calls==2)return Bytes(a.bytes().begin(),a.bytes().end());
+        return mock(a,role,n,stop);
+    };
+    Temp t;auto input=t.path/"original.xbe";write(input,x.bytes());auto out=t.path/"out";
+    rejects([&]{export_workspace(input,out,parts,fail);});require(calls==2&&!fs::exists(out)&&load(input)==source(),"failed second stage");
+    auto exported=export_workspace(input,out,parts,mock);
+    require(exported.candidate==y.hash()&&load(out/"workspace.xbtw")==receipt,"export");
+    rejects([&]{export_workspace(input,out,parts,mock);});require(load(input)==source(),"no overwrite");
+    std::stop_source stop;stop.request_stop();rejects([&]{allocate_workspace(x,parts,mock,32768,stop.get_token());});
+    auto tight=source();put(tight,0x108,0x1000);put(tight,0x170,0x10ff0);put(tight,0x174,4);
+    Xbe limited(tight);calls=0;
+    rejects([&]{allocate_workspace(limited,parts,fail);});require(calls==0,"preflight before runner");
+#ifdef _WIN32
+    if(const auto* helper=_wgetenv(L"XBT_TEST_XPLODER")){
+        auto real=export_workspace(input,t.path/"real",parts,windows_allocator(helper));
+        auto candidate=Xbe::open(t.path/"real"/"storage-only.xbe");
+        require(real.code_bytes==8192&&real.data_bytes==24576&&restore_workspace(candidate,real)==source(),"real pinned helper");
+        std::cout<<"real XboxImageXploder integration passed\n";
+    }
+#endif
+}
+}
+int main(){try{run();std::cout<<"native allocator and persistent receipt passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

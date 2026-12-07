@@ -1,4 +1,4 @@
-#include "xbt/workspace.hpp"
+#include "xbt/allocator.hpp"
 #include <algorithm>
 #include <set>
 #include <limits>
@@ -122,6 +122,45 @@ void appended(const Xbe& x,const Section& s,Role role,std::uint32_t bytes,
         require(eq(d,slice(x.bytes(),s.header+36,20)),"Workspace section digest differs");
     }
 }
+}
+void preflight_allocator(const Xbe& x,Role role,std::uint32_t bytes){
+    require(role_ok(role)&&bytes>=page&&bytes<=65536&&bytes%page==0,"Invalid allocator request");
+    auto first=first_raw(x);
+    require(x.bytes().size()%page==0&&x.sections().size()<1024&&
+        x.sections().front().va-x.base()==first&&
+        align(std::uint64_t(x.sections().back().raw)+x.sections().back().rawsize,page)==x.bytes().size()&&
+        std::uint64_t(x.sections().back().va)+x.sections().back().vsize==image_end(x),"Unsupported allocator append layout");
+    require(std::none_of(x.sections().begin(),x.sections().end(),[&](auto& s){return s.name==name(role);}),"Workspace role already present");
+    auto h=u32(x.bytes(),0x110);
+    require((h==0x178||h==0x180||h==0x184)&&h<=x.headers(),"Unsupported fixed header");
+    (void)certificate(x);
+    auto n=u32(x.bytes(),0x160);require(n&&n<=64&&u32(x.bytes(),0x15c)==0,"Unsupported library or import metadata");
+    (void)region(x,0x164,n*16);
+    for(auto field:{0x168u,0x16cu})if(u32(x.bytes(),field))(void)region(x,field,16);
+    if(h>=0x180){
+        auto count=u32(x.bytes(),0x17c);require(count<=64,"Invalid feature metadata");
+        (void)region(x,0x178,count*16);
+    }
+    for(auto field:{0x14cu,0x150u,0x154u}){
+        require(u32(x.bytes(),field)!=0,"Missing debug filename pointer");
+        (void)string_region(x,field,field==0x154?2:1);
+    }
+    for(auto& s:x.sections()){
+        auto raw=string_region(x,s.header+20,1);
+        require(!raw.empty()&&raw.size()<=64,"Invalid section name");
+    }
+    auto logo=u32(x.bytes(),0x170),length=u32(x.bytes(),0x174);
+    require(logo>=x.base()&&within(logo-x.base(),length,x.headers()),"Invalid logo metadata");
+    auto end=std::uint64_t(logo)-x.base()+length;
+    auto required=align(56+7+16,4);
+    require(within(end,required,first),"Insufficient allocator header capacity");
+    auto pe=u32(x.bytes(),0x13c);
+    if(pe){
+        require(pe>=x.base()&&within(pe-x.base(),2,x.bytes().size()),"Invalid PE pointer");
+        auto o=pe-x.base();
+        if(x.bytes()[o]=='M'&&x.bytes()[o+1]=='Z')
+            require(o<=first&&within(end,required,o),"Expansion would discard embedded PE headers");
+    }
 }
 WorkspacePlan plan_workspace(std::span<const Component> parts,std::uint32_t capacity){
     require((capacity==32768||capacity==65536)&&parts.size()>=2&&parts.size()<=64,"Invalid workspace capacity or component count");

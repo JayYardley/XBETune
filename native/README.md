@@ -103,3 +103,27 @@ workspace receipt is currently in-memory, separate from XBTJ same-size
 journal and legacy schema-4 JSON. Persistent analysis database is still
 outstanding. XboxImageXploder is credited to Grimdoomer; no upstream code
 copied or redistributed in this batch.
+
+## Native allocator execution and durable workspace receipts
+
+Windows-only CreateProcessW runner, no shell or console, exact local trusted
+helper identity checked before/after invocation. Each call uses a separate
+temporary copy and a Windows job with kill-on-close, 60-second maximum
+and cooperative cancellation. Relative ASCII input name supports Unicode
+parent directories. Preflight checks the known header/append assumptions;
+each output is independently normalized and the complete workspace verified.
+The Windows CI builds and tests the pinned real XboxImageXploder helper and
+includes its upstream README and attribution notice in the native artifact.
+The process runner is not a sandbox for untrusted executables.
+
+`XBETune-Suite-native workspace original.xbe new-directory [trusted-helper.exe]`
+exports an empty 32 KiB workspace (8 KiB RX/24 KiB RW) and `workspace.xbtw`.
+The default helper is relative to the executable path; use explicit path if
+launching via PATH. The destination must not exist. `verify-workspace`
+accepts the candidate and receipt and reconstructs the source for independent
+qualification. XBTW v1 stores source/candidate hashes, original header,
+capacity and canonical component definitions plus an envelope checksum.
+No trusted placement addresses are serialized; decode recalculates them.
+Checksums detect corruption, not authenticity. No executable payload or
+hardware qualification yet. Linux exercises mock runner and receipt tests;
+real process integration is Windows only. Persistent analysis database deferred.

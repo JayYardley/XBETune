@@ -2,6 +2,7 @@
 #include "xbt/analysis.hpp"
 #include "xbt/cache.hpp"
 #include "xbt/research.hpp"
+#include "xbt/allocator.hpp"
 #include <chrono>
 #include <iostream>
 namespace {
@@ -26,8 +27,22 @@ void inspect(const Xbe& x){
 int run(const std::vector<std::filesystem::path>& args){
     try{
         if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune Suite native foundation 0.1.0\n";return 0;}
+        if((args.size()==4||args.size()==5)&&args[1]=="workspace"){
+            auto helper=args.size()==5?args[4]:std::filesystem::absolute(args[0]).parent_path()/"tools"/"XboxImageXploder"/"XboxImageXploder.exe";
+            std::vector<Component> parts{{"reserved-code",Role::code,8192},{"reserved-data",Role::data,24576}};
+            auto r=export_workspace(args[2],args[3],parts,windows_allocator(helper));
+            std::cout<<"{\"schema\":\"xbetune-native-workspace-v1\",\"source_sha256\":\""<<hex(r.source)
+                     <<"\",\"candidate_sha256\":\""<<hex(r.candidate)<<"\",\"code_bytes\":"<<r.code_bytes
+                     <<",\"data_bytes\":"<<r.data_bytes<<",\"guest_verified\":false}\n";
+            return 0;
+        }
+        if(args.size()==4&&args[1]=="verify-workspace"){
+            auto x=Xbe::open(args[2]);auto r=decode_workspace_receipt(x,load(args[3]));
+            std::cout<<"{\"source_sha256\":\""<<hex(r.source)<<"\",\"candidate_sha256\":\""<<hex(r.candidate)
+                     <<"\",\"structurally_verified\":true,\"guest_verified\":false}\n";return 0;
+        }
         if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research")){
-            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research <original.xbe>\n";return 2;
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
