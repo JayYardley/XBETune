@@ -49,3 +49,19 @@ runs three fresh analyses on the same local XBE, excluding load/hash time.
 CI also runs a 256 KiB synthetic reachable-code benchmark. No Python speedup
 is asserted without matched measurements. Persistent cache and parallel
 analysis are subsequent work. Capstone BSD license must ship with artifacts.
+
+## Native shared analysis and research
+
+In-process cache shares immutable analysis snapshots by full XBE SHA256,
+all analysis limits and canonical explicit seeds. Same-key concurrent work
+coalesces; cancelled/exhausted/ambiguous builds are not retained. A cancelled
+leader does not poison other callers. Default retention is eight entries or
+128 MiB of estimated snapshot/vector storage; external shared owners may
+retain evicted snapshots, and active decoding is not included in this budget.
+No persistent cache yet. The native `research` CLI reports section mapping,
+zero-fill, raw padding, digest comparisons, reference counts and control-flow
+issues; independent reference/control passes can run in two worker threads
+while the caller inventories sections. Results are deterministic and source
+bound, not patch authorization or actual Xbox RAM measurement. Benchmark
+includes 10,000 cache lookups and serial/parallel result parity. Capstone
+licence and LLVM notice are now included with the Windows artifact.

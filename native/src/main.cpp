@@ -1,5 +1,7 @@
 #include "xbt/core.hpp"
 #include "xbt/analysis.hpp"
+#include "xbt/cache.hpp"
+#include "xbt/research.hpp"
 #include <chrono>
 #include <iostream>
 namespace {
@@ -24,12 +26,13 @@ void inspect(const Xbe& x){
 int run(const std::vector<std::filesystem::path>& args){
     try{
         if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune native foundation 0.1.0\n";return 0;}
-        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark")){
-            std::cerr<<"Usage: xbetune-native inspect|analyze|benchmark <original.xbe>\n";return 2;
+        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research")){
+            std::cerr<<"Usage: xbetune-native inspect|analyze|benchmark|research <original.xbe>\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
         if(args[1]=="analyze"){auto a=analyze(x);std::cout<<analysis_json(a)<<'\n';return a.cancelled||a.budget_exhausted?3:0;}
+        if(args[1]=="research"){AnalysisCache cache;auto a=cache.get(x);auto r=research(x,*a);std::cout<<research_json(r)<<'\n';return r.cancelled||a->budget_exhausted?3:0;}
         for(unsigned i=0;i<3;++i){
             auto start=std::chrono::steady_clock::now();auto a=analyze(x);
             auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();

@@ -1,4 +1,6 @@
 #include "xbt/analysis.hpp"
+#include "xbt/cache.hpp"
+#include "xbt/research.hpp"
 #include "fixture.hpp"
 #include <chrono>
 #include <iostream>
@@ -25,6 +27,14 @@ int main(){
             if(a.instructions.size()!=n||a.budget_exhausted||a.cancelled)throw Error("Benchmark incomplete");
             std::cout<<"synthetic analysis "<<a.instructions.size()<<" instructions in "<<us<<" us\n";
         }
+        AnalysisCache cache;
+        auto a=cache.get(x);
+        auto start=std::chrono::steady_clock::now();
+        for(int i=0;i<10000;++i)if(cache.get(x)!=a)throw Error("Cache benchmark identity differs");
+        auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+        std::cout<<"synthetic cache lookup average "<<ns/10000<<" ns, builds "<<cache.stats().builds<<", retained "<<cache.stats().retained_bytes<<" bytes\n";
+        auto serial=research(x,*a,false),parallel=research(x,*a,true);
+        if(research_json(serial)!=research_json(parallel))throw Error("Parallel benchmark output differs");
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

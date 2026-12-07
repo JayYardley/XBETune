@@ -25,7 +25,10 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           name: XBETune-native-foundation-windows-x64
-          path: build/native/Release/xbetune-native.exe
+          path: |
+            build/native/Release/xbetune-native.exe
+            build/native/Release/licenses/Capstone-LICENSE.TXT
+            build/native/Release/licenses/Capstone-LICENSE_LLVM.TXT
           if-no-files-found: error
   linux:
     runs-on: ubuntu-latest
