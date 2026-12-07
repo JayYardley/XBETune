@@ -145,6 +145,9 @@ def scan(x,res,s):
             out["optimization_trials"]=trials
             out["optimization_generation_start"]=len(trials)
             out["working_optimization_count"]=sum(t.get("outcome")=="works" for t in trials)
+    from .native_research import plan as research_plan
+    research=research_plan(s,nominal_hd_bytes=out["nominal_color_depth_increase_bytes"])
+    if research["observations"]:out["native_research"]=research
     # The observed free-memory minimum is a sample, not a verified reclaimable heap.
     return out
 

@@ -128,7 +128,7 @@ def record(folder,s,result):
         from .native_xemu import useful
         state.setdefault("observations",[]).extend({**v,"sample_window_complete":False,"physical_hardware_verified":True,"original_game_sha256":s.get("source_sha256")} for v in projected(evidence) if useful(v,v.get("kind")))
         state["physical_unified_result"]=evidence
-    else:state.setdefault("observations",[]).append(evidence)
+    else:state.setdefault("observations",[]).append({**evidence,"original_game_sha256":s.get("source_sha256"),"physical_hardware_verified":True})
     state["completed"]=True
     if s.get("diagnostic_route")=="hardware":s["hardware_diagnostic_reviewed"]=True
     append(folder,"native_continuation_observed",observation=evidence)

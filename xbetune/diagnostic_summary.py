@@ -30,4 +30,7 @@ def summary(s):
             out.update(free_mib=free/256,minimum_mib=low/256,total_mib=total/256);break
     out["screen_captured"]=any((r.get("visual_evidence") or {}).get("screen_capture_status")=="nonblack_surface_observed" for r in results)
     out["optimization_trials"]=len((s.get("memory_preparation") or {}).get("optimization_trials") or [])
+    from .native_research import plan as research_plan
+    research=research_plan(s)
+    out["research_actions"]=research["actions"]
     return out
