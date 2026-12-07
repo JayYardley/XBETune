@@ -1,4 +1,4 @@
-# XBETune native migration — foundation 0.1
+# XBETune Suite native migration — foundation 0.1
 
 C++20, CMake, Windows BCrypt / Linux OpenSSL. No Python interpreter,
 Qt or web runtime needed for this core and read-only CLI. Introduce
@@ -8,7 +8,7 @@ Build: cmake -S native -B build/native
 Then cmake --build build/native --config Release --parallel
 and ctest --test-dir build/native -C Release --output-on-failure.
 Linux requires OpenSSL development headers. Windows MSVC uses BCrypt.
-CLI: xbetune-native inspect default.xbe emits identity JSON without
+CLI: XBETune-Suite-native inspect default.xbe emits identity JSON without
 modifying or exporting any executable.
 
 Scope: bounded XBE parsing, indexed bidirectional mapping, retail/debug/

@@ -25,9 +25,9 @@ void inspect(const Xbe& x){
 }
 int run(const std::vector<std::filesystem::path>& args){
     try{
-        if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune native foundation 0.1.0\n";return 0;}
+        if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune Suite native foundation 0.1.0\n";return 0;}
         if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research")){
-            std::cerr<<"Usage: xbetune-native inspect|analyze|benchmark|research <original.xbe>\n";return 2;
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research <original.xbe>\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
@@ -40,7 +40,7 @@ int run(const std::vector<std::filesystem::path>& args){
             if(a.cancelled||a.budget_exhausted)return 3;
         }
         return 0;
-    }catch(const std::exception& e){std::cerr<<"XBETune: "<<e.what()<<'\n';return 1;}
+    }catch(const std::exception& e){std::cerr<<"XBETune Suite: "<<e.what()<<'\n';return 1;}
 }
 }
 #ifdef _WIN32

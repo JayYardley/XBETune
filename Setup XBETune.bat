@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo.
-echo XBETune - first-time setup (Python source edition)
+echo XBETune Suite - first-time setup (Python source edition)
 echo.
 where py >nul 2>nul
 if not errorlevel 1 (

@@ -1,11 +1,13 @@
-# XBETune
+# XBETune Suite
+
+**Formerly XBETune.** The Suite includes the automatic game patcher, diagnostic overlay patcher and INI editor. The native C++20 replacement is under development in `native/`; established updater and on-console file identifiers remain compatible.
 
 ## Special thanks and acknowledgements
 
-XBETune gratefully acknowledges two important contributions to original Xbox research and tooling:
+XBETune Suite gratefully acknowledges two important contributions to original Xbox research and tooling:
 
-- **[mulzoffh](https://github.com/mulzoffh)** — for their extensive research with [Xbox HD Patcher](https://github.com/mulzoffh/xbox-hd-patcher), which informs XBETune's graphics analysis and patching.
-- **[Grimdoomer](https://github.com/grimdoomer)** — for [XboxImageXploder](https://github.com/grimdoomer/XboxImageXploder), the external XBE section-expansion tool used by XBETune's shared patch workspace.
+- **[mulzoffh](https://github.com/mulzoffh)** — for their extensive research with [Xbox HD Patcher](https://github.com/mulzoffh/xbox-hd-patcher), which informs XBETune Suite's graphics analysis and patching.
+- **[Grimdoomer](https://github.com/grimdoomer)** — for [XboxImageXploder](https://github.com/grimdoomer/XboxImageXploder), the external XBE section-expansion tool used by XBETune Suite's shared patch workspace.
 
 These acknowledgements are permanent and must remain visible in the application and README in every future revision. Original authorship remains with the respective creators.
 
@@ -22,7 +24,7 @@ workflow and is not bundled by this change.
 
 ## Automatic game testing (Beta 11)
 
-**Open original game → confirm it works → test the automatically produced output → select the result.** XBETune automatically selects the next experiment, saves reports and remembers the session across restarts. The old workbench is only available through Settings → Advanced research tools. Select a complete extracted game folder for a ready-to-transfer copy, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune cannot generate a defensible patch, it records a no-patch report and stops rather than guessing. Optional public report drafts open in the user's browser; actual posting requires confirmation.
+**Open original game → confirm it works → test the automatically produced output → select the result.** XBETune Suite automatically selects the next experiment, saves reports and remembers the session across restarts. The old workbench is only available through Settings → Advanced research tools. Select a complete extracted game folder for a ready-to-transfer copy, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune Suite cannot generate a defensible patch, it records a no-patch report and stops rather than guessing. Optional public report drafts open in the user's browser; actual posting requires confirmation.
 
 ---
 
@@ -191,7 +193,7 @@ and do not hardcode a 720p mode or overwrite existing KB discoveries.
   SQLite file alongside it stores function signatures, cross-title observations,
   XBE identities, and the *entire append-only evidence history*. The Python
   standard library includes `sqlite3`; no new pip dependencies are needed.
-- On opening an old schema-1 JSON, XBETune **automatically migrates** it to a
+- On opening an old schema-1 JSON, XBETune Suite **automatically migrates** it to a
   new sidecar. The original bytes are preserved as `xbetune-kb.json.legacy-v1`.
   Migration writes the database first, verifies SQLite integrity, then publishes
   the JSON manifest. A power failure between those steps is recoverable.
@@ -327,18 +329,18 @@ Running a real file immediately exposed gaps the synthetic tests could not:
 
 ## Xbox HD Patcher integration
 
-Game-specific Xbox HD Patcher definitions by **[Mulzoffh](https://github.com/mulzoffh/xbox-hd-patcher)** are integrated with permission reported by the XBETune maintainer. The dedicated workspace identifies exact supported revisions, retains upstream options and memory notes, and checks output MD5 against the author's expected result. Imported work remains distinct from XBETune-generated patches. See [credits and provenance](docs/INDEPENDENT-DEVELOPMENT.md).
+Game-specific Xbox HD Patcher definitions by **[Mulzoffh](https://github.com/mulzoffh/xbox-hd-patcher)** are integrated with permission reported by the XBETune Suite maintainer. The dedicated workspace identifies exact supported revisions, retains upstream options and memory notes, and checks output MD5 against the author's expected result. Imported work remains distinct from XBETune-generated patches. See [credits and provenance](docs/INDEPENDENT-DEVELOPMENT.md).
 
 ## Languages
 
-XBETune detects your system UI language on launch. Supported languages: English, Spanish, Brazilian Portuguese, French, German, Italian, Dutch, Polish, Russian, Ukrainian, Turkish, Simplified and Traditional Chinese, Japanese, Korean, Arabic, Hindi and Indonesian. French and German cover the initial full UI catalog; other newly added languages cover core navigation and testing controls, with English fallback. Full right-to-left layout and native-speaker review are pending. Use Settings → Language to override it, or select Automatic; restart to apply changes. Initial translations cover main navigation, guided testing and upstream patch selection. Advanced research text falls back to English where untranslated. Xbox HD Patcher option descriptions use Mulzoffh’s supplied translations.
+XBETune Suite detects your system UI language on launch. Supported languages: English, Spanish, Brazilian Portuguese, French, German, Italian, Dutch, Polish, Russian, Ukrainian, Turkish, Simplified and Traditional Chinese, Japanese, Korean, Arabic, Hindi and Indonesian. French and German cover the initial full UI catalog; other newly added languages cover core navigation and testing controls, with English fallback. Full right-to-left layout and native-speaker review are pending. Use Settings → Language to override it, or select Automatic; restart to apply changes. Initial translations cover main navigation, guided testing and upstream patch selection. Advanced research text falls back to English where untranslated. Xbox HD Patcher option descriptions use Mulzoffh’s supplied translations.
 
 ## Quick start: patch a game
 
 1. Open your original game XBE from Home.
 2. Select **Patch this game…**. Exact Xbox HD Patcher matches are ready immediately; other games require analysis.
-3. Choose Mulzoffh's supported combination, or an evidence-backed XBETune experimental variant. Save a new XBE.
-4. XBETune opens the saved test in the Test Lab. Build a disc from complete original media, or test on your Xbox. Record the result.
+3. Choose Mulzoffh's supported combination, or an evidence-backed XBETune Suite experimental variant. Save a new XBE.
+4. XBETune Suite opens the saved test in the Test Lab. Build a disc from complete original media, or test on your Xbox. Record the result.
 
 If no automatic patch is available, the dialog explains why and provides access to research tools. Analysis alone does not modify a game, and a generated patch is not automatically hardware-verified.
 
@@ -362,24 +364,24 @@ If an initial combined game test fails, up to 12 independently changed executabl
 
 ### Standalone INI editor
 
-The debug workflow publishes `xbetune-ini-editor-windows-x64.zip` independently. Check for updates inside the editor or install it from XBETune’s Application updates menu. Open a deployed game's XBETune INI, select hardware presets or per-XBE settings, and save with an automatic backup. Existing runtime consumers determine which settings actually work; the INI format remains provisional.
+The debug workflow publishes `xbetune-ini-editor-windows-x64.zip` independently. Check for updates inside the editor or install it from XBETune Suite’s Application updates menu. Open a deployed game's XBETune Suite INI, select hardware presets or per-XBE settings, and save with an automatic backup. Existing runtime consumers determine which settings actually work; the INI format remains provisional.
 
 Third-party acknowledgements and provenance
 
-XBETune builds upon the work of the following projects. Credits identify upstream work, not a claim that all components are bundled or that all patches originate with XBETune.
+XBETune Suite builds upon the work of the following projects. Credits identify upstream work, not a claim that all components are bundled or that all patches originate with XBETune.
 
 - **mulzoffh — Xbox HD Patcher**: extensive research and game-specific definitions integrated with permission as recorded by the maintainer. https://github.com/mulzoffh/xbox-hd-patcher
 - **Grimdoomer — XboxImageXploder**: section allocation helper. https://github.com/grimdoomer/XboxImageXploder
 - **XbSymbolDatabase authors / Cxbx-Reloaded contributors** (Aaron Robinson / Caustik, PatrickvL, Luke Usher, RadWolfie, jarupxx and other contributors): integrated native SDK symbol recognition. https://github.com/Cxbx-Reloaded/XbSymbolDatabase — pinned 20eced544726f5558c5a408458f38a086cc4e543, MIT; packaged scanner ships upstream license and revision notice.
 - **xemu contributors**: emulator, NV2A observations and guest verification. https://github.com/xemu-project/xemu — managed official upstream releases, currently 0.8.139; not redistributed in the main Windows archive. Respect upstream licenses and notices in the official distribution.
-- **xemu project / Matt Borgerson (mborgerson) and contributors — Copyright-Free Xbox HDD Image**: publicly available test disk with a dummy dashboard. [Source and build instructions](https://github.com/xemu-project/xemu-hdd-image) · [Official downloads](https://github.com/xemu-project/xemu-hdd-image/releases). Separate from proprietary MCPX/BIOS files; automatically provisioned by XBETune from the official release.
+- **xemu project / Matt Borgerson (mborgerson) and contributors — Copyright-Free Xbox HDD Image**: publicly available test disk with a dummy dashboard. [Source and build instructions](https://github.com/xemu-project/xemu-hdd-image) · [Official downloads](https://github.com/xemu-project/xemu-hdd-image/releases). Separate from proprietary MCPX/BIOS files; automatically provisioned by XBETune Suite from the official release.
 - **antangelo and contributors — xdvdfs**: extraction and XISO packaging. https://github.com/antangelo/xdvdfs — managed optional upstream release.
 - **blank-query and contributors — xverter**: CCI conversion. https://github.com/blank-query/xverter — managed optional upstream release.
 - **XboxDev contributors — nxdk**: original homebrew fixtures and kernel ABI reference. https://github.com/XboxDev/nxdk
 - **Ryan Miceli and Doom**: Halo 2 HD research and hardware assistance. https://icode4.coffee/?p=738
 - **Capstone contributors** (https://github.com/capstone-engine/capstone), **NumPy** (https://numpy.org/), **Pillow** (https://python-pillow.org/), **Qt for Python / PySide6** (https://doc.qt.io/qtforpython-6/), **PyInstaller** (https://pyinstaller.org/), **Unicorn** (https://www.unicorn-engine.org/), **Ghidra** (https://github.com/NationalSecurityAgency/ghidra): analysis, GUI, packaging and testing tools. Their respective upstream licenses apply. This acknowledgement is not a substitute for distribution license compliance.
 
-Commercial Xbox executables and private firmware are not redistributed. Keep upstream notices and licenses intact; managed downloads retain upstream distribution terms. XBETune's own generated patches remain separately attributed.
+Commercial Xbox executables and private firmware are not redistributed. Keep upstream notices and licenses intact; managed downloads retain upstream distribution terms. XBETune Suite's own generated patches remain separately attributed.
 
 For private reference research, `python -m xbetune pair-study original.xbe candidate.xbe --report comparison.json` compares same-layout binaries, identifies exact changed ranges and stale section digests, and never promotes unverified reference edits. A manually reviewed SDK 12-byte mode table can be described using `--mode-table-va` and `--mode-table-count` for a structured dimension/control-field comparison.
 
@@ -387,11 +389,11 @@ Automatic widescreen analysis follows recognized projection dataflow rather than
 
 ### xemu testing setup and real Xbox debugging
 
-Settings → xemu testing setup (also in Test Lab and prompted at first emulator launch) lets users select their own MCPX boot ROM, BIOS, optional custom HDD and optional EEPROM. Paths are saved locally only; XBETune does not distribute, download or upload firmware. Guided launch, Test Lab, whole-game and campaign GUI testing use disposable firmware/configuration and HDD snapshot mode. Use the [official xemu required-files guide](https://xemu.app/docs/getting-started/). The existing Graphics workbench → Runtime debugger remains independent: connect to your own debug-enabled physical Xbox to inspect XBDM, stage probes and memory/arena checkpoints. Neither emulator nor a successful connection substitutes for exact hardware validation.
+Settings → xemu testing setup (also in Test Lab and prompted at first emulator launch) lets users select their own MCPX boot ROM, BIOS, optional custom HDD and optional EEPROM. Paths are saved locally only; XBETune Suite does not distribute, download or upload firmware. Guided launch, Test Lab, whole-game and campaign GUI testing use disposable firmware/configuration and HDD snapshot mode. Use the [official xemu required-files guide](https://xemu.app/docs/getting-started/). The existing Graphics workbench → Runtime debugger remains independent: connect to your own debug-enabled physical Xbox to inspect XBDM, stage probes and memory/arena checkpoints. Neither emulator nor a successful connection substitutes for exact hardware validation.
 
 The automatic home Settings and Test Lab also link directly to the real Xbox runtime debugger. Active session RAM, rather than the last saved profile, determines xemu launch RAM; unsupported RAM profiles are refused, not silently downgraded. The existing 256 MB physical research profile is retained. The temporary interactive launch is kept alive until xemu closes so its copied firmware is not removed while still in use.
 
-XBETune automatically provisions the [official xemu test HDD image](https://github.com/xemu-project/xemu-hdd-image/releases) on first setup and caches it for subsequent offline tests. A custom HDD is optional. The MCPX boot ROM and BIOS must still be supplied separately by the user.
+XBETune Suite automatically provisions the [official xemu test HDD image](https://github.com/xemu-project/xemu-hdd-image/releases) on first setup and caches it for subsequent offline tests. A custom HDD is optional. The MCPX boot ROM and BIOS must still be supplied separately by the user.
 
 ### INI-aware runtime debugger
 
@@ -406,4 +408,4 @@ Standard diagnostics development: reviewed `runtime-probe --standard-debug` buil
 Reviewed standard diagnostics v2 now stream INIs up to 256 KiB with only 4608 bytes of scratch, saving 11777 bytes compared with v1. Exported manifests include actual payload byte accounting and estimated overlay headroom; actual 32 KiB section composition and connection indicator remain pending.
 
 ### Managed emulator testing (experimental)
-XBETune can download OXOS 0.6.6, xemu, the clean HDD and image tools automatically. No MCPX or personal BIOS is required in automatic mode. Configure custom firmware only for compatibility fallback. See [managed xemu](docs/MANAGED-XEMU.md) for limitations and qualification; OXOS is not a retail kernel and its results do not validate physical Xbox patches.
+XBETune Suite can download OXOS 0.6.6, xemu, the clean HDD and image tools automatically. No MCPX or personal BIOS is required in automatic mode. Configure custom firmware only for compatibility fallback. See [managed xemu](docs/MANAGED-XEMU.md) for limitations and qualification; OXOS is not a retail kernel and its results do not validate physical Xbox patches.

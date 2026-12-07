@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(XBETuneNative VERSION 0.1.0 LANGUAGES C CXX)
+project(XBETuneSuiteNative VERSION 0.1.0 LANGUAGES C CXX)
 option(XBT_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,11 @@ else()
   endif()
 endif()
 add_executable(xbetune-native src/main.cpp)
+set_target_properties(xbetune-native PROPERTIES OUTPUT_NAME "XBETune-Suite-native")
+if(WIN32)
+  enable_language(RC)
+  target_sources(xbetune-native PRIVATE src/branding.rc)
+endif()
 target_link_libraries(xbetune-native PRIVATE xbt_core)
 add_custom_command(TARGET xbetune-native POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:xbetune-native>/licenses"

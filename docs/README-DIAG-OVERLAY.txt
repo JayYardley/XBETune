@@ -1,4 +1,4 @@
-XBETune Diagnostic Overlay Patcher
+XBETune Suite Diagnostic Overlay Patcher
 =================================
 Run diag-overlay-patcher.exe from its portable folder. Drop a stock or
 previously patched XBE. Choose Basic or Advanced and click Create overlay. The tool automatically
@@ -51,7 +51,7 @@ to another section allocator is attempted.
 
 Third-party acknowledgements and provenance
 
-XBETune builds upon the work of the following projects. Credits identify upstream work, not a claim that all components are bundled or that all patches originate with XBETune.
+XBETune Suite builds upon the work of the following projects. Credits identify upstream work, not a claim that all components are bundled or that all patches originate with XBETune.
 
 - **mulzoffh — Xbox HD Patcher**: extensive research and game-specific definitions integrated with permission as recorded by the maintainer. https://github.com/mulzoffh/xbox-hd-patcher
 - **Grimdoomer — XboxImageXploder**: section allocation helper. https://github.com/grimdoomer/XboxImageXploder
@@ -63,7 +63,7 @@ XBETune builds upon the work of the following projects. Credits identify upstrea
 - **Ryan Miceli and Doom**: Halo 2 HD research and hardware assistance. https://icode4.coffee/?p=738
 - **Capstone contributors** (https://github.com/capstone-engine/capstone), **NumPy** (https://numpy.org/), **Pillow** (https://python-pillow.org/), **Qt for Python / PySide6** (https://doc.qt.io/qtforpython-6/), **PyInstaller** (https://pyinstaller.org/), **Unicorn** (https://www.unicorn-engine.org/), **Ghidra** (https://github.com/NationalSecurityAgency/ghidra): analysis, GUI, packaging and testing tools. Their respective upstream licenses apply. This acknowledgement is not a substitute for distribution license compliance.
 
-Commercial Xbox executables and private firmware are not redistributed. Keep upstream notices and licenses intact; managed downloads retain upstream distribution terms. XBETune's own generated patches remain separately attributed.
+Commercial Xbox executables and private firmware are not redistributed. Keep upstream notices and licenses intact; managed downloads retain upstream distribution terms. XBETune Suite's own generated patches remain separately attributed.
 
 Guided overlay-only testing (Revision 111)
 ------------------------------------------
