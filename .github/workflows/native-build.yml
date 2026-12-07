@@ -1,0 +1,41 @@
+name: XBETune native C++ foundation
+on:
+  push:
+    branches: [main, 'dev/**']
+    paths: ['native/**', '.github/workflows/native-build.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/native-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S native -B build/native -A x64 -DBUILD_TESTING=ON
+      - run: cmake --build build/native --config Release --parallel
+      - run: ctest --test-dir build/native -C Release --output-on-failure
+      - run: build/native/Release/xbetune-native.exe --version
+      - uses: actions/upload-artifact@v5
+        with:
+          name: XBETune-native-foundation-windows-x64
+          path: build/native/Release/xbetune-native.exe
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        sanitize: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -qq && sudo apt-get install -y libssl-dev ninja-build
+      - run: cmake -S native -B build/native -G Ninja -DBUILD_TESTING=ON -DXBT_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - run: cmake --build build/native --parallel 2
+      - run: ctest --test-dir build/native --output-on-failure
+      - run: build/native/xbetune-native --version
