@@ -16,7 +16,7 @@ def fixture(shape="inline",bad=None):
     def call(va,b,target):return b+b"\xe8"+struct.pack("<i",target-va-len(b)-5)
     prefix=bytes.fromhex("55 8bec 83ec10")
     if shape=="inline":
-        b=prefix+bytes.fromhex("8d45f8 6a00 6a00 50 ff7618")
+        b=prefix+bytes.fromhex("8d75f8 6a00 6a00 56 ff7618" if bad=="clobber" else "8d45f8 6a00 6a00 50 ff7618")
         b=call(root,b,lock)
         b+=bytes.fromhex("ff7710" if bad=="base" else "ff7618" if bad=="alias" else "ff7610")
     else:
@@ -49,7 +49,7 @@ def test_dynamic_field_flow(shape):
     assert not row["patch_eligible"] and not row["creation_identity_verified"]
     assert not r["physical_savings_verified"]
 
-@pytest.mark.parametrize("bad",["base","alias","pitch","abi","join"])
+@pytest.mark.parametrize("bad",["base","alias","pitch","abi","join","clobber"])
 def test_reject_invalid_inline(bad):
     x,res=fixture("inline",bad)
     assert not W.inspect(x,res)["leads"]

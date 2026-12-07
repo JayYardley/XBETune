@@ -122,7 +122,7 @@ def flow(x,res,ins,call,target,abi,adapters,*,external=()):
         q=ins[i-13:i-7]
         lea=C._lea(q[0]);lock=branch_target(q[5][2],q[5][3])
         sf=field(q[4][3]);mf=field(p[0][3])
-        if (lea and lea[1]==pitch and lock is not None and C._lock_api(res,lock)
+        if (lea and lea[0] in ("eax","ecx","edx") and lea[1]==pitch and lock is not None and C._lock_api(res,lock)
             and C._raw_call(x,q[5][0],lock) and all(full_push(x,v) for v in q[1:5])
             and all(parse_imm(v[3])==0 for v in q[1:3]) and push(q[3],lea[0])
             and sf and mf and sf[0]==mf[0] and sf!=mf and contiguous(q+p) and mapped(x,q)
@@ -137,7 +137,7 @@ def flow(x,res,ins,call,target,abi,adapters,*,external=()):
         q=ins[i-14:i-7]
         mode,rect=C._lea(q[0]),C._lea(q[1])
         dest=branch_target(q[5][2],q[5][3]);a=adapters.get(dest)
-        if (a and mode and rect and mode[0]!=rect[0] and rect[1]==pitch
+        if (a and mode and rect and mode[0] in ("eax","ecx","edx") and rect[0] in ("eax","ecx","edx") and mode[0]!=rect[0] and rect[1]==pitch
             and mode[1] not in (pitch,pitch+4) and -capacity<=mode[1]<=-4
             and C._local(p[0][3])==mode[1] and push(q[2],mode[0]) and push(q[3],rect[0])
             and q[4][3] in PRESERVED and all(full_push(x,v) for v in q[2:5])
