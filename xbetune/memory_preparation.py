@@ -89,6 +89,12 @@ def scan(x,res,s,*,media=None,stopped=lambda:False):
         out["fmv_resource_links"]=fmv_resource_link.inspect(x,res,out["fmv_selector_leads"],out["fmv_copy_flow"],stopped=stopped)
         from . import fmv_lifetime_audit
         out["fmv_lifetime_audit"]=fmv_lifetime_audit.inspect(x,res,out["fmv_resource_links"],stopped=stopped)
+        link_rows=out["fmv_resource_links"]["links"]
+        complete=not any(out[k].get("truncated") for k in ("fmv_selector_leads","fmv_copy_flow","fmv_resource_links"))
+        out["fmv_runtime_plan"]={"status":"unique_creation_observation_lead" if complete and len(link_rows)==1 and not stopped() else "additional_linkage_required",
+            "probe_kind":"fmv_texture_result","static_only":True,
+            "probe_placement_verified":False,"patch_eligible":False,
+            "note":"Optional passive creation observation in the existing debugger; no new mandatory test."}
     except (OSError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:
         errors.append("FMV texture research: "+type(exc).__name__)
     from .video_table import report
