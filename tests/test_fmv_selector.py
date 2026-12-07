@@ -6,7 +6,7 @@ def body(base=0x20000):
         (base+3,4,"cmp","dword ptr [ebp + 0x14], 3"),
         (base+7,2,"je",hex(base+16)),
         (base+9,5,"mov","eax, 0x1e"),(base+14,2,"jmp",hex(base+21)),
-        (base+16,5,"mov","eax, 0x11"),(base+21,1,"nop"),
+        (base+16,5,"mov","eax, 0x11"),(base+21,1,"nop",""),
         (base+22,1,"pop","ebp"),(base+23,1,"ret","")]
 
 def caller(base=0x30000,target=0x20000):
@@ -81,3 +81,19 @@ def test_local_named_format_consumer(monkeypatch):
     assert not F.format_consumer(a,d,N(branch_destinations={0x20017}))
     a[9]=(0x20017,1,"push","edx")
     assert F.format_consumer(a,d,N()) is None
+
+
+def test_actual_machine_code_decodes_relocated_diamond():
+    import pytest
+    from xbetune import disasm
+    if disasm.capstone is None:pytest.skip("Capstone unavailable")
+    raw=bytes.fromhex("55 8b ec 83 7d 14 03 74 07 b8 1e000000 eb 05 b8 11000000 90 5d c3")
+    for base in (0x20000,0x50000):
+        rows=disasm.disasm(raw,base)
+        assert rows==body(base)
+        assert F.diamonds(rows)[0]["equal_literal"]==0x11
+
+def test_invalid_instruction_shape_is_not_a_selector():
+    a=body()
+    a[7]=a[7][:3]
+    assert F.diamonds(a)==[]

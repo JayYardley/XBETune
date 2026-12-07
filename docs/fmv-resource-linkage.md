@@ -22,3 +22,8 @@ nonzero level and source identity.
 This batch is staged on dev/fmv-resource-linkage, based on PR #7 head
 e4d7e2b, so the existing PR's full verification can finish without
 cancellation. Do not merge or publish until tests and review are complete.
+
+Windows shard 2 of the base revision found three selector-fixture failures:
+NOP lacked its empty operand string. Correct the fixture and reject malformed
+instruction rows; a relocated synthetic machine-code test independently
+checks Capstone output against the fixture. Full CI remains required.

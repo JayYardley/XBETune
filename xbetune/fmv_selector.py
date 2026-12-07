@@ -41,6 +41,7 @@ def _contiguous(a,b):
 def diamonds(ins):
     """Strict forward branch diamond, no flag or register propagation guess."""
     if len(ins)<8 or len(ins)>MAX_INSNS:return []
+    if any(not isinstance(i,(tuple,list)) or len(i)!=4 for i in ins):return []
     if ins[0][2:]!=("push","ebp") or ins[1][2:]!=("mov","ebp, esp") or not _contiguous(ins[0],ins[1]):return []
     if not any(i[2]=="ret" for i in ins) or any(i[2]=="ret" and i[3] not in ("","0","0x0") for i in ins):return []
     indices={v[0]:i for i,v in enumerate(ins)}
