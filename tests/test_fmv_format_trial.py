@@ -22,6 +22,7 @@ def test_exact_atomic_trial_reconstruction_and_no_hd_composition(monkeypatch):
     assert not T.preflight(None,None,e)
     assert T.preflight(None,None,replace(e,recipes=e.recipes[:1]))
     assert T.preflight(None,None,replace(e,key="research-native-720p",target=(1280,720)))
+    assert T.preflight(None,None,replace(e,target=(1280,720)))
     assert T.preflight(None,None,replace(e,recipes=(replace(e.recipes[0],new=b"\x6a\x04"),e.recipes[1])))
 
 def test_minimal_helper_refuses_extra_selector_uses():

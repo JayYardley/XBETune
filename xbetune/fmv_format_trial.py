@@ -139,7 +139,7 @@ def minimal_helper(res,lead):
     if ins[-2][2:]!=("pop","ebp") or ins[-1][2:]!=("ret",""):return False
     if ins[14][0]!=lead["local_format_consumer"]["call_va"] or ins[14][2]!="call":return False
     if any(v[2]!="push" for v in ins[7:14]):return False
-    if ins[7:14][2][3]!=lead["result_register"]:return False
+    if lead["result_register"] not in ("eax","ecx","edx") or ins[7:14][2][3]!=lead["result_register"]:return False
     # Only the format push may use the selected register; selector stack
     # argument itself must not be reused in texture dimensions/usage.
     import re
@@ -239,7 +239,7 @@ def eligible(x,res,s):
 def preflight(x,res,exp):
     rows=[r for r in exp.recipes if r.category==CATEGORY or (r.group or "").startswith(GROUP)]
     if not rows:return []
-    if exp.key!=STAGE or len(rows)!=len(exp.recipes) or tuple(exp.touched)!=(TOUCH,):
+    if exp.key!=STAGE or exp.target!=(640,480) or len(rows)!=len(exp.recipes) or tuple(exp.touched)!=(TOUCH,):
         return ["FMV format experiment must remain independent of HD and other edits"]
     def signature(r):return (r.id,r.va,r.expected,r.new,r.category,r.group,tuple(sorted(r.depends_on)),tuple(r.conflicts_with))
     if not any(sorted(map(signature,e.recipes))==sorted(map(signature,rows)) for e in candidates(x,res)):
