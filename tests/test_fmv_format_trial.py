@@ -63,7 +63,8 @@ def test_continuous_matching_pair_not_future_generation():
     assert C.clean(v) is None
 
 
-def test_complete_synthetic_xbe_discovery_atomic_trial(monkeypatch):
+@pytest.mark.parametrize("shape",["single","multiple","register","mixed_register_values","address_escape","wide_push"])
+def test_complete_synthetic_xbe_discovery_atomic_trial(monkeypatch,shape):
     """Real decoded bytes and mapped slots; supply synthetic symbol identities."""
     import struct
     from xbetune import disasm as D
@@ -85,7 +86,12 @@ def test_complete_synthetic_xbe_discovery_atomic_trial(monkeypatch):
     def put(va,code):
         raw[va-0x10000:va-0x10000+len(code)]=code
         blocks[va]=D.disasm(code,va)
-    put(caller,call(caller,b"\x6a\x00\x6a\x00\x68"+u(480)+b"\x68"+u(640),helper)+b"\x83\xc4\x10\xc3")
+    def create_caller(va,selector):
+        put(va,call(va,selector+b"\x6a\x00\x68"+u(480)+b"\x68"+u(640),helper)+b"\x83\xc4\x10\xc3")
+    create_caller(caller,b"\x31\xdb\x53" if shape in ("register","mixed_register_values") else b"\x6a\x00")
+    if shape!="single":
+        create_caller(0x11b00,b"\x6a\x01" if shape=="mixed_register_values" else b"\x66\x6a\x00" if shape=="wide_push" else b"\x6a\x00")
+    if shape=="address_escape":raw[0x3500:0x3504]=u(helper)
     prefix=bytes.fromhex("55 8b ec 83 7d 14 03 74 07 b8 1e000000 eb 05 b8 11000000")
     args=b"\x68"+u(tex)+bytes.fromhex("6a00 50 6a00 6a01 ff750c ff7508")
     put(helper,call(helper,prefix+args,create)+b"\x5d\xc3")
@@ -121,10 +127,20 @@ def test_complete_synthetic_xbe_discovery_atomic_trial(monkeypatch):
     res=N(xbe=x,funcs=funcs,symbols=symbols,func_at=func_at,disasm_function=decoded,
         xrefs={},branch_destinations=branches,findings=[])
     exps=T.candidates(x,res)
+    if shape in ("mixed_register_values","address_escape","wide_push"):
+        assert not exps;return
     assert len(exps)==1
     e=exps[0]
-    assert [r.expected for r in e.recipes]==[b"\x6a\x00",b"\x6a\x03"]
-    assert [r.new for r in e.recipes]==[b"\x6a\x03",b"\x6a\x0a"]
+    if shape=="register":
+        assert [r.expected for r in e.recipes]==[b"\x83\x7d\x14\x03",b"\x6a\x03"]
+        assert [r.new for r in e.recipes]==[b"\x83\x7d\x14\x00",b"\x6a\x0a"]
+    else:
+        n=2 if shape=="multiple" else 1
+        assert [r.expected for r in e.recipes]==[b"\x6a\x00"]*n+[b"\x6a\x03"]
+        assert [r.new for r in e.recipes]==[b"\x6a\x03"]*n+[b"\x6a\x0a"]
+    assert all(set(r.depends_on)=={v.id for v in e.recipes if v.id!=r.id} for r in e.recipes)
+    for i in range(len(e.recipes)):
+        assert T.preflight(x,res,replace(e,recipes=e.recipes[:i]+e.recipes[i+1:]))
     assert T.preflight(x,res,e)==[]
     trial=checked_session(x,e.recipes)
     assert trial.xbe.sha256()!=x.sha256()
