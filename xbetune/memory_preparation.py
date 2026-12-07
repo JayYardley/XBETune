@@ -58,9 +58,9 @@ def scan(x,res,s):
     out["eligible_arena_count"]=len(choices)
     out["expanded_arena_count"]=sum(isinstance(c,(tuple,list)) and len(c)==5 and c[3] is None for c in choices)
     out["memory_scan_revision"]=MEMORY_SCAN_REVISION
-    from . import frame_analysis,nv2a_dependencies,render_dependencies
+    from . import frame_analysis,nv2a_dependencies,render_dependencies,simulation_risk
     out["performance_preparation"]={"status":"static_analysis_only","frame_pacing":None,"gpu":None,"render_dependencies":None}
-    for key,fn in (("frame_pacing",frame_analysis.summary),("gpu",nv2a_dependencies.summary),("render_dependencies",render_dependencies.inventory)):
+    for key,fn in (("frame_pacing",frame_analysis.summary),("gpu",nv2a_dependencies.summary),("render_dependencies",render_dependencies.inventory),("simulation_risk",simulation_risk.inventory)):
         try:out["performance_preparation"][key]=fn(res)
         except (PatchError,ValueError,TypeError,AttributeError,KeyError,RuntimeError) as exc:errors.append(key+": "+str(exc)[:160])
     out["performance_preparation"]["note"]="Original-mode timing and GPU dependency analysis. No measured performance improvement or blind timing edits."

@@ -473,6 +473,10 @@ class DebuggerTab(W.QWidget):
             self.out.setPlainText(json.dumps(result,indent=2));return
         if result.get("schema")=="xbetune-stage-sample-v1":
             message=""
+            if result.get("mode")=="frame_timing":
+                from .sync_research import guidance
+                finding=guidance(result)
+                if finding:message="\n".join(finding)+"\nCPU elapsed wait only; displayed FPS and GPU execution time are unknown.\n\n"
             if result.get("mode")=="runtime_scale_trial":
                 from .runtime_scale_trial import assessment
                 decision=assessment(result);status=decision["status"]
