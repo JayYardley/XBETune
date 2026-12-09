@@ -11,6 +11,7 @@
 #include "xbt/device_export.hpp"
 #include "xbt/combined_probes.hpp"
 #include "xbt/probe_session.hpp"
+#include "xbt/probe_comparison.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -244,6 +245,54 @@ void matched_pool(){
         sha256(Bytes{'r'}),MemoryPhase::gameplay,false,false);});
     fs::remove(trial/"complete.sha256");rejects([&]{verify_pool_pair(base,trial,before,review,req);});
     require(load(input)==b,"matched source unchanged");
+    // Retail counterpart uses the same capacity writer, separate reviewed
+    // driver call, and all existing original file/INI imports.
+    auto retail=b;retail[0x1012]=0xe8;put(retail,0x1013,0x11300-0x11012-5);retail[0x1017]=0xc3;retail[0x1300]=0xc3;
+    const std::array<std::uint32_t,7> io{190,236,198,187,326,202,219};
+    for(std::size_t i=0;i<io.size();++i)put(retail,0x2010+i*4,0x80000000u|io[i]);
+    Xbe rx(retail);auto input2=t.path/"retail.xbe";write(input2,retail);
+    const Bytes config{'[','x',']','\n'},hw{'h'};
+    auto scope=e.scope;scope.source=rx.hash();scope.configuration=sha256(config);
+    CombinedProbeRequest combined;combined.scope=scope;
+    auto metrics=req;metrics.original_source=rx.hash();metrics.wrapper_component="metrics-wrapper";metrics.state_component="metrics-state";
+    metrics.payload_component="metrics-payload";metrics.mailbox=true;p.entry_name="xbt_metrics_tick_publish";
+    metrics.payload_record=encode_payload(p);metrics.expected_record_hash=sha256(metrics.payload_record);combined.metrics=metrics;
+    p.entry_name="xbt_probe_drive_run";ProbeDriverRequest driver;driver.payload_record=encode_payload(p);driver.payload_hash=sha256(driver.payload_record);
+    driver.experiment=sha256(Bytes{'e'});driver.call_va=0x11012;driver.target=0x11300;driver.context_reviewed=driver.file_delivery=driver.passive_io_reviewed=driver.ini_controlled=driver.reusable_run=true;
+    driver.delay_calls=1800;combined.driver=driver;
+    auto retail_base=t.path/"retail-base",retail_trial=t.path/"retail-trial";
+    auto rb=export_combined_probes(input2,retail_base,combined,mock);
+    auto ev=e;ev.scope=scope;MemorySession retail_session(ev,rb.candidate,{MemoryPhase::menu,MemoryPhase::gameplay,MemoryPhase::transition});
+    auto rv=review;rv.source=rx.hash();
+    auto matched=export_capacity_probe_pair(retail_base,retail_trial,combined,retail_session,rv);
+    require(matched.cut_bytes==minimum_capacity_cut&&matched.baseline.driver==matched.trial.driver&&matched.baseline.locations==matched.trial.locations&&
+        matched.trial_request.driver->delay_calls==1800&&matched.trial_request.driver->experiment!=driver.experiment,"matched retail placement and delay");
+    require(verify_capacity_probe_pair(retail_base,retail_trial,combined,retail_session,rv).pair_id==matched.pair_id,"retail pair reconstruction");
+    Xbe reduced(load(retail_trial/"default.xbe"));require(u32(*reduced.read(rv.writer_va,5),1)==32*MiB-minimum_capacity_cut,"retail capacity edit");
+    Xbe original_trial(restore(reduced.bytes(),decode_journal(load(retail_trial/"combined.xbtj"))));
+    auto raw_trial=Xbe(restore_workspace(original_trial,decode_workspace_receipt(original_trial,load(retail_trial/"workspace.xbtw"))));
+    require(raw_trial.hash()==matched.raw_trial,"raw trial identity");
+    auto archive=t.path/"retail-sessions",partition=t.path/"retail-e";fs::create_directory(archive);fs::create_directory(partition);
+    std::vector<ProbePhaseRun> runs;
+    for(auto phase:retail_session.phases())for(bool is_trial:{false,true})for(unsigned repeat=0;repeat<2;++repeat){
+        auto& package=is_trial?retail_trial:retail_base;auto& request=is_trial?matched.trial_request:combined;auto& source=is_trial?raw_trial:rx;
+        auto s=create_probe_session(archive,package,request,source,config,hw);
+        auto& contract=s.prepared.contract;
+        Bytes wire(88+24+200+4);put(wire,0,0x32524258);put(wire,4,2);put(wire,8,static_cast<std::uint32_t>(wire.size()));
+        put(wire,12,1);put(wire,16,1);std::copy(contract.experiment.begin(),contract.experiment.end(),wire.begin()+24);
+        std::copy(contract.run_id.begin(),contract.run_id.end(),wire.begin()+56);
+        put(wire,88,1);put(wire,96,200);put(wire,104,1);put(wire,108,1);
+        put(wire,112+8,1);put(wire,112+36,60);put(wire,112+156,1);put(wire,112+160,16384);
+        auto pages=is_trial?2048u:1024u;put(wire,112+164,pages);put(wire,112+168,pages);put(wire,112+172,2);
+        std::uint32_t crc=0xffffffffu;for(std::size_t i=0;i<wire.size()-4;++i){crc^=wire[i];for(unsigned k=0;k<8;++k)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);}
+        put(wire,wire.size()-4,~crc);write(partition/s.prepared.report_filename,wire);
+        collect_probe_session(archive,partition,package,request,source,config,hw,contract.run_id);
+        runs.push_back({contract.run_id,phase,is_trial,true,true});
+    }
+    auto comparison=compare_capacity_probe_sessions(archive,retail_base,retail_trial,combined,matched.trial_request,rx,retail_session,rv,config,hw,runs);
+    require(comparison.comparable&&comparison.conservative_gain_bytes==4*MiB&&comparison.phases.size()==3,"retail archived comparison");
+    fs::remove(retail_trial/"pair-complete.sha256");rejects([&]{verify_capacity_probe_pair(retail_base,retail_trial,combined,retail_session,rv);});
+    require(load(input2)==retail,"retail source unchanged");
 }
 void lifetime_install(){
     auto b=source();

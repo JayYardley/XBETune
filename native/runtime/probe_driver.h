@@ -7,6 +7,8 @@ extern "C" {
 /* Immutable config, serialized as LE32 fields and i386 pointers.
  * Independently reviewed one-shot collection, not an INI reader.
  * All pointers valid, aligned, backed, disjoint and fixed for a run.
+ * ticks low 16 bits: poll limit 1..4096; high 16 bits: initial delay
+ * 0..60000 successful driver gate entries. Neither is wall-clock time.
  */
 typedef struct {
     unsigned int enabled,stride,ticks,count;

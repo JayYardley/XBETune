@@ -13,6 +13,7 @@ struct ProbeDriverRequest {
     bool ini_controlled=false;
     std::string ini_name="xbetune.ini";
     bool reusable_run=false;
+    std::uint32_t delay_calls=0; // successful driver gate entries before polling
 };
 struct ProbeDriverLocation {
     std::uint32_t wrapper_va{},state_va{},output_va{},config_va{},entry_va{};

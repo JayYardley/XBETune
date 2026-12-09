@@ -32,6 +32,11 @@ void suite(){
     xbt_probe_drive(&idle,&cfg,out.data());xbt_probe_drive(&idle,&cfg,out.data());check(idle.status==2,"bounded inactive");
     auto r=decode_probe_report(View(reinterpret_cast<const std::uint8_t*>(out.data()),idle.controller.output_words*4),c);
     check(r.observations[0].acquisition==ProbeAcquisition::unavailable,"missing publication");
+    xbt_driver_state delayed{};std::array<unsigned,13> dm{};cfg.probes[0].mailbox=dm.data();cfg.ticks=(120u<<16)|2u;
+    for(unsigned i=0;i<120;++i){xbt_probe_drive(&delayed,&cfg,out.data());check(!delayed.status&&!dm[1],"no startup publication");}
+    xbt_probe_drive(&delayed,&cfg,out.data());check(delayed.status==1&&dm[1]==1,"begin after delay");
+    xbt_probe_drive(&delayed,&cfg,out.data());check(delayed.status==2,"bounded delayed collection");
+    xbt_driver_state excessive{};cfg.ticks=(60001u<<16)|2u;xbt_probe_drive(&excessive,&cfg,out.data());check(excessive.status==3,"excessive delay refused");
 }
 }
 int main(){try{suite();std::cout<<"native one-shot probe driver passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

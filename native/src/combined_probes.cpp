@@ -1,4 +1,6 @@
 #include "xbt/combined_probes.hpp"
+#include "xbt/probe_comparison.hpp"
+#include <type_traits>
 #include "patch_internal.hpp"
 #include <algorithm>
 #include <fstream>
@@ -34,7 +36,7 @@ void scope_gate(const CombinedProbeRequest& r){
     if(r.device)require(r.device->symbols.source==s.source&&r.device->mailbox,"Combined device mode or source differs");
 }
 Payload driver_payload(const ProbeDriverRequest& d){
-    require(d.context_reviewed&&d.call_va&&d.target&&d.stride&&d.stride<=120&&d.ticks&&d.ticks<=4096&&
+    require(d.context_reviewed&&d.call_va&&d.target&&d.stride&&d.stride<=120&&d.ticks&&d.ticks<=4096&&d.delay_calls<=60000&&
         nonzero(d.experiment)&&(d.reusable_run?!nonzero(d.run_id):nonzero(d.run_id))&&d.payload_record.size()<=65536&&sha256(d.payload_record)==d.payload_hash,
         "Reviewed driver request required");
     require(!d.file_delivery||d.passive_io_reviewed,"File delivery requires independent passive I/O and FPU context review");
@@ -107,7 +109,7 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
             require(ini_slots[i]!=0,"Missing original INI import");
         }
     }
-    Bytes cfg;for(auto v:{(d.enabled||d.ini_controlled)?1u:0u,d.stride,d.ticks,static_cast<std::uint32_t>(locations.size())})word(cfg,v);
+    Bytes cfg;for(auto v:{(d.enabled||d.ini_controlled)?1u:0u,d.stride,d.ticks|(d.delay_calls<<16),static_cast<std::uint32_t>(locations.size())})word(cfg,v);
     cfg.insert(cfg.end(),d.experiment.begin(),d.experiment.end());cfg.insert(cfg.end(),d.run_id.begin(),d.run_id.end());
     for(auto& loc:locations)for(auto v:{static_cast<std::uint32_t>(loc.spec.kind),loc.spec.site,loc.spec.capacity,loc.mailbox_words,loc.mailbox_va})word(cfg,v);
     require(cfg.size()<=500,"Driver descriptor extent exceeds ABI");cfg.resize(512);if(d.ini_controlled)cfg.insert(cfg.end(),blob.begin(),blob.end());else cfg.resize(500);
@@ -175,6 +177,7 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         if(d.file_delivery)word(b,l.delivery_va);
         if(d.ini_controlled){auto hash=sha256(probe_logging_descriptor(req.scope,d.ini_name));b.insert(b.end(),hash.begin(),hash.end());}
     }
+    if(req.driver&&req.driver->delay_calls){b.insert(b.end(),{'D','L','Y',1});word(b,req.driver->delay_calls);}
     if(req.metrics){
         auto& m=*req.metrics;b.insert(b.end(),{'M','E','T',1});
         b.insert(b.end(),m.expected_record_hash.begin(),m.expected_record_hash.end());
@@ -467,4 +470,120 @@ CombinedReportHistory import_combined_reports(const ProbeContract& contract,
     }
     check(stop);return out;
 }
+namespace {
+struct PairPreparation {
+    CapacityProbePair pair;
+    Bytes image,journal,receipt,combined_manifest,raw_journal,pair_manifest;
+};
+PairPreparation prepare_capacity_pair(const fs::path& base_dir,const CombinedProbeRequest& request,
+        const MemorySession& before,const CapacityProbeReview& review,const Limits& limits,std::stop_token stop){
+    check(stop);
+    require(request.scope==before.evidence().scope&&request.metrics&&request.driver&&request.driver->reusable_run,
+        "Matched capacity pair requires reusable metrics baseline");
+    auto base=verify_combined_probes(base_dir,request,limits,stop);
+    require(base.candidate==before.baseline(),"Capacity baseline differs");
+    auto image=read(base_dir/"default.xbe",image_cap),journal=read(base_dir/"combined.xbtj",journal_cap);
+    require(sha256(image)==base.candidate,"Baseline changed after verification");
+    Xbe storage(restore(image,decode_journal(journal)));
+    auto receipt=decode_workspace_receipt(storage,read(base_dir/"workspace.xbtw",receipt_cap));
+    Xbe original(restore_workspace(storage,receipt));
+    auto raw=std::visit([&](const auto& r)->ArenaCapacityExperiment{
+        using T=std::decay_t<decltype(r)>;
+        if constexpr(std::is_same_v<T,PoolReview>){
+            auto v=generate_pool_experiment(original,before,r,limits,stop);
+            return {std::move(v.transaction),v.plan,v.cut_bytes,v.new_capacity};
+        }else return generate_arena_capacity_experiment(original,before,r,limits,stop);
+    },review);
+    Xbe modified(raw.transaction.image);
+    require(modified.bytes().size()==original.bytes().size(),"Capacity source extent differs");
+    // Replay only original executable journal spans into empty storage.
+    // Section digests are derived independently at relocated headers.
+    std::set<std::size_t> digests;for(auto& sec:original.sections())digests.insert(sec.header+36);
+    Bytes bytes(storage.bytes().begin(),storage.bytes().end());
+    std::map<std::size_t,const Section*> changed;
+    unsigned edits=0;
+    for(auto& row:raw.transaction.journal){
+        if(digests.contains(row.offset)){require(row.before.size()==20&&row.after.size()==20,"Unexpected raw digest span");continue;}
+        auto va=original.address(row.offset,row.before.size());
+        require(va&&row.before.size()==row.after.size()&&!row.before.empty(),"Unexpected raw capacity edit");
+        auto sec=storage.section(*va);auto off=storage.offset(*va,row.before.size());
+        auto old=storage.read(*va,row.before.size());auto fresh=modified.read(*va,row.after.size());
+        // The installed candidate must not already alter a capacity writer.
+        require(sec&&sec->executable()&&sec->preloaded()&&off&&old&&fresh&&eq(*old,row.before)&&eq(*fresh,row.after),"Capacity edit differs in storage");
+        Xbe installed_base(image);auto prior=installed_base.read(*va,row.before.size());
+        require(prior&&eq(*prior,row.before),"Capacity edit overlaps baseline instrumentation");
+        std::copy(row.after.begin(),row.after.end(),bytes.begin()+static_cast<std::ptrdiff_t>(*off));
+        changed.emplace(sec->header,sec);++edits;
+    }
+    require(edits>=1&&edits<=2,"Unexpected capacity edit count");
+    for(auto [header,sec]:changed){
+        auto digest=section_digest(slice(bytes,sec->raw,sec->rawsize));
+        std::copy(digest.begin(),digest.end(),bytes.begin()+static_cast<std::ptrdiff_t>(header+36));
+    }
+    Xbe trial_storage(std::move(bytes));
+    auto trial_req=request;trial_req.scope.source=modified.hash();
+    trial_req.metrics->original_source=modified.hash();
+    if(trial_req.ledger)trial_req.ledger->source=modified.hash();
+    if(trial_req.device)trial_req.device->symbols.source=modified.hash();
+    if(trial_req.arena){
+        auto& a=trial_req.arena->review;a.scope=trial_req.scope;
+        if(std::holds_alternative<ArenaDependencyReview>(review)&&a.root_call==std::get<ArenaDependencyReview>(review).arena.root_call)
+            a.capacity_bytes=raw.new_capacity;
+    }
+    Bytes exp{'X','B','T','C','A','P','R',1};
+    for(auto& hash:{request.driver->experiment,raw.plan,modified.hash(),base.candidate})exp.insert(exp.end(),hash.begin(),hash.end());
+    trial_req.driver->experiment=sha256(exp);
+    auto parts=combined_probe_components(trial_req);auto plan=plan_workspace(parts,32768);
+    auto qualified=qualify_workspace(modified,trial_storage,plan,stop);
+    auto trial_receipt=encode_workspace_receipt(qualified);
+    require(qualified.code_va==receipt.code_va&&qualified.data_va==receipt.data_va&&qualified.components.size()==receipt.components.size(),
+        "Capacity workspace placement differs");
+    for(std::size_t i=0;i<qualified.components.size();++i){
+        auto& a=qualified.components[i];auto& b=receipt.components[i];
+        require(a.va==b.va&&a.raw==b.raw&&a.placement.part.name==b.placement.part.name&&a.placement.part.bytes==b.placement.part.bytes&&
+            a.placement.offset==b.placement.offset&&a.placement.part.role==b.placement.part.role,"Capacity workspace layout differs");
+    }
+    auto installed=install_combined_probes(trial_storage,trial_receipt,trial_req,limits,stop);
+    require(installed.driver==base.driver&&installed.hook_count==base.hook_count&&installed.locations.size()==base.locations.size(),"Capacity recorder placement differs");
+    for(std::size_t i=0;i<installed.locations.size();++i){
+        auto a=installed.locations[i],b=base.locations[i];a.spec.capacity=b.spec.capacity;
+        require(a==b,"Capacity recorder differs");
+    }
+    auto j=encode_journal(installed.transaction),m=manifest(installed,trial_req,trial_receipt,j);
+    auto raw_j=encode_journal(raw.transaction);
+    CombinedProbeExport trial{modified.hash(),installed.transaction.candidate,sha256(m),installed.locations,installed.hook_count,installed.driver};
+    Bytes pm{'X','B','T','C','P','A','I',1};
+    for(auto& hash:{base.experiment,base.candidate,trial.experiment,trial.candidate,modified.hash(),raw.plan,sha256(raw_j)})
+        pm.insert(pm.end(),hash.begin(),hash.end());
+    word(pm,raw.cut_bytes);
+    CapacityProbePair pair{std::move(trial_req),base,trial,modified.hash(),raw.plan,sha256(pm),raw.cut_bytes};
+    require(installed.transaction.image.size()<=image_cap&&j.size()<=journal_cap&&trial_receipt.size()<=receipt_cap&&m.size()<=manifest_cap,"Capacity pair exceeds bounds");
+    check(stop);return {std::move(pair),std::move(installed.transaction.image),std::move(j),std::move(trial_receipt),std::move(m),std::move(raw_j),std::move(pm)};
+}
+void verify_pair_bytes(const fs::path& dir,const PairPreparation& p,bool sealed){
+    require(!fs::is_symlink(dir)&&fs::is_directory(dir),"Invalid capacity pair directory");
+    require(eq(read(dir/"default.xbe",image_cap),p.image)&&eq(read(dir/"combined.xbtj",journal_cap),p.journal)&&
+        eq(read(dir/"workspace.xbtw",receipt_cap),p.receipt)&&eq(read(dir/"combined.xbtg",manifest_cap),p.combined_manifest)&&
+        eq(read(dir/"raw-capacity.xbtj",journal_cap),p.raw_journal)&&eq(read(dir/"capacity-pair.xbtp",512),p.pair_manifest),"Capacity pair bytes differ");
+    if(sealed)require(eq(read(dir/"complete.sha256",32),sha256(p.combined_manifest))&&
+        eq(read(dir/"pair-complete.sha256",32),p.pair.pair_id),"Capacity pair seal differs");
+}
+}
+CapacityProbePair export_capacity_probe_pair(const fs::path& base,const fs::path& dir,const CombinedProbeRequest& req,
+        const MemorySession& before,const CapacityProbeReview& review,const Limits& limits,std::stop_token stop){
+    auto p=prepare_capacity_pair(base,req,before,review,limits,stop);
+    require(!fs::exists(dir)&&!fs::is_symlink(dir)&&fs::create_directory(dir),"Choose fresh capacity pair directory");
+    write(dir/"default.xbe",p.image);write(dir/"combined.xbtj",p.journal);write(dir/"workspace.xbtw",p.receipt);
+    write(dir/"combined.xbtg",p.combined_manifest);write(dir/"raw-capacity.xbtj",p.raw_journal);write(dir/"capacity-pair.xbtp",p.pair_manifest);
+    verify_pair_bytes(dir,p,false);auto rebuilt=rebuild(dir,p.pair.trial_request,limits,stop,false);
+    require(rebuilt.candidate==p.pair.trial.candidate,"Trial reconstruction differs");
+    check(stop);write(dir/"complete.sha256",sha256(p.combined_manifest));write(dir/"pair-complete.sha256",p.pair.pair_id);
+    verify_pair_bytes(dir,p,true);return p.pair;
+}
+CapacityProbePair verify_capacity_probe_pair(const fs::path& base,const fs::path& dir,const CombinedProbeRequest& req,
+        const MemorySession& before,const CapacityProbeReview& review,const Limits& limits,std::stop_token stop){
+    auto p=prepare_capacity_pair(base,req,before,review,limits,stop);
+    verify_pair_bytes(dir,p,true);check(stop);return p.pair;
+}
+
 }

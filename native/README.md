@@ -1258,3 +1258,43 @@ yet. Synthetic comparison tests cover duplicate/invalid runs, missing
 phase, memory and rate differences and failure flags. Detailed
 telemetry tests use actual guest producer with mock kernel. Full paired
 archive integration and real hardware remain untested.
+
+## Matched reusable capacity experiments and delayed collection
+
+The new export_capacity_probe_pair API takes a verified combined
+metrics/reusable baseline and the pre-experiment MemorySession plus
+independent pool or arena review. Regenerates the next bounded raw
+capacity edit, restores the baseline's empty workspace, replays only
+the reviewed original code journal spans and independently derives
+affected section digests. Qualifies that same workspace against the
+modified raw source; no second allocator invocation. Rebinds recorder
+source identities and the reviewed arena capacity where applicable,
+derives a distinct trial experiment ID, reconstructs the combined
+installer, and requires exact component/recorder/driver placement.
+Refuses capacity edits overlapping existing instrumentation.
+The fresh trial directory is a normal combined package with additional
+raw-capacity.xbtj, capacity-pair.xbtp and pair-complete.sha256. Pair
+verification independently reconstructs every artifact. Capacity
+comparison now requires this exact sealed matched pair, and verifies
+all supplied collected sessions against the corresponding package.
+No automatic promotion to MemorySession outcomes or deployment.
+
+Optional ProbeDriverRequest.delay_calls (0..60000) packs the initial
+delay in the high half of the existing ticks word, retaining the
+500-byte descriptor and 532-byte reusable delivery storage ABI.
+Runtime uses the reserved state word as a bounded count before
+initializing the controller. Low half remains the 1..4096 poll limit.
+Zero delay preserves legacy config and manifest bytes. Nonzero delay
+has an explicit manifest extension and must match across variants.
+Use freshly compiled trusted payloads supporting this feature;
+older payloads safely refuse encoded ticks. Counts are successful
+driver gate entries, not wall-clock seconds, frames, or evidence that
+a menu/gameplay/FMV phase occurred. No reset of recorder history
+or prior memory minimum; one-shot sampling may still finish early.
+Delayed requests can miss one-time device observations. Hardware
+latency and hook frequency remain unqualified. No new guest storage.
+Regression adds delay/refusal tests and synthetic matched pool
+package/archive comparison with distinct sessions across three
+phases. Linked arena pair generation uses the existing reviewed
+two-writer generator; full new arena pair integration not yet tested.
+No real title or firmware committed. No release.

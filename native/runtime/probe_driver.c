@@ -13,16 +13,18 @@ typedef char fixed_state[sizeof(xbt_driver_state)<=1024?1:-1];
 typedef char fixed_config[sizeof(xbt_driver_config)==500?1:-1];
 #endif
 void xbt_probe_drive(xbt_driver_state *s,const xbt_driver_config *c,word *out){
-    word result;
+    word result,delay,ticks;
     if(!s||!c||!out||c->enabled!=1||read_word(&s->status)>=2)return;
     if(exchange(&s->gate,1))return;
     if(read_word(&s->status)>=2)goto done;
-    if(s->reserved||!c->stride||c->stride>120||!c->ticks||c->ticks>4096){
+    delay=c->ticks>>16;ticks=c->ticks&65535u;
+    if(delay>60000u||s->reserved>delay||!c->stride||c->stride>120||!ticks||ticks>4096){
         (void)exchange(&s->status,3);goto done;
     }
     if(!read_word(&s->status)){
+        if(s->reserved<delay){++s->reserved;goto done;}
         if(!xbt_controller_init(&s->controller,c->probes,c->count,c->experiment,c->run)||
-           !xbt_controller_begin(&s->controller,1,c->ticks,out,XBT_CONTROLLER_MAX_WORDS)){
+           !xbt_controller_begin(&s->controller,1,ticks,out,XBT_CONTROLLER_MAX_WORDS)){
             (void)exchange(&s->status,3);goto done;
         }
         (void)exchange(&s->status,1);

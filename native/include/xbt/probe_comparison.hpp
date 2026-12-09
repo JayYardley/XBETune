@@ -31,6 +31,21 @@ ProbeCapacityComparison compare_sampled_probes(const MemoryScope& original_scope
     const Sha256& raw_trial,const Sha256& baseline_candidate,const Sha256& trial_candidate,
     std::span<const ScopedPhaseReport>,std::span<const MemoryPhase> required);
 using CapacityProbeReview=std::variant<PoolReview,ArenaDependencyReview>;
+struct CapacityProbePair {
+    CombinedProbeRequest trial_request;
+    CombinedProbeExport baseline,trial;
+    Sha256 raw_trial{},capacity_plan{},pair_id{};
+    std::uint32_t cut_bytes{};
+};
+// Reuse exact baseline workspace, regenerate the reviewed raw capacity
+// change, rebuild trial recorders and bind the new source/experiment.
+// The fresh trial directory is itself a standard combined package.
+CapacityProbePair export_capacity_probe_pair(const std::filesystem::path& baseline_package,
+    const std::filesystem::path& new_trial_package,const CombinedProbeRequest& baseline,
+    const MemorySession& before,const CapacityProbeReview&,const Limits& limits={},std::stop_token stop={});
+CapacityProbePair verify_capacity_probe_pair(const std::filesystem::path& baseline_package,
+    const std::filesystem::path& trial_package,const CombinedProbeRequest& baseline,
+    const MemorySession& before,const CapacityProbeReview&,const Limits& limits={},std::stop_token stop={});
 // Rebuild exact original-relative raw capacity trial, verify both
 // combined packages, verify every archived report against its own run.
 // Only equal instrumentation placement and reviewed measurement policy.
