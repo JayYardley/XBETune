@@ -19,6 +19,12 @@ gcc -m32 -ffreestanding -fno-stack-protector -fno-pic -fno-pie \
   -fno-asynchronous-unwind-tables -fno-unwind-tables -Os -ffunction-sections \
   -fdata-sections -mno-sse -mno-mmx -msoft-float -mpreferred-stack-boundary=2 \
   -mincoming-stack-boundary=2 -Wall -Wextra -Werror -c "$recorder" -o "$work/recorder.o"
+# Compile the report packer as freestanding i386; not yet an injectable payload.
+gcc -m32 -ffreestanding -fno-stack-protector -fno-pic -fno-pie \
+  -fno-asynchronous-unwind-tables -fno-unwind-tables -Os -ffunction-sections \
+  -fdata-sections -mno-sse -mno-mmx -msoft-float -Wall -Wextra -Werror \
+  -c "$(dirname "$recorder")/probe_report.c" -o "$work/probe-report.o"
+if [[ -n "$(nm -u "$work/probe-report.o")" ]]; then echo "Unexpected report packer imports" >&2; exit 1; fi
 for entry in "${entries[@]}"; do
   input="$source"; object="$work/reader.o"
   if [[ "$entry" == xbt_lifetime_record || "$entry" == xbt_lifetime_ledger || "$entry" == xbt_arena_highwater || "$entry" == xbt_device_record ]]; then input="$recorder"; object="$work/recorder.o"; fi

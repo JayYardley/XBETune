@@ -724,3 +724,33 @@ No socket or hardware test claim; native fake-channel tests exercise
 fragmented frames, replay, bad authentication, wrap, ACK failure and
 archive scope mismatch. Loopback is for local emulator/research integration;
 physical LAN use needs reviewed pairing and restricted listener policy.
+
+## Unified offline probe report foundation
+
+The XBR1 bounded offline container is separate from XBC1 v1 transport,
+which remains unchanged. It carries two caller-supplied stable copies
+of each selected recorder: metrics (200 bytes), allocation ledger
+(4096), up to four arenas (32 each), and up to sixteen device calls
+(80 each). At maximum coverage the report is 11836 bytes. Header:
+magic, LE32 version=1, total size, row count, nonzero sequence, reserved
+zero, 32-byte experiment ID and 32-byte run ID. Each canonical row
+contains LE32 kind, site, extent, capacity (arena only), then both
+copies. CRC32/ISO-HDLC trailer detects accidental damage, not forgery.
+Experiment ID is a preassigned plan identity, not the executable's
+self-hash. Host contract retains intended local source/candidate/INI/
+hardware/path scope; XBR1 does not verify those artifacts ran or were
+consumed. Never use this report to authorize capacity reduction.
+
+The freestanding C packer only copies already acquired caller-owned
+immutable snapshots; it cannot safely acquire live states itself.
+No locking, heap, kernel/file/network calls or remote read commands.
+Compile as i386 and reject undefined symbols, but do not publish a
+new injectable payload until reviewed runtime integration exists.
+The native C++ reader requires an independently supplied exact ordered
+probe contract, verifies extent/CRC/IDs and reuses the same existing
+double-snapshot decoders. Individual unstable rows remain invalid
+without erasing unrelated observations. No global atomic snapshot.
+JSON omits raw pointers and raw snapshots; the binary report itself
+contains private runtime pointers and must remain local, not shared
+or uploaded. No XBDM, XDK, new socket service, actual game-side logging,
+live capture or automatic GUI integration introduced in this batch.
