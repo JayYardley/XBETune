@@ -229,3 +229,37 @@ Wire line parsing avoids per-byte vector allocations; capture uses an outer
 120-second cooperative budget in addition to command deadlines (an in-flight
 command may finish after the outer deadline). Uses the actual reported path
 for file retrieval, comparing the expected path case-insensitively.
+
+## Native memory experiment policy and capture commands
+
+Experimental commands, Windows symbol/allocator helper required:
+
+- `metrics-test original.xbe new-directory allocator.exe symbols.exe payload.xbtp sha256 --reviewed-experiment --reviewed-fx-context`
+- `capture-counter original.xbe directory symbols.exe local-ip console-path --reviewed-experiment`
+- `capture-metrics original.xbe directory symbols.exe local-ip console-path payload.xbtp sha256 --reviewed-experiment --reviewed-fx-context`
+
+The metrics payload must be the exact trusted XBTP record for
+`xbt_native_metrics_tick`. Review flags are explicit local acknowledgements,
+not a substitute for real context review. Capture reconstructs the request
+from the original and local symbol helper, requalifies receipts and live
+code, and never accepts arbitrary addresses or writes. The CLI uses the
+existing read-only XBDM transport; retail Companion is not yet supported.
+A coherent capture is not verified gameplay or FPS.
+
+The native memory policy exposes a bounded original-relative capacity ladder
+for explicitly observed writers and consumers with phase coverage and a
+nonzero reserve. Known working cuts are retained below failed bounds;
+pending and inconclusive trials prevent blind escalation. Scope is exact
+source, normalized relative member, hardware and configuration, plus the
+capacity writer and original value. Eight attempts per family are allowed.
+No patch bytes or new RAM claims are generated.
+
+Native memory comparison consumes local coherent CaptureProof objects,
+requires two distinct fresh runs per candidate per requested phase, matches
+scope and reported total pages and uses the lowest trial minimum minus
+the highest baseline minimum in each phase, then takes the worst phase.
+Negative results are retained. Run IDs and phase/freshness flags are supplied
+by the local caller and are not attestation. Lifetime minima cannot be
+relabelled as phase minima without fresh counters. The comparison library
+is not yet wired to automated session collection or retail Companion;
+it never authorizes physical reclamation, patching or HD qualification.

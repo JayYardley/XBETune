@@ -6,6 +6,7 @@
 #include "xbt/presentation.hpp"
 #include <chrono>
 #include <iostream>
+namespace xbt {std::optional<int> diagnostic_cli(const std::vector<std::filesystem::path>&); }
 namespace {
 using namespace xbt;
 void inspect(const Xbe& x){
@@ -27,6 +28,7 @@ void inspect(const Xbe& x){
 }
 int run(const std::vector<std::filesystem::path>& args){
     try{
+        if(auto status=diagnostic_cli(args))return *status;
         if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune Suite native foundation 0.1.0\n";return 0;}
         if(args.size()==4&&args[1]=="presentation"){
             auto x=Xbe::open(args[2]);auto scan=windows_symbol_scan(x,args[3]);auto r=discover_presentation(x,scan);
@@ -59,7 +61,7 @@ int run(const std::vector<std::filesystem::path>& args){
                      <<"\",\"structurally_verified\":true,\"guest_verified\":false}\n";return 0;
         }
         if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research")){
-            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n";return 2;
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
