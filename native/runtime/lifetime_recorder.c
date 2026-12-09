@@ -15,6 +15,61 @@ static word exchange(word *p,word n){return __atomic_exchange_n(p,n,__ATOMIC_ACQ
 static void fault(word *p,word n){(void)__atomic_fetch_or(p,n,__ATOMIC_RELAXED);}
 static word status(word *p){return __atomic_load_n(p,__ATOMIC_RELAXED);}
 #endif
+
+/* Separate mailbox gate, never take the recorder lock from a reader.
+ * Header: gate, requested generation, published generation, extent
+ * (words), reserved zero. The publication request is atomic; the body
+ * and extent are accessed only while holding the mailbox gate.
+ * Producer owns recorder lock, uses one mailbox try; a reader can only
+ * defer publication, not cause recorder lock contention by itself.
+ */
+static int mailbox_extent(word words){return words==1029u||words==13u||words==25u;}
+static int mailbox_header(word *m,word words){
+    return !m[4]&&(!m[3]||m[3]==words)&&status(m+2)<=status(m+1)&&
+        status(m+1)-status(m+2)<=1;
+}
+word xbt_probe_request(word *m,word words){
+    word generation=0,requested;
+    if(!m||!mailbox_extent(words)||exchange(m,1))return 0;
+    if(!mailbox_header(m,words))goto unlock;
+    requested=status(m+1);
+    if(requested!=status(m+2)||requested==0xffffffffu)goto unlock;
+    m[3]=words;
+    generation=requested+1;
+    (void)exchange(m+1,generation);
+unlock:
+    (void)exchange(m,0);return generation;
+}
+int xbt_probe_read(word *m,word words,word generation,word *out,word out_words){
+    word i;int ok=0;
+    if(!m||!out||!generation||!mailbox_extent(words)||out_words!=words-5u||exchange(m,1))return 0;
+    if(!mailbox_header(m,words)||m[3]!=words||status(m+2)!=generation||status(m+1)!=generation)goto unlock;
+    for(i=0;i<out_words;++i)out[i]=m[5+i];
+    ok=1;
+unlock:
+    (void)exchange(m,0);return ok;
+}
+static void publish_locked(word *state,word state_words,word *m,word words){
+    word requested,i;
+    if(!m||words!=state_words+5u||!mailbox_extent(words))return;
+    /* Cheap no-request fast path. All shared generation words are
+     * accessed atomically. No reader ever touches recorder memory. */
+    if(status(m+1)==status(m+2)||exchange(m,1))return;
+    if(!mailbox_header(m,words)||m[3]!=words)goto unlock;
+    requested=status(m+1);
+    if(requested==status(m+2))goto unlock;
+    /* State word zero is the producer-owned busy lock, not a recorded
+     * fault. Normalize it to zero in the immutable published copy.
+     * Word one can be set concurrently by a failed recorder writer;
+     * sample it atomically after copying the other protected words. */
+    m[5]=0;
+    for(i=2;i<state_words;++i)m[5+i]=state[i];
+    m[6]=status(state+1);
+    (void)exchange(m+2,requested);
+unlock:
+    (void)exchange(m,0);
+}
+
 /* Header words: lock, sticky fault, published count, reserved zero.
  * Each record: sequence (one-based), exact call VA, pointer, requested bytes.
  * Release events carry requested_bytes=0. A null allocation result is valid.
@@ -40,7 +95,7 @@ unlock:
  * 336 slots: pointer, requested bytes, family (1 pool, 2 contiguous).
  * No historic event retention, no mutation of original kernel parameters.
  */
-void xbt_lifetime_ledger(word *state,word ordinal,word pointer,word requested_bytes){
+static void xbt_lifetime_ledger_impl(word *state,word ordinal,word pointer,word requested_bytes,word *mailbox,word mailbox_words){
     word family,release,i,empty=336,found=336,*tot,*row;
     if(exchange(state,1)){fault(state+1,1);return;}
     if(status(state+1))goto unlock;
@@ -77,15 +132,19 @@ void xbt_lifetime_ledger(word *state,word ordinal,word pointer,word requested_by
     }
     ++state[2];
 unlock:
+    publish_locked(state,1024u,mailbox,mailbox_words);
     (void)exchange(state,0);
 }
+void xbt_lifetime_ledger(word *state,word ordinal,word pointer,word requested_bytes){xbt_lifetime_ledger_impl(state,ordinal,pointer,requested_bytes,(word*)0,0);}
+void xbt_lifetime_ledger_publish(word *state,word ordinal,word pointer,word requested_bytes,word *mailbox,word mailbox_words){xbt_lifetime_ledger_impl(state,ordinal,pointer,requested_bytes,mailbox,mailbox_words);}
+
 
 /* Arena high-water state: eight words, zero-initialized. Called after
  * original cursor store. No allocation, I/O, kernel calls or resets.
  * Caller provides reviewed pointer-valued root, new cursor and limit.
  * A relocated root or invalid range permanently invalidates this run.
  */
-void xbt_arena_highwater(word *state,word base,word cursor,word limit,word capacity){
+static void xbt_arena_highwater_impl(word *state,word base,word cursor,word limit,word capacity,word *mailbox,word mailbox_words){
     word used;
     if(exchange(state,1)){fault(state+1,1);return;}
     if(status(state+1))goto unlock;
@@ -100,15 +159,19 @@ void xbt_arena_highwater(word *state,word base,word cursor,word limit,word capac
     if(used>state[3])state[3]=used;
     ++state[2];
 unlock:
+    publish_locked(state,8u,mailbox,mailbox_words);
     (void)exchange(state,0);
 }
+void xbt_arena_highwater(word *state,word base,word cursor,word limit,word capacity){xbt_arena_highwater_impl(state,base,cursor,limit,capacity,(word*)0,0);}
+void xbt_arena_highwater_publish(word *state,word base,word cursor,word limit,word capacity,word *mailbox,word mailbox_words){xbt_arena_highwater_impl(state,base,cursor,limit,capacity,mailbox,mailbox_words);}
+
 
 /* One private 80-byte record per reviewed device call. Entry and return
  * recorded separately; lock never held across the original call. Same-site
  * recursion/concurrency invalidates attribution. Prefix pointer must be
  * readable for 52 bytes under the reviewed original ABI; no fault handler.
  */
-void xbt_device_record(word *state,word phase,const word *params,word result){
+static void xbt_device_record_impl(word *state,word phase,const word *params,word result,word *mailbox,word mailbox_words){
     word i;
     if(exchange(state,1)){fault(state+1,1);return;}
     if(status(state+1))goto unlock;
@@ -126,5 +189,9 @@ void xbt_device_record(word *state,word phase,const word *params,word result){
         ++state[3];
     }else fault(state+1,4);
 unlock:
+    publish_locked(state,20u,mailbox,mailbox_words);
     (void)exchange(state,0);
 }
+void xbt_device_record(word *state,word phase,const word *params,word result){xbt_device_record_impl(state,phase,params,result,(word*)0,0);}
+void xbt_device_record_publish(word *state,word phase,const word *params,word result,word *mailbox,word mailbox_words){xbt_device_record_impl(state,phase,params,result,mailbox,mailbox_words);}
+

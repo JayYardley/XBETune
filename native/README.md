@@ -754,3 +754,38 @@ JSON omits raw pointers and raw snapshots; the binary report itself
 contains private runtime pointers and must remain local, not shared
 or uploaded. No XBDM, XDK, new socket service, actual game-side logging,
 live capture or automatic GUI integration introduced in this batch.
+
+## Request-driven recorder publication
+
+Reader lock acquisition on the original recorder would cause false
+sticky contention faults if a game allocation arrived concurrently.
+Instead, three new experimental writer variants
+(xbt_lifetime_ledger_publish, xbt_arena_highwater_publish,
+xbt_device_record_publish) publish while already owning their original
+recorder lock into a separate caller-owned mailbox. The single reader
+requests a nonzero generation, and copies only an immutable matching
+publication under the mailbox gate. There is one pending request,
+one try-acquire per operation, no spinning, no allocation or I/O.
+The producer's no-request path is two atomic generation reads;
+a busy mailbox defers publication without setting recorder faults.
+The captured lock word is normalized to zero and the sticky fault word
+is sampled atomically. This is a writer-owned snapshot at a point in
+time, not proof of later fault-free execution or independent double
+sampling. A fault that occurs later may not be present in the report.
+Reader latency depends on subsequent recorder activity; no activity
+means no publication, not a freeze. No generation wrap or reset
+while live. All pointers, nonoverlap, extent, lifetime and ABI require
+review. Metrics has a different writer/lock protocol and is excluded.
+
+Mailbox storage (including 20-byte header): ledger 4116 bytes,
+arena 52 bytes each, device 100 bytes each. Maximum of one ledger,
+four arenas and sixteen device slots costs 5924 bytes, in addition to
+the original state and report buffers. Do not combine blindly into
+the 32 KiB workspace. Original recorder entry points remain available;
+new variants are compiled and tested as source, not installed by
+existing wrappers or registered in payload packaging yet. Host
+regressions cover no-request path, busy mailbox, immutable generation,
+fault reporting, saturation, correct device entry/return and a
+single-producer/single-reader threaded stress test. No Xbox timing,
+guest execution, atomic cross-recorder capture, XBR1 acquisition
+integration or file delivery claim.
