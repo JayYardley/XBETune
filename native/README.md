@@ -425,3 +425,23 @@ The library retains local records for future phase/lineage integration.
 No automatic deployment, full lifetime/phase collection or physical
 memory claim. The short recorder still overflows after 255 events and
 requires a future aggregate/streaming design. No hardware boot claim.
+
+## Reusable native allocation ledger
+
+`ledger-test original.xbe new-directory allocator.exe payload.xbtp sha256 --reviewed-abi`
+and `capture-ledger original.xbe directory local-ip console-path payload.xbtp sha256 --reviewed-abi`
+select the distinct xbt_lifetime_ledger payload. The installer reuses the
+existing 32 KiB workspace and all-site verification; the ledger's private
+4 KiB state has 336 reusable live slots. Its wrapper passes the exact
+import ordinal instead of the call address. Old recorder mode remains
+available and cannot be decoded or installed as ledger mode. Cumulative
+allocation, release, null-return and peak requested-byte counts are
+maintained separately for pool and contiguous allocations. The ledger
+does not retain historical events or per-site attribution. Contention,
+capacity/byte/counter overflow, unknown releases and duplicate pointers
+invalidate the run. Host decoding validates both full snapshots,
+all slots, sequence and aggregate arithmetic, then strips pointers from
+the returned report. Monotonic progress checking is available but cannot
+prove run freshness or exclude reboot. Guest concurrency ordering and
+coverage limitations remain; no physical free-page or internal arena
+occupancy claim. No automatic phase tracking or capacity edit.

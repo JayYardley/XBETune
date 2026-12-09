@@ -32,3 +32,50 @@ void xbt_lifetime_record(word *state,word site,word pointer,word requested_bytes
 unlock:
     (void)exchange(state,0);
 }
+
+/* Reusable ledger, same 4096-byte reservation, distinct payload ABI:
+ * second argument is exact imported ordinal, not original call VA.
+ * Header: lock, faults, sequence, reserved; pool and contiguous six-word
+ * totals (live count, live bytes, peak bytes, successes, failures, frees).
+ * 336 slots: pointer, requested bytes, family (1 pool, 2 contiguous).
+ * No historic event retention, no mutation of original kernel parameters.
+ */
+void xbt_lifetime_ledger(word *state,word ordinal,word pointer,word requested_bytes){
+    word family,release,i,empty=336,found=336,*tot,*row;
+    if(exchange(state,1)){fault(state+1,1);return;}
+    if(status(state+1))goto unlock;
+    if(ordinal==14||ordinal==15||ordinal==17)family=1;
+    else if(ordinal==165||ordinal==166||ordinal==171)family=2;
+    else{fault(state+1,4);goto unlock;}
+    release=(ordinal==17||ordinal==171);
+    tot=state+4+(family-1)*6;
+    if(state[3]||state[2]==0xffffffffu){fault(state+1,8);goto unlock;}
+    if((release&&(!pointer||requested_bytes))||(!release&&(!requested_bytes||requested_bytes>128u*1024u*1024u))){
+        fault(state+1,4);goto unlock;
+    }
+    if(!release&&!pointer){
+        if(tot[4]==0xffffffffu){fault(state+1,8);goto unlock;}
+        ++tot[4];++state[2];goto unlock;
+    }
+    for(i=0;i<336;++i){
+        row=state+16+i*3;
+        if(row[0]==pointer){found=i;break;}
+        if(!row[0]&&empty==336)empty=i;
+    }
+    if(release){
+        if(found==336){fault(state+1,16);goto unlock;}
+        row=state+16+found*3;
+        if(row[2]!=family){fault(state+1,16);goto unlock;}
+        if(!tot[0]||tot[1]<row[1]||tot[5]==0xffffffffu){fault(state+1,8);goto unlock;}
+        --tot[0];tot[1]-=row[1];++tot[5];row[0]=row[1]=row[2]=0;
+    }else{
+        if(found!=336){fault(state+1,32);goto unlock;}
+        if(empty==336){fault(state+1,2);goto unlock;}
+        if(tot[0]>=336||tot[1]>0xffffffffu-requested_bytes||tot[3]==0xffffffffu){fault(state+1,8);goto unlock;}
+        row=state+16+empty*3;row[0]=pointer;row[1]=requested_bytes;row[2]=family;
+        ++tot[0];tot[1]+=requested_bytes;if(tot[1]>tot[2])tot[2]=tot[1];++tot[3];
+    }
+    ++state[2];
+unlock:
+    (void)exchange(state,0);
+}

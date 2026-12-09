@@ -1,16 +1,18 @@
 #pragma once
-#include "xbt/lifetime_recorder.hpp"
+#include "xbt/lifetime_ledger.hpp"
 namespace xbt {
 struct LifetimeRequest {
     Sha256 source{},payload_hash{};
     Bytes payload_record;
     bool abi_reviewed=false;
+    bool ledger=false;
 };
 struct LifetimeInstall {
     Transaction transaction;
     Sha256 original{};
     std::uint32_t state_va{};
     std::vector<LifetimeWrapper> wrappers;
+    bool ledger=false;
 };
 // Requalify empty workspace, bind exact reviewed record and automatically
 // choose all supported discovered sites, or refuse the entire experiment.
@@ -20,6 +22,7 @@ struct LifetimeExport {
     Sha256 source{},candidate{};
     std::uint32_t state_va{};
     std::size_t hook_count{};
+    bool ledger=false;
 };
 LifetimeExport export_lifetime_recorder(const std::filesystem::path& original,const std::filesystem::path& new_directory,
     const LifetimeRequest&,const AllocationRunner&,const Limits& limits={},std::stop_token stop={});
@@ -28,6 +31,7 @@ LifetimeExport verify_lifetime_recorder(const std::filesystem::path& directory,c
 struct LifetimeCapture {
     LifetimeExport identity;
     RecorderSnapshot snapshot;
+    std::optional<LedgerSnapshot> ledger;
 };
 // Local XBDM only; full backing image hash and all changed live code
 // checked before/after two snapshots. No arbitrary memory address input.

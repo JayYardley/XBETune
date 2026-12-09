@@ -34,18 +34,19 @@ void enable_metrics(DiagnosticRequest& req,const std::filesystem::path& payload,
 // Explicitly reviewed local CLI; no arbitrary memory address or command input.
 std::optional<int> diagnostic_cli(const std::vector<std::filesystem::path>& a){
     if(a.size()<2)return {};
-    if(a[1]=="lifetime-test"||a[1]=="capture-lifetime"){
-        bool capture=a[1]=="capture-lifetime";
+    if(a[1]=="lifetime-test"||a[1]=="capture-lifetime"||a[1]=="ledger-test"||a[1]=="capture-ledger"){
+        bool capture=a[1]=="capture-lifetime"||a[1]=="capture-ledger";
+        bool ledger=a[1]=="ledger-test"||a[1]=="capture-ledger";
         if((!capture&&(a.size()!=8||a[7]!="--reviewed-abi"))||(capture&&(a.size()!=9||a[8]!="--reviewed-abi")))
             throw Error("Usage: lifetime-test original.xbe new-directory allocator.exe payload.xbtp sha256 --reviewed-abi; capture-lifetime original.xbe directory local-ip console-path payload.xbtp sha256 --reviewed-abi");
         auto x=Xbe::open(a[2]);auto payload=a[capture?6:5];
         if(std::filesystem::is_symlink(payload)||!std::filesystem::is_regular_file(payload)||std::filesystem::file_size(payload)>65536)
             throw Error("Missing trusted lifetime payload");
-        LifetimeRequest req{x.hash(),parse_digest(a[capture?7:6].string()),load(payload),true};
+        LifetimeRequest req{x.hash(),parse_digest(a[capture?7:6].string()),load(payload),true,ledger};
         if(capture){
             auto host=a[4].string();if(!local_ipv4(host))throw Error("Explicit local IPv4 required");
             auto m=Monitor::connect(host);auto proof=capture_lifetime_recorder(m,a[3],req,a[5].string());
-            std::cout<<lifetime_capture_json(proof)<<'\n';return proof.snapshot.usable?0:3;
+            std::cout<<lifetime_capture_json(proof)<<'\n';return (ledger?(proof.ledger&&proof.ledger->usable):proof.snapshot.usable)?0:3;
         }
         auto result=export_lifetime_recorder(a[2],a[3],req,windows_allocator(a[4]));
         std::cout<<"{\"candidate_sha256\":\""<<hex(result.candidate)<<"\",\"hook_count\":"<<result.hook_count<<",\"guest_verified\":false}\n";

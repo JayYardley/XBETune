@@ -10,7 +10,7 @@ entries=(xbt_load_enabled xbt_load_timing_hz xbt_load_enabled_and_memory
   xbt_load_standard_debug xbt_load_standard_debug_stream xbt_load_standard_debug_overlay
   xbt_load_standard_debug_metrics xbt_load_standard_debug_mode xbt_native_overlay
   xbt_native_overlay_selftest xbt_native_yuy2 xbt_native_live_tick xbt_native_metrics_tick
-  xbt_native_metrics_resolved_tick xbt_offline_event xbt_lifetime_record)
+  xbt_native_metrics_resolved_tick xbt_offline_event xbt_lifetime_record xbt_lifetime_ledger)
 gcc -m32 -ffreestanding -fno-stack-protector -fno-pic -fno-pie \
   -fno-asynchronous-unwind-tables -fno-unwind-tables -Os -ffunction-sections \
   -fdata-sections -Wall -Wextra -Werror -c "$source" -o "$work/reader.o"
@@ -21,7 +21,7 @@ gcc -m32 -ffreestanding -fno-stack-protector -fno-pic -fno-pie \
   -mincoming-stack-boundary=2 -Wall -Wextra -Werror -c "$recorder" -o "$work/recorder.o"
 for entry in "${entries[@]}"; do
   input="$source"; object="$work/reader.o"
-  if [[ "$entry" == xbt_lifetime_record ]]; then input="$recorder"; object="$work/recorder.o"; fi
+  if [[ "$entry" == xbt_lifetime_record || "$entry" == xbt_lifetime_ledger ]]; then input="$recorder"; object="$work/recorder.o"; fi
   for base in 40000 123400 20a00000; do
     printf 'ENTRY(%s)\nSECTIONS { . = 0x%s; .text : { *(.text*) } .rodata : { *(.rodata*) } /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }\n' \
       "$entry" "$base" > "$work/reader.ld"
@@ -36,4 +36,4 @@ for entry in "${entries[@]}"; do
   done
 done
 (cd "$out" && sha256sum -- *.xbtp > SHA256SUMS.txt)
-echo "Verified all 16 i386 payload records against two independent links each."
+echo "Verified all 17 i386 payload records against two independent links each."

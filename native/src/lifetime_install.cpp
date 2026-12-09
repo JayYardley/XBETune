@@ -14,7 +14,7 @@ bool zero(View a){return std::all_of(a.begin(),a.end(),[](auto n){return n==0;})
 constexpr std::size_t journal_cap=34u*1024u*1024u;
 Payload trusted(const LifetimeRequest& r){
     require(r.abi_reviewed&&r.payload_record.size()<=65536&&sha256(r.payload_record)==r.payload_hash,"Reviewed lifetime payload identity required");
-    auto p=decode_payload(r.payload_record);require(p.entry_name=="xbt_lifetime_record","Wrong lifetime payload ABI");return p;
+    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.ledger?"xbt_lifetime_ledger":"xbt_lifetime_record"),"Wrong lifetime payload ABI");return p;
 }
 std::vector<Component> parts(const Payload& p){
     return {{"lifetime-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
@@ -49,14 +49,14 @@ void write(const fs::path& p,View b){
     f.close();require(bool(f),"Lifetime artifact close failed");
 }
 Bytes manifest(const LifetimeInstall& r){
-    Bytes b{'X','B','T','L','I','F','E',1};
+    Bytes b{'X','B','T','L','I','F','E',static_cast<std::uint8_t>(r.ledger?2:1)};
     for(auto& h:{r.original,r.transaction.source,r.transaction.candidate})b.insert(b.end(),h.begin(),h.end());
     auto put=[&](std::uint32_t n){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(n>>(8*i)));};
     put(r.state_va);put(static_cast<std::uint32_t>(r.wrappers.size()));
     for(auto& w:r.wrappers){put(w.call_va);put(w.slot);put(w.wrapper_va);}
     return b;
 }
-LifetimeExport identity(const LifetimeInstall& r){return {r.original,r.transaction.candidate,r.state_va,r.wrappers.size()};}
+LifetimeExport identity(const LifetimeInstall& r){return {r.original,r.transaction.candidate,r.state_va,r.wrappers.size(),r.ledger};}
 LifetimeInstall rebuild(const fs::path& dir,const LifetimeRequest& req,const Limits& limits,std::stop_token stop){
     require(!fs::is_symlink(dir)&&fs::is_directory(dir),"Invalid lifetime directory");
     auto m=read(dir/"lifetime.xbtl",512);
@@ -78,7 +78,7 @@ LifetimeInstall install_lifetime_recorder(const Xbe& x,View receipt,const Lifeti
     auto& wrappers=component(r,"lifetime-wrappers",Role::code,24*128);
     auto& state=component(r,"lifetime-state",Role::data,lifetime_recorder_bytes);
     auto relocated=relocate_payload(p,payload.va);
-    auto ws=build_lifetime_wrappers(original,wrappers.va,state.va,relocated.entry,req.abi_reviewed,limits,stop);
+    auto ws=build_lifetime_wrappers(original,wrappers.va,state.va,relocated.entry,req.abi_reviewed,limits,stop,req.ledger);
     literals(original,r,ws,stop);
     auto reserved=x.read(state.va,lifetime_recorder_bytes);require(reserved&&zero(*reserved),"Lifetime state not empty");
     std::vector<Recipe> rows;
@@ -115,7 +115,7 @@ LifetimeInstall install_lifetime_recorder(const Xbe& x,View receipt,const Lifeti
         require(a&&b&&eq(*a,w.code)&&eq(*b,w.redirect)&&after.instruction(w.wrapper_va),"Installed lifetime code differs");
     }
     require(eq(restore(y.bytes(),tx),x.bytes()),"Lifetime rollback differs");check(stop);
-    return {std::move(tx),original.hash(),state.va,std::move(ws)};
+    return {std::move(tx),original.hash(),state.va,std::move(ws),req.ledger};
 }
 LifetimeExport export_lifetime_recorder(const fs::path& path,const fs::path& dir,const LifetimeRequest& req,
     const AllocationRunner& runner,const Limits& limits,std::stop_token stop){
@@ -157,12 +157,18 @@ LifetimeCapture capture_lifetime_recorder(Monitor& monitor,const fs::path& dir,c
     budget();require(monitor.running_hash(running,candidate.bytes().size())==candidate.hash(),"Running lifetime disk identity differs");
     signatures();auto first=memory(r.state_va,lifetime_recorder_bytes),second=memory(r.state_va,lifetime_recorder_bytes);signatures();
     budget();require(monitor.running_hash(running,candidate.bytes().size())==candidate.hash(),"Lifetime disk identity changed");signatures();
+    if(req.ledger)return {identity(r),{},decode_lifetime_ledger(first,second)};
     auto snapshot=decode_lifetime_recorder(first,second);
     if(snapshot.usable)for(auto& c:snapshot.calls)
         require(std::any_of(r.wrappers.begin(),r.wrappers.end(),[&](auto& w){return w.call_va==c.call_va;}),"Unknown live recorder site");
-    return {identity(r),std::move(snapshot)};
+    return {identity(r),std::move(snapshot),{}};
 }
 std::string lifetime_capture_json(const LifetimeCapture& c){
+    if(c.identity.ledger){
+        require(c.ledger.has_value(),"Missing ledger capture");
+        return "{\"source_sha256\":\""+hex(c.identity.source)+"\",\"candidate_sha256\":\""+hex(c.identity.candidate)+
+            "\",\"hook_count\":"+std::to_string(c.identity.hook_count)+",\"ledger\":"+ledger_json(*c.ledger)+",\"guest_verified\":false}";
+    }
     std::ostringstream o;o<<"{\"schema\":\"xbetune-native-lifetime-capture-v1\",\"source_sha256\":\""<<hex(c.identity.source)
         <<"\",\"candidate_sha256\":\""<<hex(c.identity.candidate)<<"\",\"hook_count\":"<<c.identity.hook_count
         <<",\"coherent\":"<<(c.snapshot.coherent?"true":"false")<<",\"usable\":"<<(c.snapshot.usable?"true":"false")

@@ -258,6 +258,13 @@ void lifetime_install(){
     auto changed=std::make_unique<Guest>(candidate,result.state_va);changed->change_code=true;Monitor bad(std::move(changed));
     rejects([&]{capture_lifetime_recorder(bad,out,req,"E:\\Games\\Test\\default.xbe");});
     fs::remove(out/"complete.sha256");rejects([&]{verify_lifetime_recorder(out,req);});
+    p.entry_name="xbt_lifetime_ledger";auto ledger=req;ledger.ledger=true;ledger.payload_record=encode_payload(p);ledger.payload_hash=sha256(ledger.payload_record);
+    auto ledger_dir=t.path/"ledger";auto le=export_lifetime_recorder(input,ledger_dir,ledger,mock);
+    require(le.ledger&&le.hook_count==2&&le.candidate!=result.candidate,"ledger installation");
+    auto lg=std::make_unique<Guest>(load(ledger_dir/"default.xbe"),le.state_va);Monitor lm(std::move(lg));
+    auto lp=capture_lifetime_recorder(lm,ledger_dir,ledger,"E:\\Games\\Test\\default.xbe");
+    require(lp.ledger&&lp.ledger->usable&&lp.ledger->sequence==0,"ledger capture");
+    auto wrong_mode=ledger;wrong_mode.ledger=false;rejects([&]{verify_lifetime_recorder(ledger_dir,wrong_mode);});
     auto missing=b;put(missing,0x2004,0x8000007d);Xbe incomplete(missing);wrong=req;wrong.source=incomplete.hash();
     write(t.path/"missing.xbe",missing);rejects([&]{export_lifetime_recorder(t.path/"missing.xbe",t.path/"blocked",wrong,mock);});
 }
