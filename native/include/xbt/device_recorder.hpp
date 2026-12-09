@@ -18,6 +18,7 @@ struct DeviceRecordRequest {
     Bytes payload_record;
     bool abi_reviewed=false,integer_context_reviewed=false,prefix_read_reviewed=false;
     bool mailbox=false;
+    bool retained=false; // completed device publication without a prior request
 };
 struct DeviceHook {
     std::uint32_t call_va{},target{},wrapper_va{},state_va{},argc{},parameter_index{};

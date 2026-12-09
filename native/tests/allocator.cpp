@@ -717,9 +717,14 @@ void combined_install(){
     Xbe gx(gb);auto gpath=t.path/"graphics-original.xbe";write(gpath,gb);
     auto gr=reusable;gr.scope.source=gx.hash();gr.ledger.reset();gr.arena.reset();
     gr.device->symbols.source=gx.hash();
+    auto retained=payload("xbt_device_record_retained");gr.device->retained=true;gr.device->payload_record=retained;gr.device->payload_hash=sha256(retained);
     gr.metrics=DiagnosticRequest{gx.hash(),{metrics_site},0x11500,"metrics-wrapper","metrics-state","metrics-payload",DiagnosticMode::metrics,true,true,mp,sha256(mp),true};
     auto gbase=t.path/"graphics-base",gtrial=t.path/"graphics-trial";
     auto ge=export_combined_probes(gpath,gbase,gr,mock);
+    Xbe retained_image(load(gbase/"default.xbe"));auto retained_cfg=retained_image.read(ge.driver->config_va,500);
+    require(ge.locations.size()==2&&ge.locations[1].retained&&ge.locations[1].mailbox_words==25&&
+        retained_cfg&&u32(*retained_cfg,112)==0x80000019u,"retained device descriptor");
+    auto wrong_mode=gr;wrong_mode.device->retained=false;rejects([&]{verify_combined_probes(gbase,wrong_mode);});
     DisplayReductionReview review;review.scope=gr.scope;review.symbols=gr.device->symbols;
     review.reduction=DisplayReduction::color16;
     review.lifecycle_reviewed=review.consumers_reviewed=review.layout_reviewed=review.color_alpha_dither_reviewed=true;

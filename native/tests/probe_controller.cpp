@@ -58,6 +58,41 @@ void suite(){
     auto duplicates=probes;duplicates[2].mailbox=duplicates[1].mailbox;xbt_probe_controller d{};
     check(!xbt_controller_init(&d,duplicates.data(),3,contract.experiment.data(),contract.run_id.data()),"aliased mailbox");
     c.sequence=0xffffffffu;check(!begin(8),"sequence exhausted");
+    // Startup completion precedes all driver requests.
+    std::array<unsigned,20> retained_state{};
+    std::array<unsigned,25> retained_mailbox{};
+    std::array<ProbeSpec,1> device_spec{{{ProbeKind::device,0x11050,0}}};
+    auto retained_contract=make_probe_contract(x,y,Bytes{'i'},Bytes{'h'},"nested/default.xbe",sha256(Bytes{'d'}),sha256(Bytes{'s'}),device_spec);
+    xbt_controller_probe retained_probe{4,0x11050,0,XBT_MAILBOX_RETAINED_DEVICE,retained_mailbox.data()};
+    xbt_probe_controller rc{};
+    check(xbt_controller_init(&rc,&retained_probe,1,retained_contract.experiment.data(),retained_contract.run_id.data()),"retained controller init");
+    auto start=[&]{return xbt_controller_begin(&rc,1,4,out.data(),static_cast<unsigned>(out.size()));};
+    auto read_report=[&]{return decode_probe_report(View(reinterpret_cast<const std::uint8_t*>(out.data()),rc.output_words*4),retained_contract);};
+    auto event=[&](unsigned phase,const unsigned* params,unsigned result){xbt_device_record_retained(retained_state.data(),phase,params,result,retained_mailbox.data(),25);};
+    event(0,pp.data(),0);
+    check(start()&&xbt_controller_tick(&rc,0)==1,"pending retained call not completion");
+    event(1,nullptr,0);
+    check(xbt_controller_tick(&rc,0)==2,"completed startup cached");
+    auto good=read_report();check(good.observations[0].generation==2&&std::get<DeviceSnapshot>(good.observations[0].value).completed==1,"retained completed request");
+    check(start(),"next cycle");for(unsigned i=0;i<4;++i)xbt_controller_tick(&rc,0);
+    check(read_report().observations[0].acquisition==ProbeAcquisition::unavailable,"old retained generation not fresh");
+    event(0,pp.data(),0);event(1,nullptr,0x8007000e);event(0,pp.data(),0);event(1,nullptr,0);
+    check(start()&&xbt_controller_tick(&rc,0)==2,"first failure retained");
+    auto failure=read_report();check(std::get<DeviceSnapshot>(failure.observations[0].value).result==0x8007000e,"later success cannot hide failure");
+    // Delayed collector sees completed call without any earlier tick.
+    retained_state.fill(0);retained_mailbox.fill(0);rc={};
+    event(0,pp.data(),0);event(1,nullptr,0);
+    check(xbt_controller_init(&rc,&retained_probe,1,retained_contract.experiment.data(),retained_contract.run_id.data())&&start()&&xbt_controller_tick(&rc,0)==2,"late startup read");
+    check(read_report().observations[0].generation==2,"pre-collector publication");
+    auto changed=pp;changed[2]=5;event(0,changed.data(),0);
+    check(start()&&xbt_controller_tick(&rc,0)==2&&!std::get<DeviceSnapshot>(read_report().observations[0].value).usable,"changed request fault");
+    retained_state.fill(0);retained_mailbox.fill(0);rc={};
+    event(0,pp.data(),0);retained_mailbox[0]=1;event(1,nullptr,0);retained_mailbox[0]=0;
+    check(retained_mailbox[4]&&xbt_controller_init(&rc,&retained_probe,1,retained_contract.experiment.data(),retained_contract.run_id.data())&&start(),"lost publication setup");
+    for(unsigned i=0;i<4;++i)xbt_controller_tick(&rc,0);
+    check(read_report().observations[0].acquisition==ProbeAcquisition::unavailable,"lost publication unavailable");
+    auto invalid=retained_probe;invalid.kind=3;invalid.capacity=32*MiB;rc={};
+    check(!xbt_controller_init(&rc,&invalid,1,retained_contract.experiment.data(),retained_contract.run_id.data()),"retained flag only for devices");
 }
 }
 int main(){try{suite();std::cout<<"native mailbox report controller passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

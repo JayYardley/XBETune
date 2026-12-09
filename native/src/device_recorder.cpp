@@ -13,7 +13,8 @@ constexpr std::uint32_t max_hooks=16,wrapper_bytes=128;
 Payload trusted(const DeviceRecordRequest& r){
     require(r.abi_reviewed&&r.integer_context_reviewed&&r.prefix_read_reviewed&&
         r.payload_record.size()<=65536&&sha256(r.payload_record)==r.payload_hash,"Reviewed device recorder required");
-    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.mailbox?"xbt_device_record_publish":"xbt_device_record"),"Wrong device payload");return p;
+    require(!r.retained||r.mailbox,"Retained device mode requires mailbox");
+    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.retained?"xbt_device_record_retained":r.mailbox?"xbt_device_record_publish":"xbt_device_record"),"Wrong device payload");return p;
 }
 const LocatedComponent& component(const WorkspaceReceipt& r,const char* name,Role role,std::size_t bytes){
     auto i=std::find_if(r.components.begin(),r.components.end(),[&](auto& c){return c.placement.part.name==name;});

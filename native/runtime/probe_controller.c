@@ -2,6 +2,8 @@
 #include "probe_mailbox.h"
 typedef unsigned int word;
 typedef char word_is_32[sizeof(word)==4?1:-1];
+static word extent(const xbt_controller_probe *p){return p->words&0x7fffffffu;}
+static int retained(const xbt_controller_probe *p){return p->kind==4&&p->words==XBT_MAILBOX_RETAINED_DEVICE;}
 static int nonzero(const unsigned char *p){word i;unsigned char n=0;for(i=0;i<32;++i)n|=p[i];return n!=0;}
 static void copy(unsigned char *d,const unsigned char *s,word n){word i;for(i=0;i<n;++i)d[i]=s[i];}
 static word crc(const unsigned char *p,word n){
@@ -20,7 +22,7 @@ int xbt_controller_init(xbt_probe_controller *c,const xbt_controller_probe *p,wo
         else if(k==3){extent=13;limit=4;}
         else if(k==4){extent=25;limit=16;}
         else return 0;
-        if(!p[i].mailbox||p[i].words!=extent||++counts[k]>limit||
+        if(!p[i].mailbox||(p[i].words!=extent&&!retained(p+i))||++counts[k]>limit||
             (k<=2?p[i].site!=0:p[i].site==0)||k<pk||(k==pk&&p[i].site<=ps))return 0;
         if(k==3){if(!p[i].capacity||(p[i].capacity&4095)||p[i].capacity>128u*1024u*1024u)return 0;}
         else if(p[i].capacity)return 0;
@@ -31,7 +33,7 @@ int xbt_controller_init(xbt_probe_controller *c,const xbt_controller_probe *p,wo
     at=22;
     for(i=0;i<n;++i){
         c->probes[i]=p[i];c->pending[i]=0;c->current[i]=0;c->offset[i]=at;
-        at+=6+p[i].words-5;
+        at+=6+(p[i].words&0x7fffffffu)-5;
     }
     copy(c->experiment,experiment,32);copy(c->run,run,32);
     c->count=n;c->output_words=at+1;return 1;
@@ -48,7 +50,7 @@ int xbt_controller_begin(xbt_probe_controller *c,word enabled,word ticks,word *o
     for(i=0;i<c->count;++i){
         const xbt_controller_probe *p=c->probes+i;word *r=out+c->offset[i];
         c->current[i]=0; /* old pending generation deliberately retained */
-        r[0]=p->kind;r[1]=p->site;r[2]=(p->words-5)*4;r[3]=p->capacity;
+        r[0]=p->kind;r[1]=p->site;r[2]=(extent(p)-5)*4;r[3]=p->capacity;
     }
     c->active=1;return 1;
 }
@@ -58,7 +60,7 @@ static word complete(xbt_probe_controller *c){
         word *r=c->output+c->offset[i];
         if(!r[4]){
             /* An outstanding request is not a publication. No stale bytes. */
-            r[5]=0;for(j=0;j<c->probes[i].words-5;++j)r[6+j]=0;
+            r[5]=0;for(j=0;j<extent(c->probes+i)-5;++j)r[6+j]=0;
         }
     }
     c->output[c->output_words-1]=crc((const unsigned char *)c->output,(c->output_words-1)*4);
@@ -70,12 +72,15 @@ word xbt_controller_tick(xbt_probe_controller *c,word finish){
     if(finish)return complete(c);
     i=c->cursor;p=c->probes+i;r=c->output+c->offset[i];
     if(!r[4]){
-        if(!c->pending[i]){
+        if(retained(p)){
+            word g=xbt_probe_read_retained_device(p->mailbox,c->pending[i],r+6);
+            if(g){r[4]=1;r[5]=g;c->pending[i]=g;}
+        }else if(!c->pending[i]){
             c->pending[i]=xbt_probe_request(p->mailbox,p->words);
             c->current[i]=c->pending[i];
-        }else if(xbt_probe_read(p->mailbox,p->words,c->pending[i],r+6,p->words-5)){
+        }else if(xbt_probe_read(p->mailbox,p->words,c->pending[i],r+6,extent(p)-5)){
             if(c->pending[i]==c->current[i]){r[4]=1;r[5]=c->pending[i];}
-            else for(j=0;j<p->words-5;++j)r[6+j]=0; /* discard old generation */
+            else for(j=0;j<extent(p)-5;++j)r[6+j]=0; /* discard old generation */
             c->pending[i]=0;
         }
     }

@@ -120,7 +120,7 @@ ProbeCapacityComparison compare_capacity_probe_sessions(const std::filesystem::p
     }
     if(baseline.device){
         auto& a=*baseline.device;auto& b=*trial.device;
-        require(a.payload_hash==b.payload_hash&&a.symbols.helper==b.symbols.helper&&a.symbols.symbols.size()==b.symbols.symbols.size(),"Device scan differs");
+        require(a.retained==b.retained&&a.payload_hash==b.payload_hash&&a.symbols.helper==b.symbols.helper&&a.symbols.symbols.size()==b.symbols.symbols.size(),"Device scan differs");
         for(std::size_t i=0;i<a.symbols.symbols.size();++i){
             auto& x=a.symbols.symbols[i];auto& y=b.symbols.symbols[i];
             require(x.va==y.va&&x.build==y.build&&x.library==y.library&&x.name==y.name,"Device symbol differs");

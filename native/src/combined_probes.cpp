@@ -112,7 +112,7 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     }
     Bytes cfg;for(auto v:{(d.enabled||d.ini_controlled)?1u:0u,d.stride,d.ticks|(d.delay_calls<<16),static_cast<std::uint32_t>(locations.size())})word(cfg,v);
     cfg.insert(cfg.end(),d.experiment.begin(),d.experiment.end());cfg.insert(cfg.end(),d.run_id.begin(),d.run_id.end());
-    for(auto& loc:locations)for(auto v:{static_cast<std::uint32_t>(loc.spec.kind),loc.spec.site,loc.spec.capacity,loc.mailbox_words,loc.mailbox_va})word(cfg,v);
+    for(auto& loc:locations)for(auto v:{static_cast<std::uint32_t>(loc.spec.kind),loc.spec.site,loc.spec.capacity,loc.mailbox_words|(loc.retained?0x80000000u:0u),loc.mailbox_va})word(cfg,v);
     require(cfg.size()<=500,"Driver descriptor extent exceeds ABI");cfg.resize(512);if(d.ini_controlled)cfg.insert(cfg.end(),blob.begin(),blob.end());else cfg.resize(500);
     // Integer-only reviewed payload. Preserve registers, flags, direction
     // flag and original return/argument frame by tail-jumping original.
@@ -178,6 +178,7 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         if(d.file_delivery)word(b,l.delivery_va);
         if(d.ini_controlled){auto hash=sha256(probe_logging_descriptor(req.scope,d.ini_name));b.insert(b.end(),hash.begin(),hash.end());}
     }
+    if(req.device&&req.device->retained)b.insert(b.end(),{'R','E','T',1});
     if(req.driver&&req.driver->delay_calls){b.insert(b.end(),{'D','L','Y',1});word(b,req.driver->delay_calls);}
     if(req.metrics){
         auto& m=*req.metrics;b.insert(b.end(),{'M','E','T',1});
@@ -338,7 +339,7 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
     }
     if(req.device){
         auto v=install_device_recorder(x,receipt,*req.device,limits,stop);
-        for(auto& h:v.hooks)out.locations.push_back({{ProbeKind::device,h.call_va,0},h.state_va,h.mailbox_va,25});
+        for(auto& h:v.hooks)out.locations.push_back({{ProbeKind::device,h.call_va,0},h.state_va,h.mailbox_va,25,req.device->retained});
         out.hook_count+=v.hooks.size();add(std::move(v.transaction));
     }
     require(!out.locations.empty()&&out.locations.size()<=19,"Invalid combined location count");

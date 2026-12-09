@@ -210,3 +210,61 @@ unlock:
 void xbt_device_record(word *state,word phase,const word *params,word result){xbt_device_record_impl(state,phase,params,result,(word*)0,0);}
 void xbt_device_record_publish(word *state,word phase,const word *params,word result,word *mailbox,word mailbox_words){xbt_device_record_impl(state,phase,params,result,mailbox,mailbox_words);}
 
+
+/* Retained mode has a distinct extent tag and publication sequence.
+ * Header words: gate, generation, duplicate generation, tagged extent,
+ * sticky lost-publication flag. No consumer requests or recorder lock
+ * acquisition. The publisher refuses to silently lose an update. */
+#define RETAINED_DEVICE_TAG 0x80000019u
+static void retain_device_locked(word *s,word *m){
+    word i,g;
+    if(exchange(m,1)){fault(m+4,1);return;}
+    if(status(m+4))goto done;
+    if((m[3]&&m[3]!=RETAINED_DEVICE_TAG)||m[1]!=m[2]||m[1]==0xffffffffu){
+        fault(m+4,2);goto done;
+    }
+    g=m[1]+1;m[3]=RETAINED_DEVICE_TAG;
+    m[5]=0;
+    for(i=2;i<20;++i)m[5+i]=s[i];
+    m[6]=status(s+1);
+    m[1]=g;m[2]=g;
+done:
+    (void)exchange(m,0);
+}
+void xbt_device_record_retained(word *s,word phase,const word *params,word result,word *m,word words){
+    word i;
+    if(!s||!m||words!=25)return;
+    if(exchange(s,1)){fault(s+1,1);fault(m+4,1);return;}
+    if(status(s+1))goto publish;
+    /* Keep the first failing completed call permanently visible. A
+     * later success must not erase evidence of earlier failure. */
+    if(s[3]&&s[2]==s[3]&&(s[4]&0x80000000u))goto done;
+    if(s[18]||s[19]){fault(s+1,4);goto publish;}
+    if(phase==0){
+        if(s[2]!=s[3]||s[2]==0xffffffffu||!params||result){fault(s+1,2);goto publish;}
+        /* A changed request at this site is not a constant-parameter
+         * experiment. Preserve a sticky fault rather than hiding it. */
+        if(s[3])for(i=0;i<13;++i)if(s[5+i]!=params[i]){fault(s+1,16);goto publish;}
+        for(i=0;i<13;++i)s[5+i]=params[i];
+        s[4]=0;++s[2];
+    }else if(phase==1){
+        if(params||!s[2]||s[3]!=s[2]-1){fault(s+1,2);goto publish;}
+        s[4]=result;++s[3];
+    }else fault(s+1,4);
+publish:
+    retain_device_locked(s,m);
+done:
+    (void)exchange(s,0);
+}
+word xbt_probe_read_retained_device(word *m,word after,word *out){
+    word i,g=0;
+    if(!m||!out||exchange(m,1))return 0;
+    if(status(m+4)||m[3]!=RETAINED_DEVICE_TAG||m[1]!=m[2]||m[1]<=after)goto done;
+    /* Wait for completion rather than ending a report on an entry
+     * publication. Faulted records are still useful evidence. */
+    if(!m[6]&&(!m[8]||m[7]!=m[8]))goto done;
+    for(i=0;i<20;++i)out[i]=m[5+i];
+    if(!status(m+4))g=m[1];
+done:
+    (void)exchange(m,0);return g;
+}

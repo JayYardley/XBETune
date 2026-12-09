@@ -35,6 +35,7 @@ struct CombinedProbeRequest {
 struct ProbeLocation {
     ProbeSpec spec;
     std::uint32_t state_va{},mailbox_va{},mailbox_words{};
+    bool retained=false;
     bool operator==(const ProbeLocation&)const=default;
 };
 struct CombinedProbeInstall {

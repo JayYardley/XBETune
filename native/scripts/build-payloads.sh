@@ -10,7 +10,7 @@ entries=(xbt_load_enabled xbt_load_timing_hz xbt_load_enabled_and_memory
   xbt_load_standard_debug xbt_load_standard_debug_stream xbt_load_standard_debug_overlay
   xbt_load_standard_debug_metrics xbt_load_standard_debug_mode xbt_native_overlay
   xbt_native_overlay_selftest xbt_native_yuy2 xbt_native_live_tick xbt_native_metrics_tick
-  xbt_native_metrics_resolved_tick xbt_offline_event xbt_lifetime_record xbt_lifetime_ledger xbt_arena_highwater xbt_device_record xbt_lifetime_ledger_publish xbt_arena_highwater_publish xbt_device_record_publish xbt_probe_request xbt_probe_read xbt_probe_drive xbt_probe_drive_file xbt_probe_drive_ini xbt_probe_drive_run xbt_metrics_tick_publish)
+  xbt_native_metrics_resolved_tick xbt_offline_event xbt_lifetime_record xbt_lifetime_ledger xbt_arena_highwater xbt_device_record xbt_lifetime_ledger_publish xbt_arena_highwater_publish xbt_device_record_publish xbt_probe_request xbt_probe_read xbt_probe_drive xbt_probe_drive_file xbt_probe_drive_ini xbt_probe_drive_run xbt_metrics_tick_publish xbt_device_record_retained)
 gcc -m32 -ffreestanding -fno-stack-protector -fno-pic -fno-pie \
   -fno-asynchronous-unwind-tables -fno-unwind-tables -Os -ffunction-sections \
   -fdata-sections -Wall -Wextra -Werror -c "$source" -o "$work/reader.o"
@@ -68,7 +68,7 @@ if [[ -n "$(nm -u "$work/metrics-linked.o")" ]]; then echo "Unexpected metrics i
 cat "$metrics" "$(dirname "$recorder")/probe_metrics.h" "$(dirname "$recorder")/probe_mailbox.h" "$recorder" > "$work/metrics-source"
 for entry in "${entries[@]}"; do
   input="$source"; object="$work/reader.o"
-  if [[ "$entry" == xbt_lifetime_record || "$entry" == xbt_lifetime_ledger || "$entry" == xbt_arena_highwater || "$entry" == xbt_device_record || "$entry" == *_publish || "$entry" == xbt_probe_request || "$entry" == xbt_probe_read ]]; then input="$recorder"; object="$work/recorder.o"; fi
+  if [[ "$entry" == xbt_lifetime_record || "$entry" == xbt_lifetime_ledger || "$entry" == xbt_arena_highwater || "$entry" == xbt_device_record || "$entry" == xbt_device_record_retained || "$entry" == *_publish || "$entry" == xbt_probe_request || "$entry" == xbt_probe_read ]]; then input="$recorder"; object="$work/recorder.o"; fi
   if [[ "$entry" == xbt_probe_drive ]]; then input="$work/driver-source"; object="$work/driver-linked.o"; fi
   if [[ "$entry" == xbt_probe_drive_file ]]; then input="$work/delivery-source"; object="$work/delivery-linked.o"; fi
   if [[ "$entry" == xbt_probe_drive_ini || "$entry" == xbt_probe_drive_run ]]; then input="$work/probe-ini-source"; object="$work/probe-ini-linked.o"; fi
@@ -87,4 +87,4 @@ for entry in "${entries[@]}"; do
   done
 done
 (cd "$out" && sha256sum -- *.xbtp > SHA256SUMS.txt)
-echo "Verified all 29 i386 payload records against two independent links each."
+echo "Verified all 30 i386 payload records against two independent links each."

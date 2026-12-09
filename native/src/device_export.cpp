@@ -34,7 +34,7 @@ Sha256 scan_identity(const SymbolScan& scan){
     return sha256(b);
 }
 Bytes manifest(const DeviceRecordInstall& r,const DeviceRecordRequest& req,View receipt,View journal){
-    Bytes b{'X','B','T','D','E','V','R',static_cast<std::uint8_t>(req.mailbox?2:1)};
+    Bytes b{'X','B','T','D','E','V','R',static_cast<std::uint8_t>(req.retained?3:req.mailbox?2:1)};
     for(auto& hash:{r.original,r.transaction.source,r.transaction.candidate,req.payload_hash,
         scan_identity(req.symbols),sha256(receipt),sha256(journal)})b.insert(b.end(),hash.begin(),hash.end());
     word(b,r.payload_entry);word(b,static_cast<std::uint32_t>(r.hooks.size()));

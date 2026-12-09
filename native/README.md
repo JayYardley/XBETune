@@ -1416,3 +1416,39 @@ reconstruction, four independently archived reports, missing review,
 parameter mismatch and damaged seal. Actual Xbox execution, automatic
 review discovery, retained-candidate orchestration and continuous
 device lifecycle reporting remain outstanding.
+
+## Retained device publications (experimental)
+
+Optional DeviceRecordRequest.retained requires mailbox mode and a new
+xbt_device_record_retained payload. Same 80-byte recorder, 100-byte
+mailbox, wrapper ABI and workspace reservation. The writer publishes
+on entry and completion regardless of whether the collector has
+started. A tagged extent (0x80000019 in the existing driver descriptor)
+selects retained reads instead of requests. Controller only accepts
+completed or faulted records newer than the last collected generation.
+Initial pending calls are not reported as completed. One-shot reports
+can now retrieve startup-only calls after a collection delay. New
+driver payloads understand the tag; older ones reject it. Ordinary
+request-mode payloads and untagged manifests remain compatible.
+Device export manifest v3 and combined RET extension bind the mode.
+
+Retained snapshots are not a complete event history. Preserve first
+failing completed result even if subsequent calls succeed; changed
+parameters at a previously completed site produce a sticky fault.
+Recorder contention or missed cache publication marks the retained
+mailbox unavailable rather than silently reusing uncertain bytes.
+The collector takes only the cache gate, never the recorder lock,
+and copies a bounded 20-word publication. No additional data storage,
+allocation or I/O; new payload code and alignment still count toward
+workspace capacity. Writer generation is event-based, not a requested
+generation or wall-clock timestamp. A report cannot observe events
+after its collection. No proof of GPU retirement, effective state,
+phase coverage or actual runtime identity. Reset sites never executed
+remain unavailable, and strict graphics retention may still refuse
+them. No new device hooks are discovered automatically.
+
+Tests cover pending versus completed startup, late collector, no
+reused generation, sticky failed result, changed request, lost
+publication, invalid tag, retained descriptor and matched graphics
+package reconstruction. Native payload inventory now 30. Real
+compiled payload installation and hardware execution remain unverified.
