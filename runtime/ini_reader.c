@@ -23,57 +23,64 @@ static u32 length(const char *s,u32 max) {
 }
 static int space(char c) { return c==' ' || c=='\t' || c=='\r'; }
 
+/* Shared strict line parser. The four caller-owned words are seen
+ * section count, active section, found key count, value. Zero once;
+ * discard the state after any refusal. Line has no LF; CR is permitted
+ * only as the final byte when followed by LF. Streaming and buffered
+ * readers both use this parser. */
+int xbt_ini_scan_line(const char *data,u32 len,const char *section,const char *key,
+                      u32 minimum,u32 maximum,u32 *state,u32 terminated) {
+    u32 sn,kn,a=0,b=len,k,e,n=0,i;
+    if(!data || !section || !key || !state || len>MAX_LINE || minimum>maximum || terminated>1)return 0;
+    sn=length(section,MAX_SECTION+1);kn=length(key,129);
+    if(!sn || sn>MAX_SECTION || !kn || kn>128)return 0;
+    for(i=0;i<len;i++){
+        unsigned char ch=(unsigned char)data[i];
+        if(!ch || (ch<32 && ch!='\t' && ch!='\r') || ch>126)return 0;
+        if(ch=='\r' && (!terminated || i+1!=len))return 0;
+    }
+    while(a<b && space(data[a]))a++;
+    while(b>a && space(data[b-1]))b--;
+    if(a==b || data[a]=='#' || data[a]==';')return 1;
+    if(data[a]=='['){
+        if(b-a<3 || data[b-1]!=']')return 0;
+        state[1]=(u32)eq(data+a+1,b-a-2,section,sn);
+        if(state[1] && ++state[0]>1)return 0;
+        return 1;
+    }
+    if(!state[1])return 1;
+    k=a;while(k<b && data[k]!='=')k++;
+    if(k==b)return 0;
+    e=k;while(e>a && space(data[e-1]))e--;
+    if(!eq(data+a,e-a,key,kn))return 1;
+    if(++state[2]>1)return 0;
+    k++;while(k<b && space(data[k]))k++;
+    if(k==b || b-k>10)return 0;
+    for(;k<b;k++){
+        u32 d;
+        if(data[k]<'0' || data[k]>'9')return 0;
+        d=(u32)(data[k]-'0');
+        if(n>429496729u || (n==429496729u && d>5u))return 0;
+        n=n*10u+d;
+    }
+    if(n<minimum || n>maximum)return 0;
+    state[3]=n;return 1;
+}
 int xbt_ini_u32(const char *data,u32 len,const char *section,const char *key,
                 u32 minimum,u32 maximum,u32 *out) {
-    u32 sn,kn,i=0,seen=0,active=0,found=0,value=0;
-    if(!data || !section || !key || !out || !len || len>MAX_INI || minimum>maximum) return 0;
-    sn=length(section,MAX_SECTION+1);kn=length(key,129);
-    if(!sn || sn>MAX_SECTION || !kn || kn>128) return 0;
-    while(i<len) {
-        u32 a=i,b,k,e,n;
-        while(i<len && data[i]!='\n') {
-            unsigned char c=(unsigned char)data[i];
-            if(!c || (c<32 && c!='\t' && c!='\r') || c>126) return 0;
-            if(c=='\r' && (i+1>=len || data[i+1]!='\n'))return 0;
-            if(i-a>=MAX_LINE) return 0;
+    u32 i=0,state[4]={0,0,0,0};
+    if(!data || !section || !key || !out || !len || len>MAX_INI || minimum>maximum)return 0;
+    while(i<len){
+        u32 a=i;
+        while(i<len && data[i]!='\n'){
+            if(i-a>=MAX_LINE)return 0;
             i++;
         }
-        b=i;
+        if(!xbt_ini_scan_line(data+a,i-a,section,key,minimum,maximum,state,i<len))return 0;
         if(i<len)i++;
-        while(a<b && space(data[a]))a++;
-        while(b>a && space(data[b-1]))b--;
-        if(a==b || data[a]=='#' || data[a]==';')continue;
-        if(data[a]=='[') {
-            if(b-a<3 || data[b-1]!=']')return 0;
-            active=eq(data+a+1,b-a-2,section,sn);
-            if(active && ++seen>1)return 0;
-            continue;
-        }
-        if(!active)continue;
-        k=a;
-        while(k<b && data[k]!='=')k++;
-        if(k==b)return 0;
-        e=k;
-        while(e>a && space(data[e-1]))e--;
-        if(!eq(data+a,e-a,key,kn))continue;
-        if(++found>1)return 0;
-        k++;
-        while(k<b && space(data[k]))k++;
-        if(k==b || b-k>10)return 0;
-        n=0;
-        for(;k<b;k++) {
-            u32 d;
-            if(data[k]<'0' || data[k]>'9')return 0;
-            d=(u32)(data[k]-'0');
-            if(n>429496729u || (n==429496729u && d>5u))return 0;
-            n=n*10u+d;
-        }
-        if(n<minimum || n>maximum)return 0;
-        value=n;
     }
-    if(seen!=1 || found!=1)return 0;
-    *out=value;
-    return 1;
+    if(state[0]!=1 || state[2]!=1)return 0;
+    *out=state[3];return 1;
 }
 
 

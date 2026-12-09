@@ -368,6 +368,16 @@ ProbeContract combined_report_contract(const fs::path& dir,const CombinedProbeRe
     auto contract=make_probe_contract(original,candidate,ini,hardware,req.scope.relative_xbe,req.driver?req.driver->experiment:v.experiment,run,specs);
     require(contract.scope==req.scope,"Combined report scope differs");check(stop);return contract;
 }
+ProbeReport retrieve_combined_report(const fs::path& root,const fs::path& package,const CombinedProbeRequest& req,
+        const Xbe& original,View ini,View hardware,const Limits& limits,std::stop_token stop){
+    check(stop);
+    require(req.driver&&req.driver->file_delivery,"Combined package does not produce offline files");
+    auto contract=combined_report_contract(package,req,original,ini,hardware,req.driver->run_id,limits,stop);
+    require(!fs::is_symlink(root)&&fs::is_directory(root),"Expected accessible Xbox report folder");
+    auto raw=read(root/probe_delivery_filename(contract.run_id),6100);
+    auto report=decode_probe_report(raw,contract);
+    require(report.mailbox_report&&report.sequence==1,"Expected one-shot mailbox report");check(stop);return report;
+}
 CombinedReportHistory import_combined_reports(const ProbeContract& contract,
         std::span<const fs::path> paths,std::stop_token stop){
     require(!paths.empty()&&paths.size()<=128&&!contract.probes.empty()&&contract.probes.size()<=18,"Invalid combined report history extent");

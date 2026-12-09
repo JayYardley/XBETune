@@ -1010,3 +1010,30 @@ and oversized config, read/open/close failures, IRQL and single read.
 Synthetic installer tests check descriptor and missing imports.
 Actual guest execution, read/write latency, per-title automatic
 selection, full GUI integration and report retrieval remain unverified.
+
+## Streaming diagnostic INI gate and exact local report intake
+
+The previous 4050-byte probe INI limit is superseded. The loader uses
+the existing report output as a 2049-byte path buffer until the
+synchronous open returns, then as a 4096-byte line buffer and 512-byte
+read chunk. Maximum complete INI is 256 KiB, with explicit EOF and
+at most 4096 read calls. Excessive fragmentation, read/close failure,
+invalid syntax, duplicate keys/sections, invalid CR placement and
+oversized input remain fail-closed. No extra workspace or allocation.
+Buffered and streaming single-value readers now share the exact line
+parser in runtime/ini_reader.c. CRC32 covers the complete file only
+when EOF and close succeed; it is not an attestation and is still not
+included in the wire report. Synchronous I/O can still stall and
+requires reviewed safe call context.
+
+retrieve_combined_report reconstructs the verified combined file-mode
+package and local artifacts, derives the exact run-specific filename
+from the baked run ID, and reads a single XBR2 sequence-1 report from a
+caller-provided accessible E partition root or copied report folder.
+No globbing, stale fallback, deletion, copy, FTP or arbitrary remote
+filesystem access. Caller can pass the resulting ProbeReport to the
+existing pointer-free JSON formatter. Missing/invalid reports fail;
+no absence or identity inference. Binary data stays local.
+The current one-shot run IDs cannot be reused for a second report;
+a fresh package/run is needed. Real hardware execution, automated
+network retrieval and runtime configuration attestation remain open.

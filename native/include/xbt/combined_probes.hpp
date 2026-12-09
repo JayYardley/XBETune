@@ -60,6 +60,12 @@ CombinedProbeExport verify_combined_probes(const std::filesystem::path& director
 ProbeContract combined_report_contract(const std::filesystem::path& directory,
     const CombinedProbeRequest&,const Xbe& original,View ini,View hardware,
     const Sha256& run_id,const Limits& limits={},std::stop_token stop={});
+// Retrieve exactly the one-shot report from a locally accessible E root
+// (mounted Xbox storage, exported HDD directory, or copied report folder).
+// Read-only; no directory search, FTP, deletion, or arbitrary path fallback.
+ProbeReport retrieve_combined_report(const std::filesystem::path& partition_root,
+    const std::filesystem::path& package,const CombinedProbeRequest&,
+    const Xbe& original,View ini,View hardware,const Limits& limits={},std::stop_token stop={});
 struct CombinedReportHistory {
     ProbeContract contract;
     std::vector<ProbeReport> reports;

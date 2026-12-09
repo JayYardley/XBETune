@@ -523,6 +523,23 @@ void combined_install(){
     Xbe fx(load(io_dir/"default.xbe"));auto delivery=fx.read(fe.driver->delivery_va,16);
     require(delivery&&std::all_of(delivery->begin(),delivery->end(),[](auto v){return v==0;}),"delivery state empty");
     require(probe_delivery_filename(file.driver->run_id).size()==40,"FATX filename");
+    auto root=t.path/"partition-e";fs::create_directory(root);
+    rejects([&]{retrieve_combined_report(root,io_dir,file,ix,Bytes{'c'},Bytes{'h'});});
+    auto delivered=report(1,0);
+    std::copy(file.driver->experiment.begin(),file.driver->experiment.end(),delivered.begin()+24);
+    std::copy(file.driver->run_id.begin(),file.driver->run_id.end(),delivered.begin()+56);
+    auto reseal=[&](Bytes& wire){
+        std::uint32_t crc=0xffffffffu;
+        for(std::size_t i=0;i<wire.size()-4;++i){crc^=wire[i];for(unsigned k=0;k<8;++k)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);}
+        put(wire,wire.size()-4,~crc);
+    };
+    reseal(delivered);auto report_path=root/probe_delivery_filename(file.driver->run_id);
+    write(report_path,delivered);
+    auto received=retrieve_combined_report(root,io_dir,file,ix,Bytes{'c'},Bytes{'h'});
+    require(received.sequence==1&&received.mailbox_report&&received.report_hash==sha256(delivered)&&load(report_path)==delivered,"read-only exact report retrieval");
+    put(delivered,16,2);reseal(delivered);write(report_path,delivered);
+    rejects([&]{retrieve_combined_report(root,io_dir,file,ix,Bytes{'c'},Bytes{'h'});});
+    rejects([&]{retrieve_combined_report(root,io_dir,file,ix,Bytes{'x'},Bytes{'h'});});
     auto ini=file;auto ir=payload("xbt_probe_drive_ini");
     ini.driver->payload_record=ir;ini.driver->payload_hash=sha256(ir);ini.driver->ini_controlled=true;
     rejects([&]{export_combined_probes(io_path,t.path/"missing-ini",ini,mock);});
