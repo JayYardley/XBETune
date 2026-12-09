@@ -1037,3 +1037,30 @@ no absence or identity inference. Binary data stays local.
 The current one-shot run IDs cannot be reused for a second report;
 a fresh package/run is needed. Real hardware execution, automated
 network retrieval and runtime configuration attestation remain open.
+
+## Reusable run identities (experimental)
+
+New optional reusable_run driver mode requires ini_controlled and a zero
+baked run ID. Separate xbt_probe_drive_run payload, combined manifest
+v5, same hook argument ABI. A 532-byte private i386 delivery state
+(previously 32 bytes) includes a 500-byte effective driver config.
+The template remains immutable. Strict streaming INI requires
+diagnostic_run_id= followed by exactly 64 hex digits when logging is on;
+first 16 bytes must not all be zero. Missing, invalid or duplicate run
+ID refuses the run; explicit off needs no run ID. No randomness is
+generated on Xbox and no existing file is overwritten. Use a fresh
+independently generated run ID per launch; reuse is not supported.
+
+prepare_combined_run verifies the unchanged package and base INI/hardware,
+preserves base bytes, appends a new exact logging section with the
+requested run ID, and returns a deployment INI, expected report filename
+and run-specific intended config hash. It refuses an existing logging
+section: always start from the retained base template, never edit another
+run's generated INI in place. The base package manifest and candidate
+hash stay fixed. retrieve_prepared_run derives the same contract and
+reads only that run's report. Local file presence and IDs do not attest
+execution or actual configuration consumption. No automatic patch
+authority, FTP, random ID generation, deployment, or GUI wiring yet.
+Existing baked-run and offline formats remain compatible. Tests cover
+two run IDs with the same candidate, strict runtime parsing, immutable
+template, wire ID, missing report and wrong base. New payload number 28.

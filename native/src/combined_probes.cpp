@@ -31,11 +31,12 @@ void scope_gate(const CombinedProbeRequest& r){
 }
 Payload driver_payload(const ProbeDriverRequest& d){
     require(d.context_reviewed&&d.call_va&&d.target&&d.stride&&d.stride<=120&&d.ticks&&d.ticks<=4096&&
-        nonzero(d.experiment)&&nonzero(d.run_id)&&d.payload_record.size()<=65536&&sha256(d.payload_record)==d.payload_hash,
+        nonzero(d.experiment)&&(d.reusable_run?!nonzero(d.run_id):nonzero(d.run_id))&&d.payload_record.size()<=65536&&sha256(d.payload_record)==d.payload_hash,
         "Reviewed driver request required");
     require(!d.file_delivery||d.passive_io_reviewed,"File delivery requires independent passive I/O and FPU context review");
     require(!d.ini_controlled||(d.file_delivery&&!d.enabled),"INI mode requires file delivery and no baked opt-in");
-    auto p=decode_payload(d.payload_record);require(p.entry_name==(d.ini_controlled?"xbt_probe_drive_ini":d.file_delivery?"xbt_probe_drive_file":"xbt_probe_drive"),"Unexpected driver payload");return p;
+    require(!d.reusable_run||d.ini_controlled,"Reusable mode requires the runtime INI gate");
+    auto p=decode_payload(d.payload_record);require(p.entry_name==(d.reusable_run?"xbt_probe_drive_run":d.ini_controlled?"xbt_probe_drive_ini":d.file_delivery?"xbt_probe_drive_file":"xbt_probe_drive"),"Unexpected driver payload");return p;
 }
 void analyze_gate(const Analysis& a){
     require(!a.cancelled&&!a.budget_exhausted&&!a.ambiguous,"Combined analysis incomplete");
@@ -80,7 +81,7 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     auto relocated=relocate_payload(p,payload.va);
     std::uint32_t delivery=0;std::array<std::uint32_t,5> slots{};std::array<std::uint32_t,3> ini_slots{};
     if(d.file_delivery){
-        delivery=driver_component(r,x,"driver-delivery",Role::data,d.ini_controlled?32:16).va;
+        delivery=driver_component(r,x,"driver-delivery",Role::data,d.reusable_run?532:d.ini_controlled?32:16).va;
         constexpr std::array<std::uint32_t,5> ordinals{190,236,198,187,103};
         for(std::size_t i=0;i<ordinals.size();++i){
             for(auto imp:original.imports())if(imp.ordinal==ordinals[i]){
@@ -143,7 +144,7 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     return {std::move(tx),{wrapper.va,state.va,output.va,config.va,relocated.entry,delivery}};
 }
 Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,View receipt,View journal){
-    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?(req.driver->ini_controlled?4:req.driver->file_delivery?3:2):1)};
+    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?(req.driver->reusable_run?5:req.driver->ini_controlled?4:req.driver->file_delivery?3:2):1)};
     for(auto& v:{r.original,r.transaction.source,r.transaction.candidate,req.scope.hardware_profile,req.scope.configuration,sha256(receipt),sha256(journal)})
         b.insert(b.end(),v.begin(),v.end());
     for(auto& v:{req.ledger?req.ledger->payload_hash:Sha256{},req.arena?req.arena->payload_hash:Sha256{},req.device?req.device->payload_hash:Sha256{}})
@@ -250,7 +251,7 @@ std::vector<Component> combined_probe_components(const CombinedProbeRequest& req
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
-    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,static_cast<std::uint32_t>(512+(req.driver->ini_controlled?probe_logging_descriptor(req.scope,req.driver->ini_name).size():0))},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});if(req.driver->file_delivery)add({{"driver-delivery",Role::data,req.driver->ini_controlled?32u:16u}});}
+    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,static_cast<std::uint32_t>(512+(req.driver->ini_controlled?probe_logging_descriptor(req.scope,req.driver->ini_name).size():0))},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});if(req.driver->file_delivery)add({{"driver-delivery",Role::data,req.driver->reusable_run?532u:req.driver->ini_controlled?32u:16u}});}
     auto plan=plan_workspace(parts,32768);
     for(auto& p:plan.components)if(p.part.role==Role::code&&p.part.name.ends_with("-payload"))
         require(p.offset%payload_alignment==0,"Combined payload alignment differs");
@@ -364,7 +365,7 @@ ProbeContract combined_report_contract(const fs::path& dir,const CombinedProbeRe
     Xbe candidate(read(dir/"default.xbe",image_cap));
     require(candidate.hash()==v.candidate&&v.original==original.hash(),"Combined report candidate differs");
     std::vector<ProbeSpec> specs;for(auto& p:v.locations)specs.push_back(p.spec);
-    if(req.driver)require(run==req.driver->run_id,"Driver run identity differs");
+    if(req.driver)require(!req.driver->reusable_run&&run==req.driver->run_id,"Use prepared-run contract for reusable driver");
     auto contract=make_probe_contract(original,candidate,ini,hardware,req.scope.relative_xbe,req.driver?req.driver->experiment:v.experiment,run,specs);
     require(contract.scope==req.scope,"Combined report scope differs");check(stop);return contract;
 }
@@ -377,6 +378,52 @@ ProbeReport retrieve_combined_report(const fs::path& root,const fs::path& packag
     auto raw=read(root/probe_delivery_filename(contract.run_id),6100);
     auto report=decode_probe_report(raw,contract);
     require(report.mailbox_report&&report.sequence==1,"Expected one-shot mailbox report");check(stop);return report;
+}
+PreparedProbeRun prepare_combined_run(const fs::path& package,const CombinedProbeRequest& req,
+        const Xbe& original,View base_ini,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop){
+    check(stop);
+    require(req.driver&&req.driver->reusable_run&&nonzero(View(run).first(16)),"Expected reusable package and fresh run ID");
+    require(original.hash()==req.scope.source&&!base_ini.empty()&&base_ini.size()<=256u*1024u&&
+        !hardware.empty()&&hardware.size()<=65536&&sha256(base_ini)==req.scope.configuration&&
+        sha256(hardware)==req.scope.hardware_profile,"Reusable base artifacts differ");
+    auto verified=verify_combined_probes(package,req,limits,stop);
+    Xbe candidate(read(package/"default.xbe",image_cap));
+    require(candidate.hash()==verified.candidate&&verified.original==original.hash(),"Reusable candidate differs");
+    auto section="["+probe_logging_section(req.scope)+"]";
+    // Preserve exact original bytes and refuse an existing logging section.
+    // Validate the same ASCII/CRLF/line bounds as the guest scanner.
+    std::string base(base_ini.begin(),base_ini.end());std::size_t start=0;
+    while(start<base.size()){
+        auto end=base.find('\n',start);if(end==std::string::npos)end=base.size();
+        auto line=std::string_view(base).substr(start,end-start);
+        require(line.size()<=4096,"Base INI line too long");
+        for(std::size_t i=0;i<line.size();++i){
+            unsigned char ch=static_cast<unsigned char>(line[i]);
+            require(ch>=32&&ch<=126||ch=='\t'||(ch=='\r'&&i+1==line.size()&&end<base.size()),"Base INI encoding differs");
+        }
+        auto a=line.find_first_not_of(" \t\r"),b=line.find_last_not_of(" \t\r");
+        if(a!=std::string_view::npos){
+            line=line.substr(a,b-a+1);
+            if(line.front()=='[')require(line.size()>=3&&line.back()==']'&&line!=section,"Existing or malformed logging section");
+        }
+        start=end+1;
+    }
+    if(base.back()!='\n')base+='\n';
+    base+="\n"+section+"\ndiagnostic_logging=1\ndiagnostic_run_id="+hex(run)+"\n";
+    require(base.size()<=256u*1024u,"Prepared INI exceeds budget");
+    PreparedProbeRun out;out.ini.assign(base.begin(),base.end());
+    std::vector<ProbeSpec> specs;for(auto& l:verified.locations)specs.push_back(l.spec);
+    out.contract=make_probe_contract(original,candidate,out.ini,hardware,req.scope.relative_xbe,req.driver->experiment,run,specs);
+    out.ini_name=req.driver->ini_name;out.report_filename=probe_delivery_filename(run);out.package_manifest=verified.experiment;
+    check(stop);return out;
+}
+ProbeReport retrieve_prepared_run(const fs::path& root,const fs::path& package,const CombinedProbeRequest& req,
+        const Xbe& original,View base_ini,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop){
+    auto prepared=prepare_combined_run(package,req,original,base_ini,hardware,run,limits,stop);
+    require(!fs::is_symlink(root)&&fs::is_directory(root),"Expected accessible Xbox report folder");
+    auto report=decode_probe_report(read(root/prepared.report_filename,6100),prepared.contract);
+    require(report.mailbox_report&&report.sequence==1,"Expected one-shot reusable report");
+    check(stop);return report;
 }
 CombinedReportHistory import_combined_reports(const ProbeContract& contract,
         std::span<const fs::path> paths,std::stop_token stop){

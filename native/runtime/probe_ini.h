@@ -17,6 +17,16 @@ typedef struct {
 void xbt_probe_drive_ini(xbt_driver_state *,const xbt_driver_config *,unsigned int *,
     xbt_ini_delivery_state *,xbt_file_create,xbt_file_write,xbt_file_flush,xbt_file_close,xbt_file_irql,
     const xbt_file_string *,xbt_file_open,xbt_file_read,const unsigned char *,unsigned int);
+/* Reusable executable mode: independent explicit nonzero 64-hex run
+ * ID required when logging is enabled. Effective config is private
+ * writable storage, published once with the INI gate. */
+typedef struct {
+    xbt_ini_delivery_state ini;
+    xbt_driver_config effective;
+} xbt_reusable_delivery_state;
+void xbt_probe_drive_run(xbt_driver_state *,const xbt_driver_config *,unsigned int *,
+    xbt_reusable_delivery_state *,xbt_file_create,xbt_file_write,xbt_file_flush,xbt_file_close,xbt_file_irql,
+    const xbt_file_string *,xbt_file_open,xbt_file_read,const unsigned char *,unsigned int);
 #ifdef __cplusplus
 }
 #endif

@@ -81,6 +81,30 @@ void suite(){
         check(d.gate==4&&reads==4096&&!s.status&&closes==1,"bounded fragmented read");
     }
     read_chunk=127;content=good;
+    auto id=sha256(Bytes{'r'});auto other=sha256(Bytes{'s'});
+    const std::vector<std::pair<std::string,unsigned>> runs{
+        {good,4},{prefix+"diagnostic_logging=0\n",3},{good+"diagnostic_run_id="+hex(id)+"\n",2},
+        {good+"diagnostic_run_id="+hex(other)+"\n",2},{good+"diagnostic_run_id="+std::string(64,'0')+"\n",4},
+        {good+"diagnostic_run_id="+std::string(63,'a')+"\n",4},
+        {good+"diagnostic_run_id="+std::string(64,'z')+"\n",4},
+        {good+"diagnostic_run_id="+hex(id)+"\ndiagnostic_run_id="+hex(other)+"\n",4}};
+    for(std::size_t i=0;i<runs.size();++i){
+        content=runs[i].first;opens=reads=closes=fail=0;
+        xbt_driver_state s{};xbt_driver_config c{};xbt_reusable_delivery_state r{};
+        std::array<unsigned,13> mb{};std::array<unsigned,XBT_CONTROLLER_MAX_WORDS> out{};
+        c.enabled=1;c.stride=1;c.ticks=3;c.count=1;c.experiment[0]=1;
+        c.probes[0]={3,0x11006,32u*1024*1024,13,mb.data()};
+        auto tick=[&]{xbt_probe_drive_run(&s,&c,out.data(),&r,nullptr,nullptr,nullptr,close_file,irql,&image,open_file,read_file,blob.data(),static_cast<unsigned>(blob.size()));};
+        tick();check(r.ini.gate==runs[i].second&&opens==1,"reusable run gate");
+        if(r.ini.gate==2){
+            auto expected=i==2?id:other;
+            check(std::equal(expected.begin(),expected.end(),r.effective.run)&&mb[1]==1,"effective run identity");
+            tick();tick();
+            check(s.status==2&&std::equal(expected.begin(),expected.end(),reinterpret_cast<unsigned char*>(out.data())+56),"wire run identity");
+        }else check(!s.status&&!mb[1],"invalid run disabled");
+        check(std::all_of(std::begin(c.run),std::end(c.run),[](auto v){return v==0;}),"template immutable");
+    }
+    content=good;
     for(unsigned problem=1;problem<=3;++problem){
         fail=problem;opens=reads=closes=0;xbt_driver_state s{};xbt_driver_config c{};c.enabled=1;
         xbt_ini_delivery_state d{};std::array<unsigned,XBT_CONTROLLER_MAX_WORDS> out{};

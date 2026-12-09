@@ -12,6 +12,7 @@ struct ProbeDriverRequest {
     bool file_delivery=false,passive_io_reviewed=false;
     bool ini_controlled=false;
     std::string ini_name="xbetune.ini";
+    bool reusable_run=false;
 };
 struct ProbeDriverLocation {
     std::uint32_t wrapper_va{},state_va{},output_va{},config_va{},entry_va{};
@@ -66,6 +67,19 @@ ProbeContract combined_report_contract(const std::filesystem::path& directory,
 ProbeReport retrieve_combined_report(const std::filesystem::path& partition_root,
     const std::filesystem::path& package,const CombinedProbeRequest&,
     const Xbe& original,View ini,View hardware,const Limits& limits={},std::stop_token stop={});
+// Exact base config stays bound to the verified package. A fresh
+// deployment config is generated without mutating it or the executable.
+struct PreparedProbeRun {
+    ProbeContract contract;
+    Bytes ini;
+    std::string ini_name,report_filename;
+    Sha256 package_manifest{};
+};
+PreparedProbeRun prepare_combined_run(const std::filesystem::path& package,const CombinedProbeRequest&,
+    const Xbe& original,View base_ini,View hardware,const Sha256& run_id,const Limits& limits={},std::stop_token stop={});
+ProbeReport retrieve_prepared_run(const std::filesystem::path& root,const std::filesystem::path& package,
+    const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,const Sha256& run_id,
+    const Limits& limits={},std::stop_token stop={});
 struct CombinedReportHistory {
     ProbeContract contract;
     std::vector<ProbeReport> reports;

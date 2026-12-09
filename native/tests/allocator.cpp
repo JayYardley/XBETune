@@ -553,6 +553,27 @@ void combined_install(){
     auto embedded=iy.read(ie.driver->config_va+512,descriptor.size());
     require(embedded&&std::equal(embedded->begin(),embedded->end(),descriptor.begin()),"exact runtime INI descriptor");
     auto mixed=ini;mixed.driver->enabled=true;rejects([&]{combined_probe_components(mixed);});
+    auto reusable=ini;auto rr=payload("xbt_probe_drive_run");reusable.driver->payload_record=rr;reusable.driver->payload_hash=sha256(rr);
+    reusable.driver->reusable_run=true;reusable.driver->run_id={};
+    const std::string base="[xbetune]\nmode=static\n";
+    Bytes base_bytes(base.begin(),base.end());reusable.scope.configuration=sha256(base_bytes);reusable.arena->review.scope=reusable.scope;
+    auto reuse_dir=t.path/"reusable";auto re=export_combined_probes(ini_path,reuse_dir,reusable,mock);
+    auto first_id=sha256(Bytes{'1'}),second_id=sha256(Bytes{'2'});
+    auto one=prepare_combined_run(reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},first_id);
+    auto two=prepare_combined_run(reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},second_id);
+    require(one.contract.candidate==two.contract.candidate&&one.contract.candidate==re.candidate&&
+        one.contract.scope.configuration!=two.contract.scope.configuration&&one.report_filename!=two.report_filename&&
+        one.package_manifest==two.package_manifest&&one.contract.run_id==first_id,"same executable distinct runs");
+    require(std::equal(base_bytes.begin(),base_bytes.end(),one.ini.begin()),"preserve base INI bytes");
+    rejects([&]{prepare_combined_run(reuse_dir,reusable,ix2,Bytes{'x'},Bytes{'h'},first_id);});
+    rejects([&]{prepare_combined_run(reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},Sha256{});});
+    rejects([&]{combined_report_contract(reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},first_id);});
+    auto runwire=report(1,0);
+    std::copy(one.contract.experiment.begin(),one.contract.experiment.end(),runwire.begin()+24);
+    std::copy(first_id.begin(),first_id.end(),runwire.begin()+56);reseal(runwire);
+    write(root/one.report_filename,runwire);
+    require(retrieve_prepared_run(root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},first_id).report_hash==sha256(runwire),"reusable retrieval");
+    rejects([&]{retrieve_prepared_run(root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},second_id);});
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){
