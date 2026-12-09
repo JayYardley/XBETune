@@ -1671,3 +1671,30 @@ confound sampled comparisons. Synthetic host regression exercises
 sealed baseline/trial, four independent archived reports, review
 refusal, changed count and broken seal. Actual hardware, automatic
 review discovery and secondary dimension/sampling changes outstanding.
+
+## Coordinated private secondary surface and viewport reduction
+
+New generate_secondary_resize/export/verify path supports a narrow
+original-relative group: private unsampled CreateImageSurface color
+and optional paired depth, exactly one common SetRenderTarget, followed
+immediately by six absolute C7 stores to a private mapped writable
+24-byte viewport prefix and a one-argument direct conventional D3D8
+SetViewport. Full target at origin zero, MinZ=0 MaxZ=1; only integer
+width and height stores change. Preserve format, depth range, aspect,
+binding slots and unrelated instructions. Require exact reviewed
+ownership, ABI, layout, viewport restoration, projection, screen-space
+and sampling/consumer compatibility; these are independent assertions,
+not automatically proven. Refuse known copy/texture consumers, unknown
+slot references, additional bindings, mismatched paired depth, alias
+references into the viewport prefix, or incompatible dimensions.
+Same-aspect reductions only. All four or six instruction edits are
+atomic, with exact candidate topology, graph reconstruction and
+byte-identical rollback. Separate sealed resize.xbts manifest.
+Per-resource nominal savings only; no physical reclamation claim.
+Does not patch sampling coordinates, quads, projection, or other
+viewport writers; requires independent evidence those do not require
+changes. No claim of actual effective GPU state or hardware behavior.
+Matched diagnostics for this new resize family not yet integrated.
+Tests exercise paired color/depth, viewport readback, missing depth,
+wrong aspect, missing review, mismatched viewport, altered origin,
+export and rollback. No added guest storage, payloads or Python.

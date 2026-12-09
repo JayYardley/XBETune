@@ -1,5 +1,6 @@
 #include "xbt/graphics.hpp"
 #include "xbt/secondary_format.hpp"
+#include "xbt/secondary_resize.hpp"
 #include <fstream>
 #include <random>
 #include "fixture.hpp"
@@ -8,7 +9,50 @@ using namespace xbt;
 namespace {
 void check(bool v,const char* msg){if(!v)throw Error(msg);}
 template<class F>void rejects(F f){try{f();}catch(const Error&){return;}throw Error("Expected refusal");}
+void resize_suite(){
+    auto b=xbt::test::fixture();Bytes code{0x90};
+    auto word=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)code.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+    auto push=[&](std::uint32_t v){code.push_back(0x68);word(v);};
+    auto slot=[&](std::uint32_t v){code.insert(code.end(),{0xff,0x35});word(v);};
+    auto call=[&](std::uint32_t va){auto site=0x11000u+static_cast<std::uint32_t>(code.size());code.push_back(0xe8);word(va-site-5);return site;};
+    push(0x13300);push(6);push(720);push(1280);auto color=call(0x11800);
+    push(0x13304);push(0x2a);push(720);push(1280);auto depth=call(0x11800);
+    slot(0x13304);slot(0x13300);auto binding=call(0x11810);
+    const std::array<std::uint32_t,6> fields{0,0,1280,720,0,0x3f800000};
+    for(unsigned i=0;i<6;++i){code.insert(code.end(),{0xc7,0x05});word(0x13340+4*i);word(fields[i]);}
+    push(0x13340);auto viewport=call(0x11820);
+    slot(0x13300);call(0x11830);slot(0x13304);call(0x11830);code.push_back(0xc3);
+    std::copy(code.begin(),code.end(),b.begin()+0x1000);
+    for(auto o:{0x1800,0x1810,0x1820,0x1830})b[o]=0xc3;
+    Xbe x(b);SecondaryResizeReview r;r.scope={x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"default.xbe"};
+    r.symbols={x.hash(),sha256(Bytes{1}),{{0x11800,5849,"D3D8","D3DDevice_CreateImageSurface_5849"},
+        {0x11810,5849,"D3D8","D3DDevice_SetRenderTarget_5849"},{0x11820,5849,"D3D8","D3DDevice_SetViewport_5849"},
+        {0x11830,5849,"D3D8","D3DResource_Release_5849"}}};
+    r.color={color,0x11800,0x13300,1280,720,6};r.depth=SecondaryFormatSite{depth,0x11800,0x13304,1280,720,0x2a};
+    r.binding_call=binding;r.viewport_call=viewport;r.viewport_target=0x11820;r.viewport_slot=0x13340;r.width=640;r.height=360;
+    r.private_ownership_reviewed=r.abi_reviewed=r.layout_reviewed=r.viewport_restore_reviewed=r.projection_reviewed=
+        r.screen_space_reviewed=r.sampling_consumers_reviewed=true;
+    auto p=generate_secondary_resize(x,r);
+    check(p.writers.size()==6&&p.nominal_savings==std::vector<std::uint64_t>{2764800,2764800}&&restore(p.transaction.image,p.transaction)==b,"atomic paired resize");
+    Xbe y(p.transaction.image);auto scan=r.symbols;scan.source=y.hash();auto graph=discover_graphics(y,scan);
+    check(graph.origins.size()==2&&graph.origins[0].width==640&&graph.origins[1].height==360,"both resources resized");
+    check(u32(*y.read(binding+5+20,10),6)==640&&u32(*y.read(binding+5+30,10),6)==360,"viewport resized");
+    auto wrong=r;wrong.depth.reset();rejects([&]{generate_secondary_resize(x,wrong);});
+    wrong=r;wrong.width=800;rejects([&]{generate_secondary_resize(x,wrong);});
+    wrong=r;wrong.screen_space_reviewed=false;rejects([&]{generate_secondary_resize(x,wrong);});
+    wrong=r;wrong.viewport_slot+=4;rejects([&]{generate_secondary_resize(x,wrong);});
+    auto changed=b;xbt::test::put(changed,binding-0x10000+5+6,1);Xbe bad(changed);
+    wrong=r;wrong.scope.source=wrong.symbols.source=bad.hash();rejects([&]{generate_secondary_resize(bad,wrong);});
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("xbt-resize-test-"+std::to_string(std::random_device{}()));check(fs::create_directory(dir),"resize scratch");
+    struct Clean{fs::path p;~Clean(){std::error_code ec;fs::remove_all(p,ec);}} clean{dir};
+    auto input=dir/"original.xbe";{std::ofstream f(input,std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));}
+    auto saved=export_secondary_resize(input,dir/"trial",r);
+    check(saved.plan==p.plan&&verify_secondary_resize(dir/"trial",r).plan==p.plan&&load(input)==b,"sealed resize trial");
+    fs::remove(dir/"trial"/"complete.sha256");rejects([&]{verify_secondary_resize(dir/"trial",r);});
+}
 void suite(){
+    resize_suite();
     auto dxt=texture_cost(256,256,0x0c,0);check(dxt&&dxt->levels==9&&dxt->bytes==43704,"DXT1 full mip chain");
     check(texture_cost(256,256,0x0e,1)->bytes==65536&&texture_cost(2,2,0x0f,0)->bytes==32,"block minimum and DXT3/5");
     check(texture_cost(256,128,0x06,0)->bytes==174764,"rectangular mip chain");
