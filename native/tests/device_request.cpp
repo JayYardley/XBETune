@@ -1,4 +1,7 @@
 #include "xbt/device_request.hpp"
+#include "xbt/display_experiment.hpp"
+#include <fstream>
+#include <random>
 #include "fixture.hpp"
 #include <algorithm>
 #include <iostream>
@@ -28,7 +31,71 @@ DeviceResearch discover(const Xbe& x,bool stack){
     SymbolScan s{x.hash(),sha256(Bytes{1}),{{0x11200,5849,"D3D8",stack?"Direct3D_CreateDevice_5849":"D3DDevice_Reset_5849"}}};
     return discover_device_requests(x,s);
 }
+template<class F>void rejects(F f){try{f();}catch(const Error&){return;}throw Error("Expected display refusal");}
+DisplayReductionReview reviewed(const Xbe& x,bool stack,DisplayReduction reduction){
+    DisplayReductionReview r;r.scope={x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"default.xbe"};
+    r.symbols={x.hash(),sha256(Bytes{1}),{{0x11200,5849,"D3D8",stack?"Direct3D_CreateDevice_5849":"D3DDevice_Reset_5849"}}};
+    r.reduction=reduction;r.lifecycle_reviewed=r.consumers_reviewed=r.layout_reviewed=r.buffer_indices_timing_reviewed=
+        r.resolve_reviewed=r.color_alpha_dither_reviewed=r.depth_stencil_precision_reviewed=true;
+    auto found=discover_device_requests(x,r.symbols);
+    for(auto& q:found.requests){DisplaySiteReview s;s.call_va=q.call_va;s.target=q.target;for(auto& f:q.fields)s.fields[f.offset/4]=f.value;r.sites.push_back(s);}
+    return r;
+}
+void experiments(){
+    namespace fs=std::filesystem;
+    for(bool stack:{false,true}){
+        Xbe x(image(stack));
+        for(auto kind:{DisplayReduction::one_fewer_buffer,DisplayReduction::color16,DisplayReduction::depth16}){
+            auto r=reviewed(x,stack,kind);auto p=generate_display_experiment(x,r);
+            check(p.sites.size()==1&&p.minimum_nominal_saving>0&&restore(p.transaction.image,p.transaction)==Bytes(x.bytes().begin(),x.bytes().end()),"atomic reversible display trial");
+            auto& s=p.sites[0];check(s.expected_fields[0]==640&&s.expected_fields[1]==480&&s.nominal_before==3686400,"unchanged resolution");
+            check(p.minimum_nominal_saving==(kind==DisplayReduction::depth16?614400u:1228800u),"per-request nominal saving");
+            auto missing=r;missing.sites.clear();rejects([&]{generate_display_experiment(x,missing);});
+            auto stale=r;stale.sites[0].fields[0]++;rejects([&]{generate_display_experiment(x,stale);});
+            auto unreviewed=r;unreviewed.consumers_reviewed=false;rejects([&]{generate_display_experiment(x,unreviewed);});
+            auto specific=r;specific.buffer_indices_timing_reviewed=specific.color_alpha_dither_reviewed=specific.depth_stencil_precision_reviewed=false;
+            rejects([&]{generate_display_experiment(x,specific);});
+            ProbeReport report;report.mailbox_report=true;report.sequence=1;report.intended.scope.source=p.transaction.candidate;
+            DeviceSnapshot d;d.coherent=d.usable=true;d.completed=d.started=1;d.result=0;
+            for(std::uint32_t i=0;i<13;++i)d.fields.push_back({4*i,s.expected_fields[i],0});
+            report.observations.push_back({{ProbeKind::device,s.call_va,0},d,ProbeAcquisition::publication,1});
+            check(compare_display_observations(p,report,true).all_requests_observed,"exact completed device request");
+            auto bad=report;std::get<DeviceSnapshot>(bad.observations[0].value).fields[0].value=1280;
+            check(compare_display_observations(p,bad,true).different==1,"runtime parameters differ");
+            bad=report;std::get<DeviceSnapshot>(bad.observations[0].value).result=0x8007000eu;
+            check(compare_display_observations(p,bad,true).failed==1,"failed device call");
+            bad=report;bad.observations[0].acquisition=ProbeAcquisition::unavailable;
+            check(compare_display_observations(p,bad,true).missing==1,"missing publication");
+        }
+    }
+    auto b=image(false);xbt::test::put(b,0x1001+4*10+6,0x1021);
+    Xbe aa(b);auto review=reviewed(aa,false,DisplayReduction::no_multisampling);
+    auto trial=generate_display_experiment(aa,review);
+    check(trial.sites.front().after==0x11&&trial.minimum_nominal_saving==3686400,"multisample reduction");
+    auto no_resolve=review;no_resolve.resolve_reviewed=false;rejects([&]{generate_display_experiment(aa,no_resolve);});
+    // Two complete consecutive requests; both must be edited, and
+    // the nominal saving is the minimum, not the sum.
+    auto multi=image(false);
+    const std::size_t block=13*10+5+5;
+    Bytes second(multi.begin()+0x1001,multi.begin()+0x1001+static_cast<std::ptrdiff_t>(block));
+    auto start=0x1001+block;
+    xbt::test::put(second,block-4,static_cast<std::uint32_t>(0x11200-(0x10000+start+block)));
+    std::copy(second.begin(),second.end(),multi.begin()+static_cast<std::ptrdiff_t>(start));multi[start+block]=0xc3;
+    Xbe mx(multi);auto mr=reviewed(mx,false,DisplayReduction::one_fewer_buffer);
+    auto mp=generate_display_experiment(mx,mr);
+    check(mp.sites.size()==2&&mp.minimum_nominal_saving==1228800,"grouped all-request reduction");
+    auto partial=mr;partial.sites.pop_back();rejects([&]{generate_display_experiment(mx,partial);});
+    auto dir=fs::temp_directory_path()/("xbt-display-test-"+std::to_string(std::random_device{}()));
+    check(fs::create_directory(dir),"display temp directory");
+    struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{dir};
+    auto original=dir/"original.xbe";{std::ofstream f(original,std::ios::binary);f.write(reinterpret_cast<const char*>(multi.data()),static_cast<std::streamsize>(multi.size()));}
+    auto output=dir/"trial";auto exported=export_display_experiment(original,output,mr);
+    check(verify_display_experiment(output,mr).plan==exported.plan&&load(original)==multi,"sealed display export");
+    rejects([&]{export_display_experiment(original,output,mr);});
+    fs::remove(output/"complete.sha256");rejects([&]{verify_display_experiment(output,mr);});
+}
 void suite(){
+    experiments();
     for(bool stack:{false,true}){
         Xbe x(image(stack));auto r=discover(x,stack);
         check(r.requests.size()==1&&r.requests[0].complete_fields&&r.requests[0].fields.size()==13,"exact request");

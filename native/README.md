@@ -1335,3 +1335,47 @@ Tests extend the synthetic matched-pool archive workflow through
 retention, next pair generation, upper-bound failure, missing review,
 incomplete evidence, reused runs and checkpoint refusal.
 No added guest code, RAM or Python.
+
+## Reviewed static display memory-reduction experiments (experimental)
+
+display_experiment adds exact source-bound executable candidates for
+one fewer backbuffer, disabled multisampling, 32-to-16-bit color, or
+32-to-16-bit automatic depth. One reduction family per trial, preserving
+resolution, presentation flags, refresh and all other recovered fields.
+Require exact ordered inventory of every recovered CreateDevice/Reset
+request with all 13 original fields, complete conventional discovery,
+independent review of lifecycle, consumers and layout and the
+reduction-specific review (buffer indices/timing, paired resolves,
+color alpha/dither, or depth/stencil precision). No assumption that
+unrecognized/inlined paths are absent. Unsupported or mixed ineligible
+requests refuse the entire atomic group.
+
+The dedicated scoped path changes only the immediate of the exact
+recovered unprefixed C7 parameter stores (absolute, EBP or ESP forms);
+it does not broaden the general immediate experiment whitelist.
+No alternate decoded references into the writer, shared writers or
+changed instruction topology. Reparse and re-discover all candidate
+requests, check unchanged address forms/targets/writers and expected
+field values, and verify exact rollback. Fresh candidate.xbe,
+rollback.xbtj, display.xbtd and complete.sha256 export binds the
+source, symbol inventory, config/hardware scope, selected reduction,
+expected field values and journal. Local checksums are not attestation.
+
+Minimum nominal saving is the smallest individual request difference,
+never the sum across possible CreateDevice/Reset lifetimes. No front
+buffer, physical/tiled allocation, compression tag or GPU retirement
+claim. compare_display_observations compares published completed device
+request fields and return code against the chosen raw variant; missing,
+pending, mismatched and failing results remain distinct. Caller must
+independently verify the archived report contract; this helper is not
+runtime identity verification. It does not prove effective graphics
+state, pixels or correct behavior. Actual matched instrumentation
+packaging, measured memory comparison, automated review discovery and
+hardware qualification remain outstanding. No resolution patch here:
+native HD requires coordinated targets, viewport, projection and UI,
+and does not require an existing HD compositing path.
+
+Tests extend native device-request regression with absolute/ESP store
+trials, reduction-specific review refusals, exact rollback, grouped
+requests, MSAA, report matching/missing/failure and sealed export.
+No additional runtime memory or Python.
