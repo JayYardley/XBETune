@@ -490,3 +490,31 @@ It reports other decoded cursor references, does not establish complete
 writer closure or safe concurrency/ownership, and never emits capacity
 reduction evidence. This is not yet a persistent export or live capture
 workflow. Actual guest execution and timing overhead remain untested.
+
+## Persistent arena diagnostics and research qualification
+
+Native library export_arena_highwater uses the existing 32 KiB workspace
+and writes a new directory with default.xbe, arena.xbtj, workspace.xbtw,
+arena.xbta and complete.sha256. The manifest binds original, storage and
+candidate hashes, canonical relative XBE, hardware/configuration,
+root/cursor/limit, capacity, payload, receipt and journal identities.
+Verification restores storage, independently requalifies the workspace,
+rebuilds instrumentation and compares exact bytes. No overwrite, retail
+media upload, or power-loss durability guarantee.
+
+capture_arena_highwater reconstructs from independent review, checks
+running path and full backing image hash at boundaries and every changed
+live executable range, then decodes stable 32-byte snapshots. XBDM only;
+no real guest boot or freshness attestation. The library does not expose
+a CLI or automatic GUI workflow for this reviewed experiment yet.
+
+qualify_arena_runs requires no unclassified decoded cursor references,
+two independently locally identified completed runs per required phase,
+matching source, experiment, candidate, hardware and configuration,
+monotonic valid peaks and increasing update counts. Core menu, gameplay
+and transition phases are mandatory; movie is required when requested.
+A positive result is only readiness for further review, never automatic
+CapacityEvidence or permission to modify an arena. The caller still must
+establish semantic writer closure, root/cursor ownership, capacity
+consumer consistency and guest reliability. Local phase/freshness
+claims are not authenticated. No physical memory gain claim.

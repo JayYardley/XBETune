@@ -5,6 +5,7 @@
 #include "xbt/monitor.hpp"
 #include "xbt/lifetime_install.hpp"
 #include "xbt/arena_highwater.hpp"
+#include "xbt/arena_export.hpp"
 #include "xbt/pool_pair.hpp"
 #include <charconv>
 #include "fixture.hpp"
@@ -288,6 +289,30 @@ void arena_install(){
     bad=req;bad.review.capacity_bytes-=4096;rejects([&]{install_arena_highwater(y,receipt,bad);});
     bad=req;bad.payload_hash[0]^=1;rejects([&]{install_arena_highwater(y,receipt,bad);});
     rejects([&]{install_arena_highwater(candidate,receipt,req);});
+    Temp t;auto input=t.path/"original.xbe";write(input,b);auto dir=t.path/"arena";
+    auto exported=export_arena_highwater(input,dir,req,mock);
+    require(exported.source==x.hash()&&exported.store_count==1&&verify_arena_highwater(dir,req).experiment==exported.experiment,"arena persistent export");
+    require(load(input)==b,"arena original unchanged");
+    auto changed_scope=req;changed_scope.review.scope.configuration[0]^=1;rejects([&]{verify_arena_highwater(dir,changed_scope);});
+    rejects([&]{export_arena_highwater(input,dir,req,mock);});
+    auto raw=load(dir/"default.xbe");auto g=std::make_unique<Guest>(raw,exported.state_va);Monitor monitor(std::move(g));
+    auto capture=capture_arena_highwater(monitor,dir,req,"E:\\Games\\Test\\default.xbe");
+    require(capture.identity.experiment==exported.experiment&&!capture.peak.usable,"arena capture empty");
+    const std::vector phases{MemoryPhase::menu,MemoryPhase::gameplay,MemoryPhase::transition,MemoryPhase::movie};
+    std::vector<ArenaRun> runs;unsigned char rid=1;
+    for(auto phase:phases)for(unsigned k=0;k<2;++k){
+        ArenaPeak first{true,true,0,1,12u*1024*1024,12u*1024*1024,req.review.capacity_bytes,"synthetic"};
+        auto last=first;last.updates=10;last.peak_bytes=24u*1024*1024;
+        runs.push_back({req.review.scope,sha256(Bytes{rid++}),phase,{exported,first},{exported,last},true,true});
+    }
+    auto qualification=qualify_arena_runs(dir,req,runs,phases);
+    require(qualification.ready&&qualification.observed_peak_bytes==24u*1024*1024&&qualification.matched_phases==4,"arena repeated research qualification");
+    require(arena_qualification_json(qualification).find("\"patch_authorized\":false")!=std::string::npos,"research only");
+    auto bad_runs=runs;bad_runs.back().last.peak.updates=1;require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"stale");
+    bad_runs=runs;bad_runs.back().run_id=bad_runs.front().run_id;require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"reused run");
+    bad_runs=runs;bad_runs.back().last.identity.experiment[0]^=1;require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"wrong experiment");
+    bad_runs=runs;bad_runs.pop_back();require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"missing phase run");
+    fs::remove(dir/"complete.sha256");rejects([&]{verify_arena_highwater(dir,req);});
 }
 void run(){
     diagnostic();
