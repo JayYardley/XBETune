@@ -263,3 +263,25 @@ by the local caller and are not attestation. Lifetime minima cannot be
 relabelled as phase minima without fresh counters. The comparison library
 is not yet wired to automated session collection or retail Companion;
 it never authorizes physical reclamation, patching or HD qualification.
+
+## Resumable native memory experiment session
+
+MemorySession selects the smallest next policy cut and binds it to a unique
+plan/candidate digest. One pending experiment at a time; eight maximum per
+writer family. Prior working cuts remain below a known failed bound. Retain
+only positive conservative memory comparisons with explicit local
+compatibility; missing, negative or incompatible evidence is inconclusive.
+Menu, gameplay and transition phases are mandatory, with movie phase added
+when applicable. Do not reuse run IDs across experiments in a session.
+
+XBTM v1 is a bounded checksummed immutable checkpoint, including original
+scope, evidence, phase contract, baseline, candidate identities and run
+observations. Reopening requires independently supplied identical evidence
+and replays each transition, including comparison of stored metrics.
+Checksum is not attestation: this remains local experimental evidence.
+Caller must save checkpoint bytes in fresh files; filesystem persistence,
+automatic capture collection and machine-code candidate generation are not
+wired to this library yet. No automatic deployment or HD qualification.
+
+Windows helper now uses checked wide CRT file functions rather than disabling
+deprecation warnings.

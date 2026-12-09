@@ -1,6 +1,7 @@
 #include "xbt/memory_policy.hpp"
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 namespace xbt {
@@ -35,7 +36,7 @@ CapacityPlan plan_capacity(const CapacityEvidence& e,std::span<const CapacityTri
     if(floor>=e.original_bytes)return r;
     const auto available=static_cast<std::uint32_t>((e.original_bytes-floor)/memory_page_bytes*memory_page_bytes);
     if(available<minimum_capacity_cut)return r;
-    std::set<Sha256> ids;
+    std::map<Sha256,std::uint32_t> ids;
     std::set<std::uint32_t> attempted;
     unsigned relevant=0;
     for(const auto& t:history){
@@ -44,7 +45,9 @@ CapacityPlan plan_capacity(const CapacityEvidence& e,std::span<const CapacityTri
            t.cut_bytes>=e.original_bytes||
            (t.outcome!=TrialOutcome::pending&&t.outcome!=TrialOutcome::works&&
             t.outcome!=TrialOutcome::failed&&t.outcome!=TrialOutcome::inconclusive))return {};
-        ids.insert(t.plan);attempted.insert(t.cut_bytes);++relevant;
+        auto [it,inserted]=ids.emplace(t.plan,t.cut_bytes);
+        if(!inserted&&it->second!=t.cut_bytes)return {};
+        attempted.insert(t.cut_bytes);++relevant;
         if(t.outcome==TrialOutcome::failed)
             r.failed_bound=r.failed_bound?std::min(r.failed_bound,t.cut_bytes):t.cut_bytes;
     }

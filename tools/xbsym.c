@@ -28,7 +28,8 @@ int main(int argc, char **argv) {
     bool protocol = false;
 #ifdef _WIN32
     if (argc == 4 && wcscmp(argv[2], L"--output")==0) {
-        if (!_wfreopen(argv[3], L"wb", stdout)) return 2;
+        FILE *redirected = NULL;
+        if (_wfreopen_s(&redirected, argv[3], L"wb", stdout) != 0 || !redirected) return 2;
         protocol = true;
     }
 #else
@@ -40,7 +41,8 @@ int main(int argc, char **argv) {
     if (argc != 2 && !protocol) { fprintf(stderr, "usage: xbsym game.xbe [--output file]\n"); return 2; }
     if (protocol) puts("XBT-SYMBOLS 20eced544726f5558c5a408458f38a086cc4e543");
 #ifdef _WIN32
-    FILE *f = _wfopen(argv[1], L"rb");
+    FILE *f = NULL;
+    if (_wfopen_s(&f, argv[1], L"rb") != 0) return 2;
 #else
     FILE *f = fopen(argv[1], "rb");
 #endif
