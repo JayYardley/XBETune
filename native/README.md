@@ -285,3 +285,29 @@ wired to this library yet. No automatic deployment or HD qualification.
 
 Windows helper now uses checked wide CRT file functions rather than disabling
 deprecation warnings.
+
+## Reviewed pool-capacity candidate generation and storage
+
+Native generation now consumes the session's next bounded cut, an exact
+source-bound reviewed PUSH imm32 size immediately preceding an imported
+ExAllocatePool/ExAllocatePoolWithTag call (ordinals 14/15), and explicit
+ownership/consumer review. It refuses alternate entries, unknown imports,
+unreviewed semantics and mismatched identities. The existing immediate
+transaction engine independently verifies the original/candidate topology,
+section digest updates and byte-exact rollback. Other writer forms,
+including absolute global root-pool stores, remain unsupported.
+
+The exporter creates a new directory with candidate.xbe, rollback.xbtj,
+experiment.xbtc and a completion digest. It reopens/reconstructs the
+candidate against the same session and review. The original is untouched.
+Raw candidate identity is deliberately not registered as an instrumented
+metrics candidate. Matched diagnostic composition and capture are still
+required to connect this generator to automated qualification.
+
+Checkpoint storage uses a new directory per snapshot, session.xbtm and a
+completion digest, with bounded readback and deterministic replay.
+Incomplete snapshots are refused; no automatic deletion or overwrite.
+These are local private-workspace artifacts, not public repository inputs.
+Completion hashes are corruption checks, not authentication, and stream
+flush is not a guarantee of power-loss durability. No runtime INI consumer,
+hardware validation, automatic deployment or physical memory savings claim.
