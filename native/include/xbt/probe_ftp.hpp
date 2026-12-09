@@ -31,4 +31,24 @@ ProbeFtpStage ftp_stage_probe(const ProbeFtpEndpoint&,std::string_view game_root
     std::string_view relative_xbe,std::string_view ini_name,const Sha256& run,
     View original,View candidate,View ini,const ProbeBackupSink&,
     std::stop_token stop={},const FtpConnect& connector={});
+struct ProbeActivationReview {
+    bool game_stopped=false,exclusive_no_overwrite_rename=false,missing_file_550=false;
+};
+struct ProbeActivationResult {
+    bool xbe_changed=false,ini_changed=false;
+};
+// Explicit server qualification required; not a claim of atomic two-file
+// replacement. Expected previous INI is absent or exact known bytes.
+// Before any rename, persist the independent activation intent via sink.
+using ProbeActivationSink=std::function<void()>;
+ProbeActivationResult ftp_activate_probe(const ProbeFtpEndpoint&,std::string_view game_root,
+    std::string_view relative_xbe,std::string_view ini_name,const Sha256& run,
+    View previous_xbe,View candidate,std::optional<View> previous_ini,View ini,
+    const ProbeActivationReview&,const ProbeActivationSink&,std::stop_token stop={},const FtpConnect& connector={});
+// Explicit rollback after inspecting actual live and backup bytes. Never
+// overwrite, delete, upload or retry a rename with an uncertain outcome.
+void ftp_restore_probe(const ProbeFtpEndpoint&,std::string_view game_root,
+    std::string_view relative_xbe,std::string_view ini_name,const Sha256& run,
+    View previous_xbe,View candidate,std::optional<View> previous_ini,View ini,
+    const ProbeActivationReview&,std::stop_token stop={},const FtpConnect& connector={});
 }

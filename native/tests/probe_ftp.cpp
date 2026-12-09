@@ -67,8 +67,57 @@ void staging(){
     rejects([&]{execute(original,candidate,false,false,true);});
     rejects([&]{ftp_stage_probe(endpoint,"/E/../Games","default.xbe","xbetune.ini",run,original,candidate,ini,[](View){});});
 }
+void activation(){
+    ProbeFtpEndpoint ep{"192.168.1.2","xbox","test",21,true,std::chrono::seconds(3)};
+    auto run=sha256(Bytes{'a'});Bytes old{1,2},candidate{3,4},prior{5},ini{6};
+    ProbeActivationReview review{true,true,true};std::vector<std::string> commands;bool persisted=false;
+    auto folder="XBETune Library/"+probe_delivery_filename(run).substr(0,36);
+    const std::string greet="220 ready\r\n230 ok\r\n200 binary\r\n250 game\r\n";
+    const std::string dl="227 (1,2,3,4,20,5)\r\n150 transfer\r\n226 done\r\n";
+    const std::string missing="227 (1,2,3,4,20,5)\r\n550 missing\r\n";
+    const std::string rn="350 source\r\n250 renamed\r\n";
+    auto connect=[&](std::string control,std::vector<Bytes> data){
+        commands.clear();return FtpConnect([&,control=std::move(control),data=std::move(data),index=std::size_t{0}](std::string_view host,std::uint16_t port,Deadline,std::stop_token)mutable->std::unique_ptr<TcpChannel>{
+            check(host==ep.host,"activation pinned");
+            if(port==21)return std::make_unique<Fake>(bytes(control),&commands);
+            check(port==5125&&index<data.size(),"activation data count");return std::make_unique<StageData>(data[index++]);
+        });
+    };
+    auto full=connect(greet+dl+dl+dl+dl+"257 created\r\n"+rn+rn+rn+rn+dl+dl+dl+dl,
+        {old,prior,candidate,ini,candidate,ini,old,prior});
+    auto result=ftp_activate_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,View(prior),ini,review,[&]{persisted=true;}, {},full);
+    check(persisted&&result.xbe_changed&&result.ini_changed,"activate both");
+    check(std::count(commands.begin(),commands.end(),"RNTO nested/default.xbe\r\n")==1&&
+        std::count(commands.begin(),commands.end(),"RNTO "+folder+"/activation/previous.xbe\r\n")==1,"preserve original by rename");
+    auto ini_only=connect(greet+dl+dl+dl+dl+"257 created\r\n"+rn+rn+dl+dl+dl,
+        {candidate,prior,candidate,ini,candidate,ini,prior});
+    result=ftp_activate_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,candidate,candidate,View(prior),ini,review,[]{}, {},ini_only);
+    check(!result.xbe_changed&&result.ini_changed&&std::count(commands.begin(),commands.end(),"RNFR nested/default.xbe\r\n")==0,"INI only");
+    auto new_ini=connect(greet+dl+missing+dl+dl+"257 created\r\n"+rn+rn+rn+dl+dl+dl,
+        {old,{},candidate,ini,candidate,ini,old});
+    result=ftp_activate_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,std::nullopt,ini,review,[]{}, {},new_ini);
+    check(result.ini_changed&&std::count(commands.begin(),commands.end(),"RNFR xbetune.ini\r\n")==0,"initial absent INI");
+    auto interruption=connect(greet+dl+dl+dl+dl+"257 created\r\n"+rn+rn+"350 source\r\n450 uncertain\r\n",
+        {old,prior,candidate,ini});
+    rejects([&]{ftp_activate_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,View(prior),ini,review,[]{}, {},interruption);});
+    // Lost rename reply: live XBE is absent, exact old XBE is in backup;
+    // new INI is live, old INI is in backup. Restore both from actual state.
+    auto recover=connect(greet+missing+dl+dl+dl+missing+rn+dl+rn+rn+dl,
+        {{},old,ini,prior,{},old,prior});
+    ftp_restore_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,View(prior),ini,review,{},recover);
+    check(std::count(commands.begin(),commands.end(),"RNTO nested/default.xbe\r\n")==1&&
+        std::count(commands.begin(),commands.end(),"RNTO "+folder+"/activation/failed.ini\r\n")==1,"recover uncertain rename");
+    auto restored=connect(greet+dl+missing+dl+missing+dl+dl,{old,{},prior,{},old,prior});
+    ftp_restore_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,View(prior),ini,review,{},restored);
+    check(std::none_of(commands.begin(),commands.end(),[](auto& c){return c.starts_with("RNFR");}),"idempotent restored state");
+    auto unknown=connect(greet+dl+dl,{Bytes{99},old});
+    rejects([&]{ftp_restore_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,View(prior),ini,review,{},unknown);});
+    check(std::none_of(commands.begin(),commands.end(),[](auto& c){return c.starts_with("RNFR");}),"unknown bytes no rename");
+    review.exclusive_no_overwrite_rename=false;
+    rejects([&]{ftp_activate_probe(ep,"/E/Games/Test","nested/default.xbe","xbetune.ini",run,old,candidate,View(prior),ini,review,[]{}, {},full);});
+}
 void suite(){
-    staging();
+    staging();activation();
     ProbeFtpEndpoint e{"192.168.1.2","xbox","test",21,true,std::chrono::seconds(3)};
     auto run=sha256(Bytes{'r'});Bytes report(6100,42);
     const std::string prefix="220-Welcome\r\nhello\r\n220 ready\r\n331 pass\r\n230 ok\r\n200 binary\r\n250 cwd\r\n";

@@ -1152,3 +1152,37 @@ failure, directory collision, readback mismatch and changed live XBE.
 Actual Xbox FTP server behavior, activation with verified backup and
 rollback, INI-only deployment and GUI integration remain outstanding.
 No added guest memory or proprietary software.
+
+## Reviewed FTP activation and explicit recovery (experimental)
+
+A separate activation API reconstructs the sealed staging intent and
+requires explicit confirmation of stopped game, exclusive server use,
+no-overwrite cross-directory rename and reliable missing-file 550
+semantics on the selected server. These are review inputs, not automatic
+server qualification. Prior INI must be independently supplied exact
+bytes or explicit absence; unknown INI or XBE bytes refuse activation.
+Both staged artifacts and both live inputs are read before mutation.
+Local activation intent and prior INI backup are saved and read back
+before any remote rename, alongside the existing local XBE backup.
+A fresh activation child retains old live files. RNFR/RNTO moves staged
+INI first, then candidate XBE if needed. Identical XBE is not renamed,
+enabling INI-only activation (staging still uploads the candidate).
+Readback verifies both live files and applicable remote backups.
+No DELE, overwrite upload, automatic launch or unsafe server fallback.
+
+FTP cannot atomically replace two files. A disconnected/failed rename
+leaves an uncertain state; do not launch until verified. Explicit
+restore reconstructs the exact independent intent, inspects both live
+and backup slots before mutation, refuses unexpected bytes and moves
+known new files into unused quarantine paths before restoring exact old
+files. Already restored state is idempotent. Missing original INI
+restores absence only under the reviewed missing-file/no-overwrite
+server semantics. Failed recovery remains inspectable; no automatic
+retry, deletion or inference of success. Local activated/restored seals
+are observed completion receipts, not crash-durable or remote locks.
+One absolute FTP deadline per activation/recovery. No change to guest
+payloads. Mock tests cover full activation, absent INI, unchanged XBE,
+lost reply, explicit recovery, idempotence, unknown bytes and review
+gate. Real dashboard FTP compatibility and rename semantics, session
+wrapper end-to-end network execution, automatic rollback scheduling,
+GUI wiring and physical hardware qualification remain outstanding.

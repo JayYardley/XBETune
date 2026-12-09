@@ -170,4 +170,75 @@ ProbeReport verify_collected_probe_session(const fs::path& root,const fs::path& 
     auto s=verify_probe_session(root,package,req,original,base,hardware,run,limits,stop);
     auto r=collected(s,true);check(stop);return r;
 }
+namespace {
+struct ActivationArtifacts{
+    ProbeSession s;Bytes previous,candidate,intent;fs::path directory;
+};
+ActivationArtifacts activation_artifacts(const fs::path& root,const ProbeFtpEndpoint& endpoint,std::string_view game,
+        const fs::path& package,const CombinedProbeRequest& req,const Xbe& original,View base,View hardware,
+        const Sha256& run,std::optional<View> prior,const Limits& limits,std::stop_token stop){
+    auto s=verify_probe_session(root,package,req,original,base,hardware,run,limits,stop);
+    auto staging=s.directory/"staging";directory(staging);
+    auto previous=bounded(staging/"previous.xbe",32u*1024u*1024u);
+    auto candidate=bounded(package/"default.xbe",32u*1024u*1024u);
+    auto previous_hash=sha256(previous);
+    require((previous_hash==original.hash()||previous_hash==s.prepared.contract.candidate)&&
+        sha256(candidate)==s.prepared.contract.candidate,"Activation executable lineage differs");
+    auto folder=probe_delivery_filename(run).substr(0,36);
+    Bytes m{'X','B','T','S','T','G',1,0};
+    append(m,sha256(bounded(s.directory/"run.xbts",manifest_cap)));
+    append(m,previous_hash);append(m,s.prepared.contract.candidate);append(m,s.prepared.contract.scope.configuration);
+    string_field(m,endpoint.host);word(m,endpoint.port);string_field(m,std::string(game));
+    string_field(m,req.scope.relative_xbe);string_field(m,s.prepared.ini_name);string_field(m,folder);
+    require(eq(bounded(staging/"intent.xbtd",manifest_cap),m),"Stage intent differs");
+    auto remote=std::string(game)+"/XBETune Library/"+folder;
+    std::string receipt="{\"staged\":true,\"activated\":false,\"remote_directory\":"+json_string(remote)+
+        ",\"previous_xbe\":\""+hex(previous_hash)+"\",\"candidate\":\""+hex(s.prepared.contract.candidate)+
+        "\",\"configuration\":\""+hex(s.prepared.contract.scope.configuration)+"\"}";
+    Bytes b(receipt.begin(),receipt.end());require(eq(bounded(staging/"stage.json",manifest_cap),b),"Stage receipt differs");
+    append(m,sha256(b));auto seal=sha256(m);
+    require(eq(bounded(staging/"staged.sha256",32),seal),"Stage not verified");
+    require(!prior||prior->size()<=ini_cap,"Previous INI exceeds budget");
+    Bytes intent{'X','B','T','A','C','T',1,0};append(intent,seal);word(intent,prior?1u:0u);
+    append(intent,prior?sha256(*prior):Sha256{});
+    auto dir=s.directory/"activation";
+    return {std::move(s),std::move(previous),std::move(candidate),std::move(intent),dir};
+}
+void verify_activation(const ActivationArtifacts& a,std::optional<View> prior){
+    directory(a.directory);
+    require(eq(bounded(a.directory/"intent.xbta",manifest_cap),a.intent)&&
+        eq(bounded(a.directory/"ready.sha256",32),sha256(a.intent)),"Activation recovery intent differs");
+    if(prior)require(eq(bounded(a.directory/"previous.ini",ini_cap),*prior),"Previous INI backup differs");
+    else require(absent(a.directory/"previous.ini"),"Unexpected previous INI backup");
+}
+}
+ProbeActivationResult activate_probe_session_ftp(const fs::path& root,const ProbeFtpEndpoint& endpoint,std::string_view game,
+        const fs::path& package,const CombinedProbeRequest& req,const Xbe& original,View base,View hardware,
+        const Sha256& run,std::optional<View> prior,const ProbeActivationReview& review,const Limits& limits,
+        std::stop_token stop,const FtpConnect& connector){
+    auto a=activation_artifacts(root,endpoint,game,package,req,original,base,hardware,run,prior,limits,stop);
+    require(absent(a.directory),"Activation already attempted; inspect or restore");
+    auto result=ftp_activate_probe(endpoint,game,req.scope.relative_xbe,a.s.prepared.ini_name,run,
+        a.previous,a.candidate,prior,a.s.prepared.ini,review,[&]{
+            check(stop);require(fs::create_directory(a.directory),"Activation intent already exists");
+            if(prior)write_new(a.directory/"previous.ini",*prior);
+            write_new(a.directory/"intent.xbta",a.intent);check(stop);
+            write_new(a.directory/"ready.sha256",sha256(a.intent));verify_activation(a,prior);
+        },stop,connector);
+    Bytes done=a.intent;word(done,result.xbe_changed?1u:0u);word(done,result.ini_changed?1u:0u);
+    check(stop);write_new(a.directory/"activated.sha256",sha256(done));return result;
+}
+void restore_probe_session_ftp(const fs::path& root,const ProbeFtpEndpoint& endpoint,std::string_view game,
+        const fs::path& package,const CombinedProbeRequest& req,const Xbe& original,View base,View hardware,
+        const Sha256& run,std::optional<View> prior,const ProbeActivationReview& review,const Limits& limits,
+        std::stop_token stop,const FtpConnect& connector){
+    auto a=activation_artifacts(root,endpoint,game,package,req,original,base,hardware,run,prior,limits,stop);
+    verify_activation(a,prior);
+    ftp_restore_probe(endpoint,game,req.scope.relative_xbe,a.s.prepared.ini_name,run,
+        a.previous,a.candidate,prior,a.s.prepared.ini,review,stop,connector);
+    Bytes done=a.intent;done.push_back(0x52);auto seal=sha256(done);check(stop);
+    auto receipt=a.directory/"restored.sha256";
+    if(absent(receipt))write_new(receipt,seal);
+    else require(eq(bounded(receipt,32),seal),"Rollback receipt differs");
+}
 }

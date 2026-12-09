@@ -41,4 +41,18 @@ ProbeReport verify_collected_probe_session(const std::filesystem::path& session_
     const std::filesystem::path& package,const CombinedProbeRequest&,
     const Xbe& original,View base_ini,View hardware,const Sha256& run,
     const Limits& limits={},std::stop_token stop={});
+// Reconstruct sealed staging evidence before activation. Expected prior
+// INI must be supplied independently (nullopt means qualified absence).
+ProbeActivationResult activate_probe_session_ftp(const std::filesystem::path& session_root,
+    const ProbeFtpEndpoint&,std::string_view game_root,const std::filesystem::path& package,
+    const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,const Sha256& run,
+    std::optional<View> previous_ini,const ProbeActivationReview&,const Limits& limits={},
+    std::stop_token stop={},const FtpConnect& connector={});
+// Reopen exact activation intent and restore previous known state.
+// Can be repeated after a lost reply; never overwrites a live file.
+void restore_probe_session_ftp(const std::filesystem::path& session_root,
+    const ProbeFtpEndpoint&,std::string_view game_root,const std::filesystem::path& package,
+    const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,const Sha256& run,
+    std::optional<View> previous_ini,const ProbeActivationReview&,const Limits& limits={},
+    std::stop_token stop={},const FtpConnect& connector={});
 }

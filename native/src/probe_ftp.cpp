@@ -112,9 +112,14 @@ public:
         cwd("XBETune Library");
     }
     void mkdir(std::string_view p){require(c_.command("MKD",p).code==257,"FTP fresh stage directory refused");}
-    Bytes download(std::string_view path,std::size_t cap){
+    void rename_file(std::string_view from,std::string_view to){
+        require(c_.command("RNFR",from).code==350,"FTP rename source refused");
+        require(c_.command("RNTO",to).code==250,"FTP rename outcome uncertain or refused");
+    }
+    std::optional<Bytes> optional_download(std::string_view path,std::size_t cap,bool missing_reviewed){
         auto data=passive();
         auto preliminary=c_.command("RETR",path);
+        if(preliminary.code==550&&missing_reviewed)return std::nullopt;
         require(preliminary.code==125||preliminary.code==150,"FTP file unavailable");
         Bytes raw;raw.reserve(std::min<std::size_t>(cap,65536));std::array<std::uint8_t,16384> buf{};
         for(;;){
@@ -124,6 +129,9 @@ public:
             raw.insert(raw.end(),buf.begin(),buf.begin()+static_cast<std::ptrdiff_t>(n));
         }
         data.reset();finish();return raw;
+    }
+    Bytes download(std::string_view path,std::size_t cap){
+        auto r=optional_download(path,cap,false);require(bool(r),"FTP file unavailable");return std::move(*r);
     }
     void upload(std::string_view name,View bytes){
         auto data=passive();
@@ -168,5 +176,90 @@ ProbeFtpStage ftp_stage_probe(const ProbeFtpEndpoint& endpoint,std::string_view 
     t.cwd(game);
     require(same(t.download(relative_xbe,xbe_cap),previous),"Live executable changed during staging");
     return {game+"/XBETune Library/"+folder,previous_hash,sha256(candidate),sha256(ini),already};
+}
+namespace {
+struct ActivationPaths{
+    std::string game,xbe,ini,stage,backup,staged_xbe,staged_ini,old_xbe,old_ini,failed_xbe,failed_ini;
+};
+ActivationPaths activation_paths(std::string_view root,std::string_view relative,std::string_view ini_name,const Sha256& run,
+        View previous,View candidate,std::optional<View> prior_ini,View ini,const ProbeActivationReview& review){
+    require(review.game_stopped&&review.exclusive_no_overwrite_rename&&review.missing_file_550,
+        "Explicit stopped-game and server rename/missing-file qualification required");
+    auto game=game_path(root);relative_path(relative);
+    auto first=std::string(relative.substr(0,relative.find('/')));
+    for(auto& ch:first)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch+32);
+    require(first!="xbetune library"&&relative.ends_with(".xbe")&&path_component(ini_name)&&ini_name.ends_with(".ini"),"Invalid activation scope");
+    require(!previous.empty()&&previous.size()<=xbe_cap&&!candidate.empty()&&candidate.size()<=xbe_cap&&
+        (!prior_ini||prior_ini->size()<=ini_cap)&&!ini.empty()&&ini.size()<=ini_cap,"Invalid activation artifacts");
+    auto stage=std::string("XBETune Library/")+probe_delivery_filename(run).substr(0,36);
+    auto backup=stage+"/activation";
+    return {game,std::string(relative),std::string(ini_name),stage,backup,
+        stage+"/candidate.xbe",stage+"/"+std::string(ini_name),backup+"/previous.xbe",backup+"/previous.ini",
+        backup+"/failed.xbe",backup+"/failed.ini"};
+}
+bool matches(const std::optional<Bytes>& actual,std::optional<View> expected){
+    return actual.has_value()==expected.has_value()&&(!actual||same(*actual,*expected));
+}
+struct RestoreSlot{
+    std::string live,backup,failed;
+    std::optional<View> previous;
+    View candidate;
+    std::size_t cap;
+    bool move_live=false,restore=false;
+};
+void plan_restore(Transfer& t,RestoreSlot& s){
+    auto live=t.optional_download(s.live,s.cap,true),backup=t.optional_download(s.backup,s.cap,true);
+    // Never infer ownership from file name alone. A valid backup is
+    // required if the old file is no longer at its live path.
+    if(backup)require(s.previous&&same(*backup,*s.previous),"Unexpected rollback backup bytes");
+    if(matches(live,s.previous))return;
+    if(live)require(same(*live,s.candidate),"Unknown live bytes during recovery");
+    if(s.previous)require(backup&&same(*backup,*s.previous),"Required recovery backup unavailable");
+    s.move_live=bool(live);s.restore=bool(s.previous);
+    if(s.move_live)require(!t.optional_download(s.failed,s.cap,true),"Recovery quarantine already exists");
+}
+void execute_restore(Transfer& t,const RestoreSlot& s){
+    if(s.move_live)t.rename_file(s.live,s.failed);
+    if(s.restore)t.rename_file(s.backup,s.live);
+    require(matches(t.optional_download(s.live,s.cap,true),s.previous),"Rollback readback differs");
+}
+}
+ProbeActivationResult ftp_activate_probe(const ProbeFtpEndpoint& endpoint,std::string_view root,std::string_view relative,
+        std::string_view ini_name,const Sha256& run,View previous,View candidate,std::optional<View> prior_ini,View ini,
+        const ProbeActivationReview& review,const ProbeActivationSink& persist,std::stop_token stop,const FtpConnect& connector){
+    validate_endpoint(endpoint);require(bool(persist),"Activation requires a persistent recovery receipt");
+    auto p=activation_paths(root,relative,ini_name,run,previous,candidate,prior_ini,ini,review);
+    Transfer t(endpoint,connector,stop);t.cwd(p.game);
+    require(same(t.download(p.xbe,xbe_cap),previous)&&matches(t.optional_download(p.ini,ini_cap,true),prior_ini),"Live activation inputs differ");
+    require(same(t.download(p.staged_xbe,xbe_cap),candidate)&&same(t.download(p.staged_ini,ini_cap),ini),"Staged activation inputs differ");
+    ProbeActivationResult result{!same(previous,candidate),!prior_ini||!same(*prior_ini,ini)};
+    persist();
+    // Fresh directory with qualified exclusive creation, no reuse. Old
+    // bytes remain locally archived and are also moved here by rename.
+    t.mkdir(p.backup);
+    if(result.ini_changed){
+        if(prior_ini)t.rename_file(p.ini,p.old_ini);
+        t.rename_file(p.staged_ini,p.ini);
+    }
+    if(result.xbe_changed){
+        t.rename_file(p.xbe,p.old_xbe);
+        t.rename_file(p.staged_xbe,p.xbe);
+    }
+    require(same(t.download(p.xbe,xbe_cap),candidate)&&same(t.download(p.ini,ini_cap),ini),"Activated files differ");
+    if(result.xbe_changed)require(same(t.download(p.old_xbe,xbe_cap),previous),"Executable backup differs");
+    if(result.ini_changed&&prior_ini)require(same(t.download(p.old_ini,ini_cap),*prior_ini),"INI backup differs");
+    return result;
+}
+void ftp_restore_probe(const ProbeFtpEndpoint& endpoint,std::string_view root,std::string_view relative,
+        std::string_view ini_name,const Sha256& run,View previous,View candidate,std::optional<View> prior_ini,View ini,
+        const ProbeActivationReview& review,std::stop_token stop,const FtpConnect& connector){
+    validate_endpoint(endpoint);
+    auto p=activation_paths(root,relative,ini_name,run,previous,candidate,prior_ini,ini,review);
+    Transfer t(endpoint,connector,stop);t.cwd(p.game);
+    RestoreSlot x{p.xbe,p.old_xbe,p.failed_xbe,previous,candidate,xbe_cap},i{p.ini,p.old_ini,p.failed_ini,prior_ini,ini,ini_cap};
+    // Inspect both files before making any modification. Only known
+    // previous/new bytes, qualified absence and exact backups are legal.
+    plan_restore(t,x);plan_restore(t,i);
+    execute_restore(t,x);execute_restore(t,i);
 }
 }
