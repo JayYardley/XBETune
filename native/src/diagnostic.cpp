@@ -219,11 +219,15 @@ std::optional<MetricsSnapshot> coherent_metrics(View a,View b){
     if(initialized>1||valid>1)return {};
     m.entries=u32(a,0);m.updates=u32(a,24);m.initialized=initialized==1;
     m.samples=u32(a,172);m.total_pages=u32(a,160);m.free_pages=u32(a,164);m.minimum_free_pages=u32(a,168);
-    if(m.initialized){m.calls_per_second=value(36);m.interval_ms=value(52);}
+    if(m.initialized){
+        m.calls_per_second=value(36);m.interval_ms=value(52);
+        for(std::size_t i=0;i<m.interval_history_ms.size();++i)m.interval_history_ms[i]=value(60+4*i);
+    }
     if(valid){
         if(!m.initialized||!m.samples||!m.total_pages||m.total_pages>65536||
            m.free_pages>m.total_pages||m.minimum_free_pages>m.free_pages)return {};
         m.memory_valid=true;
+        m.categories=MetricsMemoryCategories{u32(a,176),u32(a,180),u32(a,184),u32(a,188),u32(a,192),u32(a,196)};
     }
     return m;
 }

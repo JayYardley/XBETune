@@ -37,7 +37,7 @@ void validate(const ProbeContract& c){
         pk=k;ps=p.site;
     }
 }
-std::string metrics_json(const std::optional<MetricsSnapshot>& m){
+std::string metrics_json(const std::optional<MetricsSnapshot>& m,bool detailed){
     std::ostringstream o;o<<"{\"coherent\":"<<(m?"true":"false")<<",\"initialized\":"<<(m&&m->initialized?"true":"false")
         <<",\"memory_valid\":"<<(m&&m->memory_valid?"true":"false");
     if(m){
@@ -45,7 +45,22 @@ std::string metrics_json(const std::optional<MetricsSnapshot>& m){
         if(m->memory_valid)o<<",\"total_pages\":"<<m->total_pages<<",\"free_pages\":"<<m->free_pages<<",\"minimum_free_pages\":"<<m->minimum_free_pages;
         if(m->initialized&&m->calls_per_second)o<<",\"calls_per_second\":"<<*m->calls_per_second;
         if(m->initialized&&m->interval_ms)o<<",\"interval_ms\":"<<*m->interval_ms;
-    }o<<",\"presented_frames_verified\":false}";return o.str();
+    }
+    if(detailed){
+        o<<",\"memory_categories_pages\":";
+        if(m&&m->memory_valid&&m->categories){
+            auto& c=*m->categories;
+            o<<"{\"committed\":"<<c.committed_pages<<",\"reserved\":"<<c.reserved_pages<<",\"cache\":"<<c.cache_pages
+             <<",\"pool\":"<<c.pool_pages<<",\"stack\":"<<c.stack_pages<<",\"image\":"<<c.image_pages<<'}';
+        }else o<<"null";
+        o<<",\"interval_history_ms\":[";
+        for(std::size_t i=0;i<24;++i){
+            if(i)o<<',';
+            if(m&&m->initialized&&m->interval_history_ms[i])o<<*m->interval_history_ms[i];else o<<"null";
+        }
+        o<<"],\"categories_additive\":false,\"minimum_is_sampled\":true";
+    }
+    o<<",\"presented_frames_verified\":false}";return o.str();
 }
 }
 ProbeContract make_probe_contract(const Xbe& original,const Xbe& candidate,View ini,View hardware,std::string path,
@@ -97,8 +112,9 @@ ProbeReport decode_probe_report(View b,const ProbeContract& c){
     }
     require(at==body_end,"Unexpected trailing probe data");return r;
 }
-std::string probe_report_json(const ProbeReport& r){
-    std::ostringstream o;o<<"{\"schema\":\"xbetune-native-probe-report-v1\",\"mailbox_report\":"<<(r.mailbox_report?"true":"false")<<",\"report_sha256\":\""<<hex(r.report_hash)
+namespace {
+std::string render_report(const ProbeReport& r,bool detailed){
+    std::ostringstream o;o<<"{\"schema\":\""<<(detailed?"xbetune-native-probe-report-details-v1":"xbetune-native-probe-report-v1")<<"\",\"mailbox_report\":"<<(r.mailbox_report?"true":"false")<<",\"report_sha256\":\""<<hex(r.report_hash)
         <<"\",\"source_sha256\":\""<<hex(r.intended.scope.source)<<"\",\"intended_candidate_sha256\":\""<<hex(r.intended.candidate)
         <<"\",\"intended_configuration_sha256\":\""<<hex(r.intended.scope.configuration)<<"\",\"hardware_profile_sha256\":\""<<hex(r.intended.scope.hardware_profile)
         <<"\",\"experiment_sha256\":\""<<hex(r.intended.experiment)<<"\",\"run_id\":\""<<hex(r.intended.run_id)
@@ -111,7 +127,7 @@ std::string probe_report_json(const ProbeReport& r){
         if(row.acquisition==ProbeAcquisition::unavailable){o<<"null}";continue;}
         std::visit([&](const auto& v){
             using T=std::decay_t<decltype(v)>;
-            if constexpr(std::is_same_v<T,std::optional<MetricsSnapshot>>)o<<metrics_json(v);
+            if constexpr(std::is_same_v<T,std::optional<MetricsSnapshot>>)o<<metrics_json(v,detailed);
             else if constexpr(std::is_same_v<T,LedgerSnapshot>)o<<ledger_json(v);
             else if constexpr(std::is_same_v<T,ArenaPeak>)o<<arena_peak_json(v);
             else o<<device_record_json(v);
@@ -119,4 +135,7 @@ std::string probe_report_json(const ProbeReport& r){
         o<<'}';
     }o<<"]}";return o.str();
 }
+}
+std::string probe_report_json(const ProbeReport& r){return render_report(r,false);}
+std::string probe_report_details_json(const ProbeReport& r){return render_report(r,true);}
 }

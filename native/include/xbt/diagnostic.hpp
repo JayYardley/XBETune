@@ -26,10 +26,15 @@ struct DiagnosticResult{
 // Structural result only, not evidence of guest boot or safe execution.
 DiagnosticResult install_diagnostic(const Xbe& workspace,View workspace_receipt,
     const DiagnosticRequest&,const Limits& limits={},std::stop_token stop={});
+struct MetricsMemoryCategories{
+    std::uint32_t committed_pages{},reserved_pages{},cache_pages{},pool_pages{},stack_pages{},image_pages{};
+};
 struct MetricsSnapshot{
     std::uint32_t entries{},updates{},samples{},total_pages{},free_pages{},minimum_free_pages{};
     std::optional<std::uint32_t> calls_per_second,interval_ms;
     bool initialized{},memory_valid{};
+    std::optional<MetricsMemoryCategories> categories;
+    std::array<std::optional<std::uint32_t>,24> interval_history_ms{};
 };
 // Two identical unlocked records required. Counters are call entries,
 // not independently verified presented frames.

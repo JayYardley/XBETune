@@ -1222,3 +1222,39 @@ No automatic hook selection, real guest execution, heartbeat,
 phase-complete history or patch authority. Logging off still leaves
 the explicitly installed metrics wrapper sampling; the INI gates
 report collection, not every recorder's instrumentation overhead.
+
+## Detailed telemetry and capacity comparison (experimental)
+
+MetricsSnapshot now retains the six kernel-reported memory categories
+and 24 optional integer-millisecond call intervals. Categories may
+overlap and are not additive; invalid current memory suppresses all
+category values. Sentinel intervals become null. The separate
+probe_report_details_json view exposes them without changing the
+canonical report.json bytes used by existing archive seals or the
+legacy memory checkpoint format. No additional guest state or wire
+format changes.
+
+compare_capacity_probe_sessions independently regenerates the next
+reviewed pool or linked arena capacity experiment from the original
+and pre-experiment MemorySession. It checks the raw trial source,
+exact base config and hardware, both reconstructed combined packages,
+equal recorder locations and driver placement, measurement payloads,
+hook targets, polling policy and recorder inventories. Baseline
+candidate must match the session baseline. Each archived one-shot
+report is reopened against its own prepared configuration and run ID;
+the base configuration is common but generated session INIs differ.
+Requires two distinct runs per variant per requested phase and valid
+sampled memory and call-rate measurements. Conservative gain is the
+worst trial sampled minimum minus best baseline sampled minimum,
+minimum over phases; call-rate delta computed separately. Observed
+usable ledger allocation failures or failing device HRESULT and
+explicit local compatibility are reported separately; missing other
+recorders do not prove no failure. No promotion into legacy XBDM
+CaptureProof or MemorySession outcome. One-shot reports can finish
+early, and phase assignments/completion are local declarations only.
+No physical RAM reclamation, true FPS, identity, phase or patch
+authorization claim. No automatic trial packaging/deployment bridge
+yet. Synthetic comparison tests cover duplicate/invalid runs, missing
+phase, memory and rate differences and failure flags. Detailed
+telemetry tests use actual guest producer with mock kernel. Full paired
+archive integration and real hardware remain untested.

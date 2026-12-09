@@ -32,6 +32,8 @@ struct ProbeReport {
 };
 ProbeReport decode_probe_report(View,const ProbeContract&);
 std::string probe_report_json(const ProbeReport&);
+// Separate expanded view: keep canonical archived JSON byte-compatible.
+std::string probe_report_details_json(const ProbeReport&);
 // Derive local artifact hashes; the wire only binds experiment/run IDs.
 // Caller must retain the original independently selected contract.
 ProbeContract make_probe_contract(const Xbe& original,const Xbe& candidate,View ini,View hardware,
