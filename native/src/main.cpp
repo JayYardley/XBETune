@@ -7,6 +7,7 @@
 #include "xbt/arena_dependency.hpp"
 #include "xbt/graphics.hpp"
 #include "xbt/device_request.hpp"
+#include "xbt/companion.hpp"
 #include "xbt/allocator.hpp"
 #include "xbt/presentation.hpp"
 #include <chrono>
@@ -33,6 +34,14 @@ void inspect(const Xbe& x){
 }
 int run(const std::vector<std::filesystem::path>& args){
     try{
+        if(args.size()==3&&(args[1]=="companion-snapshot"||args[1]=="companion-capture")){
+            auto path=args[2];
+            if(std::filesystem::is_symlink(path)||!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>4096u*96u)
+                throw Error("Missing or oversized Companion report");
+            auto b=load(path);
+            auto capture=args[1]=="companion-snapshot"?decode_companion_snapshot(b):decode_companion_capture(b);
+            std::cout<<companion_capture_json(capture)<<'\n';return 0;
+        }
         if(auto status=diagnostic_cli(args))return *status;
         if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune Suite native foundation 0.1.0\n";return 0;}
         if(args.size()==4&&args[1]=="device-requests"){
@@ -74,7 +83,7 @@ int run(const std::vector<std::filesystem::path>& args){
                      <<"\",\"structurally_verified\":true,\"guest_verified\":false}\n";return 0;
         }
         if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research"&&args[1]!="heaps"&&args[1]!="arenas"&&args[1]!="arena-dependencies")){
-            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps|arenas|arena-dependencies <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  device-requests <original.xbe> <xbsym.exe>\n  graphics <original.xbe> <xbsym.exe>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps|arenas|arena-dependencies <original.xbe>\n  companion-snapshot <report.xbh>\n  companion-capture <report.xbc>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  device-requests <original.xbe> <xbsym.exe>\n  graphics <original.xbe> <xbsym.exe>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
