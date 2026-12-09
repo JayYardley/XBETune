@@ -1093,3 +1093,32 @@ hardware execution, GUI integration or patch authority. Native regression
 uses two generated IDs, unchanged candidate, sealed preparation,
 missing report, offline reconstruction, repeated import, conflicting
 data and incomplete seals. No new guest payload or runtime RAM cost.
+
+## Read-only native FTP diagnostic retrieval
+
+Explicit trusted-LAN plaintext FTP opt-in, numeric private/loopback IPv4,
+user-supplied credentials, one absolute deadline (default 15 s, max 60 s)
+and cancellation throughout connection/read/write. No DNS, discovery,
+default credentials, active mode or server-provided remote destinations.
+The TCP channel is shared with the independently authored legacy monitor
+transport but FTP does not use XBDM. The command sequence is limited to
+USER/PASS, TYPE I, CWD /E, PASV and RETR of the exact session-derived name.
+Passive reply port must be 1024..65535; ignore its advertised IP and
+connect only to the original endpoint. Bounded control lines, multiline
+replies, response volume and 6100-byte data cap; require data EOF and
+successful final FTP reply. No upload, delete, rename or retries.
+The server must expose /E and support standard passive FTP. Plain FTP
+does not encrypt credentials or authenticate the server; use only a
+trusted local network, never public internet. No credential persistence
+or logging in this module; caller owns credential storage.
+
+collect_probe_session_ftp reconstructs the sealed local session before
+network access, then shares the existing exact report decoder and
+archive path with local intake. Idempotency and conflicting evidence
+refusal preserved. A successful FTP transfer is not execution or
+configuration attestation. Mock regression covers fragmented control
+and data, passive IP pinning, size, truncation, missing file, final
+failure, cancellation, injection and endpoint checks, plus full session
+archive via fake FTP. Real server compatibility, actual socket tests,
+FTP deployment, CLI/GUI wiring and hardware qualification outstanding.
+No added Xbox code or memory.

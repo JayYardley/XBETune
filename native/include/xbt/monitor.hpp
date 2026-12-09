@@ -1,19 +1,12 @@
 #pragma once
 #include "xbt/diagnostic.hpp"
+#include "xbt/tcp.hpp"
 #include <chrono>
 #include <memory>
 #include <string_view>
 namespace xbt {
-using Deadline=std::chrono::steady_clock::time_point;
-// Transport owns one connection; read returns zero only on EOF.
-// Public protocol methods construct all command strings internally.
-class MonitorTransport{
-public:
-    virtual ~MonitorTransport()=default;
-    virtual std::size_t read(std::span<std::uint8_t>,Deadline,std::stop_token)=0;
-    virtual void send(View,Deadline,std::stop_token)=0;
-};
-bool local_ipv4(std::string_view host) noexcept;
+// Compatibility alias for legacy monitor transport tests.
+using MonitorTransport=TcpChannel;
 std::string console_path(std::string_view path);
 struct Region{std::uint32_t base{},size{},protect{};};
 class Monitor{

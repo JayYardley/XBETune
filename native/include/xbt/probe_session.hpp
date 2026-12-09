@@ -1,5 +1,6 @@
 #pragma once
 #include "xbt/combined_probes.hpp"
+#include "xbt/probe_ftp.hpp"
 namespace xbt {
 // Local, trusted workspace. OS random IDs are correlation tokens, not
 // an authenticated identity. A failed entropy request is fatal.
@@ -25,6 +26,11 @@ ProbeReport collect_probe_session(const std::filesystem::path& session_root,
     const std::filesystem::path& partition_root,const std::filesystem::path& package,
     const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,
     const Sha256& run,const Limits& limits={},std::stop_token stop={});
+// FTP intake uses the same sealed session archive; no console writes.
+ProbeReport collect_probe_session_ftp(const std::filesystem::path& session_root,
+    const ProbeFtpEndpoint&,const std::filesystem::path& package,
+    const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,
+    const Sha256& run,const Limits& limits={},std::stop_token stop={},const FtpConnect& connector={});
 ProbeReport verify_collected_probe_session(const std::filesystem::path& session_root,
     const std::filesystem::path& package,const CombinedProbeRequest&,
     const Xbe& original,View base_ini,View hardware,const Sha256& run,

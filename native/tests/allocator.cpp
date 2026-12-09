@@ -587,7 +587,21 @@ void combined_install(){
     rejects([&]{collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);});
     std::copy(run.begin(),run.end(),runwire.begin()+56);reseal(runwire);
     auto incoming=root/session.prepared.report_filename;write(incoming,runwire);
-    auto collected=collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);
+    struct FtpFixture final:TcpChannel{
+        Bytes b;std::size_t at=0;
+        explicit FtpFixture(Bytes data):b(std::move(data)){}
+        std::size_t read(std::span<std::uint8_t> out,Deadline,std::stop_token)override{
+            auto n=std::min(out.size(),b.size()-at);std::copy_n(b.begin()+static_cast<std::ptrdiff_t>(at),n,out.begin());at+=n;return n;
+        }
+        void send(View,Deadline,std::stop_token)override{}
+    };
+    ProbeFtpEndpoint endpoint{"192.168.1.2","xbox","test",21,true,std::chrono::seconds(3)};
+    const std::string ftp_reply="220 ready\r\n230 ok\r\n200 binary\r\n250 cwd\r\n227 (192,168,1,2,20,5)\r\n150 transfer\r\n226 done\r\n";
+    auto connector=[&](std::string_view,std::uint16_t port,Deadline,std::stop_token)->std::unique_ptr<TcpChannel>{
+        if(port==21)return std::make_unique<FtpFixture>(Bytes(ftp_reply.begin(),ftp_reply.end()));
+        return std::make_unique<FtpFixture>(runwire);
+    };
+    auto collected=collect_probe_session_ftp(sessions,endpoint,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run,{}, {},connector);
     require(collected.report_hash==sha256(runwire)&&load(incoming)==runwire,"collect exact report without remote modification");
     require(collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run).report_hash==collected.report_hash,"idempotent collection");
     auto archived=session.directory/"collected";

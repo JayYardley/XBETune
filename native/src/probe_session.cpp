@@ -82,6 +82,7 @@ ProbeReport collected(const ProbeSession& s,bool sealed){
     if(sealed)require(eq(bounded(dir/"complete.sha256",32),sha256(m)),"Unsealed or damaged collection");
     return r;
 }
+ProbeReport archive_report(const ProbeSession&,View,std::stop_token);
 }
 Sha256 new_probe_run_id(){
     Sha256 id{};
@@ -110,7 +111,18 @@ ProbeReport collect_probe_session(const fs::path& root,const fs::path& partition
     const Xbe& original,View base,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop){
     auto s=verify_probe_session(root,package,req,original,base,hardware,run,limits,stop);
     directory(partition);check(stop);
-    auto raw=bounded(partition/s.prepared.report_filename,report_cap);auto r=decoded(raw,s.prepared);
+    auto raw=bounded(partition/s.prepared.report_filename,report_cap);
+    return archive_report(s,raw,stop);
+}
+ProbeReport collect_probe_session_ftp(const fs::path& root,const ProbeFtpEndpoint& endpoint,const fs::path& package,const CombinedProbeRequest& req,
+    const Xbe& original,View base,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop,const FtpConnect& connector){
+    auto s=verify_probe_session(root,package,req,original,base,hardware,run,limits,stop);
+    auto raw=ftp_probe_report(endpoint,run,stop,connector);check(stop);
+    return archive_report(s,raw,stop);
+}
+namespace {
+ProbeReport archive_report(const ProbeSession& s,View raw,std::stop_token stop){
+    auto r=decoded(raw,s.prepared);
     auto dir=s.directory/"collected";
     if(!absent(dir)){
         auto existing=collected(s,true);
@@ -122,6 +134,7 @@ ProbeReport collect_probe_session(const fs::path& root,const fs::path& partition
     write_new(dir/"private.xbr",raw);write_new(dir/"report.json",j);write_new(dir/"capture.xbtc",m);
     auto saved=collected(s,false);require(saved.report_hash==r.report_hash,"Collection readback differs");
     check(stop);write_new(dir/"complete.sha256",sha256(m));return saved;
+}
 }
 ProbeReport verify_collected_probe_session(const fs::path& root,const fs::path& package,const CombinedProbeRequest& req,
     const Xbe& original,View base,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop){
