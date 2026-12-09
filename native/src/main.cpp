@@ -2,6 +2,7 @@
 #include "xbt/analysis.hpp"
 #include "xbt/cache.hpp"
 #include "xbt/research.hpp"
+#include "xbt/heap_discovery.hpp"
 #include "xbt/allocator.hpp"
 #include "xbt/presentation.hpp"
 #include <chrono>
@@ -60,12 +61,13 @@ int run(const std::vector<std::filesystem::path>& args){
             std::cout<<"{\"source_sha256\":\""<<hex(r.source)<<"\",\"candidate_sha256\":\""<<hex(r.candidate)
                      <<"\",\"structurally_verified\":true,\"guest_verified\":false}\n";return 0;
         }
-        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research")){
-            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
+        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research"&&args[1]!="heaps")){
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
         if(args[1]=="analyze"){auto a=analyze(x);std::cout<<analysis_json(a)<<'\n';return a.cancelled||a.budget_exhausted?3:0;}
+        if(args[1]=="heaps"){auto a=analyze(x);auto h=discover_heaps(x,a);std::cout<<heap_discovery_json(h)<<'\n';return h.cancelled||h.truncated||a.budget_exhausted?3:0;}
         if(args[1]=="research"){AnalysisCache cache;auto a=cache.get(x);auto r=research(x,*a);std::cout<<research_json(r)<<'\n';return r.cancelled||a->budget_exhausted?3:0;}
         for(unsigned i=0;i<3;++i){
             auto start=std::chrono::steady_clock::now();auto a=analyze(x);

@@ -336,3 +336,22 @@ lineage; callers should preserve the raw proof and pair identity alongside
 the session. Freshness and phase completion remain caller-reported.
 No automatic collection, physical-memory claim, retail Companion transport,
 guest execution or release qualification is established by these tests.
+
+## Native heap discovery
+
+`XBETune-Suite-native heaps original.xbe` emits a source-bound bounded
+read-only allocation inventory. It recognizes exact imported CALL sites
+and decoded direct CALL-to-JMP import thunks for pool, tagged pool and
+contiguous memory (ordinals 14, 15, 165, 166); free sites (17, 171) are
+inventoried separately, never paired by proximity. For the nearest size
+argument it recognizes local immediate pushes, MOV register immediate
+followed by PUSH of the same register, and PUSH of a writable preloaded
+absolute global. Alternate entries and references into the producer/call
+window block attribution. Global research lists decoded absolute constant
+stores, distinct initial values, other references and conflicting writers.
+No inferred nominal value is a physical allocation, ownership or high-water
+claim. No automatic edit or lifetime pairing is authorized. Discovery
+is limited to the decoded graph, bounded to 4096 reported sites of each
+class and 256 globals, with truncation/cancellation status. Root-pool
+consumer closure, computed aliases, wrappers and runtime probes remain
+outstanding. The existing reviewed pool generator is still separate.
