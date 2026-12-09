@@ -12,7 +12,7 @@ std::uint32_t crc(View b){
 }
 std::uint32_t state_bytes(ProbeKind k){
     switch(k){case ProbeKind::metrics:return metrics_state_bytes;case ProbeKind::ledger:return lifetime_recorder_bytes;
-    case ProbeKind::arena:return arena_highwater_bytes;case ProbeKind::device:return device_record_bytes;}
+    case ProbeKind::arena:return arena_highwater_bytes;case ProbeKind::device:return device_record_bytes;case ProbeKind::surface:return surface_ledger_bytes;}
     throw Error("Unknown probe kind");
 }
 void validate(const ProbeContract& c){
@@ -28,10 +28,10 @@ void validate(const ProbeContract& c){
         start=end+1;
     }
     require(!c.probes.empty()&&c.probes.size()<=22,"Invalid probe count");
-    std::array<unsigned,5> counts{};std::uint32_t pk=0,ps=0;
+    std::array<unsigned,6> counts{};std::uint32_t pk=0,ps=0;
     for(auto p:c.probes){
         (void)state_bytes(p.kind);auto k=static_cast<std::uint32_t>(p.kind);
-        require(++counts[k]<=(k<=2?1u:k==3?4u:16u)&&(k<=2?p.site==0:p.site!=0)&&
+        require(++counts[k]<=((k<=2||k==5)?1u:k==3?4u:16u)&&((k<=2||k==5)?p.site==0:p.site!=0)&&
             (k>pk||(k==pk&&p.site>ps)),"Invalid or duplicate probe identity");
         require(k==3?(p.capacity&&p.capacity%4096==0&&p.capacity<=128u*1024u*1024u):p.capacity==0,"Invalid probe capacity");
         pk=k;ps=p.site;
@@ -80,6 +80,7 @@ ProbeReport decode_probe_report(View b,const ProbeContract& c){
     ProbeReport r;r.intended=c;r.report_hash=sha256(b);r.sequence=u32(b,16);r.mailbox_report=mailbox;
     std::size_t at=88,body_end=b.size()-4;
     for(auto p:c.probes){
+        require(mailbox||p.kind!=ProbeKind::surface,"Surface ledger requires XBR2 publication");
         auto n=state_bytes(p.kind);
         require(at<=body_end&&body_end-at>=(mailbox?24+n:16+2*n)&&u32(b,at)==static_cast<std::uint32_t>(p.kind)&&
             u32(b,at+4)==p.site&&u32(b,at+8)==n&&u32(b,at+12)==p.capacity,"Probe row differs from expected layout");
@@ -99,6 +100,7 @@ ProbeReport decode_probe_report(View b,const ProbeContract& c){
             case ProbeKind::ledger:value=LedgerSnapshot{};break;
             case ProbeKind::arena:value=ArenaPeak{};break;
             case ProbeKind::device:value=DeviceSnapshot{};break;
+            case ProbeKind::surface:value=SurfaceLedgerSnapshot{};break;
             }
             r.observations.push_back({p,std::move(value),acquisition,0});continue;
         }
@@ -107,6 +109,7 @@ ProbeReport decode_probe_report(View b,const ProbeContract& c){
         case ProbeKind::ledger:r.observations.push_back({p,decode_lifetime_ledger(first,second)});break;
         case ProbeKind::arena:r.observations.push_back({p,decode_arena_peak(first,second,p.capacity)});break;
         case ProbeKind::device:r.observations.push_back({p,decode_device_record(first,second)});break;
+        case ProbeKind::surface:r.observations.push_back({p,decode_surface_ledger(first,second)});break;
         }
         r.observations.back().acquisition=acquisition;r.observations.back().generation=generation;
     }
@@ -130,7 +133,8 @@ std::string render_report(const ProbeReport& r,bool detailed){
             if constexpr(std::is_same_v<T,std::optional<MetricsSnapshot>>)o<<metrics_json(v,detailed);
             else if constexpr(std::is_same_v<T,LedgerSnapshot>)o<<ledger_json(v);
             else if constexpr(std::is_same_v<T,ArenaPeak>)o<<arena_peak_json(v);
-            else o<<device_record_json(v);
+            else if constexpr(std::is_same_v<T,DeviceSnapshot>)o<<device_record_json(v);
+            else o<<surface_ledger_json(v);
         },row.value);
         o<<'}';
     }o<<"]}";return o.str();

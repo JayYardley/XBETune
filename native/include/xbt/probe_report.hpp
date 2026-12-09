@@ -3,9 +3,10 @@
 #include "xbt/arena_highwater.hpp"
 #include "xbt/lifetime_ledger.hpp"
 #include "xbt/device_recorder.hpp"
+#include "xbt/surface_ledger.hpp"
 #include <variant>
 namespace xbt {
-enum class ProbeKind : std::uint32_t { metrics=1,ledger=2,arena=3,device=4 };
+enum class ProbeKind : std::uint32_t { metrics=1,ledger=2,arena=3,device=4,surface=5 };
 struct ProbeSpec {
     ProbeKind kind{};
     std::uint32_t site{},capacity{};
@@ -18,7 +19,7 @@ struct ProbeContract {
     Sha256 candidate{},experiment{},run_id{};
     std::vector<ProbeSpec> probes;
 };
-using ProbeValue=std::variant<std::optional<MetricsSnapshot>,LedgerSnapshot,ArenaPeak,DeviceSnapshot>;
+using ProbeValue=std::variant<std::optional<MetricsSnapshot>,LedgerSnapshot,ArenaPeak,DeviceSnapshot,SurfaceLedgerSnapshot>;
 enum class ProbeAcquisition { double_sample,unavailable,publication };
 struct ProbeObservation {ProbeSpec spec;ProbeValue value;
     ProbeAcquisition acquisition=ProbeAcquisition::double_sample;std::uint32_t generation{};

@@ -11,7 +11,7 @@ static word crc(const unsigned char *p,word n){
 }
 int xbt_controller_init(xbt_probe_controller *c,const xbt_controller_probe *p,word n,
         const unsigned char experiment[32],const unsigned char run[32]){
-    word i,j,pk=0,ps=0,counts[5]={0,0,0,0,0},at=22;
+    word i,j,pk=0,ps=0,counts[6]={0,0,0,0,0,0},at=22;
     if(!c||!p||!experiment||!run||!n||n>XBT_CONTROLLER_ROWS||!nonzero(experiment)||!nonzero(run))return 0;
     /* Caller provides a fresh zeroed controller; reject accidental reuse. */
     if(c->count||c->sequence||c->active||c->ready)return 0;
@@ -21,9 +21,10 @@ int xbt_controller_init(xbt_probe_controller *c,const xbt_controller_probe *p,wo
         else if(k==2){extent=1029;limit=1;}
         else if(k==3){extent=13;limit=4;}
         else if(k==4){extent=25;limit=16;}
+        else if(k==5){extent=261;limit=1;}
         else return 0;
         if(!p[i].mailbox||(p[i].words!=extent&&!retained(p+i))||++counts[k]>limit||
-            (k<=2?p[i].site!=0:p[i].site==0)||k<pk||(k==pk&&p[i].site<=ps))return 0;
+            ((k<=2||k==5)?p[i].site!=0:p[i].site==0)||k<pk||(k==pk&&p[i].site<=ps))return 0;
         if(k==3){if(!p[i].capacity||(p[i].capacity&4095)||p[i].capacity>128u*1024u*1024u)return 0;}
         else if(p[i].capacity)return 0;
         for(j=0;j<i;++j)if(p[j].mailbox==p[i].mailbox)return 0;

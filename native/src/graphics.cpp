@@ -112,7 +112,15 @@ SurfacePeak surface_peak(std::span<const SurfaceInterval> list){
 GraphicsResearch discover_graphics(const Xbe& x,const SymbolScan& scan,const Limits& limits,std::stop_token stop){
     if(scan.source!=x.hash()||scan.symbols.size()>65536)throw Error("Graphics symbol identity differs");
     GraphicsResearch r;r.source=x.hash();auto a=analyze(x,limits,stop);
-    r.incomplete=a.ambiguous||a.budget_exhausted||!a.issues.empty();r.cancelled=a.cancelled;
+    r.incomplete=a.ambiguous||a.budget_exhausted||!x.imports_resolved();r.cancelled=a.cancelled;
+    // Exact known kernel calls are external, not unknown graphics
+    // dispatch. Other unresolved paths remain explicit blockers.
+    for(auto& issue:a.issues){
+        auto i=a.instruction(issue.va);auto b=x.read(issue.va,6);
+        if(issue.kind!=IssueKind::unresolved_transfer||!i||i->flow!=Flow::call||i->size!=6||
+            !b||(*b)[0]!=0xff||(*b)[1]!=0x15||
+            !std::any_of(x.imports().begin(),x.imports().end(),[&](auto k){auto s=x.section(k.slot);return k.slot==u32(*b,2)&&s&&s->preloaded()&&x.read(k.slot,4);}))r.incomplete=true;
+    }
     std::map<std::uint32_t,std::set<Api>> targets;
     for(auto& s:scan.symbols){
         if(stop.stop_requested()){r.cancelled=true;return r;}

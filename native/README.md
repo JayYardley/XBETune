@@ -1452,3 +1452,44 @@ reused generation, sticky failed result, changed request, lost
 publication, invalid tag, retained descriptor and matched graphics
 package reconstruction. Native payload inventory now 30. Real
 compiled payload installation and hardware execution remain unverified.
+
+## Bounded surface lifetime ledger (experimental runtime/decoder)
+
+A distinct freestanding xbt_surface_ledger_publish payload tracks up
+to 48 independently reviewed outstanding resource objects, using
+1024 bytes of state and a 1044-byte requested-publication mailbox.
+Begin/return events must match exact call site and object, with one
+in-flight operation; a known nominal byte count (or zero for unknown)
+is supplied at creation entry. HRESULT failure is counted separately.
+Nonfinal Release returns retain the object; zero refcount removes
+it. Reused pointer after final release is a new lifetime. Unknown
+release, duplicate live identity, contention, capacity/sequence
+overflow, malformed pairing or device/ownership boundary permanently
+invalidate totals. The recorder does not dereference objects, invoke
+D3D, allocate, release or modify original calls. Event zero allows a
+reviewed passive writer tick to publish even after all startup
+creations have finished. Pending operations defer publication unless
+faulted. No reset of a live ledger.
+
+Host decoder independently checks the slot inventory, creation
+sequence identities, totals, event counts and monotonic progress.
+JSON reports known nominal live/peak bytes and unknown live/peak
+counts separately; never exposes object pointers. These are selected
+object lifetimes, not unique backing allocation identities, physical
+RAM or GPU retirement. XBR2 kind 5 adds one 1024-byte body (site=0,
+capacity=0); XBR1 unchanged/refuses kind 5. Existing controller ABI,
+6100-byte ceiling and other wire formats remain unchanged. The
+comparison engine recognizes usable/failing surface publications.
+Conventional static graphics discovery now permits exact resolved
+kernel imports, not unknown indirect dispatch.
+
+Executable hook selection/installation, output-pointer read safety,
+reference ownership/alias review, device boundary instrumentation,
+passive tick integration, actual package export and hardware testing
+are NOT implemented for this new recorder yet. The payload and
+controller/decoder are independently usable under the reviewed
+caller contract, not a deployable graphics patch. Tests exercise
+entry/return, known/unknown bytes, nonfinal/final release, pointer
+reuse, failure, boundary invalidation, bad totals, duplicate identity,
+overlap, saturation and actual XBR2 collection through a simulated
+passive tick. No additional memory for existing patches.

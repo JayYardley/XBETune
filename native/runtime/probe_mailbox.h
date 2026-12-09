@@ -15,6 +15,7 @@ extern "C" {
 #define XBT_MAILBOX_ARENA_WORDS 13u
 #define XBT_MAILBOX_DEVICE_WORDS 25u
 #define XBT_MAILBOX_METRICS_WORDS 55u
+#define XBT_MAILBOX_SURFACE_WORDS 261u
 #define XBT_MAILBOX_RETAINED_DEVICE 0x80000019u
 unsigned int xbt_probe_request(unsigned int *mailbox,unsigned int words);
 int xbt_probe_read(unsigned int *mailbox,unsigned int words,unsigned int generation,

@@ -55,6 +55,10 @@ ProbeCapacityComparison compare_sampled_probes(const MemoryScope& scope,const Sh
                 if(!m)return fail("Invalid device publication");
                 if(!m->coherent||!m->usable||m->pending||!m->result)out.all_recorders_usable=false;
                 if(m->usable&&m->result&&(*m->result&0x80000000u))out.observed_failure=true;
+            }else if(row.spec.kind==ProbeKind::surface){
+                auto m=std::get_if<SurfaceLedgerSnapshot>(&row.value);
+                if(!m||!m->coherent||!m->usable||m->pending)out.all_recorders_usable=false;
+                if(m&&m->usable&&m->failures)out.observed_failure=true;
             }else if(row.spec.kind==ProbeKind::arena){
                 auto m=std::get_if<ArenaPeak>(&row.value);
                 if(!m||!m->coherent||!m->usable)out.all_recorders_usable=false;

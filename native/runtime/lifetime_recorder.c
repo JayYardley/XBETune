@@ -1,3 +1,4 @@
+#include "surface_ledger.h"
 /* Freestanding i386 guest recorder. All mutable state is in a private,
  * zero-initialized, aligned 4096-byte workspace. No heap, I/O or kernel calls.
  * Caller preserves game registers/flags and invokes only after the original
@@ -23,7 +24,7 @@ static word status(word *p){return __atomic_load_n(p,__ATOMIC_RELAXED);}
  * Producer owns recorder lock, uses one mailbox try; a reader can only
  * defer publication, not cause recorder lock contention by itself.
  */
-static int mailbox_extent(word words){return words==1029u||words==13u||words==25u||words==55u;}
+static int mailbox_extent(word words){return words==1029u||words==13u||words==25u||words==55u||words==261u;}
 static int mailbox_header(word *m,word words){
     return !m[4]&&(!m[3]||m[3]==words)&&status(m+2)<=status(m+1)&&
         status(m+1)-status(m+2)<=1;
@@ -267,4 +268,73 @@ word xbt_probe_read_retained_device(word *m,word after,word *out){
     if(!status(m+4))g=m[1];
 done:
     (void)exchange(m,0);return g;
+}
+
+/* Surface ledger: 16-word header and 48 five-word slots.
+ * lock,faults,completed events,pending kind/site/object/bytes,
+ * creations,failures,release returns,final releases,live count,
+ * known nominal live/peak,unknown live/peak. Slot:
+ * object,nominal bytes,creation site,creation sequence,reserved.
+ * Identity is local outstanding object, never physical allocation.
+ */
+void xbt_surface_ledger_publish(word *s,word event,word site,word object,word bytes,word result,word *m,word words){
+    word i,found=48,empty=48,*row;
+    if(!s||!m||words!=261)return;
+    if(exchange(s,1)){fault(s+1,1);return;}
+    if(status(s+1))goto publish;
+    if(event==0){
+        if(site||object||bytes||result)fault(s+1,2);
+        goto publish;
+    }
+    if(event==5){fault(s+1,4);goto publish;}
+    if(!site||event>4){fault(s+1,2);goto publish;}
+    if(event==1||event==3){
+        if(s[3]||result||(event==1?(object||bytes>128u*1024u*1024u):(!object||bytes))){
+            fault(s+1,2);goto publish;
+        }
+        if(event==3){
+            for(i=0;i<48;++i)if(s[16+5*i]==object){found=i;break;}
+            if(found==48){fault(s+1,8);goto publish;}
+        }
+        s[3]=event;s[4]=site;s[5]=object;s[6]=bytes;
+        goto publish;
+    }
+    if(s[3]!=event-1||s[4]!=site||bytes||s[2]==0xffffffffu){fault(s+1,2);goto publish;}
+    if(event==2){
+        if(result&0x80000000u){
+            if(object||s[8]==0xffffffffu){fault(s+1,2);goto publish;}
+            ++s[8];
+        }else{
+            if(!object){fault(s+1,2);goto publish;}
+            for(i=0;i<48;++i){
+                row=s+16+5*i;
+                if(row[0]==object){fault(s+1,8);goto publish;}
+                if(!row[0]&&empty==48)empty=i;
+            }
+            if(empty==48||s[7]==0xffffffffu||s[11]>=48||
+                s[6]>0xffffffffu-s[12]){fault(s+1,16);goto publish;}
+            row=s+16+5*empty;row[0]=object;row[1]=s[6];row[2]=site;row[3]=s[2]+1;row[4]=0;
+            ++s[7];++s[11];s[12]+=s[6];
+            if(!s[6])++s[14];
+            if(s[12]>s[13])s[13]=s[12];
+            if(s[14]>s[15])s[15]=s[14];
+        }
+    }else{
+        if(object!=s[5]||s[9]==0xffffffffu){fault(s+1,2);goto publish;}
+        for(i=0;i<48;++i)if(s[16+5*i]==object){found=i;break;}
+        if(found==48){fault(s+1,8);goto publish;}
+        row=s+16+5*found;
+        if(!result){
+            if(!s[11]||s[12]<row[1]||(!row[1]&&!s[14])||s[10]==0xffffffffu){fault(s+1,16);goto publish;}
+            --s[11];s[12]-=row[1];if(!row[1])--s[14];++s[10];
+            for(i=0;i<5;++i)row[i]=0;
+        }
+        ++s[9];
+    }
+    ++s[2];s[3]=s[4]=s[5]=s[6]=0;
+publish:
+    /* A report requested while an operation is in flight waits for
+     * completion. Faulted states are published as invalid evidence. */
+    if(!s[3]||status(s+1))publish_locked(s,256u,m,words);
+    (void)exchange(s,0);
 }
