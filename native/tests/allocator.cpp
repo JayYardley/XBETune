@@ -9,6 +9,7 @@
 #include "xbt/pool_pair.hpp"
 #include "xbt/device_recorder.hpp"
 #include "xbt/device_export.hpp"
+#include "xbt/combined_probes.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -428,8 +429,46 @@ void device_record_install(){
     require(pm&&std::all_of(pm->begin(),pm->end(),[](auto v){return v==0;}),"empty device mailbox");
     rejects([&]{verify_device_recorder(pub_dir,req);});
 }
+void combined_install(){
+    auto b=source();
+    Bytes game{0x90,0x68,0,0,0,2,0xff,0x15,0,0x20,1,0,0xa3,0,0x33,1,0,
+        0xa1,4,0x33,1,0,0x03,0xc1,0x3b,0x05,8,0x33,1,0,0x77,5,0xa3,4,0x33,1,0,
+        0x90,0xff,0x35,0,0x33,1,0,0xff,0x15,4,0x20,1,0};
+    auto word=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)game.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+    const std::array<std::uint32_t,13> pp{640,480,6,2,0x11,1,0,0,1,0x2a,0x40,60,1};
+    // Separate local device parameters, independent from arena slots.
+    game.push_back(0x90);
+    for(unsigned i=0;i<pp.size();++i){game.insert(game.end(),{0xc7,0x05});word(0x13340+4*i);word(pp[i]);}
+    game.push_back(0x68);word(0x13340);
+    auto site=0x11000u+static_cast<std::uint32_t>(game.size());game.push_back(0xe8);word(0x11300-site-5);game.push_back(0xc3);
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);b[0x1300]=0xc2;b[0x1301]=4;b[0x1302]=0;
+    put(b,0x2000,0x8000000e);put(b,0x2004,0x80000011);Xbe x(b);
+    auto payload=[](const char* name){Bytes code{0xc3};return encode_payload(Payload{name,sha256(Bytes{'s'}),sha256(code),code,0,{}});};
+    CombinedProbeRequest req;req.scope={x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"game/default.xbe"};
+    auto lp=payload("xbt_lifetime_ledger_publish");req.ledger=LifetimeRequest{x.hash(),sha256(lp),lp,true,true,true};
+    auto ap=payload("xbt_arena_highwater_publish");req.arena=ArenaHighwaterRequest{{req.scope,0x11006,0x13300,0x13304,0x13308,32u*1024*1024,true},sha256(ap),ap,true,true};
+    auto dp=payload("xbt_device_record_publish");req.device=DeviceRecordRequest{{x.hash(),sha256(Bytes{1}),{{0x11300,5849,"D3D8","D3DDevice_Reset_5849"}}},sha256(dp),dp,true,true,true,true};
+    auto parts=combined_probe_components(req);auto allocation=allocate_workspace(x,parts,mock);Xbe storage(allocation.image);
+    auto receipt=encode_workspace_receipt(allocation.receipt);
+    auto v=install_combined_probes(storage,receipt,req);
+    require(v.locations.size()==3&&v.hook_count==4,"combined recorder inventory");
+    require(v.locations[0].spec.kind==ProbeKind::ledger&&v.locations[1].spec.kind==ProbeKind::arena&&v.locations[2].spec.site==site,"combined locations");
+    Xbe y(v.transaction.image);
+    require(restore(y.bytes(),v.transaction)==allocation.image&&y.bytes().size()==x.bytes().size()+32768,"one shared workspace and rollback");
+    require((*y.read(0x11006,6))[0]==0xe8&&(*y.read(0x11020,5))[0]==0xe9&&(*y.read(site,5))[0]==0xe8,"combined redirects");
+    auto wrong=req;wrong.ledger->mailbox=false;rejects([&]{combined_probe_components(wrong);});
+    wrong=req;wrong.scope.configuration[0]^=1;rejects([&]{install_combined_probes(storage,receipt,wrong);});
+    rejects([&]{install_combined_probes(y,receipt,req);});
+    Temp t;auto source_path=t.path/"original.xbe";write(source_path,b);auto dir=t.path/"combined";
+    auto ex=export_combined_probes(source_path,dir,req,mock);
+    require(ex.candidate==v.transaction.candidate&&ex.locations==v.locations&&verify_combined_probes(dir,req).experiment==ex.experiment,"combined persistent package");
+    wrong=req;wrong.device->symbols.helper[0]^=1;rejects([&]{verify_combined_probes(dir,wrong);});
+    require(load(source_path)==b,"combined original unchanged");
+    fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
+}
 void run(){
     diagnostic();
+    combined_install();
     device_record_install();
     matched_arena();
     arena_install();

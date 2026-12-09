@@ -18,6 +18,7 @@ struct LifetimeInstall {
 };
 // Requalify empty workspace, bind exact reviewed record and automatically
 // choose all supported discovered sites, or refuse the entire experiment.
+std::vector<Component> lifetime_record_components(const LifetimeRequest&);
 LifetimeInstall install_lifetime_recorder(const Xbe& workspace,View receipt,const LifetimeRequest&,
     const Limits& limits={},std::stop_token stop={});
 struct LifetimeExport {

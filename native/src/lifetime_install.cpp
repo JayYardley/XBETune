@@ -72,6 +72,7 @@ LifetimeInstall rebuild(const fs::path& dir,const LifetimeRequest& req,const Lim
 }
 std::string folded(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);return s;}
 }
+std::vector<Component> lifetime_record_components(const LifetimeRequest& req){return parts(trusted(req),req.mailbox);}
 LifetimeInstall install_lifetime_recorder(const Xbe& x,View receipt,const LifetimeRequest& req,
         const Limits& limits,std::stop_token stop){
     check(stop);auto p=trusted(req);auto r=decode_workspace_receipt(x,receipt);

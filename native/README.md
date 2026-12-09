@@ -846,3 +846,29 @@ undefined symbols; it is not yet an injectable payload, no combined
 workspace, metrics adapter, runtime scheduling, file delivery or
 physical console testing. Regression exercises partial completion,
 late publication, fresh next generation, early finish and corruption.
+
+## Combined mailbox recorder packages
+
+The native combined installer accepts a reviewed mailbox ledger, one
+arena and up to sixteen device sites in the same source-bound request.
+All selected components must fit one canonical 32 KiB workspace, with
+no automatic enlargement or silent partial installation. Existing
+installers run independently against the same qualified empty image.
+Their internally generated executable journal rows are combined into
+one atomic transaction, with overlapping spans rejected and fresh
+section digests. The final analysis must match the union of individual
+instruction and reference changes; original entry, thunk, imports and
+rollback are rechecked. This is not a generic external journal merger.
+
+A persistent combined package contains default.xbe, combined.xbtj,
+workspace.xbtw, combined.xbtg and complete.sha256. Reconstruct before
+publishing the seal. The manifest binds intended scope, exact payload
+hashes, ordered symbol scan identity, candidate, journal, receipt and
+canonical probe locations (kind/site/capacity/state/mailbox/extent).
+The experiment hash identifies this host package, not a runtime
+attestation. Controller hook, report scheduling, INI reading, file
+delivery, multiple arena installations and metrics are not included.
+Host regression combines all three recorder families with synthetic
+RET payloads, verifies one expansion, redirects, rollback, wrong mode,
+wrong scope and incomplete packages. Guest ABI and runtime overhead
+remain unverified. No XBDM required for these package APIs.
