@@ -1,0 +1,32 @@
+#pragma once
+#include "xbt/combined_probes.hpp"
+namespace xbt {
+// Local, trusted workspace. OS random IDs are correlation tokens, not
+// an authenticated identity. A failed entropy request is fatal.
+Sha256 new_probe_run_id();
+struct ProbeSession {
+    std::filesystem::path directory;
+    PreparedProbeRun prepared;
+};
+// Never reuse a session directory. Only complete sealed preparations
+// can be reopened. Caller retains the original review and base inputs.
+ProbeSession create_probe_session(const std::filesystem::path& session_root,
+    const std::filesystem::path& package,const CombinedProbeRequest&,
+    const Xbe& original,View base_ini,View hardware,const Limits& limits={},std::stop_token stop={});
+ProbeSession verify_probe_session(const std::filesystem::path& session_root,
+    const std::filesystem::path& package,const CombinedProbeRequest&,
+    const Xbe& original,View base_ini,View hardware,const Sha256& run,
+    const Limits& limits={},std::stop_token stop={});
+// Fetch exactly the expected file from a caller-accessible E root.
+// Save a private local copy and pointer-free JSON, sealed after readback.
+// Repeated import of identical evidence is idempotent, different bytes
+// for an already collected run are rejected. No remote modifications.
+ProbeReport collect_probe_session(const std::filesystem::path& session_root,
+    const std::filesystem::path& partition_root,const std::filesystem::path& package,
+    const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,
+    const Sha256& run,const Limits& limits={},std::stop_token stop={});
+ProbeReport verify_collected_probe_session(const std::filesystem::path& session_root,
+    const std::filesystem::path& package,const CombinedProbeRequest&,
+    const Xbe& original,View base_ini,View hardware,const Sha256& run,
+    const Limits& limits={},std::stop_token stop={});
+}

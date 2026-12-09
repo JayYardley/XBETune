@@ -1064,3 +1064,32 @@ authority, FTP, random ID generation, deployment, or GUI wiring yet.
 Existing baked-run and offline formats remain compatible. Tests cover
 two run IDs with the same candidate, strict runtime parsing, immutable
 template, wire ID, missing report and wrong base. New payload number 28.
+
+## Persistent reusable session preparation and collection
+
+The native probe_session API obtains a 32-byte run ID from BCryptGenRandom
+(Windows) or OpenSSL RAND_bytes (Linux). No fallback PRNG. It reserves a
+fresh local session directory named after the report filename's 128-bit
+prefix, preventing silent local namespace collisions. The generated INI,
+canonical run.xbts manifest and prepared.sha256 seal bind the unchanged
+package manifest and candidate, exact base and generated INI hashes,
+hardware, original, experiment, run ID and recorder inventory. Reopening
+requires independent original review and base inputs, reconstructing
+the package and INI. No inferred deployment or launch success.
+
+Collection reads only the derived one-shot file from an already
+accessible E root, checks XBR2 format, extent, checksum and contract,
+then stores private.xbr, pointer-free report.json, capture.xbtc and
+complete.sha256 in a fresh collected subdirectory. Exact repeat
+collection is idempotent, conflicting report bytes are refused.
+Reverification works without the original remote/copied report file.
+Partial/unsealed directories are not reused or silently repaired.
+The caller owns the trusted local directory (no concurrent external
+writers or hostile symlink ancestors); the checksum seals detect
+accidental damage, not forgery, and are not crash-durable transactions.
+Raw binary reports and session INIs stay private; no external upload.
+No automatic deployment, FTP, runtime attestation, phase qualification,
+hardware execution, GUI integration or patch authority. Native regression
+uses two generated IDs, unchanged candidate, sealed preparation,
+missing report, offline reconstruction, repeated import, conflicting
+data and incomplete seals. No new guest payload or runtime RAM cost.

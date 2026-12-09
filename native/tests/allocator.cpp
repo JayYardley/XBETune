@@ -10,6 +10,7 @@
 #include "xbt/device_recorder.hpp"
 #include "xbt/device_export.hpp"
 #include "xbt/combined_probes.hpp"
+#include "xbt/probe_session.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -574,6 +575,36 @@ void combined_install(){
     write(root/one.report_filename,runwire);
     require(retrieve_prepared_run(root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},first_id).report_hash==sha256(runwire),"reusable retrieval");
     rejects([&]{retrieve_prepared_run(root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},second_id);});
+    auto sessions=t.path/"sessions";fs::create_directory(sessions);
+    auto session=create_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'});
+    auto next=create_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'});
+    auto run=session.prepared.contract.run_id;
+    require(run!=next.prepared.contract.run_id&&session.directory!=next.directory&&
+        session.prepared.contract.candidate==next.prepared.contract.candidate,"OS random distinct session preparation");
+    auto checked=verify_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);
+    require(checked.prepared.ini==session.prepared.ini&&load(session.directory/session.prepared.ini_name)==session.prepared.ini,"persistent preparation");
+    rejects([&]{verify_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'x'},run);});
+    rejects([&]{collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);});
+    std::copy(run.begin(),run.end(),runwire.begin()+56);reseal(runwire);
+    auto incoming=root/session.prepared.report_filename;write(incoming,runwire);
+    auto collected=collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);
+    require(collected.report_hash==sha256(runwire)&&load(incoming)==runwire,"collect exact report without remote modification");
+    require(collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run).report_hash==collected.report_hash,"idempotent collection");
+    auto archived=session.directory/"collected";
+    fs::remove(incoming);
+    require(verify_collected_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run).report_hash==collected.report_hash,"verify offline archive");
+    // Another well-formed but different observation for the same run.
+    auto different=report(1,1);
+    std::copy(session.prepared.contract.experiment.begin(),session.prepared.contract.experiment.end(),different.begin()+24);
+    std::copy(run.begin(),run.end(),different.begin()+56);reseal(different);write(incoming,different);
+    rejects([&]{collect_probe_session(sessions,root,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);});
+    require(load(archived/"private.xbr")==runwire,"conflict did not overwrite");
+    auto readable=load(archived/"report.json");require(std::string(readable.begin(),readable.end()).find("\"patch_authorized\":false")!=std::string::npos,"no patch authority");
+    fs::remove(archived/"complete.sha256");
+    rejects([&]{verify_collected_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},run);});
+    fs::remove(next.directory/"prepared.sha256");
+    rejects([&]{verify_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},next.prepared.contract.run_id);});
+    require(sha256(load(reuse_dir/"default.xbe"))==re.candidate,"reusable candidate unchanged");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){
