@@ -1639,3 +1639,35 @@ Batch 56 failed the synthetic graphics alias guard again at raw offset
 the mock workspace at 0x93000, keeping file extent and original code
 unchanged. Assert no raw fixture words alias the workspace. Do not
 weaken any production alias checks. Await CI before claiming a fix.
+
+## Matched secondary surface format trials (experimental)
+
+export_secondary_probe_pair reconstructs the original-relative reviewed
+secondary format transaction, reuses the baseline's qualified workspace
+and binds a distinct experiment identity and raw-secondary.xbtj /
+secondary-pair.xbtp / pair-complete.sha256. Requires reusable metrics
+and surface recorder and exact common symbol inventory. Only selected
+CreateImageSurface recorder format and nominal byte metadata may change;
+the normal installer independently re-discovers all trial sites.
+Preserve every recorder location, driver placement and other review
+settings. No additional allocator invocation or guest storage.
+
+compare_secondary_probe_sessions re-verifies every archived run and
+uses the conservative per-phase memory/rate comparison. Selected
+creation sites must have a matching nonzero live count across all
+baseline/trial runs in each phase, known nominal bytes consistent with
+the expected wrapper metadata, no unknown sizes and usable fault-free
+ledger. Require two independent runs per variant and phase, all selected
+recorders usable, explicit local compatibility review, no observed
+allocation failure, at least 256 KiB sampled gain and nonnegative
+conservative call-rate delta. This intentionally refuses missing or
+different selected live inventories; matching wrapper-reported nominal
+bytes does NOT independently measure actual GPU format, unique backing
+storage, GPU retirement or complete phase coverage. No retention as
+release, HD authorization or automatic deployment. Per-site nominal
+live difference is separate from physical sampled gain and is not
+summed over phases. Other resource count/phase variations can still
+confound sampled comparisons. Synthetic host regression exercises
+sealed baseline/trial, four independent archived reports, review
+refusal, changed count and broken seal. Actual hardware, automatic
+review discovery and secondary dimension/sampling changes outstanding.

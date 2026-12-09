@@ -1,6 +1,7 @@
 #include "xbt/combined_probes.hpp"
 #include "xbt/probe_comparison.hpp"
 #include "xbt/display_pair.hpp"
+#include "xbt/secondary_pair.hpp"
 #include <type_traits>
 #include "patch_internal.hpp"
 #include <algorithm>
@@ -603,7 +604,7 @@ PairPreparation build_matched_pair(const CombinedProbeRequest& request,const Com
         const Bytes& image,const Xbe& storage,const WorkspaceReceipt& receipt,const Xbe& original,
         const Transaction& raw,const Sha256& raw_plan,std::uint32_t cut_bytes,
         std::optional<std::pair<std::uint32_t,std::uint32_t>> arena_capacity,
-        std::size_t edit_limit,bool display,const Limits& limits,std::stop_token stop){
+        std::size_t edit_limit,bool display,const Limits& limits,std::stop_token stop,const SecondaryFormatExperiment* secondary=nullptr){
     Xbe modified(raw.image);
     require(modified.bytes().size()==original.bytes().size(),"Capacity source extent differs");
     // Replay only original executable journal spans into empty storage.
@@ -641,7 +642,22 @@ PairPreparation build_matched_pair(const CombinedProbeRequest& request,const Com
         auto& a=trial_req.arena->review;a.scope=trial_req.scope;
         if(arena_capacity&&a.root_call==arena_capacity->first)a.capacity_bytes=arena_capacity->second;
     }
-    Bytes exp=display?Bytes{'X','B','T','D','I','S','R',1}:Bytes{'X','B','T','C','A','P','R',1};
+    if(secondary){
+        require(trial_req.surface.has_value(),"Secondary experiment requires surface recorder");
+        for(auto& edit:secondary->edits){
+            auto& old=edit.original;
+            auto it=std::find_if(trial_req.surface->sites.begin(),trial_req.surface->sites.end(),[&](auto& s){return s.call_va==old.call_va;});
+            auto before=surface_cost({old.width,old.height,old.format}),after=surface_cost({old.width,old.height,edit.new_format});
+            require(it!=trial_req.surface->sites.end()&&it->kind==SurfaceHookKind::create&&it->target==old.target&&
+                it->slot==old.output_slot&&it->width==old.width&&it->height==old.height&&it->format==old.format&&
+                before&&after&&it->nominal_bytes==before->bytes&&before->bytes-after->bytes==edit.nominal_saving&&after->bytes<=128u*1024u*1024u,
+                "Selected secondary recorder differs");
+            it->format=edit.new_format;it->nominal_bytes=static_cast<std::uint32_t>(after->bytes);
+        }
+        // install_surface_recorder independently rediscovers the entire
+        // trial inventory, including all unchanged sites and consumers.
+    }
+    Bytes exp=secondary?Bytes{'X','B','T','S','F','M','R',1}:display?Bytes{'X','B','T','D','I','S','R',1}:Bytes{'X','B','T','C','A','P','R',1};
     for(auto& hash:{request.driver->experiment,raw_plan,modified.hash(),base.candidate})exp.insert(exp.end(),hash.begin(),hash.end());
     trial_req.driver->experiment=sha256(exp);
     auto parts=combined_probe_components(trial_req);auto plan=plan_workspace(parts,32768);
@@ -663,7 +679,7 @@ PairPreparation build_matched_pair(const CombinedProbeRequest& request,const Com
     auto j=encode_journal(installed.transaction),m=manifest(installed,trial_req,trial_receipt,j);
     auto raw_j=encode_journal(raw);
     CombinedProbeExport trial{modified.hash(),installed.transaction.candidate,sha256(m),installed.locations,installed.hook_count,installed.driver};
-    Bytes pm=display?Bytes{'X','B','T','D','P','A','I',1}:Bytes{'X','B','T','C','P','A','I',1};
+    Bytes pm=secondary?Bytes{'X','B','T','S','P','A','I',1}:display?Bytes{'X','B','T','D','P','A','I',1}:Bytes{'X','B','T','C','P','A','I',1};
     for(auto& hash:{base.experiment,base.candidate,trial.experiment,trial.candidate,modified.hash(),raw_plan,sha256(raw_j)})
         pm.insert(pm.end(),hash.begin(),hash.end());
     word(pm,cut_bytes);
@@ -726,11 +742,36 @@ DisplayProbePair display_result(DisplayPreparation p){
     auto& a=p.matched.pair;
     return {std::move(a.trial_request),std::move(a.baseline),std::move(a.trial),a.raw_trial,a.capacity_plan,a.pair_id,p.saving};
 }
-void verify_pair_bytes(const fs::path& dir,const PairPreparation& p,bool sealed,bool display=false){
+PairPreparation prepare_secondary_pair(const fs::path& base_dir,const CombinedProbeRequest& request,
+        const SecondaryFormatReview& review,const Limits& limits,std::stop_token stop){
+    check(stop);
+    require(request.scope==review.scope&&request.metrics&&request.driver&&request.driver->reusable_run&&request.surface,
+        "Matched secondary pair requires reusable metrics and surface baseline");
+    auto& scan=request.surface->symbols;
+    require(scan.source==review.symbols.source&&scan.helper==review.symbols.helper&&scan.symbols.size()==review.symbols.symbols.size(),
+        "Secondary baseline symbol identity differs");
+    for(std::size_t i=0;i<scan.symbols.size();++i){
+        auto& a=scan.symbols[i];auto& b=review.symbols.symbols[i];
+        require(a.va==b.va&&a.build==b.build&&a.library==b.library&&a.name==b.name,"Secondary baseline symbol differs");
+    }
+    auto base=verify_combined_probes(base_dir,request,limits,stop);
+    auto image=read(base_dir/"default.xbe",image_cap),journal=read(base_dir/"combined.xbtj",journal_cap);
+    require(sha256(image)==base.candidate,"Baseline changed after verification");
+    Xbe storage(restore(image,decode_journal(journal)));
+    auto receipt=decode_workspace_receipt(storage,read(base_dir/"workspace.xbtw",receipt_cap));
+    Xbe original(restore_workspace(storage,receipt));
+    auto raw=generate_secondary_format_experiment(original,review,limits,stop);
+    return build_matched_pair(request,base,image,storage,receipt,original,raw.transaction,raw.plan,0,std::nullopt,raw.edits.size(),true,limits,stop,&raw);
+}
+SecondaryProbePair secondary_result(PairPreparation p){
+    auto& a=p.pair;
+    return {std::move(a.trial_request),std::move(a.baseline),std::move(a.trial),a.raw_trial,a.capacity_plan,a.pair_id};
+}
+void verify_pair_bytes(const fs::path& dir,const PairPreparation& p,bool sealed,bool display=false,bool secondary=false){
     require(!fs::is_symlink(dir)&&fs::is_directory(dir),"Invalid capacity pair directory");
     require(eq(read(dir/"default.xbe",image_cap),p.image)&&eq(read(dir/"combined.xbtj",journal_cap),p.journal)&&
         eq(read(dir/"workspace.xbtw",receipt_cap),p.receipt)&&eq(read(dir/"combined.xbtg",manifest_cap),p.combined_manifest)&&
-        eq(read(dir/(display?"raw-display.xbtj":"raw-capacity.xbtj"),journal_cap),p.raw_journal)&&eq(read(dir/(display?"display-pair.xbtp":"capacity-pair.xbtp"),512),p.pair_manifest),"Capacity pair bytes differ");
+        eq(read(dir/(secondary?"raw-secondary.xbtj":display?"raw-display.xbtj":"raw-capacity.xbtj"),journal_cap),p.raw_journal)&&eq(read(dir/(secondary?"secondary-pair.xbtp":display?"display-pair.xbtp":"capacity-pair.xbtp"),512),p.pair_manifest),"Capacity pair bytes differ");
     if(sealed)require(eq(read(dir/"complete.sha256",32),sha256(p.combined_manifest))&&
         eq(read(dir/"pair-complete.sha256",32),p.pair.pair_id),"Capacity pair seal differs");
 }
@@ -768,5 +809,22 @@ DisplayProbePair verify_display_probe_pair(const fs::path& base,const fs::path& 
         const DisplayReductionReview& review,const Limits& limits,std::stop_token stop){
     auto d=prepare_display_pair(base,req,review,limits,stop);
     verify_pair_bytes(dir,d.matched,true,true);check(stop);return display_result(std::move(d));
+}
+SecondaryProbePair export_secondary_probe_pair(const fs::path& base,const fs::path& dir,const CombinedProbeRequest& req,
+        const SecondaryFormatReview& review,const Limits& limits,std::stop_token stop){
+    auto p=prepare_secondary_pair(base,req,review,limits,stop);
+    require(!fs::exists(dir)&&!fs::is_symlink(dir)&&fs::create_directory(dir),"Choose fresh secondary pair directory");
+    write(dir/"default.xbe",p.image);write(dir/"combined.xbtj",p.journal);write(dir/"workspace.xbtw",p.receipt);
+    write(dir/"combined.xbtg",p.combined_manifest);write(dir/"raw-secondary.xbtj",p.raw_journal);write(dir/"secondary-pair.xbtp",p.pair_manifest);
+    verify_pair_bytes(dir,p,false,false,true);
+    auto rebuilt=rebuild(dir,p.pair.trial_request,limits,stop,false);
+    require(rebuilt.candidate==p.pair.trial.candidate,"Secondary trial reconstruction differs");
+    check(stop);write(dir/"complete.sha256",sha256(p.combined_manifest));write(dir/"pair-complete.sha256",p.pair.pair_id);
+    verify_pair_bytes(dir,p,true,false,true);return secondary_result(std::move(p));
+}
+SecondaryProbePair verify_secondary_probe_pair(const fs::path& base,const fs::path& dir,const CombinedProbeRequest& req,
+        const SecondaryFormatReview& review,const Limits& limits,std::stop_token stop){
+    auto p=prepare_secondary_pair(base,req,review,limits,stop);
+    verify_pair_bytes(dir,p,true,false,true);check(stop);return secondary_result(std::move(p));
 }
 }

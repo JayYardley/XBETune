@@ -14,6 +14,7 @@
 #include "xbt/probe_comparison.hpp"
 #include "xbt/offline_capacity.hpp"
 #include "xbt/display_pair.hpp"
+#include "xbt/secondary_pair.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -863,8 +864,80 @@ void surface_install(){
     auto changed=shared;changed.device->symbols.helper[0]^=1;rejects([&]{install_combined_probes(empty,br,changed);});
     changed=shared;changed.driver->call_va=reset;changed.driver->target=0x11840;rejects([&]{install_combined_probes(empty,br,changed);});
 }
+void secondary_pair(){
+    auto b=source();put(b,0x400+2*56+8,0x80000);put(b,0x10c,0x83000);
+    const std::array<std::uint32_t,8> imports{103,190,236,198,187,326,202,219};
+    for(std::size_t i=0;i<imports.size();++i)put(b,0x2008+i*4,0x80000000u|imports[i]);
+    Bytes code{0x90};
+    auto word=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)code.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+    auto push=[&](std::uint32_t v){code.push_back(0x68);word(v);};
+    auto slot=[&](std::uint32_t v){code.insert(code.end(),{0xff,0x35});word(v);};
+    auto call=[&](std::uint32_t target){auto va=0x11000u+static_cast<std::uint32_t>(code.size());code.push_back(0xe8);word(target-va-5);return va;};
+    push(0x13300);push(6);push(720);push(1280);auto creation=call(0x11800);
+    push(0);slot(0x13300);call(0x11810);slot(0x13300);call(0x11820);
+    auto tick=call(0x11830),metrics=call(0x11840),driver_site=call(0x11850);code.push_back(0xc3);
+    std::copy(code.begin(),code.end(),b.begin()+0x1000);
+    for(auto [o,n]:std::array<std::pair<unsigned,unsigned>,3>{{{0x1800,16},{0x1810,8},{0x1820,4}}}){b[o]=0xc2;b[o+1]=static_cast<std::uint8_t>(n);b[o+2]=0;}
+    for(auto o:{0x1830,0x1840,0x1850})b[o]=0xc3;
+    Xbe x(b);SymbolScan scan{x.hash(),sha256(Bytes{1}),{
+        {0x11800,5849,"D3D8","D3DDevice_CreateImageSurface_5849"},
+        {0x11810,5849,"D3D8","D3DDevice_SetRenderTarget_5849"},
+        {0x11820,5849,"D3D8","D3DResource_Release_5849"}}};
+    auto sites=discover_surface_hooks(x,scan,tick,0x11830);
+    Bytes ret{0xc3};auto payload=[&](const char* name){return encode_payload(Payload{name,sha256(Bytes{'s'}),sha256(ret),ret,0,{}});};
+    auto sp=payload("xbt_surface_ledger_publish"),mp=payload("xbt_metrics_tick_publish"),dp=payload("xbt_probe_drive_run");
+    const Bytes config{'[','x',']','\n'},hw{'h'};
+    CombinedProbeRequest req;req.scope={x.hash(),sha256(hw),sha256(config),"default.xbe"};
+    req.surface=SurfaceRecordRequest{scan,sha256(sp),sp,sites,true,true,true,true,true,true};
+    req.metrics=DiagnosticRequest{x.hash(),{metrics},0x11840,"metrics-wrapper","metrics-state","metrics-payload",DiagnosticMode::metrics,true,true,mp,sha256(mp),true};
+    ProbeDriverRequest d;d.payload_hash=sha256(dp);d.payload_record=dp;d.experiment=sha256(Bytes{'e'});d.call_va=driver_site;d.target=0x11850;
+    d.context_reviewed=d.file_delivery=d.passive_io_reviewed=d.ini_controlled=d.reusable_run=true;d.delay_calls=1800;req.driver=d;
+    SecondaryFormatReview review;review.scope=req.scope;review.symbols=scan;
+    review.sites.push_back({creation,0x11800,0x13300,1280,720,6});
+    review.private_secondary_reviewed=review.ownership_reviewed=review.consumers_reviewed=review.layout_reviewed=review.color_alpha_dither_reviewed=true;
+    Temp t;auto input=t.path/"original.xbe",base=t.path/"baseline",trial=t.path/"trial";
+    write(input,b);auto baseline=export_combined_probes(input,base,req,mock);
+    auto pair=export_secondary_probe_pair(base,trial,req,review);
+    require(pair.baseline.candidate==baseline.candidate&&pair.baseline.locations==pair.trial.locations&&pair.baseline.driver==pair.trial.driver&&
+        pair.trial_request.surface->sites[0].format==5&&pair.trial_request.surface->sites[0].nominal_bytes==1843200&&
+        pair.trial_request.driver->experiment!=d.experiment,"matched secondary instrumentation");
+    require(verify_secondary_probe_pair(base,trial,req,review).pair_id==pair.pair_id,"secondary pair reconstruction");
+    auto raw=generate_secondary_format_experiment(x,review);Xbe modified(raw.transaction.image);
+    auto archive=t.path/"archive",partition=t.path/"partition";fs::create_directory(archive);fs::create_directory(partition);
+    std::vector<ProbePhaseRun> runs;std::array<MemoryPhase,1> phases{MemoryPhase::gameplay};
+    auto capture=[&](bool is_trial,unsigned count){
+        auto& package=is_trial?trial:base;auto& request=is_trial?pair.trial_request:req;auto& source=is_trial?modified:x;
+        auto s=create_probe_session(archive,package,request,source,config,hw);auto& contract=s.prepared.contract;
+        Bytes wire(88+24+200+24+1024+4);
+        put(wire,0,0x32524258);put(wire,4,2);put(wire,8,static_cast<std::uint32_t>(wire.size()));put(wire,12,2);put(wire,16,1);
+        std::copy(contract.experiment.begin(),contract.experiment.end(),wire.begin()+24);
+        std::copy(contract.run_id.begin(),contract.run_id.end(),wire.begin()+56);
+        put(wire,88,1);put(wire,96,200);put(wire,104,1);put(wire,108,1);
+        put(wire,120,1);put(wire,148,60);put(wire,268,1);put(wire,272,16384);
+        auto pages=is_trial?1474u:1024u;put(wire,276,pages);put(wire,280,pages);put(wire,284,2);
+        constexpr std::size_t row=312,body=336;
+        put(wire,row,5);put(wire,row+8,1024);put(wire,row+16,1);put(wire,row+20,1);
+        auto nominal=is_trial?1843200u:3686400u;
+        // Completed creates, distinct pointers and creation identities.
+        put(wire,body+8,count);put(wire,body+28,count);put(wire,body+44,count);put(wire,body+48,count*nominal);put(wire,body+52,count*nominal);
+        for(unsigned i=0;i<count;++i){auto off=body+64+20*i;put(wire,off,0x200000+i*4096);put(wire,off+4,nominal);put(wire,off+8,creation);put(wire,off+12,i+1);}
+        std::uint32_t crc=0xffffffffu;for(std::size_t i=0;i<wire.size()-4;++i){crc^=wire[i];for(unsigned k=0;k<8;++k)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);}
+        put(wire,wire.size()-4,~crc);write(partition/s.prepared.report_filename,wire);
+        collect_probe_session(archive,partition,package,request,source,config,hw,contract.run_id);
+        return ProbePhaseRun{contract.run_id,MemoryPhase::gameplay,is_trial,true,true};
+    };
+    for(bool is_trial:{false,true})for(unsigned n=0;n<2;++n)runs.push_back(capture(is_trial,1));
+    auto compare=[&](bool reviewed){return compare_secondary_probe_sessions(archive,base,trial,req,x,review,config,hw,runs,phases,reviewed);};
+    auto good=compare(true);require(good.retain_for_experiment&&good.matching_live_inventory&&good.sites.size()==1&&
+        good.sites[0].nominal_live_saving==1843200&&good.measurements.conservative_gain_bytes==450*4096,"archived secondary comparison");
+    require(!compare(false).retain_for_experiment,"secondary local review required");
+    runs.back()=capture(true,2);require(!compare(true).matching_live_inventory&&!compare(true).retain_for_experiment,"changed live inventory refused");
+    fs::remove(trial/"pair-complete.sha256");rejects([&]{verify_secondary_probe_pair(base,trial,req,review);});
+    require(load(input)==b,"secondary original unchanged");
+}
 void run(){
     diagnostic();
+    secondary_pair();
     surface_install();
     combined_install();
     device_record_install();
