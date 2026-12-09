@@ -79,3 +79,26 @@ void xbt_lifetime_ledger(word *state,word ordinal,word pointer,word requested_by
 unlock:
     (void)exchange(state,0);
 }
+
+/* Arena high-water state: eight words, zero-initialized. Called after
+ * original cursor store. No allocation, I/O, kernel calls or resets.
+ * Caller provides reviewed pointer-valued root, new cursor and limit.
+ * A relocated root or invalid range permanently invalidates this run.
+ */
+void xbt_arena_highwater(word *state,word base,word cursor,word limit,word capacity){
+    word used;
+    if(exchange(state,1)){fault(state+1,1);return;}
+    if(status(state+1))goto unlock;
+    if(!base||(base&3)||!capacity||(capacity&4095)||capacity>128u*1024u*1024u||
+        limit<base||limit>0x80000000u||limit-base!=capacity||cursor<base||cursor>limit||state[7]){
+        fault(state+1,4);goto unlock;
+    }
+    if(state[2]==0xffffffffu){fault(state+1,8);goto unlock;}
+    if(state[2]&&(state[5]!=base||state[6]!=capacity)){fault(state+1,16);goto unlock;}
+    used=cursor-base;
+    state[5]=base;state[6]=capacity;state[4]=used;
+    if(used>state[3])state[3]=used;
+    ++state[2];
+unlock:
+    (void)exchange(state,0);
+}

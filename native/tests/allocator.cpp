@@ -4,6 +4,7 @@
 #include "xbt/presentation.hpp"
 #include "xbt/monitor.hpp"
 #include "xbt/lifetime_install.hpp"
+#include "xbt/arena_highwater.hpp"
 #include "xbt/pool_pair.hpp"
 #include <charconv>
 #include "fixture.hpp"
@@ -268,8 +269,29 @@ void lifetime_install(){
     auto missing=b;put(missing,0x2004,0x8000007d);Xbe incomplete(missing);wrong=req;wrong.source=incomplete.hash();
     write(t.path/"missing.xbe",missing);rejects([&]{export_lifetime_recorder(t.path/"missing.xbe",t.path/"blocked",wrong,mock);});
 }
+void arena_install(){
+    auto b=source();
+    const Bytes game{0x90,0x68,0,0,0,2,0xff,0x15,0,0x20,1,0,0xa3,0,0x33,1,0,
+        0xa1,4,0x33,1,0,0x03,0xc1,0x3b,0x05,8,0x33,1,0,0x77,5,0xa3,4,0x33,1,0,
+        0x90,0xff,0x35,0,0x33,1,0,0xff,0x15,4,0x20,1,0,0xc3};
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);put(b,0x2000,0x8000000e);put(b,0x2004,0x80000011);
+    Xbe x(b);ArenaHighwaterRequest req;
+    req.review={{x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"game/default.xbe"},0x11006,0x13300,0x13304,0x13308,32u*1024*1024,true};
+    req.integer_context_reviewed=true;Bytes machine{0xc3};Payload p{"xbt_arena_highwater",sha256(Bytes{'s'}),sha256(machine),machine,0,{}};
+    req.payload_record=encode_payload(p);req.payload_hash=sha256(req.payload_record);
+    auto storage=allocate_workspace(x,arena_highwater_components(req),mock);Xbe y(storage.image);
+    auto receipt=encode_workspace_receipt(storage.receipt);auto result=install_arena_highwater(y,receipt,req);
+    require(result.original==x.hash()&&result.stores==std::vector<std::uint32_t>{0x11020}&&result.unclassified_cursor_references==0,"arena hooks");
+    Xbe candidate(result.transaction.image);require((*candidate.read(0x11020,5))[0]==0xe9,"arena redirect");
+    require(restore(candidate.bytes(),result.transaction)==storage.image,"arena rollback");
+    auto bad=req;bad.integer_context_reviewed=false;rejects([&]{install_arena_highwater(y,receipt,bad);});
+    bad=req;bad.review.capacity_bytes-=4096;rejects([&]{install_arena_highwater(y,receipt,bad);});
+    bad=req;bad.payload_hash[0]^=1;rejects([&]{install_arena_highwater(y,receipt,bad);});
+    rejects([&]{install_arena_highwater(candidate,receipt,req);});
+}
 void run(){
     diagnostic();
+    arena_install();
     lifetime_install();
     matched_pool();
     const std::vector<Component> parts{{"code",Role::code,4097},{"overlay",Role::code,2048},{"state",Role::data,7000}};

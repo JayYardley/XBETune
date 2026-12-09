@@ -468,3 +468,25 @@ does not construct CapacityEvidence, and cannot authorize a resize.
 Run identities and sample stability are caller reports. Native runtime
 sampling and event-based persistent high-water instrumentation remain
 outstanding. No physical memory or hardware qualification claim.
+
+## Persistent arena high-water instrumentation
+
+The integer-only freestanding xbt_arena_highwater payload uses 32 bytes
+of private zeroed state. Each selected successful cursor-store hook
+replays the original MOV and records the new cursor relative to the
+reviewed root base, validating the exact limit/capacity span. Peak
+survives later lower cursor values. Contention, invalid spans, changed
+base or counter saturation invalidate the observation. No kernel calls,
+allocations, or modifications of the original allocation decision.
+The host decoder checks stable snapshots and emits aggregate peaks only.
+
+The reviewed in-memory installer reserves the existing qualified
+Xploder workspace components, binds an exact trusted XBTP, selects
+up to 16 matching decoded cursor stores, and redirects each to an
+integer-context-reviewed wrapper. It rejects conflicting limits and
+literal aliases to hook/workspace ranges; validates candidate
+instruction coverage, original store replay, return target and rollback.
+It reports other decoded cursor references, does not establish complete
+writer closure or safe concurrency/ownership, and never emits capacity
+reduction evidence. This is not yet a persistent export or live capture
+workflow. Actual guest execution and timing overhead remain untested.
