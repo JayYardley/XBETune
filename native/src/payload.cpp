@@ -6,13 +6,13 @@
 #include <limits>
 namespace xbt {
 namespace {
-constexpr std::array<std::string_view,24> names{
+constexpr std::array<std::string_view,25> names{
     "xbt_load_enabled","xbt_load_timing_hz","xbt_load_enabled_and_memory",
     "xbt_load_standard_debug","xbt_load_standard_debug_stream","xbt_load_standard_debug_overlay",
     "xbt_load_standard_debug_metrics","xbt_load_standard_debug_mode","xbt_native_overlay",
     "xbt_native_overlay_selftest","xbt_native_yuy2","xbt_native_live_tick",
     "xbt_native_metrics_tick","xbt_native_metrics_resolved_tick","xbt_offline_event","xbt_lifetime_record","xbt_lifetime_ledger","xbt_arena_highwater","xbt_device_record",
-    "xbt_lifetime_ledger_publish","xbt_arena_highwater_publish","xbt_device_record_publish","xbt_probe_request","xbt_probe_read"};
+    "xbt_lifetime_ledger_publish","xbt_arena_highwater_publish","xbt_device_record_publish","xbt_probe_request","xbt_probe_read","xbt_probe_drive"};
 constexpr std::array<std::uint8_t,8> magic{'X','B','T','P',1,0,0,0};
 constexpr std::size_t envelope_limit=64u*1024u;
 void require(bool v,const char* why){if(!v)throw Error(why);}

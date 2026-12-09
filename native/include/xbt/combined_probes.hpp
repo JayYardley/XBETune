@@ -4,11 +4,22 @@
 namespace xbt {
 // All requests must identify the same unmodified executable. A single
 // arena is supported initially. No legacy modes or silent partial install.
+struct ProbeDriverRequest {
+    Sha256 payload_hash{},experiment{},run_id{};
+    Bytes payload_record;
+    std::uint32_t call_va{},target{},stride=4,ticks=128;
+    bool context_reviewed=false,enabled=false;
+};
+struct ProbeDriverLocation {
+    std::uint32_t wrapper_va{},state_va{},output_va{},config_va{},entry_va{};
+    bool operator==(const ProbeDriverLocation&)const=default;
+};
 struct CombinedProbeRequest {
     MemoryScope scope;
     std::optional<LifetimeRequest> ledger;
     std::optional<ArenaHighwaterRequest> arena;
     std::optional<DeviceRecordRequest> device;
+    std::optional<ProbeDriverRequest> driver;
 };
 struct ProbeLocation {
     ProbeSpec spec;
@@ -20,6 +31,7 @@ struct CombinedProbeInstall {
     Sha256 original{};
     std::vector<ProbeLocation> locations;
     std::size_t hook_count{};
+    std::optional<ProbeDriverLocation> driver;
 };
 std::vector<Component> combined_probe_components(const CombinedProbeRequest&);
 CombinedProbeInstall install_combined_probes(const Xbe& empty_workspace,View receipt,
@@ -28,6 +40,7 @@ struct CombinedProbeExport {
     Sha256 original{},candidate{},experiment{};
     std::vector<ProbeLocation> locations;
     std::size_t hook_count{};
+    std::optional<ProbeDriverLocation> driver;
 };
 CombinedProbeExport export_combined_probes(const std::filesystem::path& original,
     const std::filesystem::path& new_directory,const CombinedProbeRequest&,

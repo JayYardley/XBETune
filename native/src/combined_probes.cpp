@@ -29,6 +29,12 @@ void scope_gate(const CombinedProbeRequest& r){
     if(r.arena)require(r.arena->review.scope==s&&r.arena->mailbox,"Combined arena scope or mode differs");
     if(r.device)require(r.device->symbols.source==s.source&&r.device->mailbox,"Combined device mode or source differs");
 }
+Payload driver_payload(const ProbeDriverRequest& d){
+    require(d.context_reviewed&&d.call_va&&d.target&&d.stride&&d.stride<=120&&d.ticks&&d.ticks<=4096&&
+        nonzero(d.experiment)&&nonzero(d.run_id)&&d.payload_record.size()<=65536&&sha256(d.payload_record)==d.payload_hash,
+        "Reviewed driver request required");
+    auto p=decode_payload(d.payload_record);require(p.entry_name=="xbt_probe_drive","Unexpected driver payload");return p;
+}
 void analyze_gate(const Analysis& a){
     require(!a.cancelled&&!a.budget_exhausted&&!a.ambiguous,"Combined analysis incomplete");
     for(auto& i:a.issues)require(i.kind==IssueKind::unresolved_transfer,"Combined decode issue");
@@ -37,8 +43,63 @@ using InsMap=std::map<std::uint32_t,Instruction>;
 using RefSet=std::set<std::tuple<std::uint32_t,std::uint32_t,RefKind>>;
 RefSet refs(const Analysis& a){RefSet r;for(auto& v:a.references)r.emplace(v.from,v.to,v.kind);return r;}
 void word(Bytes& b,std::uint32_t n){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(n>>(8*i)));}
+const LocatedComponent& driver_component(const WorkspaceReceipt& r,const Xbe& x,const char* name,Role role,std::size_t n){
+    auto i=std::find_if(r.components.begin(),r.components.end(),[&](auto& v){return v.placement.part.name==name;});
+    require(i!=r.components.end()&&i->placement.part.role==role&&i->placement.part.bytes>=n&&i->va%4==0,"Missing driver component");
+    auto b=x.read(i->va,n);require(b&&!nonzero(*b),"Driver storage not empty");return *i;
+}
+std::uint32_t rel32(std::uint32_t site,std::uint32_t target){
+    auto d=std::int64_t(target)-std::int64_t(site)-5;
+    require(d>=INT32_MIN&&d<=INT32_MAX,"Driver transfer outside rel32");return static_cast<std::uint32_t>(d);
+}
+Bytes call(std::uint32_t site,std::uint32_t target){Bytes b{0xe8};word(b,rel32(site,target));return b;}
+std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe& original,const WorkspaceReceipt& r,
+        const ProbeDriverRequest& d,std::span<const ProbeLocation> locations,const Limits& limits,std::stop_token stop){
+    auto p=driver_payload(d);auto a=analyze(original,limits,stop);analyze_gate(a);
+    auto ins=a.instruction(d.call_va);auto old=x.read(d.call_va,5);auto section=original.section(d.call_va);
+    require(ins&&ins->size==5&&ins->flow==Flow::call&&ins->target==d.target&&old&&eq(*old,call(d.call_va,d.target))&&
+        section&&section->executable()&&section->preloaded()&&a.instruction(d.target)&&d.call_va!=original.entry()&&d.call_va!=d.target,
+        "Driver original hook differs");
+    for(std::uint32_t i=0;i<5;++i)require(a.incoming(d.call_va+i).empty(),"Alternate driver hook reference");
+    auto source=original.bytes();
+    auto fixed=u32(source,0x110);
+    require(fixed==0x178||fixed==0x180||fixed==0x184,"Unsupported driver literal scan header");
+    for(std::size_t i=0;i+4<=source.size();++i){
+        if((i&0xffff)==0)check(stop);
+        if(i>=0x104&&i+4<=fixed&&i%4)continue;
+        auto v=u32(source,i);require(v<d.call_va||std::uint64_t(v)-d.call_va>=5,"Original literal aliases driver hook");
+    }
+    auto& payload=driver_component(r,x,"driver-payload",Role::code,p.code.size());
+    auto& config=driver_component(r,x,"driver-config",Role::code,512);
+    auto& wrapper=driver_component(r,x,"driver-wrapper",Role::code,128);
+    auto& state=driver_component(r,x,"driver-state",Role::data,1024);
+    auto& output=driver_component(r,x,"driver-output",Role::data,6100);
+    auto relocated=relocate_payload(p,payload.va);
+    Bytes cfg;for(auto v:{d.enabled?1u:0u,d.stride,d.ticks,static_cast<std::uint32_t>(locations.size())})word(cfg,v);
+    cfg.insert(cfg.end(),d.experiment.begin(),d.experiment.end());cfg.insert(cfg.end(),d.run_id.begin(),d.run_id.end());
+    for(auto& loc:locations)for(auto v:{static_cast<std::uint32_t>(loc.spec.kind),loc.spec.site,loc.spec.capacity,loc.mailbox_words,loc.mailbox_va})word(cfg,v);
+    require(cfg.size()<=500,"Driver descriptor extent exceeds ABI");cfg.resize(500);
+    // Integer-only reviewed payload. Preserve registers, flags, direction
+    // flag and original return/argument frame by tail-jumping original.
+    Bytes body{0x9c,0x60,0xfc,0x68};word(body,output.va);body.push_back(0x68);word(body,config.va);
+    body.push_back(0x68);word(body,state.va);
+    auto site=wrapper.va+static_cast<std::uint32_t>(body.size());auto cb=call(site,relocated.entry);
+    body.insert(body.end(),cb.begin(),cb.end());body.insert(body.end(),{0x83,0xc4,12,0x61,0x9d});
+    site=wrapper.va+static_cast<std::uint32_t>(body.size());body.push_back(0xe9);word(body,rel32(site,d.target));
+    std::vector<Recipe> rows{
+        {"driver-payload",payload.va,Bytes(relocated.code.size()),std::move(relocated.code),"driver",{},{}},
+        {"driver-config",config.va,Bytes(cfg.size()),std::move(cfg),"driver",{},{}},
+        {"driver-wrapper",wrapper.va,Bytes(body.size()),body,"driver",{},{}},
+        {"driver-call",d.call_va,Bytes(old->begin(),old->end()),call(d.call_va,wrapper.va),"driver",{},{}}
+    };
+    auto tx=detail::apply_transaction(x,x.hash(),rows,true,stop);Xbe y(tx.image);auto after=analyze(y,limits,stop);analyze_gate(after);
+    auto tail=after.instruction(site),redirect=after.instruction(d.call_va);
+    require(tail&&tail->flow==Flow::jump&&tail->target==d.target&&redirect&&redirect->target==wrapper.va&&
+        after.instruction(relocated.entry)&&eq(restore(y.bytes(),tx),x.bytes()),"Driver candidate topology differs");
+    return {std::move(tx),{wrapper.va,state.va,output.va,config.va,relocated.entry}};
+}
 Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,View receipt,View journal){
-    Bytes b{'X','B','T','C','O','M','B',1};
+    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?2:1)};
     for(auto& v:{r.original,r.transaction.source,r.transaction.candidate,req.scope.hardware_profile,req.scope.configuration,sha256(receipt),sha256(journal)})
         b.insert(b.end(),v.begin(),v.end());
     for(auto& v:{req.ledger?req.ledger->payload_hash:Sha256{},req.arena?req.arena->payload_hash:Sha256{},req.device?req.device->payload_hash:Sha256{}})
@@ -58,6 +119,11 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
     b.insert(b.end(),req.scope.relative_xbe.begin(),req.scope.relative_xbe.end());
     word(b,static_cast<std::uint32_t>(r.hook_count));word(b,static_cast<std::uint32_t>(r.locations.size()));
     for(auto& p:r.locations)for(auto v:{static_cast<std::uint32_t>(p.spec.kind),p.spec.site,p.spec.capacity,p.state_va,p.mailbox_va,p.mailbox_words})word(b,v);
+    if(req.driver){
+        auto& d=*req.driver;auto& l=*r.driver;
+        for(auto& v:{d.payload_hash,d.experiment,d.run_id})b.insert(b.end(),v.begin(),v.end());
+        for(auto v:{d.call_va,d.target,d.stride,d.ticks,d.enabled?1u:0u,l.wrapper_va,l.state_va,l.output_va,l.config_va,l.entry_va})word(b,v);
+    }
     return b;
 }
 constexpr std::size_t image_cap=32u*1024u*1024u,journal_cap=34u*1024u*1024u,receipt_cap=96u*1024u,manifest_cap=4096;
@@ -79,7 +145,7 @@ CombinedProbeExport rebuild(const fs::path& dir,const CombinedProbeRequest& req,
     Xbe storage(restore(image,decode_journal(j)));
     auto r=install_combined_probes(storage,receipt,req,limits,stop);
     require(eq(r.transaction.image,image)&&eq(encode_journal(r.transaction),j)&&eq(manifest(r,req,receipt,j),m),"Combined reconstruction differs");
-    check(stop);return {r.original,r.transaction.candidate,sha256(m),std::move(r.locations),r.hook_count};
+    check(stop);return {r.original,r.transaction.candidate,sha256(m),std::move(r.locations),r.hook_count,r.driver};
 }
 }
 std::vector<Component> combined_probe_components(const CombinedProbeRequest& req){
@@ -102,6 +168,7 @@ std::vector<Component> combined_probe_components(const CombinedProbeRequest& req
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
+    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,512},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});}
     auto plan=plan_workspace(parts,32768);
     for(auto& p:plan.components)if(p.part.role==Role::code&&p.part.name.ends_with("-payload"))
         require(p.offset%payload_alignment==0,"Combined payload alignment differs");
@@ -173,6 +240,10 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
         require(p.mailbox_va%4==0&&s&&!s->executable()&&(s->flags&1)&&s->preloaded()&&data&&
             std::all_of(data->begin(),data->end(),[](auto v){return v==0;}),"Combined mailbox mapping differs");
     }
+    if(req.driver){
+        auto [tx,location]=install_driver(x,original,r,*req.driver,out.locations,limits,stop);
+        out.driver=location;++out.hook_count;add(std::move(tx));
+    }
     auto tx=detail::apply_transaction(x,x.hash(),rows,true,stop);Xbe y(tx.image);
     auto a=analyze(y,limits,stop);analyze_gate(a);
     require(a.instructions.size()==expected.size()&&refs(a)==expected_refs,"Combined topology or references differ");
@@ -211,7 +282,8 @@ ProbeContract combined_report_contract(const fs::path& dir,const CombinedProbeRe
     Xbe candidate(read(dir/"default.xbe",image_cap));
     require(candidate.hash()==v.candidate&&v.original==original.hash(),"Combined report candidate differs");
     std::vector<ProbeSpec> specs;for(auto& p:v.locations)specs.push_back(p.spec);
-    auto contract=make_probe_contract(original,candidate,ini,hardware,req.scope.relative_xbe,v.experiment,run,specs);
+    if(req.driver)require(run==req.driver->run_id,"Driver run identity differs");
+    auto contract=make_probe_contract(original,candidate,ini,hardware,req.scope.relative_xbe,req.driver?req.driver->experiment:v.experiment,run,specs);
     require(contract.scope==req.scope,"Combined report scope differs");check(stop);return contract;
 }
 CombinedReportHistory import_combined_reports(const ProbeContract& contract,

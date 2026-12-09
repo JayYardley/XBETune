@@ -895,3 +895,42 @@ Unavailable rows do not erase prior generation tracking. Report gaps
 remain possible. This is offline import only, not proof of execution,
 configuration consumption or completed phases. No automatic patch
 authority, controller injection, file writer or guest execution yet.
+
+## One-shot runtime driver and combined hook (experimental)
+
+An optional independently reviewed ProbeDriverRequest selects an exact
+original direct CALL and its target, trusted xbt_probe_drive payload,
+nonzero preassigned experiment/run IDs, stride (1..120 call entries)
+and collection limit (1..4096 polls). Default disabled. Explicit local
+experimental opt-in embeds an enable flag in the immutable descriptor;
+it is NOT runtime INI consumption. The native i386 driver tries a
+private gate once, initializes one controller, polls at the requested
+stride, and retains one immutable XBR2 report until title exit.
+No I/O, dynamic allocation or automatic restart; no guarantee of
+wall-clock rate or a final report if the title stops calling the hook.
+The wrapper saves integer registers/flags, clears DF and tail-jumps
+to the original call target preserving its argument/return frame.
+Context and safe hook review are mandatory.
+
+Additional shared workspace: aligned driver payload, 512-byte RX
+descriptor, 128-byte wrapper, 1024-byte RW controller state and
+6100-byte report output. Code and data must still fit the 32 KiB
+combined plan; failure is explicit. The immutable descriptor carries
+only prequalified mailbox locations and experiment/run IDs; no
+arbitrary game memory reads. The combined installer checks the driver
+transaction against the same empty workspace, rejects overlapping
+hooks and verifies instruction/reference union and rollback.
+Combined manifest v2 binds the driver request and resulting addresses.
+The wire uses the independently preassigned experiment ID rather than
+the final manifest hash, avoiding circular hashing; local reconstruction
+still verifies the candidate and exact configuration artifacts.
+No existing package format change when driver absent.
+
+The freestanding i386 build links the driver and transitive recorder
+helpers, verifies no undefined imports, and packages/relocates the
+25th payload against two independent links. Host tests exercise
+disabled/busy gate, stride, publication, one-shot immutability,
+inactive producer, invalid settings; synthetic combined package tests
+cover descriptors, reconstruction, overlapping hooks and default off.
+No hardware execution, timing proof, real INI loader, delivery,
+heartbeat, or release claim. Output remains private runtime memory.

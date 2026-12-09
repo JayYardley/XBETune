@@ -440,8 +440,9 @@ void combined_install(){
     game.push_back(0x90);
     for(unsigned i=0;i<pp.size();++i){game.insert(game.end(),{0xc7,0x05});word(0x13340+4*i);word(pp[i]);}
     game.push_back(0x68);word(0x13340);
-    auto site=0x11000u+static_cast<std::uint32_t>(game.size());game.push_back(0xe8);word(0x11300-site-5);game.push_back(0xc3);
-    std::copy(game.begin(),game.end(),b.begin()+0x1000);b[0x1300]=0xc2;b[0x1301]=4;b[0x1302]=0;
+    auto site=0x11000u+static_cast<std::uint32_t>(game.size());game.push_back(0xe8);word(0x11300-site-5);
+    auto drive_site=0x11000u+static_cast<std::uint32_t>(game.size());game.push_back(0xe8);word(0x11400-drive_site-5);game.push_back(0xc3);
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);b[0x1300]=0xc2;b[0x1301]=4;b[0x1302]=0;b[0x1400]=0xc3;
     put(b,0x2000,0x8000000e);put(b,0x2004,0x80000011);Xbe x(b);
     auto payload=[](const char* name){Bytes code{0xc3};return encode_payload(Payload{name,sha256(Bytes{'s'}),sha256(code),code,0,{}});};
     CombinedProbeRequest req;req.scope={x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"game/default.xbe"};
@@ -494,6 +495,20 @@ void combined_install(){
     auto reordered=reports;std::swap(reordered[1],reordered[2]);rejects([&]{import_combined_reports(contract,reordered);});
     write(reports[3],report(4,1));rejects([&]{import_combined_reports(contract,reports);});
     std::stop_source stop;stop.request_stop();rejects([&]{import_combined_reports(contract,reports,stop.get_token());});
+    auto driver=req;auto driver_record=payload("xbt_probe_drive");
+    driver.driver=ProbeDriverRequest{sha256(driver_record),sha256(Bytes{'e'}),sha256(Bytes{'r'}),driver_record,drive_site,0x11400,4,128,true,false};
+    auto driver_dir=t.path/"driver";auto de=export_combined_probes(source_path,driver_dir,driver,mock);
+    require(de.driver&&de.hook_count==5,"driver combined package");
+    Xbe dx(load(driver_dir/"default.xbe"));
+    auto cfg=dx.read(de.driver->config_va,500);
+    require(cfg&&u32(*cfg,0)==0&&u32(*cfg,12)==3&&u32(*cfg,96)==de.locations[0].mailbox_va,"driver immutable descriptors and default off");
+    require(verify_combined_probes(driver_dir,driver).driver==de.driver,"driver reconstruction");
+    auto dc=combined_report_contract(driver_dir,driver,x,Bytes{'c'},Bytes{'h'},driver.driver->run_id);
+    require(dc.experiment==driver.driver->experiment,"preassigned report identity");
+    auto overlap=driver;overlap.driver->call_va=site;overlap.driver->target=0x11300;
+    rejects([&]{export_combined_probes(source_path,t.path/"overlap",overlap,mock);});
+    auto enabled=driver;enabled.driver->enabled=true;
+    rejects([&]{verify_combined_probes(driver_dir,enabled);});
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){
