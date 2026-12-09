@@ -8,6 +8,7 @@
 #include "xbt/arena_export.hpp"
 #include "xbt/pool_pair.hpp"
 #include "xbt/device_recorder.hpp"
+#include "xbt/device_export.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -365,9 +366,9 @@ void device_record_install(){
     const std::array<std::uint32_t,13> pp{640,480,0x06,2,0x11,1,0,0,1,0x2a,0x40,60,1};
     for(unsigned i=0;i<pp.size();++i){code.insert(code.end(),{0xc7,0x05});word(0x13300+4*i);word(pp[i]);}
     code.push_back(0x68);word(0x13300);auto site=0x11000u+static_cast<std::uint32_t>(code.size());
-    code.push_back(0xe8);word(0x11200-site-5);code.push_back(0xc3);
-    std::copy(code.begin(),code.end(),b.begin()+0x1000);b[0x1200]=0xc2;b[0x1201]=4;b[0x1202]=0;
-    Xbe x(b);DeviceRecordRequest req;req.symbols={x.hash(),sha256(Bytes{1}),{{0x11200,5849,"D3D8","D3DDevice_Reset_5849"}}};
+    code.push_back(0xe8);word(0x11300-site-5);code.push_back(0xc3);
+    std::copy(code.begin(),code.end(),b.begin()+0x1000);b[0x1300]=0xc2;b[0x1301]=4;b[0x1302]=0;
+    Xbe x(b);DeviceRecordRequest req;req.symbols={x.hash(),sha256(Bytes{1}),{{0x11300,5849,"D3D8","D3DDevice_Reset_5849"}}};
     req.abi_reviewed=req.integer_context_reviewed=req.prefix_read_reviewed=true;
     Bytes machine{0xc3};Payload p{"xbt_device_record",sha256(Bytes{'s'}),sha256(machine),machine,0,{}};
     req.payload_record=encode_payload(p);req.payload_hash=sha256(req.payload_record);
@@ -378,6 +379,31 @@ void device_record_install(){
     auto bad=req;bad.prefix_read_reviewed=false;rejects([&]{install_device_recorder(storage,receipt,bad);});
     bad=req;bad.payload_hash[0]^=1;rejects([&]{install_device_recorder(storage,receipt,bad);});
     rejects([&]{install_device_recorder(y,receipt,req);});
+    // Regression: the original synthetic rel32 encoded as E8 73 01 00
+    // aliases the reserved workspace in the deliberately bytewise scan.
+    auto collision=b;put(collision,site-x.base()+1,0x11200-site-5);
+    collision[0x1200]=0xc2;collision[0x1201]=4;collision[0x1202]=0;
+    Xbe cx(collision);auto cr=req;cr.symbols.source=cx.hash();cr.symbols.symbols[0].va=0x11200;
+    auto ca=allocate_workspace(cx,device_record_components(cr),mock);Xbe cs(ca.image);
+    auto cb=encode_workspace_receipt(ca.receipt);
+    bool collision_refused=false;
+    try{(void)install_device_recorder(cs,cb,cr);}catch(const Error& e){
+        collision_refused=std::string(e.what()).find("Original literal aliases device workspace")!=std::string::npos;
+    }
+    require(collision_refused,"device workspace alias guard preserved");
+    Temp t;auto input=t.path/"original.xbe";write(input,b);auto dir=t.path/"device";
+    auto ex=export_device_recorder(input,dir,req,mock);
+    require(ex.hook_count==1&&ex.source==x.hash()&&verify_device_recorder(dir,req).experiment==ex.experiment,"device persistent export");
+    auto raw=load(dir/"default.xbe");auto guest=std::make_unique<Guest>(raw,result.hooks[0].state_va);Monitor m(std::move(guest));
+    auto capture=capture_device_recorder(m,dir,req,"E:\\Games\\Test\\default.xbe");
+    require(capture.identity.experiment==ex.experiment&&capture.observations.size()==1&&
+        classify_device_result(capture.observations[0].snapshot,false)==DeviceOutcome::unobserved,"device capture empty");
+    auto changed=std::make_unique<Guest>(raw,result.hooks[0].state_va);changed->change_code=true;changed->changed_va=site;Monitor damaged(std::move(changed));
+    rejects([&]{capture_device_recorder(damaged,dir,req,"E:\\Games\\Test\\default.xbe");});
+    bad=req;bad.symbols.helper[0]^=1;rejects([&]{verify_device_recorder(dir,bad);});
+    rejects([&]{export_device_recorder(input,dir,req,mock);});
+    require(load(input)==b,"device original unchanged");
+    fs::remove(dir/"complete.sha256");rejects([&]{verify_device_recorder(dir,req);});
 }
 void run(){
     diagnostic();

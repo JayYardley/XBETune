@@ -632,3 +632,28 @@ Original topology, installed bytes and rollback are checked. No
 persistent export/live capture workflow or guest execution claim.
 No effective raster or physical memory measurement, automatic
 fallback, title patch or graphics setting modification.
+
+## Persistent native device diagnostics
+
+`device-test original.xbe directory allocator.exe symbols.exe payload.xbtp sha256 --reviewed-device-abi-prefix-context`
+and `capture-device original.xbe directory symbols.exe local-ip console-path payload.xbtp sha256 --reviewed-device-abi-prefix-context`
+provide reviewed local CLI entry points. The export binds source,
+candidate, workspace, exact symbol scan (including helper identity and
+ordered rows), payload and rollback journal. Reconstruction succeeds
+before the completion checksum is published. Live read-only XBDM
+capture verifies path, backing image and changed executable bytes
+at boundaries, then decodes two complete sweeps of all selected
+80-byte records. Individual stable slots are not an atomic global
+snapshot. Unobserved, invalid, pending and raw-return are distinct.
+Optional library-level reviewed HRESULT classification recognizes
+reported memory failures and invalid arguments/calls; CLI retains raw
+return bits by default. Error codes do not prove the root cause,
+physical RAM pressure, creation success or effective raster. No
+automatic fallback, real guest execution, authenticated run identity
+or retail Companion integration yet.
+
+Batch 27 regression: a synthetic E8 rel32 byte window accidentally
+encoded an address in the reserved workspace. The fixture target is
+relocated; the original collision remains a negative test. The
+conservative production alias guard is unchanged in scope and now
+reports file offset and offending word.

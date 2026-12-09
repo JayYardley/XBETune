@@ -1,6 +1,7 @@
 #include "xbt/presentation.hpp"
 #include "xbt/monitor.hpp"
 #include "xbt/lifetime_install.hpp"
+#include "xbt/device_export.hpp"
 #include <algorithm>
 #include <iostream>
 namespace xbt {
@@ -50,6 +51,26 @@ std::optional<int> diagnostic_cli(const std::vector<std::filesystem::path>& a){
         }
         auto result=export_lifetime_recorder(a[2],a[3],req,windows_allocator(a[4]));
         std::cout<<"{\"candidate_sha256\":\""<<hex(result.candidate)<<"\",\"hook_count\":"<<result.hook_count<<",\"guest_verified\":false}\n";
+        return 0;
+    }
+    if(a[1]=="device-test"||a[1]=="capture-device"){
+        bool capture=a[1]=="capture-device";
+        auto flags=capture?9u:8u;
+        if(a.size()!=flags+1||a[flags]!="--reviewed-device-abi-prefix-context")
+            throw Error("Usage: device-test original.xbe directory allocator.exe symbols.exe payload.xbtp sha256 --reviewed-device-abi-prefix-context; capture-device original.xbe directory symbols.exe local-ip console-path payload.xbtp sha256 --reviewed-device-abi-prefix-context");
+        auto x=Xbe::open(a[2]);auto scan=windows_symbol_scan(x,a[capture?4:5]);auto path=a[capture?7:6];
+        if(std::filesystem::is_symlink(path)||!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>65536)
+            throw Error("Missing trusted device payload");
+        DeviceRecordRequest req{std::move(scan),parse_digest(a[capture?8:7].string()),load(path),true,true,true};
+        if(capture){
+            auto host=a[5].string();if(!local_ipv4(host))throw Error("Explicit local IPv4 required");
+            auto m=Monitor::connect(host);auto result=capture_device_recorder(m,a[3],req,a[6].string());
+            std::cout<<device_capture_json(result)<<'\n';
+            return std::any_of(result.observations.begin(),result.observations.end(),[](auto& o){return o.snapshot.usable;})?0:3;
+        }
+        auto result=export_device_recorder(a[2],a[3],req,windows_allocator(a[4]));
+        std::cout<<"{\"candidate_sha256\":\""<<hex(result.candidate)<<"\",\"experiment_sha256\":\""<<hex(result.experiment)
+            <<"\",\"hook_count\":"<<result.hook_count<<",\"guest_verified\":false}\n";
         return 0;
     }
     if(a[1]=="metrics-test"){

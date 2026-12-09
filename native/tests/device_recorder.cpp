@@ -1,4 +1,4 @@
-#include "xbt/device_recorder.hpp"
+#include "xbt/device_export.hpp"
 #include <array>
 #include <iostream>
 extern "C" void xbt_device_record(unsigned int*,unsigned int,const unsigned int*,unsigned int);
@@ -22,6 +22,13 @@ void suite(){
     bad=s;xbt_device_record(bad.data(),1,nullptr,0);check(!decode(bad).usable&&bad[1]==2,"orphan return");
     bad=s;xbt_device_record(bad.data(),0,pp.data(),0);xbt_device_record(bad.data(),0,pp.data(),0);check(bad[1]==2,"overlap");
     bad=s;bad[0]=1;xbt_device_record(bad.data(),0,pp.data(),0);check(bad[1]==1,"contention");
+    check(classify_device_result(entered,true)==DeviceOutcome::pending,"pending classification");
+    check(classify_device_result(returned,false)==DeviceOutcome::raw_return,"unreviewed result");
+    check(classify_device_result(returned,true)==DeviceOutcome::reported_memory_failure,"reported memory error");
+    check(classify_device_result(decode(s),true)==DeviceOutcome::returned_success,"returned success");
+    auto invalid=returned;invalid.result=0x8876086cu;
+    check(classify_device_result(invalid,true)==DeviceOutcome::reported_invalid_request,"invalid request");
+    invalid.result=0x80004005u;check(classify_device_result(invalid,true)==DeviceOutcome::other_failure,"unknown failure");
     check(device_record_json(returned).find("\"effective_raster_verified\":false")!=std::string::npos,"no raster claim");
 }
 }

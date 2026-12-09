@@ -51,8 +51,9 @@ void literals(const Xbe& x,const WorkspaceReceipt& r,const std::set<std::uint32_
         if((i&0xffff)==0)require(!stop.stop_requested(),"Device recorder cancelled");
         if(i>=0x104&&i+4<=fixed&&i%4)continue;
         auto v=u32(b,i);
-        require(!(v>=r.code_va&&std::uint64_t(v)-r.code_va<r.code_bytes)&&
-            !(v>=r.data_va&&std::uint64_t(v)-r.data_va<r.data_bytes),"Original literal aliases device workspace");
+        if((v>=r.code_va&&std::uint64_t(v)-r.code_va<r.code_bytes)||
+            (v>=r.data_va&&std::uint64_t(v)-r.data_va<r.data_bytes))
+            throw Error("Original literal aliases device workspace at file offset "+std::to_string(i)+" (word "+std::to_string(v)+")");
         auto it=sites.upper_bound(v);require(it==sites.begin()||std::uint64_t(v)-*std::prev(it)>=5,"Original literal aliases device hook");
     }
 }
