@@ -3,6 +3,7 @@
 #include "xbt/diagnostic.hpp"
 #include "xbt/presentation.hpp"
 #include "xbt/monitor.hpp"
+#include "xbt/pool_pair.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -195,8 +196,50 @@ void diagnostic(){
     put(torn,4,1);require(!coherent_metrics(torn,torn),"locked record");
     put(sample,168,4096);require(!coherent_metrics(sample,sample),"minimum free invariant");
 }
+void matched_pool(){
+    auto b=source();
+    // NOP, PUSH 32 MiB, CALL pool, NOP, CALL presentation, RET.
+    const Bytes game{0x90,0x68,0,0,0,2,0xff,0x15,0x0c,0x20,1,0,0x90,0xe8,0x0e,0,0,0,0xc3};
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);b[0x1020]=0xc3;
+    put(b,0x2008,0x80000067);put(b,0x200c,0x8000000e);
+    Xbe x(b);DiagnosticRequest req;req.original_source=x.hash();req.calls={0x1100d};req.original_target=0x11020;
+    req.wrapper_component="wrapper";req.state_component="metrics";req.payload_component="payload";
+    req.reviewed=req.fx_context_reviewed=true;req.mode=DiagnosticMode::metrics;
+    Bytes code{0xc3};Payload p{"xbt_native_metrics_tick",sha256(Bytes{'s'}),sha256(code),code,0,{}};
+    req.payload_record=encode_payload(p);req.expected_record_hash=sha256(req.payload_record);
+    Temp t;auto input=t.path/"original.xbe";write(input,b);
+    auto base=t.path/"baseline",trial=t.path/"trial";
+    auto exported=export_diagnostic(input,base,req,mock);
+    constexpr std::uint32_t MiB=1024*1024;
+    CapacityEvidence e{{x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"game/default.xbe"},0x11001,32*MiB,24*MiB,2*MiB,true,true,true};
+    const std::vector phases{MemoryPhase::menu,MemoryPhase::gameplay,MemoryPhase::transition,MemoryPhase::movie};
+    MemorySession session(e,exported.candidate,phases);auto before=session;
+    PoolReview review{x.hash(),0x11001,0x11006,14,true,true};
+    auto pair=export_pool_pair(base,trial,session,review,req);
+    require(pair.original==x.hash()&&pair.baseline==exported.candidate&&pair.trial!=pair.raw_trial&&
+        pair.state_va==exported.state_va&&pair.cut_bytes==minimum_capacity_cut,"matched identities");
+    require(verify_pool_pair(base,trial,before,review,req).plan==pair.plan,"pair reconstruction");
+    require(begin_pool_pair(session,base,trial,review,req).trial==pair.trial&&
+        session.records().back().candidate==pair.trial&&!session.next_cut(),"instrumented pending identity");
+    auto wrong=review;wrong.ordinal=15;rejects([&]{verify_pool_pair(base,trial,before,wrong,req);});
+    rejects([&]{export_pool_pair(base,trial,before,review,req);});
+    auto trial_bytes=load(trial/"default.xbe");
+    auto guest=std::make_unique<Guest>(trial_bytes,pair.state_va);
+    Monitor m(std::move(guest));
+    auto observed=capture_pool_pair(m,true,base,trial,before,review,req,"E:\\Games\\Test\\default.xbe",
+        sha256(Bytes{'r'}),MemoryPhase::gameplay,false,false);
+    require(observed.raw_proof.source==pair.raw_trial&&observed.observation.capture.source==pair.original&&
+        observed.observation.candidate==pair.trial&&observed.pair_plan==pair.plan,"mapped source lineage");
+    auto changed=std::make_unique<Guest>(trial_bytes,pair.state_va);changed->change_code=true;
+    Monitor bad_monitor(std::move(changed));
+    rejects([&]{capture_pool_pair(bad_monitor,true,base,trial,before,review,req,"E:\\Games\\Test\\default.xbe",
+        sha256(Bytes{'r'}),MemoryPhase::gameplay,false,false);});
+    fs::remove(trial/"complete.sha256");rejects([&]{verify_pool_pair(base,trial,before,review,req);});
+    require(load(input)==b,"matched source unchanged");
+}
 void run(){
     diagnostic();
+    matched_pool();
     const std::vector<Component> parts{{"code",Role::code,4097},{"overlay",Role::code,2048},{"state",Role::data,7000}};
     Xbe x(source());auto result=allocate_workspace(x,parts,mock);Xbe y(result.image);
     require(y.bytes().size()==x.bytes().size()+32768&&result.receipt.code_bytes==8192,"allocation");

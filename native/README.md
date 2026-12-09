@@ -311,3 +311,28 @@ These are local private-workspace artifacts, not public repository inputs.
 Completion hashes are corruption checks, not authentication, and stream
 flush is not a guarantee of power-loss durability. No runtime INI consumer,
 hardware validation, automatic deployment or physical memory savings claim.
+
+## Matched native pool diagnostics
+
+Given an existing reviewed metrics baseline and a pre-experiment session,
+the pair generator restores the original XBE, independently reconstructs
+baseline instrumentation and generates the next reviewed pool cut. It
+reuses the exact qualified workspace layout rather than calling the
+allocator again. The trial workspace is requalified against the raw pool
+candidate, receives the identical diagnostic request with its own source
+identity, and is independently reconstructed. The final pair must differ
+only in the reviewed size instruction and its active section digest;
+the complete instrumentation, state layout and file size must match.
+
+The trial directory includes diagnostic and workspace rollback receipts,
+raw-pool.xbtj, pair.xbtp and a completion digest. The session records the
+instrumented trial identity, not the uninstrumented capacity patch. Keep
+the immutable pre-experiment session checkpoint alongside each pair:
+verification and capture reconstruct the next cut from that snapshot.
+Both candidates and the actual loaded capacity instruction are checked
+during read-only XBDM capture. PairedCapture retains the raw source proof
+and separately maps the observation to the original family after verified
+lineage; callers should preserve the raw proof and pair identity alongside
+the session. Freshness and phase completion remain caller-reported.
+No automatic collection, physical-memory claim, retail Companion transport,
+guest execution or release qualification is established by these tests.

@@ -11,7 +11,7 @@ Bytes local(const std::filesystem::path& p,std::size_t cap){
 }
 }
 CaptureProof capture_diagnostic(Monitor& m,const std::filesystem::path& dir,const DiagnosticRequest& req,
-                              std::string_view expected,const Limits& limits,std::stop_token stop){
+                              std::string_view expected,const Limits& limits,std::stop_token stop,std::span<const LiveCodeCheck> extra){
     auto path=folded(console_path(expected));
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     auto budget=[&]{require(!stop.stop_requested()&&std::chrono::steady_clock::now()<deadline,"Capture cancelled or deadline exceeded");};
@@ -22,6 +22,12 @@ CaptureProof capture_diagnostic(Monitor& m,const std::filesystem::path& dir,cons
     // Rebuild exact experiment. Manifest JSON and arbitrary addresses are never used.
     auto result=install_diagnostic(storage,receipt,req,limits,stop);
     require(result.transaction.candidate==candidate.hash()&&encode_journal(result.transaction)==encode_journal(journal),"Local diagnostic reconstruction differs");
+    require(extra.size()<=16,"Too many extra live code checks");
+    for(auto& e:extra){
+        auto v=candidate.read(e.va,e.expected.size());auto section=candidate.section(e.va);
+        require(!e.expected.empty()&&e.expected.size()<=16&&section&&section->executable()&&section->preloaded()&&v&&
+            std::equal(v->begin(),v->end(),e.expected.begin()),"Extra live code check differs from candidate");
+    }
     budget();auto running=m.running_image();
     require(folded(running)==path,"Running title differs");
     budget();auto regions=m.regions();
@@ -40,6 +46,7 @@ CaptureProof capture_diagnostic(Monitor& m,const std::filesystem::path& dir,cons
             require(va&&candidate.section(*va)&&candidate.section(*va)->executable(),"Unexpected diagnostic change");
             require(read(*va,c.after.size())==c.after,"Live diagnostic code differs");
         }
+        for(auto& e:extra)require(read(e.va,e.expected.size())==e.expected,"Live reviewed code differs");
         check();
     };
     check();require(m.running_hash(running,candidate.bytes().size())==candidate.hash(),"Running XBE disk identity differs");

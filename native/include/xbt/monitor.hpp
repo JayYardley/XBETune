@@ -46,8 +46,9 @@ struct CaptureProof{
 };
 // Explicit reviewed request is rebuilt from receipts and trusted payload
 // identity; never interpret an unverified manifest as a memory address.
+struct LiveCodeCheck{std::uint32_t va{};Bytes expected;};
 CaptureProof capture_diagnostic(Monitor&,const std::filesystem::path& directory,
     const DiagnosticRequest&,std::string_view expected_console_path,
-    const Limits& limits={},std::stop_token stop={});
+    const Limits& limits={},std::stop_token stop={},std::span<const LiveCodeCheck> extra={});
 std::string capture_json(const CaptureProof&);
 }
