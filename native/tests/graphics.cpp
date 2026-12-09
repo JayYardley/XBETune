@@ -1,4 +1,7 @@
 #include "xbt/graphics.hpp"
+#include "xbt/secondary_format.hpp"
+#include <fstream>
+#include <random>
 #include "fixture.hpp"
 #include <iostream>
 using namespace xbt;
@@ -43,6 +46,28 @@ void suite(){
     check(r.origins.size()==2&&r.bindings.size()==1&&r.origins[0].color_bindings.size()==1&&
         r.origins[1].depth_bindings.size()==1&&r.origins[0].releases.size()==1,"conditional slot links");
     check(r.origins[0].nominal_bytes==3686400&&r.origins[1].nominal_bytes==3686400,"nominal cost");
+    SecondaryFormatReview review;
+    review.scope={x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"default.xbe"};review.symbols=scan;
+    auto& origin=r.origins[0];review.sites.push_back({origin.call_va,origin.target,origin.output_slot,origin.width,origin.height,origin.format});
+    review.private_secondary_reviewed=review.ownership_reviewed=review.consumers_reviewed=review.layout_reviewed=review.color_alpha_dither_reviewed=true;
+    auto patch=generate_secondary_format_experiment(x,review);
+    check(patch.edits.size()==1&&patch.edits[0].nominal_saving==1843200&&patch.edits[0].new_format==5&&
+        restore(patch.transaction.image,patch.transaction)==b,"secondary format trial and rollback");
+    Xbe changed(patch.transaction.image);auto changed_scan=scan;changed_scan.source=changed.hash();auto cg=discover_graphics(changed,changed_scan);
+    check(cg.origins[0].format==5&&cg.origins[0].width==1280&&cg.origins[1].format==0x2a,"other resource unchanged");
+    auto bad_review=review;bad_review.private_secondary_reviewed=false;rejects([&]{generate_secondary_format_experiment(x,bad_review);});
+    bad_review=review;bad_review.sites[0].format=7;rejects([&]{generate_secondary_format_experiment(x,bad_review);});
+    bad_review=review;bad_review.sites.push_back(review.sites.front());rejects([&]{generate_secondary_format_experiment(x,bad_review);});
+    bad_review=review;auto& d2=r.origins[1];bad_review.sites={{d2.call_va,d2.target,d2.output_slot,d2.width,d2.height,d2.format}};
+    bad_review.depth_stencil_precision_reviewed=true;rejects([&]{generate_secondary_format_experiment(x,bad_review);}); // no release
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("xbt-secondary-test-"+std::to_string(std::random_device{}()));
+    check(fs::create_directory(dir),"secondary scratch");
+    struct Clean{fs::path p;~Clean(){std::error_code ec;fs::remove_all(p,ec);}} clean{dir};
+    auto input=dir/"original.xbe";{std::ofstream f(input,std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));}
+    auto saved=export_secondary_format_experiment(input,dir/"trial",review);
+    check(saved.plan==patch.plan&&verify_secondary_format_experiment(dir/"trial",review).plan==patch.plan&&load(input)==b,"sealed secondary trial");
+    fs::remove(dir/"trial"/"complete.sha256");rejects([&]{verify_secondary_format_experiment(dir/"trial",review);});
     check(graphics_research_json(r).find("\"resize_authorized\":false")!=std::string::npos,"no authority");
     auto wrong=scan;wrong.source[0]^=1;rejects([&]{discover_graphics(x,wrong);});
     wrong=scan;wrong.symbols.push_back({0x11200,5849,"D3D8LTCG","D3DDevice_CreateImageSurface"});auto conflict=discover_graphics(x,wrong);

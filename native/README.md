@@ -1613,3 +1613,29 @@ Texture locks, uploads, mip selection, render-target aliasing, resource
 generations, effective GPU state, actual allocations and hardware
 execution remain unqualified. No texture format or resolution edits
 are automatically authorized by this analysis.
+
+## Reviewed secondary surface format experiments (experimental)
+
+Generate and export an original-relative, reversible format reduction
+for explicitly selected private non-primary CreateImageSurface origins.
+Require exact source/hardware/config scope, complete conventional
+graphics discovery, exact call/slot/dimensions/format inventory, unique
+slot, known release, unambiguous color or depth bindings, no observed
+copy/texture consumers or other slot references. Independent reviews of
+private ownership, all consumers and layout, and alpha/dither or depth/
+stencil precision are mandatory. Change only the recovered format PUSH
+via the existing immediate transaction whitelist. No dimension edits,
+new GPU calls, synchronization removal or automatic format conversion
+of texture data. Re-discover the complete graph and verify all other
+origins/bindings and rollback. Report per-site nominal saving, never
+sum across unproved simultaneous lifetimes. Seal original-relative
+candidate, rollback and manifest in a fresh directory. No runtime
+qualification or automatic patch authority. Matched secondary trial
+instrumentation and actual physical savings comparison are future work.
+
+Batch 56 failed the synthetic graphics alias guard again at raw offset
+4277 (0x10b5), where an unaligned texture argument sequence equals
+0x16800. Use a larger synthetic zero-fill data virtual extent to place
+the mock workspace at 0x93000, keeping file extent and original code
+unchanged. Assert no raw fixture words alias the workspace. Do not
+weaken any production alias checks. Await CI before claiming a fix.

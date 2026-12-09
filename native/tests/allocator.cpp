@@ -768,7 +768,12 @@ void combined_install(){
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void surface_install(){
-    auto b=source();Bytes code{0x90};
+    auto b=source();
+    // The synthetic texture PUSH stream contains unaligned scalar
+    // patterns near 0x16800. Separate virtual workspace placement
+    // from them without exempting any bytes from production guards.
+    put(b,0x400+2*56+8,0x80000);put(b,0x10c,0x83000);
+    Bytes code{0x90};
     auto word=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)code.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
     auto push=[&](std::uint32_t v){code.push_back(0x68);word(v);};
     auto call=[&](std::uint32_t target){auto site=0x11000u+static_cast<std::uint32_t>(code.size());code.push_back(0xe8);word(target-site-5);return site;};
@@ -804,6 +809,12 @@ void surface_install(){
     d.experiment=sha256(Bytes{'e'});d.run_id=sha256(Bytes{'r'});d.call_va=drive;d.target=0x11850;d.context_reviewed=true;req.driver=d;
     auto parts=combined_probe_components(req);auto alloc=allocate_workspace(x,parts,mock);Xbe storage(alloc.image);
     auto receipt=encode_workspace_receipt(alloc.receipt);
+    require(alloc.receipt.code_va==0x93000,"isolated synthetic graphics workspace");
+    for(std::size_t i=0;i+4<=b.size();++i){
+        auto value=u32(b,i);
+        require(value<alloc.receipt.code_va||std::uint64_t(value)>=std::uint64_t(alloc.receipt.data_va)+alloc.receipt.data_bytes,
+            "Synthetic fixture unexpectedly aliases graphics workspace");
+    }
     auto installed=install_surface_recorder(storage,receipt,sr);
     require(installed.hooks.size()==7&&restore(installed.transaction.image,installed.transaction)==alloc.image,"surface standalone rollback");
     auto& create_code=installed.hooks[1].code;const Bytes skip{0x31,0xd2,0x85,0xc0,0x78,0x06,0x8b,0x15,0,0x33,1,0};
