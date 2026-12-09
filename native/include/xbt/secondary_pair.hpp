@@ -1,6 +1,7 @@
 #pragma once
 #include "xbt/probe_comparison.hpp"
 #include "xbt/secondary_format.hpp"
+#include "xbt/secondary_resize.hpp"
 namespace xbt {
 struct SecondaryProbePair {
     CombinedProbeRequest trial_request;
@@ -13,6 +14,17 @@ SecondaryProbePair export_secondary_probe_pair(const std::filesystem::path& base
 SecondaryProbePair verify_secondary_probe_pair(const std::filesystem::path& baseline_package,
     const std::filesystem::path& trial_package,const CombinedProbeRequest&,
     const SecondaryFormatReview&,const Limits& limits={},std::stop_token stop={});
+struct SecondaryResizeProbePair {
+    CombinedProbeRequest trial_request;
+    CombinedProbeExport baseline,trial;
+    Sha256 raw_trial{},resize_plan{},pair_id{};
+};
+SecondaryResizeProbePair export_secondary_resize_pair(const std::filesystem::path& baseline_package,
+    const std::filesystem::path& new_trial_package,const CombinedProbeRequest&,
+    const SecondaryResizeReview&,const Limits& limits={},std::stop_token stop={});
+SecondaryResizeProbePair verify_secondary_resize_pair(const std::filesystem::path& baseline_package,
+    const std::filesystem::path& trial_package,const CombinedProbeRequest&,
+    const SecondaryResizeReview&,const Limits& limits={},std::stop_token stop={});
 struct SecondarySiteComparison {
     MemoryPhase phase{};
     std::uint32_t site{},live_objects{};
@@ -31,6 +43,14 @@ struct SecondaryProbeComparison {
 SecondaryProbeComparison compare_secondary_probe_sessions(const std::filesystem::path& session_root,
     const std::filesystem::path& baseline_package,const std::filesystem::path& trial_package,
     const CombinedProbeRequest&,const Xbe& original,const SecondaryFormatReview&,
+    View base_ini,View hardware,std::span<const ProbePhaseRun>,std::span<const MemoryPhase>,
+    bool local_qualification_reviewed,const Limits& limits={},std::stop_token stop={});
+// In addition to selected sites, require unchanged outstanding resource
+// inventory at every other site within each compared phase. Still not
+// an independent measurement of effective dimensions or GPU state.
+SecondaryProbeComparison compare_secondary_resize_sessions(const std::filesystem::path& session_root,
+    const std::filesystem::path& baseline_package,const std::filesystem::path& trial_package,
+    const CombinedProbeRequest&,const Xbe& original,const SecondaryResizeReview&,
     View base_ini,View hardware,std::span<const ProbePhaseRun>,std::span<const MemoryPhase>,
     bool local_qualification_reviewed,const Limits& limits={},std::stop_token stop={});
 std::string secondary_probe_comparison_json(const SecondaryProbeComparison&);

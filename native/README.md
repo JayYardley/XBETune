@@ -1698,3 +1698,32 @@ Matched diagnostics for this new resize family not yet integrated.
 Tests exercise paired color/depth, viewport readback, missing depth,
 wrong aspect, missing review, mismatched viewport, altered origin,
 export and rollback. No added guest storage, payloads or Python.
+
+## Matched secondary resize trials
+
+The matched workspace builder now accepts exact reviewed surface metadata
+changes (format or dimensions), with separate domain-separated resize
+plan/pair identities and raw-resize.xbtj / resize-pair.xbtp artifacts.
+No change to existing format, capacity or display pair identities.
+For a resize, both selected color and optional depth sites must match
+the independent original review; only their dimensions and derived
+nominal extent change in recorder metadata. The candidate's full
+surface hook inventory is rediscovered. Viewport instruction edits
+are included in the raw journal and must not overlap instrumentation.
+Every component, recorder and driver placement remains identical.
+
+The archive comparator shares the format retention rules and adds a
+strict unchanged live-site inventory check for all nonselected
+resources within each resize phase. Both selected surfaces must be
+present, with matching nonzero counts and expected nominal bytes in
+every report; missing depth is not a memory gain. As before, no
+observed failures, valid recorders, at least two runs per variant per
+phase, explicit local compatibility review, >=256 KiB sampled gain
+and nonnegative conservative call-rate delta. Nominal byte values
+come from recorder metadata, not effective GPU measurements; no
+claim of actual viewport, format, physical allocation or complete
+phase evidence. Unknown or variable lifetime paths may be refused.
+No extra guest payload/state or allocator call. Host synthetic tests
+exercise paired resize, sealed archive comparison, missing depth,
+changed counts, local review and tampered seal. Hardware qualification
+and runtime viewport measurement remain outstanding.
