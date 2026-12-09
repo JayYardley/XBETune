@@ -28,7 +28,7 @@ ProbeCapacityComparison compare_sampled_probes(const MemoryScope& scope,const Sh
     std::optional<std::vector<ProbeSpec>> inventories[2];
     struct Sample{MemoryPhase phase;bool trial;std::uint32_t minimum,rate;};
     std::vector<Sample> samples;
-    ProbeCapacityComparison out;out.all_local_compatible=true;
+    ProbeCapacityComparison out;out.all_local_compatible=true;out.all_recorders_usable=true;
     for(auto& v:runs){
         auto& d=v.declaration;auto& r=v.report;auto& c=r.intended;auto variant=d.trial?1u:0u;
         if(!phases.contains(d.phase)||!d.local_phase_complete||!nz(d.run_id)||!ids.insert(d.run_id).second||
@@ -41,18 +41,23 @@ ProbeCapacityComparison compare_sampled_probes(const MemoryScope& scope,const Sh
         const MetricsSnapshot* metric=nullptr;
         for(std::size_t i=0;i<r.observations.size();++i){
             auto& row=r.observations[i];if(row.spec!=c.probes[i])return fail("Report inventory differs");
-            if(row.acquisition!=ProbeAcquisition::publication||!row.generation)continue;
+            if(row.acquisition!=ProbeAcquisition::publication||!row.generation){out.all_recorders_usable=false;continue;}
             if(row.spec.kind==ProbeKind::metrics){
                 auto m=std::get_if<std::optional<MetricsSnapshot>>(&row.value);
                 if(metric||!m||!*m)return fail("Invalid metrics publication");metric=&**m;
             }else if(row.spec.kind==ProbeKind::ledger){
                 auto m=std::get_if<LedgerSnapshot>(&row.value);
                 if(!m)return fail("Invalid ledger publication");
+                if(!m->coherent||!m->usable)out.all_recorders_usable=false;
                 if(m->usable&&(m->pool.failures||m->contiguous.failures))out.observed_failure=true;
             }else if(row.spec.kind==ProbeKind::device){
                 auto m=std::get_if<DeviceSnapshot>(&row.value);
                 if(!m)return fail("Invalid device publication");
+                if(!m->coherent||!m->usable||m->pending||!m->result)out.all_recorders_usable=false;
                 if(m->usable&&m->result&&(*m->result&0x80000000u))out.observed_failure=true;
+            }else if(row.spec.kind==ProbeKind::arena){
+                auto m=std::get_if<ArenaPeak>(&row.value);
+                if(!m||!m->coherent||!m->usable)out.all_recorders_usable=false;
             }
         }
         if(!metric||!metric->initialized||!metric->memory_valid||metric->samples<2||!metric->total_pages||
@@ -142,7 +147,7 @@ ProbeCapacityComparison compare_capacity_probe_sessions(const std::filesystem::p
 }
 std::string probe_capacity_comparison_json(const ProbeCapacityComparison& r){
     std::ostringstream o;o<<"{\"schema\":\"xbetune-native-probe-capacity-comparison-v1\",\"comparable\":"<<(r.comparable?"true":"false")
-        <<",\"local_compatible\":"<<(r.all_local_compatible?"true":"false")<<",\"observed_failure\":"<<(r.observed_failure?"true":"false")
+        <<",\"all_recorders_usable\":"<<(r.all_recorders_usable?"true":"false")<<",\"local_compatible\":"<<(r.all_local_compatible?"true":"false")<<",\"observed_failure\":"<<(r.observed_failure?"true":"false")
         <<",\"physical_reclamation_verified\":false,\"fps_verified\":false,\"phase_verified\":false,\"patch_authorized\":false,\"reason\":"<<json_string(r.reason)
         <<",\"total_pages\":"<<r.total_pages<<",\"conservative_gain_bytes\":";
     if(r.comparable)o<<r.conservative_gain_bytes;else o<<"null";

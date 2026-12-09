@@ -7,6 +7,8 @@ struct ExperimentRecord {
     Sha256 candidate{};
     std::vector<MemoryRun> runs;
     bool local_compatibility=false;
+    bool offline_sampled=false;
+    std::vector<Sha256> offline_run_ids;
 };
 class MemorySession {
 public:
@@ -25,6 +27,7 @@ public:
     TrialOutcome complete(const Sha256& candidate,std::vector<MemoryRun> runs,bool local_compatibility);
     void fail(const Sha256& candidate,bool observed_hard_failure);
 private:
+    friend struct OfflineCampaignAccess;
     CapacityEvidence evidence_;
     Sha256 baseline_;
     std::vector<MemoryPhase> phases_;

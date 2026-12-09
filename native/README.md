@@ -1298,3 +1298,40 @@ package/archive comparison with distinct sessions across three
 phases. Linked arena pair generation uses the existing reviewed
 two-writer generator; full new arena pair integration not yet tested.
 No real title or firmware committed. No release.
+
+## Replayable offline capacity refinement campaign (experimental)
+
+replay_offline_capacity starts from independent reviewed CapacityEvidence,
+a verified reusable baseline, original bytes, hardware, base config and
+required phases. At most eight ordered trial steps. Every trial is
+reconstructed against the current original-relative capacity plan, not
+merely accepted by candidate filename. Reopen archived reports, enforce
+unique run IDs across all steps and compare at least two runs per variant
+per required phase. The comparison now exposes all_recorders_usable;
+missing/unusable publications, pending device results and invalid
+recorders block retention. No observed failure is not proof of none.
+
+Retain a cut FOR FURTHER EXPERIMENTS ONLY when the local qualification
+review is explicit, all required comparison inputs are usable, local
+compatibility is reported, conservative sampled gain is at least 256 KiB,
+conservative call-rate delta is nonnegative and no observed allocation or
+device failure is present. These are intentionally strict experimental
+policy defaults, not calibrated game compatibility thresholds. An
+explicit reviewed hard failure with no run declarations sets an upper
+bound without fabricating a report. Missing/incomplete evidence or
+regression is inconclusive and blocks escalation at or above that cut.
+The existing capacity planner chooses the next cut or retains a prior
+smaller successful candidate. No automatic deployment or release.
+
+Offline records are explicitly tagged inside the transient MemorySession
+planning state. Legacy XBTM v1 serialization refuses them rather than
+misrepresenting mailbox evidence as CaptureProof. Callers must retain
+the ordered step declarations and sealed packages/archives and replay
+on reopen; standalone durable campaign manifest persistence and GUI
+orchestration are future work. JSON is a read-only summary, not a
+checkpoint or authorization. The replay cannot attest actual phase,
+runtime configuration or executable consumption, physical RAM or FPS.
+Tests extend the synthetic matched-pool archive workflow through
+retention, next pair generation, upper-bound failure, missing review,
+incomplete evidence, reused runs and checkpoint refusal.
+No added guest code, RAM or Python.

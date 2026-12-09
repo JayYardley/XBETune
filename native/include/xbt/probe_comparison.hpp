@@ -22,6 +22,7 @@ struct ProbeCapacityComparison {
     std::uint32_t total_pages{};
     std::vector<ProbePhaseMetrics> phases;
     std::string reason;
+    bool all_recorders_usable=false;
 };
 // Narrow analysis of decoded reports, no authentication/patch authority.
 // Expected candidate IDs and base scope must come from independent

@@ -79,7 +79,7 @@ TrialOutcome MemorySession::complete(const Sha256& candidate,std::vector<MemoryR
     auto& rec=pending(candidate);
     require(!runs.empty()&&runs.size()<=max_runs,"Invalid run count");
     std::set<Sha256> used;
-    for(auto& r:records_)for(auto& v:r.runs)used.insert(v.run_id);
+    for(auto& r:records_){for(auto& v:r.runs)used.insert(v.run_id);for(auto& id:r.offline_run_ids)used.insert(id);}
     for(auto& v:runs)require(v.scope==evidence_.scope&&nz(v.run_id)&&used.insert(v.run_id).second&&
         (v.candidate==baseline_||v.candidate==candidate)&&phase_ok(v.phase),"Unmatched or repeated local run");
     auto result=compare_memory(evidence_.scope,baseline_,candidate,runs,phases_);
@@ -92,6 +92,7 @@ void MemorySession::fail(const Sha256& candidate,bool hard){
     auto& rec=pending(candidate);rec.trial.outcome=hard?TrialOutcome::failed:TrialOutcome::inconclusive;
 }
 Bytes encode_memory_session(const MemorySession& s){
+    for(auto& r:s.records())require(!r.offline_sampled,"Offline campaign requires independent archive replay, not legacy checkpoint");
     Writer w;w.b={'X','B','T','M',1,0,0,0};
     identity(w,s.evidence(),s.baseline(),s.phases());
     w.word(static_cast<std::uint32_t>(s.records().size()));

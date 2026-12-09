@@ -12,6 +12,7 @@
 #include "xbt/combined_probes.hpp"
 #include "xbt/probe_session.hpp"
 #include "xbt/probe_comparison.hpp"
+#include "xbt/offline_capacity.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -291,6 +292,30 @@ void matched_pool(){
     }
     auto comparison=compare_capacity_probe_sessions(archive,retail_base,retail_trial,combined,matched.trial_request,rx,retail_session,rv,config,hw,runs);
     require(comparison.comparable&&comparison.conservative_gain_bytes==4*MiB&&comparison.phases.size()==3,"retail archived comparison");
+    OfflineCapacityStep step{retail_trial,runs,true,false};
+    auto campaign=[&](std::span<const OfflineCapacityStep> steps){
+        return replay_offline_capacity(archive,retail_base,combined,rx,ev,retail_session.phases(),rv,config,hw,steps);
+    };
+    auto retained=campaign(std::span(&step,1));
+    require(retained.planning.plan().retained_cut==minimum_capacity_cut&&retained.retained_experiment==matched.trial.candidate&&
+        retained.planning.next_cut().has_value()&&retained.decisions.front().outcome==TrialOutcome::works,"offline campaign retains experimental cut");
+    rejects([&]{encode_memory_session(retained.planning);});
+    require(offline_capacity_json(retained).find("\"patch_authorized\":false")!=std::string::npos,"offline retention not patch approval");
+    auto no_review=step;no_review.local_qualification_reviewed=false;
+    auto held=campaign(std::span(&no_review,1));require(!held.retained_experiment&&!held.planning.next_cut(),"missing review blocks escalation");
+    auto incomplete=step;incomplete.runs.pop_back();
+    require(!campaign(std::span(&incomplete,1)).planning.next_cut(),"incomplete runs block escalation");
+    auto hard=step;hard.runs.clear();hard.local_hard_failure=true;
+    auto failed=campaign(std::span(&hard,1));require(failed.planning.plan().failed_bound==minimum_capacity_cut&&!failed.retained_experiment,"local hard failure bounds cut");
+    auto next_trial=t.path/"retail-next";
+    auto next_pair=export_capacity_probe_pair(retail_base,next_trial,combined,retained.planning,rv);
+    require(next_pair.cut_bytes>retained.planning.records().front().trial.cut_bytes,"next original-relative capacity cut");
+    OfflineCapacityStep next_step{next_trial,{},true,true};
+    std::array<OfflineCapacityStep,2> history{step,next_step};
+    auto replay=campaign(history);
+    require(replay.retained_experiment==matched.trial.candidate&&replay.planning.plan().failed_bound==next_pair.cut_bytes,"retain lower cut after failure");
+    history[1].local_hard_failure=false;history[1].runs=runs;
+    rejects([&]{campaign(history);});
     fs::remove(retail_trial/"pair-complete.sha256");rejects([&]{verify_capacity_probe_pair(retail_base,retail_trial,combined,retail_session,rv);});
     require(load(input2)==retail,"retail source unchanged");
 }
