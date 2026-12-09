@@ -1,4 +1,5 @@
 #include "xbt/pool_experiment.hpp"
+#include "xbt/arena.hpp"
 #include <algorithm>
 #include <fstream>
 namespace xbt {
@@ -56,6 +57,11 @@ PoolExperiment generate_pool_experiment(const Xbe& x,const MemorySession& sessio
         (review.ordinal==14||review.ordinal==15),"No reviewed bounded pool experiment");
     require(std::uint64_t(review.writer_va)+5==review.call_va,"Pool push must directly precede call");
     auto a=analyze(x,limits,stop);require(!a.cancelled&&!a.budget_exhausted&&!a.ambiguous,"Incomplete pool analysis");
+    auto arenas=discover_arenas(x,a,stop);
+    require(!arenas.incomplete&&!arenas.cancelled&&!arenas.truncated,"Incomplete arena check before isolated pool edit");
+    for(auto& anchor:arenas.anchors)
+        require(std::find(anchor.allocation_calls.begin(),anchor.allocation_calls.end(),review.call_va)==anchor.allocation_calls.end(),
+            "Stored root pointer requires linked arena review, not isolated pool edit");
     auto push=a.instruction(review.writer_va),call=a.instruction(review.call_va);
     auto p=x.read(review.writer_va,5),c=x.read(review.call_va,6);
     auto ps=x.section(review.writer_va),cs=x.section(review.call_va);

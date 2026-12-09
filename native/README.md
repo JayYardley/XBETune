@@ -518,3 +518,27 @@ CapacityEvidence or permission to modify an arena. The caller still must
 establish semantic writer closure, root/cursor ownership, capacity
 consumer consistency and guest reliability. Local phase/freshness
 claims are not authenticated. No physical memory gain claim.
+
+## Linked arena capacity dependencies
+
+`arena-dependencies original.xbe` discovers a deliberately narrow
+root allocation initialisation: exact direct pool size PUSH and CALL,
+base store, TEST EAX/EAX and forward JZ failure target, cursor initial
+store, MOV ECX,capacity / ADD EAX,ECX / limit store, then a discovered
+bounded cursor update. It inventories unexplained references to the
+three globals and other decoded equal capacity immediates. Equal
+constants are never automatically classified as related. This is not
+semantic closure, wrap safety, or proof that the failure target works.
+
+Reviewed generate_arena_capacity_experiment binds an existing bounded
+MemorySession to this exact group and changes both scalar instructions
+in one reversible native transaction. It refuses unclassified references,
+extra matching immediates, ambiguous groups or missing review, then
+re-discovers the candidate dependency group. No automatic promotion of
+sampled peaks into CapacityEvidence, no matched diagnostic pair export
+for grouped edits yet, no deployment or physical qualification.
+The older single-PUSH pool experiment now refuses discovered stored
+root pointers to avoid an isolated change leaving stale arena bounds.
+High-water instrumentation recognises this exact zero-offset cursor
+initialisation as classified; it still only records selected later
+cursor updates. Computed aliases and unobserved writers remain unknown.

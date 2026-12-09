@@ -4,6 +4,7 @@
 #include "xbt/research.hpp"
 #include "xbt/heap_discovery.hpp"
 #include "xbt/arena.hpp"
+#include "xbt/arena_dependency.hpp"
 #include "xbt/allocator.hpp"
 #include "xbt/presentation.hpp"
 #include <chrono>
@@ -62,12 +63,13 @@ int run(const std::vector<std::filesystem::path>& args){
             std::cout<<"{\"source_sha256\":\""<<hex(r.source)<<"\",\"candidate_sha256\":\""<<hex(r.candidate)
                      <<"\",\"structurally_verified\":true,\"guest_verified\":false}\n";return 0;
         }
-        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research"&&args[1]!="heaps"&&args[1]!="arenas")){
-            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps|arenas <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
+        if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research"&&args[1]!="heaps"&&args[1]!="arenas"&&args[1]!="arena-dependencies")){
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps|arenas|arena-dependencies <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
         if(args[1]=="analyze"){auto a=analyze(x);std::cout<<analysis_json(a)<<'\n';return a.cancelled||a.budget_exhausted?3:0;}
+        if(args[1]=="arena-dependencies"){auto a=analyze(x);auto r=discover_arena_dependencies(x,a);std::cout<<arena_dependencies_json(r)<<'\n';return r.incomplete?3:0;}
         if(args[1]=="arenas"){auto a=analyze(x);auto r=discover_arenas(x,a);std::cout<<arena_discovery_json(r)<<'\n';return r.cancelled||r.incomplete?3:0;}
         if(args[1]=="heaps"){auto a=analyze(x);auto h=discover_heaps(x,a);std::cout<<heap_discovery_json(h)<<'\n';return h.cancelled||h.truncated||a.budget_exhausted?3:0;}
         if(args[1]=="research"){AnalysisCache cache;auto a=cache.get(x);auto r=research(x,*a);std::cout<<research_json(r)<<'\n';return r.cancelled||a->budget_exhausted?3:0;}

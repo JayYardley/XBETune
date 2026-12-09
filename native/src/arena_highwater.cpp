@@ -1,4 +1,5 @@
 #include "xbt/arena_highwater.hpp"
+#include "xbt/arena_dependency.hpp"
 #include "patch_internal.hpp"
 #include <algorithm>
 #include <map>
@@ -97,7 +98,11 @@ ArenaHighwaterInstall install_arena_highwater(const Xbe& x,View receipt,const Ar
         stores.insert(c.store_va);known.insert(c.store_va);known.insert(c.load_va);
     }
     require(!stores.empty()&&stores.size()<=16,"Unsupported arena hook count");
-    std::size_t unknown=0;for(auto ref:a.incoming(review.cursor_slot))if(!known.contains(ref.from))++unknown;
+    auto dependencies=discover_arena_dependencies(original,a,stop);
+    if(!dependencies.incomplete)for(auto& g:dependencies.groups)
+        if(g.root_call==review.root_call&&g.pointer_slot==review.pointer_slot&&g.cursor_slot==review.cursor_slot&&
+            g.limit_slot==review.limit_slot&&g.capacity_bytes==review.capacity_bytes)known.insert(g.cursor_init);
+    std::size_t unknown=0;for(auto ref:a.incoming(review.cursor_slot))if(ref.kind!=RefKind::absolute_memory||!known.contains(ref.from))++unknown;
     literal_gate(original,r,stores,stop);
     auto& code=component(r,"arena-wrappers",Role::code,16*128);
     auto& data=component(r,"arena-state",Role::data,arena_highwater_bytes);
