@@ -377,3 +377,29 @@ claims are not independently authenticated. Discovery cannot prove
 hidden allocator closure. Requested-byte peaks are not physical pages,
 nor the occupancy of a root arena; never feed them directly into the
 capacity reduction policy. No automatic heap edit or HD authorization.
+
+## Native guest lifetime recorder (experimental)
+
+The freestanding xbt_lifetime_record payload uses a private 4096-byte
+zeroed buffer, containing a 16-byte header and 255 completion records.
+It uses no allocations, file access or kernel calls. Nonblocking lock
+contention, overflow or invalid arguments set a sticky fault and stop
+useful collection. It never overwrites older observations. Native CI
+packs the integer-only i386 payload and compares two independent links.
+Host CTest executes the same C recorder and tests stable decoding,
+overflow, contention, malformed rows and phase labeling.
+
+A reviewed direct import wrapper builder preserves post-kernel integer
+registers, flags and the stdcall stack, logs the original size and
+returned pointer (or released pointer) through the cdecl recorder, and
+returns the original result. It supports the six discovered allocation
+and release ordinals. Exact source decoding and reviewed ABI are required.
+The builder is not an installer: workspace placement, trusted payload
+binding, conservative literal/alias closure, transactional hook activation
+and live readback are still separate work. No guest execution is claimed.
+Completion logging order can differ from actual allocator linearization
+under concurrency. The fixed buffer is deliberately short and cannot
+provide long gameplay coverage until a bounded streaming or aggregate
+collector exists. Two stable snapshots are not proof of a fresh run,
+complete scope or phase boundary. Phase labels are caller supplied.
+Do not report physical savings or internal arena occupancy from this log.
