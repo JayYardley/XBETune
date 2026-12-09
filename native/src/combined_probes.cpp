@@ -1,5 +1,6 @@
 #include "xbt/combined_probes.hpp"
 #include "xbt/probe_comparison.hpp"
+#include "xbt/display_pair.hpp"
 #include <type_traits>
 #include "patch_internal.hpp"
 #include <algorithm>
@@ -475,6 +476,77 @@ struct PairPreparation {
     CapacityProbePair pair;
     Bytes image,journal,receipt,combined_manifest,raw_journal,pair_manifest;
 };
+PairPreparation build_matched_pair(const CombinedProbeRequest& request,const CombinedProbeExport& base,
+        const Bytes& image,const Xbe& storage,const WorkspaceReceipt& receipt,const Xbe& original,
+        const Transaction& raw,const Sha256& raw_plan,std::uint32_t cut_bytes,
+        std::optional<std::pair<std::uint32_t,std::uint32_t>> arena_capacity,
+        std::size_t edit_limit,bool display,const Limits& limits,std::stop_token stop){
+    Xbe modified(raw.image);
+    require(modified.bytes().size()==original.bytes().size(),"Capacity source extent differs");
+    // Replay only original executable journal spans into empty storage.
+    // Section digests are derived independently at relocated headers.
+    std::set<std::size_t> digests;for(auto& sec:original.sections())digests.insert(sec.header+36);
+    Bytes bytes(storage.bytes().begin(),storage.bytes().end());
+    std::map<std::size_t,const Section*> changed;
+    unsigned edits=0;
+    Xbe installed_base(image);
+    for(auto& row:raw.journal){
+        if(digests.contains(row.offset)){require(row.before.size()==20&&row.after.size()==20,"Unexpected raw digest span");continue;}
+        auto va=original.address(row.offset,row.before.size());
+        require(va&&row.before.size()==row.after.size()&&!row.before.empty(),"Unexpected raw capacity edit");
+        auto sec=storage.section(*va);auto off=storage.offset(*va,row.before.size());
+        auto old=storage.read(*va,row.before.size());auto fresh=modified.read(*va,row.after.size());
+        // The installed candidate must not already alter a capacity writer.
+        require(sec&&sec->executable()&&sec->preloaded()&&off&&old&&fresh&&eq(*old,row.before)&&eq(*fresh,row.after),"Capacity edit differs in storage");
+        auto prior=installed_base.read(*va,row.before.size());
+        require(prior&&eq(*prior,row.before),"Capacity edit overlaps baseline instrumentation");
+        std::copy(row.after.begin(),row.after.end(),bytes.begin()+static_cast<std::ptrdiff_t>(*off));
+        changed.emplace(sec->header,sec);++edits;
+    }
+    require(edits>=1&&edits<=edit_limit,"Unexpected matched experiment edit count");
+    for(auto [header,sec]:changed){
+        auto digest=section_digest(slice(bytes,sec->raw,sec->rawsize));
+        std::copy(digest.begin(),digest.end(),bytes.begin()+static_cast<std::ptrdiff_t>(header+36));
+    }
+    Xbe trial_storage(std::move(bytes));
+    auto trial_req=request;trial_req.scope.source=modified.hash();
+    trial_req.metrics->original_source=modified.hash();
+    if(trial_req.ledger)trial_req.ledger->source=modified.hash();
+    if(trial_req.device)trial_req.device->symbols.source=modified.hash();
+    if(trial_req.arena){
+        auto& a=trial_req.arena->review;a.scope=trial_req.scope;
+        if(arena_capacity&&a.root_call==arena_capacity->first)a.capacity_bytes=arena_capacity->second;
+    }
+    Bytes exp=display?Bytes{'X','B','T','D','I','S','R',1}:Bytes{'X','B','T','C','A','P','R',1};
+    for(auto& hash:{request.driver->experiment,raw_plan,modified.hash(),base.candidate})exp.insert(exp.end(),hash.begin(),hash.end());
+    trial_req.driver->experiment=sha256(exp);
+    auto parts=combined_probe_components(trial_req);auto plan=plan_workspace(parts,32768);
+    auto qualified=qualify_workspace(modified,trial_storage,plan,stop);
+    auto trial_receipt=encode_workspace_receipt(qualified);
+    require(qualified.code_va==receipt.code_va&&qualified.data_va==receipt.data_va&&qualified.components.size()==receipt.components.size(),
+        "Capacity workspace placement differs");
+    for(std::size_t i=0;i<qualified.components.size();++i){
+        auto& a=qualified.components[i];auto& b=receipt.components[i];
+        require(a.va==b.va&&a.raw==b.raw&&a.placement.part.name==b.placement.part.name&&a.placement.part.bytes==b.placement.part.bytes&&
+            a.placement.offset==b.placement.offset&&a.placement.part.role==b.placement.part.role,"Capacity workspace layout differs");
+    }
+    auto installed=install_combined_probes(trial_storage,trial_receipt,trial_req,limits,stop);
+    require(installed.driver==base.driver&&installed.hook_count==base.hook_count&&installed.locations.size()==base.locations.size(),"Capacity recorder placement differs");
+    for(std::size_t i=0;i<installed.locations.size();++i){
+        auto a=installed.locations[i],b=base.locations[i];if(!display)a.spec.capacity=b.spec.capacity;
+        require(a==b,"Capacity recorder differs");
+    }
+    auto j=encode_journal(installed.transaction),m=manifest(installed,trial_req,trial_receipt,j);
+    auto raw_j=encode_journal(raw);
+    CombinedProbeExport trial{modified.hash(),installed.transaction.candidate,sha256(m),installed.locations,installed.hook_count,installed.driver};
+    Bytes pm=display?Bytes{'X','B','T','D','P','A','I',1}:Bytes{'X','B','T','C','P','A','I',1};
+    for(auto& hash:{base.experiment,base.candidate,trial.experiment,trial.candidate,modified.hash(),raw_plan,sha256(raw_j)})
+        pm.insert(pm.end(),hash.begin(),hash.end());
+    word(pm,cut_bytes);
+    CapacityProbePair pair{std::move(trial_req),base,trial,modified.hash(),raw_plan,sha256(pm),cut_bytes};
+    require(installed.transaction.image.size()<=image_cap&&j.size()<=journal_cap&&trial_receipt.size()<=receipt_cap&&m.size()<=manifest_cap,"Capacity pair exceeds bounds");
+    check(stop);return {std::move(pair),std::move(installed.transaction.image),std::move(j),std::move(trial_receipt),std::move(m),std::move(raw_j),std::move(pm)};
+}
 PairPreparation prepare_capacity_pair(const fs::path& base_dir,const CombinedProbeRequest& request,
         const MemorySession& before,const CapacityProbeReview& review,const Limits& limits,std::stop_token stop){
     check(stop);
@@ -494,77 +566,47 @@ PairPreparation prepare_capacity_pair(const fs::path& base_dir,const CombinedPro
             return {std::move(v.transaction),v.plan,v.cut_bytes,v.new_capacity};
         }else return generate_arena_capacity_experiment(original,before,r,limits,stop);
     },review);
-    Xbe modified(raw.transaction.image);
-    require(modified.bytes().size()==original.bytes().size(),"Capacity source extent differs");
-    // Replay only original executable journal spans into empty storage.
-    // Section digests are derived independently at relocated headers.
-    std::set<std::size_t> digests;for(auto& sec:original.sections())digests.insert(sec.header+36);
-    Bytes bytes(storage.bytes().begin(),storage.bytes().end());
-    std::map<std::size_t,const Section*> changed;
-    unsigned edits=0;
-    for(auto& row:raw.transaction.journal){
-        if(digests.contains(row.offset)){require(row.before.size()==20&&row.after.size()==20,"Unexpected raw digest span");continue;}
-        auto va=original.address(row.offset,row.before.size());
-        require(va&&row.before.size()==row.after.size()&&!row.before.empty(),"Unexpected raw capacity edit");
-        auto sec=storage.section(*va);auto off=storage.offset(*va,row.before.size());
-        auto old=storage.read(*va,row.before.size());auto fresh=modified.read(*va,row.after.size());
-        // The installed candidate must not already alter a capacity writer.
-        require(sec&&sec->executable()&&sec->preloaded()&&off&&old&&fresh&&eq(*old,row.before)&&eq(*fresh,row.after),"Capacity edit differs in storage");
-        Xbe installed_base(image);auto prior=installed_base.read(*va,row.before.size());
-        require(prior&&eq(*prior,row.before),"Capacity edit overlaps baseline instrumentation");
-        std::copy(row.after.begin(),row.after.end(),bytes.begin()+static_cast<std::ptrdiff_t>(*off));
-        changed.emplace(sec->header,sec);++edits;
-    }
-    require(edits>=1&&edits<=2,"Unexpected capacity edit count");
-    for(auto [header,sec]:changed){
-        auto digest=section_digest(slice(bytes,sec->raw,sec->rawsize));
-        std::copy(digest.begin(),digest.end(),bytes.begin()+static_cast<std::ptrdiff_t>(header+36));
-    }
-    Xbe trial_storage(std::move(bytes));
-    auto trial_req=request;trial_req.scope.source=modified.hash();
-    trial_req.metrics->original_source=modified.hash();
-    if(trial_req.ledger)trial_req.ledger->source=modified.hash();
-    if(trial_req.device)trial_req.device->symbols.source=modified.hash();
-    if(trial_req.arena){
-        auto& a=trial_req.arena->review;a.scope=trial_req.scope;
-        if(std::holds_alternative<ArenaDependencyReview>(review)&&a.root_call==std::get<ArenaDependencyReview>(review).arena.root_call)
-            a.capacity_bytes=raw.new_capacity;
-    }
-    Bytes exp{'X','B','T','C','A','P','R',1};
-    for(auto& hash:{request.driver->experiment,raw.plan,modified.hash(),base.candidate})exp.insert(exp.end(),hash.begin(),hash.end());
-    trial_req.driver->experiment=sha256(exp);
-    auto parts=combined_probe_components(trial_req);auto plan=plan_workspace(parts,32768);
-    auto qualified=qualify_workspace(modified,trial_storage,plan,stop);
-    auto trial_receipt=encode_workspace_receipt(qualified);
-    require(qualified.code_va==receipt.code_va&&qualified.data_va==receipt.data_va&&qualified.components.size()==receipt.components.size(),
-        "Capacity workspace placement differs");
-    for(std::size_t i=0;i<qualified.components.size();++i){
-        auto& a=qualified.components[i];auto& b=receipt.components[i];
-        require(a.va==b.va&&a.raw==b.raw&&a.placement.part.name==b.placement.part.name&&a.placement.part.bytes==b.placement.part.bytes&&
-            a.placement.offset==b.placement.offset&&a.placement.part.role==b.placement.part.role,"Capacity workspace layout differs");
-    }
-    auto installed=install_combined_probes(trial_storage,trial_receipt,trial_req,limits,stop);
-    require(installed.driver==base.driver&&installed.hook_count==base.hook_count&&installed.locations.size()==base.locations.size(),"Capacity recorder placement differs");
-    for(std::size_t i=0;i<installed.locations.size();++i){
-        auto a=installed.locations[i],b=base.locations[i];a.spec.capacity=b.spec.capacity;
-        require(a==b,"Capacity recorder differs");
-    }
-    auto j=encode_journal(installed.transaction),m=manifest(installed,trial_req,trial_receipt,j);
-    auto raw_j=encode_journal(raw.transaction);
-    CombinedProbeExport trial{modified.hash(),installed.transaction.candidate,sha256(m),installed.locations,installed.hook_count,installed.driver};
-    Bytes pm{'X','B','T','C','P','A','I',1};
-    for(auto& hash:{base.experiment,base.candidate,trial.experiment,trial.candidate,modified.hash(),raw.plan,sha256(raw_j)})
-        pm.insert(pm.end(),hash.begin(),hash.end());
-    word(pm,raw.cut_bytes);
-    CapacityProbePair pair{std::move(trial_req),base,trial,modified.hash(),raw.plan,sha256(pm),raw.cut_bytes};
-    require(installed.transaction.image.size()<=image_cap&&j.size()<=journal_cap&&trial_receipt.size()<=receipt_cap&&m.size()<=manifest_cap,"Capacity pair exceeds bounds");
-    check(stop);return {std::move(pair),std::move(installed.transaction.image),std::move(j),std::move(trial_receipt),std::move(m),std::move(raw_j),std::move(pm)};
+    std::optional<std::pair<std::uint32_t,std::uint32_t>> arena_capacity;
+    if(std::holds_alternative<ArenaDependencyReview>(review))
+        arena_capacity=std::pair{std::get<ArenaDependencyReview>(review).arena.root_call,raw.new_capacity};
+    return build_matched_pair(request,base,image,storage,receipt,original,raw.transaction,raw.plan,raw.cut_bytes,arena_capacity,2,false,limits,stop);
 }
-void verify_pair_bytes(const fs::path& dir,const PairPreparation& p,bool sealed){
+struct DisplayPreparation {PairPreparation matched;std::uint64_t saving;};
+DisplayPreparation prepare_display_pair(const fs::path& base_dir,const CombinedProbeRequest& request,
+        const DisplayReductionReview& review,const Limits& limits,std::stop_token stop){
+    check(stop);
+    require(request.scope==review.scope&&request.metrics&&request.driver&&request.driver->reusable_run&&request.device,
+        "Matched display pair requires reusable metrics and device baseline");
+    auto& scan=request.device->symbols;
+    require(scan.source==review.symbols.source&&scan.helper==review.symbols.helper&&scan.symbols.size()==review.symbols.symbols.size(),
+        "Display baseline symbol identity differs");
+    for(std::size_t i=0;i<scan.symbols.size();++i){
+        auto& a=scan.symbols[i];auto& b=review.symbols.symbols[i];
+        require(a.va==b.va&&a.build==b.build&&a.library==b.library&&a.name==b.name,"Display baseline symbol differs");
+    }
+    auto base=verify_combined_probes(base_dir,request,limits,stop);
+    auto image=read(base_dir/"default.xbe",image_cap),journal=read(base_dir/"combined.xbtj",journal_cap);
+    require(sha256(image)==base.candidate,"Baseline changed after verification");
+    Xbe storage(restore(image,decode_journal(journal)));
+    auto receipt=decode_workspace_receipt(storage,read(base_dir/"workspace.xbtw",receipt_cap));
+    Xbe original(restore_workspace(storage,receipt));
+    auto raw=generate_display_experiment(original,review,limits,stop);
+    std::vector<std::uint32_t> sites;
+    for(auto& l:base.locations)if(l.spec.kind==ProbeKind::device)sites.push_back(l.spec.site);
+    require(sites.size()==raw.sites.size(),"Display recorder inventory differs");
+    for(std::size_t i=0;i<sites.size();++i)require(sites[i]==raw.sites[i].call_va,"Display request not recorded");
+    auto p=build_matched_pair(request,base,image,storage,receipt,original,raw.transaction,raw.plan,0,std::nullopt,raw.sites.size(),true,limits,stop);
+    return {std::move(p),raw.minimum_nominal_saving};
+}
+DisplayProbePair display_result(DisplayPreparation p){
+    auto& a=p.matched.pair;
+    return {std::move(a.trial_request),std::move(a.baseline),std::move(a.trial),a.raw_trial,a.capacity_plan,a.pair_id,p.saving};
+}
+void verify_pair_bytes(const fs::path& dir,const PairPreparation& p,bool sealed,bool display=false){
     require(!fs::is_symlink(dir)&&fs::is_directory(dir),"Invalid capacity pair directory");
     require(eq(read(dir/"default.xbe",image_cap),p.image)&&eq(read(dir/"combined.xbtj",journal_cap),p.journal)&&
         eq(read(dir/"workspace.xbtw",receipt_cap),p.receipt)&&eq(read(dir/"combined.xbtg",manifest_cap),p.combined_manifest)&&
-        eq(read(dir/"raw-capacity.xbtj",journal_cap),p.raw_journal)&&eq(read(dir/"capacity-pair.xbtp",512),p.pair_manifest),"Capacity pair bytes differ");
+        eq(read(dir/(display?"raw-display.xbtj":"raw-capacity.xbtj"),journal_cap),p.raw_journal)&&eq(read(dir/(display?"display-pair.xbtp":"capacity-pair.xbtp"),512),p.pair_manifest),"Capacity pair bytes differ");
     if(sealed)require(eq(read(dir/"complete.sha256",32),sha256(p.combined_manifest))&&
         eq(read(dir/"pair-complete.sha256",32),p.pair.pair_id),"Capacity pair seal differs");
 }
@@ -586,4 +628,21 @@ CapacityProbePair verify_capacity_probe_pair(const fs::path& base,const fs::path
     verify_pair_bytes(dir,p,true);check(stop);return p.pair;
 }
 
+DisplayProbePair export_display_probe_pair(const fs::path& base,const fs::path& dir,const CombinedProbeRequest& req,
+        const DisplayReductionReview& review,const Limits& limits,std::stop_token stop){
+    auto d=prepare_display_pair(base,req,review,limits,stop);auto& p=d.matched;
+    require(!fs::exists(dir)&&!fs::is_symlink(dir)&&fs::create_directory(dir),"Choose fresh display pair directory");
+    write(dir/"default.xbe",p.image);write(dir/"combined.xbtj",p.journal);write(dir/"workspace.xbtw",p.receipt);
+    write(dir/"combined.xbtg",p.combined_manifest);write(dir/"raw-display.xbtj",p.raw_journal);write(dir/"display-pair.xbtp",p.pair_manifest);
+    verify_pair_bytes(dir,p,false,true);
+    auto rebuilt=rebuild(dir,p.pair.trial_request,limits,stop,false);
+    require(rebuilt.candidate==p.pair.trial.candidate,"Display trial reconstruction differs");
+    check(stop);write(dir/"complete.sha256",sha256(p.combined_manifest));write(dir/"pair-complete.sha256",p.pair.pair_id);
+    verify_pair_bytes(dir,p,true,true);return display_result(std::move(d));
+}
+DisplayProbePair verify_display_probe_pair(const fs::path& base,const fs::path& dir,const CombinedProbeRequest& req,
+        const DisplayReductionReview& review,const Limits& limits,std::stop_token stop){
+    auto d=prepare_display_pair(base,req,review,limits,stop);
+    verify_pair_bytes(dir,d.matched,true,true);check(stop);return display_result(std::move(d));
+}
 }

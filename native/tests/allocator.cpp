@@ -13,6 +13,7 @@
 #include "xbt/probe_session.hpp"
 #include "xbt/probe_comparison.hpp"
 #include "xbt/offline_capacity.hpp"
+#include "xbt/display_pair.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -706,6 +707,59 @@ void combined_install(){
     auto mrpath=t.path/"metrics.xbe";write(mrpath,metrics_bytes);auto mdir=t.path/"metrics";
     auto me=export_combined_probes(mrpath,mdir,mr,mock);
     require(verify_combined_probes(mdir,mr).candidate==me.candidate,"metrics reconstruction");
+    // Independent graphics trial: same workspace, metrics and device
+    // recorder plus separate driver hook. Synthetic archived reports.
+    auto gb=ib;
+    put(gb,0x2028,0x8000007d);put(gb,0x202c,0x800000b5);
+    auto metrics_site=drive_site+5;
+    auto off=static_cast<std::size_t>(metrics_site-0x10000);
+    gb[off]=0xe8;put(gb,off+1,0x11500-metrics_site-5);gb[off+5]=0xc3;gb[0x1500]=0xc3;
+    Xbe gx(gb);auto gpath=t.path/"graphics-original.xbe";write(gpath,gb);
+    auto gr=reusable;gr.scope.source=gx.hash();gr.ledger.reset();gr.arena.reset();
+    gr.device->symbols.source=gx.hash();
+    gr.metrics=DiagnosticRequest{gx.hash(),{metrics_site},0x11500,"metrics-wrapper","metrics-state","metrics-payload",DiagnosticMode::metrics,true,true,mp,sha256(mp),true};
+    auto gbase=t.path/"graphics-base",gtrial=t.path/"graphics-trial";
+    auto ge=export_combined_probes(gpath,gbase,gr,mock);
+    DisplayReductionReview review;review.scope=gr.scope;review.symbols=gr.device->symbols;
+    review.reduction=DisplayReduction::color16;
+    review.lifecycle_reviewed=review.consumers_reviewed=review.layout_reviewed=review.color_alpha_dither_reviewed=true;
+    review.sites.push_back({site,0x11300,pp});
+    auto pair=export_display_probe_pair(gbase,gtrial,gr,review);
+    require(pair.baseline.candidate==ge.candidate&&pair.baseline.driver==pair.trial.driver&&pair.baseline.locations==pair.trial.locations&&
+        pair.minimum_nominal_saving==1228800&&pair.trial_request.driver->experiment!=gr.driver->experiment,"matched graphics pair");
+    require(verify_display_probe_pair(gbase,gtrial,gr,review).pair_id==pair.pair_id,"matched graphics reconstruction");
+    auto raw=generate_display_experiment(gx,review);Xbe trial_raw(raw.transaction.image);
+    auto ga=t.path/"graphics-sessions";fs::create_directory(ga);
+    std::vector<ProbePhaseRun> declarations;
+    std::array<MemoryPhase,1> phases{MemoryPhase::gameplay};
+    auto capture=[&](bool trial,bool mismatch){
+        auto& package=trial?gtrial:gbase;auto& request=trial?pair.trial_request:gr;auto& source=trial?trial_raw:gx;
+        auto s=create_probe_session(ga,package,request,source,base_bytes,Bytes{'h'});
+        auto& contract=s.prepared.contract;
+        Bytes wire(88+24+200+24+80+4);
+        put(wire,0,0x32524258);put(wire,4,2);put(wire,8,static_cast<std::uint32_t>(wire.size()));put(wire,12,2);put(wire,16,1);
+        std::copy(contract.experiment.begin(),contract.experiment.end(),wire.begin()+24);std::copy(contract.run_id.begin(),contract.run_id.end(),wire.begin()+56);
+        put(wire,88,1);put(wire,96,200);put(wire,104,1);put(wire,108,1);
+        put(wire,112+8,1);put(wire,112+36,60);put(wire,112+156,1);put(wire,112+160,16384);
+        auto pages=trial?1344u:1024u;put(wire,112+164,pages);put(wire,112+168,pages);put(wire,112+172,2);
+        constexpr std::size_t row=312,body=row+24;
+        put(wire,row,4);put(wire,row+4,site);put(wire,row+8,80);put(wire,row+16,1);put(wire,row+20,1);
+        put(wire,body+8,1);put(wire,body+12,1);
+        auto fields=trial?raw.sites[0].expected_fields:pp;if(mismatch)fields[2]=pp[2];
+        for(std::size_t i=0;i<fields.size();++i)put(wire,body+20+i*4,fields[i]);
+        reseal(wire);write(root/s.prepared.report_filename,wire);
+        collect_probe_session(ga,root,package,request,source,base_bytes,Bytes{'h'},contract.run_id);
+        return ProbePhaseRun{contract.run_id,MemoryPhase::gameplay,trial,true,true};
+    };
+    for(bool trial:{false,true})for(unsigned n=0;n<2;++n)declarations.push_back(capture(trial,false));
+    auto compare=[&](bool reviewed){return compare_display_probe_sessions(ga,gbase,gtrial,gr,gx,review,base_bytes,Bytes{'h'},declarations,phases,reviewed);};
+    auto good=compare(true);
+    require(good.retain_for_experiment&&good.requests.matched==4&&good.measurements.conservative_gain_bytes==320*4096,"archived graphics comparison");
+    require(!compare(false).retain_for_experiment,"graphics local qualification required");
+    declarations.back()=capture(true,true);auto mismatch=compare(true);
+    require(!mismatch.retain_for_experiment&&mismatch.requests.different==1,"runtime device mismatch blocks retention");
+    fs::remove(gtrial/"pair-complete.sha256");rejects([&]{verify_display_probe_pair(gbase,gtrial,gr,review);});
+    require(load(gpath)==gb,"graphics source unchanged");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){

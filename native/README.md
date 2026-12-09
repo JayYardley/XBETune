@@ -1379,3 +1379,40 @@ Tests extend native device-request regression with absolute/ESP store
 trials, reduction-specific review refusals, exact rollback, grouped
 requests, MSAA, report matching/missing/failure and sealed export.
 No additional runtime memory or Python.
+
+## Matched graphics memory-reduction diagnostics (experimental)
+
+export_display_probe_pair shares the existing qualified workspace
+replay machinery with capacity pairs. Reconstructs the reviewed raw
+display reduction, requires metrics, reusable driver and device
+recorders covering every reviewed creation/reset request, and checks
+the same symbol inventory. Exact code journal spans are applied into
+the restored empty baseline workspace; section digests are derived
+again, instrumentation conflicts are refused, and all component and
+recorder placements must match (including arena capacity).
+Rebinds raw trial identities and a domain-separated experiment ID.
+Separate raw-display.xbtj and display-pair.xbtp bind the display plan
+and both package identities, plus pair-complete.sha256. Capacity pair
+format is unchanged. No second allocator invocation. No resolution
+change, guessed consumers, or automatic release.
+
+compare_display_probe_sessions independently reconstructs the pair
+and every sealed run archive; compares all 13 recorded parameters
+and completed device result against the expected variant, and uses
+the existing per-phase conservative sampled memory and call-rate
+comparison. At least two independent runs per variant per phase.
+Experimental retention requires all device requests observed and
+matching, all selected recorders usable, local compatibility and
+explicit review, no observed allocation/device failure, at least
+256 KiB sampled gain and nonnegative conservative call-rate delta.
+These strict defaults can refuse valid games whose resets do not
+execute in every run, or whose one-shot publication misses startup.
+Missing evidence is not failure or successful qualification.
+Nominal saving remains separate from sampled gain. No physical
+reclamation, scanout, actual FPS, pixel, phase, runtime identity or
+HD authorization. No added Xbox storage or payloads.
+Synthetic regression adds shared-layout graphics pair generation,
+reconstruction, four independently archived reports, missing review,
+parameter mismatch and damaged seal. Actual Xbox execution, automatic
+review discovery, retained-candidate orchestration and continuous
+device lifecycle reporting remain outstanding.
