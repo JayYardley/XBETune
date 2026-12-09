@@ -560,3 +560,26 @@ and ArenaDependencyReview; they do not turn observed high-water values
 into automatic permission to shrink an arena. Real guest execution,
 physical reclamation, automated deployment and GUI integration remain
 outstanding.
+
+## Native graphics memory research
+
+`graphics original.xbe xbsym.exe` uses the pinned source-bound Xbox
+symbol helper, exact conventional D3D8 CreateImageSurface,
+SetRenderTarget, CopyRects and Resource_Release direct calls, and
+bounded contiguous PUSH argument sequences. It reports candidate
+surface dimensions, format, output slot and conditional color/depth,
+copy and release references. Conflicting names and LTCG/unsupported
+variants are not treated as conventional ABI. Slot association does
+not imply successful creation, temporal provenance, resource lifetime,
+ownership, complete reference closure or an existing scaling path.
+The tool never assumes CopyRects upscales or that a release frees RAM.
+
+The native linear model ports Xbox format/sample encodings from
+xbetune/display_compatibility.py (Cxbx-Reloaded XbD3D8Types.h; preserve
+upstream credits). It supports pitch, sample dimensions, row/height/
+allocation alignment, conditional backbuffer/depth accounting,
+and half-open allocation intervals with identity deduplication and
+explicit unknown-byte allocations. Frontbuffer, tiling/compression,
+allocator overhead and texture/driver memory are not inferred.
+Known bytes are scenario arithmetic, not measured free pages.
+No patch, automatic resolution change or hardware fit claim.

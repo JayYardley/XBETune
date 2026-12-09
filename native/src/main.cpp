@@ -5,6 +5,7 @@
 #include "xbt/heap_discovery.hpp"
 #include "xbt/arena.hpp"
 #include "xbt/arena_dependency.hpp"
+#include "xbt/graphics.hpp"
 #include "xbt/allocator.hpp"
 #include "xbt/presentation.hpp"
 #include <chrono>
@@ -33,6 +34,10 @@ int run(const std::vector<std::filesystem::path>& args){
     try{
         if(auto status=diagnostic_cli(args))return *status;
         if(args.size()==2&&args[1]=="--version"){std::cout<<"XBETune Suite native foundation 0.1.0\n";return 0;}
+        if(args.size()==4&&args[1]=="graphics"){
+            auto x=Xbe::open(args[2]);auto scan=windows_symbol_scan(x,args[3]);auto r=discover_graphics(x,scan);
+            std::cout<<graphics_research_json(r)<<'\n';return r.incomplete?3:0;
+        }
         if(args.size()==4&&args[1]=="presentation"){
             auto x=Xbe::open(args[2]);auto scan=windows_symbol_scan(x,args[3]);auto r=discover_presentation(x,scan);
             std::cout<<presentation_json(r)<<'\n';return r.cancelled?3:0;
@@ -64,7 +69,7 @@ int run(const std::vector<std::filesystem::path>& args){
                      <<"\",\"structurally_verified\":true,\"guest_verified\":false}\n";return 0;
         }
         if(args.size()!=3||(args[1]!="inspect"&&args[1]!="analyze"&&args[1]!="benchmark"&&args[1]!="research"&&args[1]!="heaps"&&args[1]!="arenas"&&args[1]!="arena-dependencies")){
-            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps|arenas|arena-dependencies <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
+            std::cerr<<"Usage: XBETune-Suite-native inspect|analyze|benchmark|research|heaps|arenas|arena-dependencies <original.xbe>\n  workspace <original.xbe> <new-directory> [trusted-helper.exe]\n  verify-workspace <storage-only.xbe> <workspace.xbtw>\n  graphics <original.xbe> <xbsym.exe>\n  presentation <original.xbe> <xbsym.exe>\n  counter-test <original.xbe> <new-directory> <XboxImageXploder.exe> <xbsym.exe> --reviewed-experiment\n  verify-diagnostic <directory>\n  metrics-test / capture-counter / capture-metrics (explicit reviewed diagnostics; see native README)\n";return 2;
         }
         auto x=Xbe::open(args[2]);
         if(args[1]=="inspect"){inspect(x);return 0;}
