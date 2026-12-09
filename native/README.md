@@ -355,3 +355,25 @@ is limited to the decoded graph, bounded to 4096 reported sites of each
 class and 256 globals, with truncation/cancellation status. Root-pool
 consumer closure, computed aliases, wrappers and runtime probes remain
 outstanding. The existing reviewed pool generator is still separate.
+
+## Native completed-call lifetime accounting
+
+The native lifetime analyzer consumes bounded, ordered completed allocation
+and release events with explicit phase boundaries. It reconstructs the
+original source's discovered allocation sites, requires declared coverage
+of all discovered sites, matched allocator/free families, a locally
+reported empty starting ledger and closed capture without dropped events.
+It tracks live pointers, requested bytes, peak requested bytes, failed
+allocations and releases, separately for pool and contiguous families.
+Active allocations carry across phase boundaries. Unknown releases,
+duplicate live pointers, wrong families, gaps, incomplete discovery,
+missing phases and overflow reject the report. JSON contains aggregate
+counts only and suppresses numeric partial results on failure.
+
+This is host-side replay of a local trace, not an implemented guest
+collector. The original-source identity restriction is deliberate until
+the instrumentation lineage adapter exists. Local phase and start/end
+claims are not independently authenticated. Discovery cannot prove
+hidden allocator closure. Requested-byte peaks are not physical pages,
+nor the occupancy of a root arena; never feed them directly into the
+capacity reduction policy. No automatic heap edit or HD authorization.
