@@ -102,3 +102,29 @@ void xbt_arena_highwater(word *state,word base,word cursor,word limit,word capac
 unlock:
     (void)exchange(state,0);
 }
+
+/* One private 80-byte record per reviewed device call. Entry and return
+ * recorded separately; lock never held across the original call. Same-site
+ * recursion/concurrency invalidates attribution. Prefix pointer must be
+ * readable for 52 bytes under the reviewed original ABI; no fault handler.
+ */
+void xbt_device_record(word *state,word phase,const word *params,word result){
+    word i;
+    if(exchange(state,1)){fault(state+1,1);return;}
+    if(status(state+1))goto unlock;
+    if(state[18]||state[19]){fault(state+1,4);goto unlock;}
+    if(phase==0){
+        if(state[2]!=state[3]||state[2]==0xffffffffu||!params||result){
+            fault(state+1,2);goto unlock;
+        }
+        for(i=0;i<13;++i)state[5+i]=params[i];
+        state[4]=0;
+        ++state[2];
+    }else if(phase==1){
+        if(params||state[2]==0||state[3]!=state[2]-1){fault(state+1,2);goto unlock;}
+        state[4]=result;
+        ++state[3];
+    }else fault(state+1,4);
+unlock:
+    (void)exchange(state,0);
+}

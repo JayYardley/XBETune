@@ -7,6 +7,7 @@
 #include "xbt/arena_highwater.hpp"
 #include "xbt/arena_export.hpp"
 #include "xbt/pool_pair.hpp"
+#include "xbt/device_recorder.hpp"
 #include <charconv>
 #include "fixture.hpp"
 #include <algorithm>
@@ -358,8 +359,29 @@ void matched_arena(){
     fs::remove(trial/"complete.sha256");rejects([&]{verify_arena_pair(base,trial,before,review,req);});
     require(load(input)==b,"arena source unchanged");
 }
+void device_record_install(){
+    auto b=source();Bytes code{0x90};
+    auto word=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)code.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+    const std::array<std::uint32_t,13> pp{640,480,0x06,2,0x11,1,0,0,1,0x2a,0x40,60,1};
+    for(unsigned i=0;i<pp.size();++i){code.insert(code.end(),{0xc7,0x05});word(0x13300+4*i);word(pp[i]);}
+    code.push_back(0x68);word(0x13300);auto site=0x11000u+static_cast<std::uint32_t>(code.size());
+    code.push_back(0xe8);word(0x11200-site-5);code.push_back(0xc3);
+    std::copy(code.begin(),code.end(),b.begin()+0x1000);b[0x1200]=0xc2;b[0x1201]=4;b[0x1202]=0;
+    Xbe x(b);DeviceRecordRequest req;req.symbols={x.hash(),sha256(Bytes{1}),{{0x11200,5849,"D3D8","D3DDevice_Reset_5849"}}};
+    req.abi_reviewed=req.integer_context_reviewed=req.prefix_read_reviewed=true;
+    Bytes machine{0xc3};Payload p{"xbt_device_record",sha256(Bytes{'s'}),sha256(machine),machine,0,{}};
+    req.payload_record=encode_payload(p);req.payload_hash=sha256(req.payload_record);
+    auto alloc=allocate_workspace(x,device_record_components(req),mock);Xbe storage(alloc.image);
+    auto receipt=encode_workspace_receipt(alloc.receipt);auto result=install_device_recorder(storage,receipt,req);
+    require(result.hooks.size()==1&&result.hooks[0].call_va==site&&result.hooks[0].argc==1,"device hook");
+    Xbe y(result.transaction.image);require(restore(y.bytes(),result.transaction)==alloc.image,"device rollback");
+    auto bad=req;bad.prefix_read_reviewed=false;rejects([&]{install_device_recorder(storage,receipt,bad);});
+    bad=req;bad.payload_hash[0]^=1;rejects([&]{install_device_recorder(storage,receipt,bad);});
+    rejects([&]{install_device_recorder(y,receipt,req);});
+}
 void run(){
     diagnostic();
+    device_record_install();
     matched_arena();
     arena_install();
     lifetime_install();

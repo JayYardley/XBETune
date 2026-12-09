@@ -605,3 +605,30 @@ and a 720p request. Alpha/stencil loss, copy/resolve dependencies,
 dithering and absent HD compositing paths are explicit research
 blockers. No automatic patch or device creation/physical RAM claim.
 No inference of existing HD raster, frontbuffer or tiled layout.
+
+## Native device call recorder
+
+The freestanding xbt_device_record payload retains the most recent
+52-byte input presentation prefix and raw EAX return bits in a private
+80-byte slot per reviewed conventional CreateDevice/Reset call site.
+An entry marker is written before the original call and a completion
+marker afterward. No lock is held across the original call. Same-site
+overlap, counter saturation, malformed state or contention invalidates
+the record. Stable double reads distinguish pending, returned and
+unobserved calls; pending does not prove a freeze. Return bits are not
+automatically classified as HRESULT or proof of successful creation.
+The payload has no heap, I/O or kernel calls. The prefix pointer must
+be independently reviewed for readability; this is not fault-safe
+pointer probing.
+
+The in-memory installer independently reconstructs source-bound
+device call discovery, requalifies the existing workspace, relocates
+the exact trusted payload and installs up to 16 wrappers. The wrapper
+preserves integer context around recorder calls, copies the reviewed
+stdcall frame, calls the original function, preserves returned EAX
+and flags and consumes the original arguments. Review is required for
+calling convention, readable prefix and integer-only payload context.
+Original topology, installed bytes and rollback are checked. No
+persistent export/live capture workflow or guest execution claim.
+No effective raster or physical memory measurement, automatic
+fallback, title patch or graphics setting modification.
