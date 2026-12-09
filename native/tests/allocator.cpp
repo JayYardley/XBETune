@@ -448,7 +448,9 @@ void combined_install(){
     auto lp=payload("xbt_lifetime_ledger_publish");req.ledger=LifetimeRequest{x.hash(),sha256(lp),lp,true,true,true};
     auto ap=payload("xbt_arena_highwater_publish");req.arena=ArenaHighwaterRequest{{req.scope,0x11006,0x13300,0x13304,0x13308,32u*1024*1024,true},sha256(ap),ap,true,true};
     auto dp=payload("xbt_device_record_publish");req.device=DeviceRecordRequest{{x.hash(),sha256(Bytes{1}),{{0x11300,5849,"D3D8","D3DDevice_Reset_5849"}}},sha256(dp),dp,true,true,true,true};
-    auto parts=combined_probe_components(req);auto allocation=allocate_workspace(x,parts,mock);Xbe storage(allocation.image);
+    auto parts=combined_probe_components(req);auto plan=plan_workspace(parts);
+    for(auto& p:plan.components)if(p.part.name.ends_with("-payload"))require(p.offset%256==0,"combined payload alignment");
+    auto allocation=allocate_workspace(x,parts,mock);Xbe storage(allocation.image);
     auto receipt=encode_workspace_receipt(allocation.receipt);
     auto v=install_combined_probes(storage,receipt,req);
     require(v.locations.size()==3&&v.hook_count==4,"combined recorder inventory");
@@ -464,6 +466,34 @@ void combined_install(){
     require(ex.candidate==v.transaction.candidate&&ex.locations==v.locations&&verify_combined_probes(dir,req).experiment==ex.experiment,"combined persistent package");
     wrong=req;wrong.device->symbols.helper[0]^=1;rejects([&]{verify_combined_probes(dir,wrong);});
     require(load(source_path)==b,"combined original unchanged");
+    auto contract=combined_report_contract(dir,req,x,Bytes{'c'},Bytes{'h'},sha256(Bytes{'r'}));
+    require(contract.experiment==ex.experiment&&contract.probes.size()==3,"combined report contract");
+    rejects([&]{combined_report_contract(dir,req,x,Bytes{'x'},Bytes{'h'},sha256(Bytes{'r'}));});
+    // Independent synthetic XBR2 encoder. All bodies explicitly unavailable,
+    // except a ledger publication of an empty state in reports 2 and 4.
+    auto report=[&](std::uint32_t seq,std::uint32_t gen){
+        Bytes wire{'X','B','R','2'};
+        auto w=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)wire.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+        w(2);w(0);w(3);w(seq);w(0);
+        wire.insert(wire.end(),contract.experiment.begin(),contract.experiment.end());
+        wire.insert(wire.end(),contract.run_id.begin(),contract.run_id.end());
+        for(auto p:contract.probes){
+            auto n=p.kind==ProbeKind::ledger?4096u:p.kind==ProbeKind::arena?32u:80u;
+            auto g=p.kind==ProbeKind::ledger?gen:0u;
+            w(static_cast<std::uint32_t>(p.kind));w(p.site);w(n);w(p.capacity);w(g?1:0);w(g);wire.resize(wire.size()+n);
+        }
+        put(wire,8,static_cast<std::uint32_t>(wire.size()+4));
+        std::uint32_t crc=0xffffffffu;
+        for(auto v:wire){crc^=v;for(unsigned k=0;k<8;++k)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);}
+        w(~crc);return wire;
+    };
+    std::array<fs::path,4> reports{t.path/"1.xbr",t.path/"2.xbr",t.path/"3.xbr",t.path/"4.xbr"};
+    write(reports[0],report(1,0));write(reports[1],report(2,1));write(reports[2],report(3,0));write(reports[3],report(4,2));
+    auto history=import_combined_reports(contract,reports);
+    require(history.reports.size()==4&&history.last_generations[0]==2&&history.unavailable_rows==10,"combined history");
+    auto reordered=reports;std::swap(reordered[1],reordered[2]);rejects([&]{import_combined_reports(contract,reordered);});
+    write(reports[3],report(4,1));rejects([&]{import_combined_reports(contract,reports);});
+    std::stop_source stop;stop.request_stop();rejects([&]{import_combined_reports(contract,reports,stop.get_token());});
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){

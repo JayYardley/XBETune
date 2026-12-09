@@ -84,11 +84,28 @@ CombinedProbeExport rebuild(const fs::path& dir,const CombinedProbeRequest& req,
 }
 std::vector<Component> combined_probe_components(const CombinedProbeRequest& req){
     scope_gate(req);std::vector<Component> parts;
-    auto add=[&](std::vector<Component> p){parts.insert(parts.end(),p.begin(),p.end());};
+    std::uint32_t code_used=0;
+    auto add=[&](std::vector<Component> p){
+        for(auto& item:p){
+            if(item.role==Role::code){
+                code_used=(code_used+15u)&~15u;
+                if(item.name.ends_with("-payload")){
+                    const auto padding=(256u-code_used%256u)%256u;
+                    if(padding){parts.push_back({item.name+"-alignment",Role::code,padding});code_used+=padding;}
+                }
+                require(item.bytes<=32768-code_used,"Combined code exceeds workspace");
+                code_used+=item.bytes;
+            }
+            parts.push_back(std::move(item));
+        }
+    };
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
-    (void)plan_workspace(parts,32768);return parts;
+    auto plan=plan_workspace(parts,32768);
+    for(auto& p:plan.components)if(p.part.role==Role::code&&p.part.name.ends_with("-payload"))
+        require(p.offset%payload_alignment==0,"Combined payload alignment differs");
+    return parts;
 }
 CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const CombinedProbeRequest& req,
         const Limits& limits,std::stop_token stop){
@@ -183,5 +200,37 @@ CombinedProbeExport export_combined_probes(const fs::path& source,const fs::path
 }
 CombinedProbeExport verify_combined_probes(const fs::path& dir,const CombinedProbeRequest& req,const Limits& limits,std::stop_token stop){
     return rebuild(dir,req,limits,stop,true);
+}
+ProbeContract combined_report_contract(const fs::path& dir,const CombinedProbeRequest& req,
+        const Xbe& original,View ini,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop){
+    check(stop);
+    require(original.hash()==req.scope.source&&!ini.empty()&&ini.size()<=256u*1024u&&
+        !hardware.empty()&&hardware.size()<=65536&&sha256(ini)==req.scope.configuration&&
+        sha256(hardware)==req.scope.hardware_profile,"Combined local artifacts differ");
+    auto v=verify_combined_probes(dir,req,limits,stop);
+    Xbe candidate(read(dir/"default.xbe",image_cap));
+    require(candidate.hash()==v.candidate&&v.original==original.hash(),"Combined report candidate differs");
+    std::vector<ProbeSpec> specs;for(auto& p:v.locations)specs.push_back(p.spec);
+    auto contract=make_probe_contract(original,candidate,ini,hardware,req.scope.relative_xbe,v.experiment,run,specs);
+    require(contract.scope==req.scope,"Combined report scope differs");check(stop);return contract;
+}
+CombinedReportHistory import_combined_reports(const ProbeContract& contract,
+        std::span<const fs::path> paths,std::stop_token stop){
+    require(!paths.empty()&&paths.size()<=128&&!contract.probes.empty()&&contract.probes.size()<=18,"Invalid combined report history extent");
+    CombinedReportHistory out;out.contract=contract;out.last_generations.resize(contract.probes.size());
+    std::uint32_t sequence=0;
+    for(auto& path:paths){
+        check(stop);auto raw=read(path,6100);auto r=decode_probe_report(raw,contract);
+        require(r.mailbox_report&&r.sequence>sequence,"Wrong format or stale combined report sequence");
+        sequence=r.sequence;
+        for(std::size_t i=0;i<r.observations.size();++i){
+            auto& p=r.observations[i];
+            if(p.acquisition==ProbeAcquisition::unavailable){++out.unavailable_rows;continue;}
+            require(p.acquisition==ProbeAcquisition::publication&&p.generation>out.last_generations[i],"Stale combined report publication");
+            out.last_generations[i]=p.generation;
+        }
+        out.reports.push_back(std::move(r));
+    }
+    check(stop);return out;
 }
 }

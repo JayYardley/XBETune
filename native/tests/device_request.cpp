@@ -41,6 +41,14 @@ void suite(){
         Xbe partial(image(stack,true));auto p=discover(partial,stack);check(p.requests.size()==1&&!p.requests[0].complete_fields&&!p.requests[0].budget->depth_bytes&&display_alternatives(p.requests[0]).empty(),"missing depth");
         Xbe dup(image(stack,false,true));auto d=discover(dup,stack);check(d.requests.empty()&&d.unresolved_calls==1,"duplicate writer");
     }
+    // Replace the target RET with a direct kernel import CALL and RET.
+    // No unknown title-side transfer is excused by this exception.
+    auto known=image(false);const Bytes imported{0xff,0x15,0,0x20,1,0,0xc3};
+    std::copy(imported.begin(),imported.end(),known.begin()+0x1200);
+    Xbe kernel(known);auto k=discover(kernel,false);
+    check(k.requests.size()==1&&!k.incomplete,"known external kernel call");
+    known[0x1202]=0x10;Xbe unknown(known);
+    check(discover(unknown,false).incomplete,"unknown indirect call remains incomplete");
     Xbe x(image(false));SymbolScan conflict{x.hash(),sha256(Bytes{1}),{
         {0x11200,5849,"D3D8","D3DDevice_Reset_5849"},{0x11200,5849,"D3D8LTCG","D3DDevice_Reset"}}};
     check(discover_device_requests(x,conflict).requests.empty(),"LTCG conflict");

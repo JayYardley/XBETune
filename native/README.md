@@ -872,3 +872,26 @@ Host regression combines all three recorder families with synthetic
 RET payloads, verifies one expansion, redirects, rollback, wrong mode,
 wrong scope and incomplete packages. Guest ABI and runtime overhead
 remain unverified. No XBDM required for these package APIs.
+
+## Combined alignment correction and offline report history
+
+Combined plans insert explicit zero code padding components before each
+payload to meet the relocation ABI's 256-byte alignment. The legacy
+16-byte component planner and existing workspace receipt format remain
+unchanged; padding is part of the canonical component list and counts
+against the 32 KiB budget. Device discovery distinguishes exact mapped
+FF 15 kernel imports from other unresolved transfers; unknown dispatch,
+decode errors and unsupported symbols remain blockers.
+
+Combined report contracts reconstruct the package against an independent
+review and exact local original XBE, INI and hardware profile. The
+candidate is re-read and checked, probe specs derive from the verified
+package, and the run ID must be independently supplied. The expected
+experiment ID is the host package manifest hash, to be provided to a
+future runtime controller without embedding a circular self-hash.
+Ordered XBR2 histories accept up to 128 local reports with strictly
+increasing report sequences and per-site publication generations.
+Unavailable rows do not erase prior generation tracking. Report gaps
+remain possible. This is offline import only, not proof of execution,
+configuration consumption or completed phases. No automatic patch
+authority, controller injection, file writer or guest execution yet.

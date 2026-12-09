@@ -34,4 +34,20 @@ CombinedProbeExport export_combined_probes(const std::filesystem::path& original
     const AllocationRunner&,const Limits& limits={},std::stop_token stop={});
 CombinedProbeExport verify_combined_probes(const std::filesystem::path& directory,
     const CombinedProbeRequest&,const Limits& limits={},std::stop_token stop={});
+// Reconstruct package from independent review and exact local artifact
+// hashes before binding a run. Wire IDs are not runtime attestation.
+ProbeContract combined_report_contract(const std::filesystem::path& directory,
+    const CombinedProbeRequest&,const Xbe& original,View ini,View hardware,
+    const Sha256& run_id,const Limits& limits={},std::stop_token stop={});
+struct CombinedReportHistory {
+    ProbeContract contract;
+    std::vector<ProbeReport> reports;
+    std::vector<std::uint32_t> last_generations;
+    std::size_t unavailable_rows{};
+};
+// Ordered offline imports, maximum 128, exact XBR2 only. Missing rows
+// do not reset a site's last generation. Gaps remain legal, never proof
+// of continuous coverage or a completed phase.
+CombinedReportHistory import_combined_reports(const ProbeContract&,
+    std::span<const std::filesystem::path> ordered_reports,std::stop_token stop={});
 }
