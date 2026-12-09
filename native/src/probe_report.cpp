@@ -134,7 +134,7 @@ std::string render_report(const ProbeReport& r,bool detailed){
             else if constexpr(std::is_same_v<T,LedgerSnapshot>)o<<ledger_json(v);
             else if constexpr(std::is_same_v<T,ArenaPeak>)o<<arena_peak_json(v);
             else if constexpr(std::is_same_v<T,DeviceSnapshot>)o<<device_record_json(v);
-            else o<<surface_ledger_json(v);
+            else o<<(detailed?surface_ledger_details_json(v):surface_ledger_json(v));
         },row.value);
         o<<'}';
     }o<<"]}";return o.str();

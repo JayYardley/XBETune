@@ -151,6 +151,115 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
         after.instruction(relocated.entry)&&eq(restore(y.bytes(),tx),x.bytes()),"Driver candidate topology differs");
     return {std::move(tx),{wrapper.va,state.va,output.va,config.va,relocated.entry,delivery}};
 }
+
+struct SharedGraphicsInstall{
+    Transaction transaction;
+    std::vector<ProbeLocation> locations;
+    std::size_t hook_count{};
+};
+// Only the independently generated lifecycle guard tail may be
+// retargeted. Both installers still run against the untouched workspace.
+SharedGraphicsInstall install_shared_graphics(const Xbe& x,View receipt,const DeviceRecordRequest& device,
+        const SurfaceRecordRequest& surface,const Limits& limits,std::stop_token stop){
+    check(stop);
+    auto dv=install_device_recorder(x,receipt,device,limits,stop);
+    auto sv=install_surface_recorder(x,receipt,surface,limits,stop);
+    auto& ds=device.symbols;auto& ss=surface.symbols;
+    require(ds.source==ss.source&&ds.helper==ss.helper&&ds.symbols.size()==ss.symbols.size(),"Shared graphics symbol inventory differs");
+    for(std::size_t i=0;i<ds.symbols.size();++i){
+        auto& a=ds.symbols[i];auto& b=ss.symbols[i];
+        require(a.va==b.va&&a.build==b.build&&a.library==b.library&&a.name==b.name,"Shared graphics symbol differs");
+    }
+    Xbe dimage(dv.transaction.image),simage(sv.transaction.image);
+    auto base=analyze(x,limits,stop),da=analyze(dimage,limits,stop),sa=analyze(simage,limits,stop);
+    analyze_gate(base);analyze_gate(da);analyze_gate(sa);
+    std::map<std::uint32_t,const DeviceHook*> shared;
+    std::map<std::uint32_t,std::pair<std::uint32_t,std::uint32_t>> tails; // tail VA -> old/new target
+    for(auto& d:dv.hooks){
+        auto s=std::find_if(sv.hooks.begin(),sv.hooks.end(),[&](auto& h){return h.site.call_va==d.call_va;});
+        require(s!=sv.hooks.end()&&(s->site.kind==SurfaceHookKind::boundary||s->site.kind==SurfaceHookKind::initial_device)&&
+            s->site.target==d.target&&s->code.size()>=5&&s->code[s->code.size()-5]==0xe9,
+            "Device request lacks exact surface lifecycle guard");
+        auto tail=s->wrapper_va+static_cast<std::uint32_t>(s->code.size())-5;
+        auto ins=sa.instruction(tail);
+        require(ins&&ins->flow==Flow::jump&&ins->size==5&&ins->target==d.target&&
+            da.instruction(d.wrapper_va)&&shared.emplace(d.call_va,&d).second&&
+            tails.emplace(tail,std::pair{d.target,d.wrapper_va}).second,"Shared graphics guard tail differs");
+    }
+    require(!shared.empty(),"No reviewed shared device hooks");
+    std::set<std::size_t> digests;for(auto& s:x.sections())digests.insert(s.header+36);
+    std::vector<Recipe> rows;
+    std::set<std::uint32_t> skipped,retargeted;
+    auto take=[&](const Transaction& tx,bool from_device){
+        require(tx.source==x.hash()&&eq(restore(tx.image,tx),x.bytes()),"Shared graphics transaction lineage differs");
+        for(auto& row:tx.journal){
+            check(stop);
+            if(digests.contains(row.offset)){require(row.before.size()==20,"Shared graphics digest extent differs");continue;}
+            auto va=x.address(row.offset,row.before.size());
+            require(va&&row.before.size()==row.after.size(),"Shared graphics journal mapping differs");
+            auto replacement=row.after;
+            if(from_device&&shared.contains(*va)){
+                auto d=shared.at(*va);
+                require(row.before.size()==5&&eq(row.after,d->redirect)&&skipped.insert(*va).second,"Shared device redirect differs");
+                continue;
+            }
+            if(!from_device){
+                auto tail=tails.lower_bound(*va);
+                if(tail!=tails.end()&&std::uint64_t(tail->first)<std::uint64_t(*va)+replacement.size()){
+                    auto offset=static_cast<std::size_t>(tail->first-*va);
+                    require(offset+5==replacement.size()&&replacement[offset]==0xe9&&
+                        u32(replacement,offset+1)==rel32(tail->first,tail->second.first)&&retargeted.insert(tail->first).second,
+                        "Unexpected shared guard journal span");
+                    auto disp=rel32(tail->first,tail->second.second);
+                    for(unsigned i=0;i<4;++i)replacement[offset+1+i]=static_cast<std::uint8_t>(disp>>(8*i));
+                }
+            }
+            rows.push_back({"graphics-shared-"+std::to_string(rows.size()),*va,row.before,std::move(replacement),"graphics-shared",{},{}});
+        }
+    };
+    take(dv.transaction,true);take(sv.transaction,false);
+    require(skipped.size()==shared.size()&&retargeted.size()==tails.size(),"Shared graphics bridge incomplete");
+    auto tx=detail::apply_transaction(x,x.hash(),rows,true,stop);
+    Xbe y(tx.image);auto actual=analyze(y,limits,stop);analyze_gate(actual);
+    // Exact independently analyzed instruction/reference union, except
+    // for the omitted device redirect and the one authorized tail edge.
+    InsMap expected;for(auto& i:base.instructions)expected.emplace(i.va,i);
+    std::set<std::uint32_t> edited;
+    auto merge=[&](const Analysis& a,bool device_side){
+        for(auto& i:a.instructions){
+            auto old=base.instruction(i.va);
+            if(old&&i==*old)continue;
+            if(device_side&&shared.contains(i.va))continue;
+            require(edited.insert(i.va).second,"Unexpected shared graphics instruction conflict");
+            auto v=i;
+            if(!device_side&&tails.contains(i.va))v.target=tails.at(i.va).second;
+            expected[i.va]=v;
+        }
+        for(auto& i:base.instructions)require(a.instruction(i.va),"Shared graphics lost original instruction");
+    };
+    merge(da,true);merge(sa,false);
+    auto base_refs=refs(base),expected_refs=base_refs;
+    auto merge_refs=[&](const Analysis& a,bool device_side){
+        auto rr=refs(a);
+        for(auto& v:base_refs)if(!rr.contains(v)&&!(device_side&&shared.contains(std::get<0>(v))))expected_refs.erase(v);
+        for(auto v:rr)if(!base_refs.contains(v)&&!(device_side&&shared.contains(std::get<0>(v)))){
+            if(!device_side&&tails.contains(std::get<0>(v))){
+                auto edge=tails.at(std::get<0>(v));
+                require(std::get<1>(v)==edge.first&&std::get<2>(v)==RefKind::branch,"Unexpected shared guard reference");
+                std::get<1>(v)=edge.second;
+            }
+            expected_refs.insert(v);
+        }
+    };
+    merge_refs(da,true);merge_refs(sa,false);
+    require(actual.instructions.size()==expected.size()&&refs(actual)==expected_refs,"Shared graphics topology differs");
+    for(auto& i:actual.instructions){auto it=expected.find(i.va);require(it!=expected.end()&&it->second==i,"Shared graphics instruction differs");}
+    require(eq(restore(y.bytes(),tx),x.bytes()),"Shared graphics rollback differs");
+    SharedGraphicsInstall out;out.hook_count=sv.hooks.size();out.transaction=std::move(tx);
+    for(auto& d:dv.hooks)out.locations.push_back({{ProbeKind::device,d.call_va,0},d.state_va,d.mailbox_va,25,device.retained});
+    out.locations.push_back({{ProbeKind::surface,0,0},sv.state_va,sv.mailbox_va,261});
+    check(stop);return out;
+}
 Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,View receipt,View journal){
     Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?(req.driver->reusable_run?5:req.driver->ini_controlled?4:req.driver->file_delivery?3:2):1)};
     for(auto& v:{r.original,r.transaction.source,r.transaction.candidate,req.scope.hardware_profile,req.scope.configuration,sha256(receipt),sha256(journal)})
@@ -179,6 +288,7 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         if(d.file_delivery)word(b,l.delivery_va);
         if(d.ini_controlled){auto hash=sha256(probe_logging_descriptor(req.scope,d.ini_name));b.insert(b.end(),hash.begin(),hash.end());}
     }
+    if(req.device&&req.surface)b.insert(b.end(),{'S','H','R',1});
     if(req.surface){b.insert(b.end(),{'S','U','R',1});auto id=surface_request_identity(*req.surface);b.insert(b.end(),id.begin(),id.end());}
     if(req.device&&req.device->retained)b.insert(b.end(),{'R','E','T',1});
     if(req.driver&&req.driver->delay_calls){b.insert(b.end(),{'D','L','Y',1});word(b,req.driver->delay_calls);}
@@ -340,12 +450,16 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
         out.locations.push_back({{ProbeKind::arena,req.arena->review.root_call,req.arena->review.capacity_bytes},v.state_va,v.mailbox_va,13});
         out.hook_count+=v.stores.size();add(std::move(v.transaction));
     }
-    if(req.device){
+    if(req.device&&req.surface){
+        auto v=install_shared_graphics(x,receipt,*req.device,*req.surface,limits,stop);
+        out.locations.insert(out.locations.end(),v.locations.begin(),v.locations.end());
+        out.hook_count+=v.hook_count;add(std::move(v.transaction));
+    }else if(req.device){
         auto v=install_device_recorder(x,receipt,*req.device,limits,stop);
         for(auto& h:v.hooks)out.locations.push_back({{ProbeKind::device,h.call_va,0},h.state_va,h.mailbox_va,25,req.device->retained});
         out.hook_count+=v.hooks.size();add(std::move(v.transaction));
     }
-    if(req.surface){
+    if(req.surface&&!req.device){
         auto v=install_surface_recorder(x,receipt,*req.surface,limits,stop);
         out.locations.push_back({{ProbeKind::surface,0,0},v.state_va,v.mailbox_va,261});
         out.hook_count+=v.hooks.size();add(std::move(v.transaction));

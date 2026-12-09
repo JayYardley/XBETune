@@ -1542,3 +1542,40 @@ conflict/refusal paths. Uses a RET fixture payload, not real Xbox
 execution or proof of actual ABI. Full runtime payload placement,
 guest wrapper execution, shared device/surface boundary dispatch,
 continuous coverage and automatic review remain outstanding.
+
+## Shared graphics lifecycle dispatch and resource-specific live totals
+
+When both device and surface recorders are selected, both independent
+installers reconstruct their transactions against the same empty
+workspace. Require exact common symbol scan and one matching surface
+lifecycle guard at every device request. Retain the guard's original
+call redirect, omit only the duplicate device redirect, retarget only
+its final direct JMP to the independently generated device wrapper.
+The guard restores integer context before the tail transfer, preserving
+the original stack frame; device wrapper calls original target once.
+No new wrapper reservation, state or runtime payload. All other hook
+overlaps remain refused, including driver/metrics collisions. Validate
+the exact analyzed instruction/reference union with only the authorized
+tail-edge changes, disjoint recipes, exact rollback, and deterministic
+package reconstruction. Hook count counts unique original call sites.
+Shared combined manifest SHR extension identifies the mode. Existing
+single-recorder formats remain unchanged.
+
+Surface detailed JSON now groups currently outstanding object counts,
+known nominal live bytes and unknown object counts by creation call
+site. Per-site totals are checked during the existing slot reconstruction
+and never include raw object pointers. No invented per-site historical
+peak, physical allocation identity or complete lifecycle claim.
+Canonical surface report JSON remains byte compatible; expanded view
+only. Same-sequence progress also checks per-site totals.
+
+Regression extends the synthetic surface fixture with complete
+CreateDevice/Reset parameter stores, retained device recorder, shared
+guard tail verification, original target reference count, unique hook
+count, combined rollback, package rebuild and refusal of mismatched
+symbol identity or driver collision. These are host tests, not guest
+execution. Initial device creation before ledger activity remains
+permitted; reset still invalidates the ledger, even if the device
+recorder successfully observes it. Texture creation instrumentation,
+reset-generation tracking, actual compiled-payload execution and
+hardware qualification remain outstanding.

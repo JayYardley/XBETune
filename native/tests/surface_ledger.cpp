@@ -18,6 +18,7 @@ void suite(){
     event(1,0x11001,0,3686400);check(decode().pending&&!decode().usable,"pending create");
     event(2,0x11001,0x200000);event(1,0x11002);event(2,0x11002,0x300000);
     auto peak=decode();
+    check(peak.live_sites.size()==2&&peak.live_sites[0].creation_site==0x11001&&peak.live_sites[0].known_live_bytes==3686400&&peak.live_sites[1].unknown_live_objects==1,"per-site live usage");
     check(peak.usable&&peak.live_count==2&&peak.known_live_bytes==3686400&&peak.unknown_live==1,"known and unknown simultaneous resources");
     event(3,0x11003,0x200000);event(4,0x11003,0x200000,0,1);
     check(decode().live_count==2&&decode().final_releases==0,"nonfinal release retains object");
@@ -39,7 +40,8 @@ void suite(){
     auto report=decode_probe_report(bytes(output).first(controller.output_words*4),contract);
     auto snapshot=std::get<SurfaceLedgerSnapshot>(report.observations[0].value);
     check(snapshot.usable&&snapshot.failures==1&&snapshot.live_count==2&&report.observations[0].generation==1,"surface XBR2");
-    auto json=probe_report_json(report);check(json.find("known_peak_nominal_bytes")!=std::string::npos&&json.find("2097152")==std::string::npos,"private pointers omitted");
+    auto detailed=probe_report_details_json(report);check(detailed.find("\"live_sites\"")!=std::string::npos&&detailed.find("\"site_peaks_available\":false")!=std::string::npos,"detailed site totals");
+    auto json=probe_report_json(report);check(json.find("\"live_sites\"")==std::string::npos,"canonical report unchanged");check(json.find("known_peak_nominal_bytes")!=std::string::npos&&json.find("2097152")==std::string::npos,"private pointers omitted");
     event(5,0x11005);check(!decode().usable&&decode().faults==4,"boundary invalidates");
     state.fill(0);mailbox.fill(0);event(6,1);check(!state[1],"initial device before activity");
     event(1,1,0,1024);event(2,1,0x200000);event(6,1);check(state[1]==4,"later creation invalidates");

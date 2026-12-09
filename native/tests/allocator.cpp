@@ -772,12 +772,15 @@ void surface_install(){
     auto word=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)code.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
     auto push=[&](std::uint32_t v){code.push_back(0x68);word(v);};
     auto call=[&](std::uint32_t target){auto site=0x11000u+static_cast<std::uint32_t>(code.size());code.push_back(0xe8);word(target-site-5);return site;};
-    auto initial=call(0x11200);
+    const std::array<std::uint32_t,13> fields{640,480,6,2,0x11,1,0,0,1,0x2a,0x40,60,1};
+    auto params=[&]{for(unsigned i=0;i<fields.size();++i){code.insert(code.end(),{0xc7,0x05});word(0x13340+4*i);word(fields[i]);}push(0x13340);};
+    params();auto initial=call(0x11200);
     push(0x13300);push(0x06);push(480);push(640);auto create=call(0x11210);
     code.insert(code.end(),{0xff,0x35});word(0x13300);auto release=call(0x11220);
-    auto tick=call(0x11230),reset=call(0x11240),drive=call(0x11250);code.push_back(0xc3);
+    auto tick=call(0x11230);params();auto reset=call(0x11240),drive=call(0x11250);code.push_back(0xc3);
     std::copy(code.begin(),code.end(),b.begin()+0x1000);
-    for(auto o:{0x1200,0x1230,0x1240,0x1250})b[o]=0xc3;
+    for(auto o:{0x1230,0x1250})b[o]=0xc3;
+    for(auto o:{0x1200,0x1240}){b[o]=0xc2;b[o+1]=4;b[o+2]=0;}
     b[0x1210]=0xc2;b[0x1211]=16;b[0x1212]=0;b[0x1220]=0xc2;b[0x1221]=4;b[0x1222]=0;
     Xbe x(b);SymbolScan scan{x.hash(),sha256(Bytes{1}),{
         {0x11200,5849,"D3D8","Direct3D_CreateDevice_4_5849"},
@@ -819,6 +822,29 @@ void surface_install(){
     require(ex.candidate==v.transaction.candidate&&verify_combined_probes(dir,req).experiment==ex.experiment&&load(input)==b,"sealed surface package");
     auto contract=combined_report_contract(dir,req,x,Bytes{'c'},Bytes{'h'},d.run_id);
     require(contract.probes.size()==1&&contract.probes[0].kind==ProbeKind::surface,"surface contract");
+    auto shared=req;auto device_payload=payload("xbt_device_record_retained");
+    shared.device=DeviceRecordRequest{scan,sha256(device_payload),device_payload,true,true,true,true,true};
+    auto both=allocate_workspace(x,combined_probe_components(shared),mock);Xbe empty(both.image);
+    auto br=encode_workspace_receipt(both.receipt);
+    auto separate_device=install_device_recorder(empty,br,*shared.device);
+    auto separate_surface=install_surface_recorder(empty,br,sr);
+    auto merged=install_combined_probes(empty,br,shared);Xbe combined(merged.transaction.image);
+    require(merged.hook_count==6&&merged.locations.size()==3&&merged.locations[0].spec.site==initial&&
+        merged.locations[1].spec.site==reset&&merged.locations[2].spec.kind==ProbeKind::surface,"unique shared hook inventory");
+    auto analysis=analyze(combined);
+    for(auto& d:separate_device.hooks){
+        auto guard=std::find_if(separate_surface.hooks.begin(),separate_surface.hooks.end(),[&](auto& g){return g.site.call_va==d.call_va;});
+        require(guard!=separate_surface.hooks.end(),"shared guard exists");
+        auto first=analysis.instruction(d.call_va),tail=analysis.instruction(guard->wrapper_va+static_cast<std::uint32_t>(guard->code.size())-5);
+        require(first&&first->target==guard->wrapper_va&&tail&&tail->flow==Flow::jump&&tail->target==d.wrapper_va,"shared tail dispatch");
+        auto original_calls=std::count_if(analysis.references.begin(),analysis.references.end(),[&](auto ref){return ref.kind==RefKind::call&&ref.to==d.target;});
+        require(original_calls==1,"original device called once");
+    }
+    require(restore(combined.bytes(),merged.transaction)==both.image,"shared rollback");
+    auto bd=t.path/"shared";auto be=export_combined_probes(input,bd,shared,mock);
+    require(be.candidate==merged.transaction.candidate&&verify_combined_probes(bd,shared).experiment==be.experiment,"shared package verification");
+    auto changed=shared;changed.device->symbols.helper[0]^=1;rejects([&]{install_combined_probes(empty,br,changed);});
+    changed=shared;changed.driver->call_va=reset;changed.driver->target=0x1240;rejects([&]{install_combined_probes(empty,br,changed);});
 }
 void run(){
     diagnostic();
