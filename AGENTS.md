@@ -1,5 +1,11 @@
 # XBETune Suite repository instructions
 
+## Mandatory retail-first, redistributable diagnostics
+
+XBETune Suite and XBETune Companion must work without Microsoft's proprietary Xbox Debug Monitor (XBDM), debug kernel or official XDK. Never acquire, bundle, redistribute, auto-download, upload to CI, or require leaked or otherwise unauthorized Microsoft SDK, debug monitor binaries, headers, libraries, firmware or source. Use independently authored code and appropriately licensed public references (including nxdk), and preserve applicable notices. User-supplied original game and firmware remain private local inputs, not release assets.
+
+The existing independently implemented XBDM protocol client is a legacy optional interoperability research path only, for a user's already lawfully authorized environment. It must not be the default, a prerequisite for retail testing, or an automatic install recommendation. Synthetic protocol tests do not require Microsoft binaries. Do not extend XBDM-specific features as the main diagnostic architecture. Prioritize the retail Companion and a bounded, versioned XBETune-owned telemetry transport, local overlay, scoped offline logs and ordinary XBE + INI deployment; optional emulator testing must likewise avoid proprietary debug dependencies. Preserve exact source/candidate/configuration scope, read-only diagnostics, explicit local network access and the existing safe fallback when live capture is unavailable. Do not claim freeze-proof logs or a working Companion transport until implemented and verified. Audit dependencies and release artifacts for provenance before publication; filename checks alone are not a compliance audit.
+
 ## Mandatory permanent attribution
 
 The maintainer requires these acknowledgements to persist across **all future revisions**, including UI redesigns, release updates and packaging changes:

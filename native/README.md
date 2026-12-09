@@ -1,5 +1,7 @@
 # XBETune Suite native migration — foundation 0.1
 
+> **Retail-first diagnostic policy:** Existing XBDM client code is optional legacy interoperability research only. XBETune Suite must not require, acquire, download, bundle or distribute Microsoft's proprietary debug monitor, debug kernel or official XDK. The supported retail direction is independently authored Companion telemetry, local overlay and offline reports with XBE + INI deployment. Current XBDM capture APIs are not yet migrated to that transport. See AGENTS.md for mandatory provenance and release rules.
+
 C++20, CMake, Windows BCrypt / Linux OpenSSL. No Python interpreter,
 Qt or web runtime needed for this core and read-only CLI. Introduce
 Qt 6 Widgets after native engine contracts stabilize.
