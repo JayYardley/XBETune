@@ -23,7 +23,7 @@ static word status(word *p){return __atomic_load_n(p,__ATOMIC_RELAXED);}
  * Producer owns recorder lock, uses one mailbox try; a reader can only
  * defer publication, not cause recorder lock contention by itself.
  */
-static int mailbox_extent(word words){return words==1029u||words==13u||words==25u;}
+static int mailbox_extent(word words){return words==1029u||words==13u||words==25u||words==55u;}
 static int mailbox_header(word *m,word words){
     return !m[4]&&(!m[3]||m[3]==words)&&status(m+2)<=status(m+1)&&
         status(m+1)-status(m+2)<=1;
@@ -65,6 +65,21 @@ static void publish_locked(word *state,word state_words,word *m,word words){
     m[5]=0;
     for(i=2;i<state_words;++i)m[5+i]=state[i];
     m[6]=status(state+1);
+    (void)exchange(m+2,requested);
+unlock:
+    (void)exchange(m,0);
+}
+
+/* Metrics lock is word 1, while word 0 is an atomic entry counter
+ * incremented by the wrapper even when another writer holds the gate.
+ * Caller holds word 1 throughout; never read an unlocked mutable state. */
+void xbt_metrics_publish_locked(word *state,word *m){
+    word i,requested;
+    if(!state||!m||status(state+1)!=1||status(m+1)==status(m+2)||exchange(m,1))return;
+    if(!mailbox_header(m,55)||m[3]!=55)goto unlock;
+    requested=status(m+1);if(requested==status(m+2))goto unlock;
+    m[5]=status(state);m[6]=0;
+    for(i=2;i<50;++i)m[5+i]=state[i];
     (void)exchange(m+2,requested);
 unlock:
     (void)exchange(m,0);

@@ -70,7 +70,6 @@ ProbeReport decode_probe_report(View b,const ProbeContract& c){
             u32(b,at+4)==p.site&&u32(b,at+8)==n&&u32(b,at+12)==p.capacity,"Probe row differs from expected layout");
         auto acquisition=ProbeAcquisition::double_sample;std::uint32_t generation=0;
         if(mailbox){
-            require(p.kind!=ProbeKind::metrics,"Metrics mailbox unsupported");
             auto present=u32(b,at+16);generation=u32(b,at+20);
             require(present<=1&&bool(present)==bool(generation),"Invalid publication status");
             acquisition=present?ProbeAcquisition::publication:ProbeAcquisition::unavailable;
@@ -81,7 +80,7 @@ ProbeReport decode_probe_report(View b,const ProbeContract& c){
             require(!nonzero(first),"Unavailable probe contains bytes");
             ProbeValue value;
             switch(p.kind){
-            case ProbeKind::metrics:throw Error("Metrics mailbox unsupported");
+            case ProbeKind::metrics:value=std::optional<MetricsSnapshot>{};break;
             case ProbeKind::ledger:value=LedgerSnapshot{};break;
             case ProbeKind::arena:value=ArenaPeak{};break;
             case ProbeKind::device:value=DeviceSnapshot{};break;

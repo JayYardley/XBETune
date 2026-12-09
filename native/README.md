@@ -1186,3 +1186,39 @@ lost reply, explicit recovery, idempotence, unknown bytes and review
 gate. Real dashboard FTP compatibility and rename semantics, session
 wrapper end-to-end network execution, automatic rollback scheduling,
 GUI wiring and physical hardware qualification remain outstanding.
+
+## Unified sampled memory and presentation-call metrics (experimental)
+
+Optional reviewed DiagnosticRequest mailbox mode uses the existing
+four-argument FXSAVE/FXRSTOR wrapper with a dedicated 420-byte state
+(200-byte legacy metrics layout and adjacent 220-byte mailbox).
+New xbt_metrics_tick_publish payload calls only original resolved
+clock (125), memory query (181) and IRQL (103) imports. No new imports,
+hardcoded kernel VAs, drawing, allocation or filesystem activity.
+Wrapper owns the metrics gate at word 1; writer publishes through a
+separate mailbox adapter that atomically samples entry counter word 0
+and normalizes word 1. Reader never takes the metrics writer lock.
+Initial sample is not published until a subsequent valid clock window;
+sample physical pages only at passive level and invalidate current
+memory reading on failed/nonpassive query. Minimum is sampled minimum,
+not true high-frequency low-water mark. Hook rate counts successful
+writer call entries over a bounded clock window, not actual scanout
+FPS, and contention can undercount it. Review clock/ABI, hook frequency,
+stack and FX context independently. No claimed hardware timing.
+
+XBR2 now supports kind 1 with 55 mailbox words (200-byte body), canonical
+first row. The 6100-byte report ceiling and existing 21-row controller
+ABI remain unchanged; over-budget combinations are explicitly refused.
+Combined installer accepts an optional source-bound reviewed metrics
+request using fixed metrics-wrapper/state/payload names. Independent
+transaction and union checks apply; manifest adds a metrics extension
+only if selected. Additional fixed runtime storage 420 bytes plus
+wrapper/payload/alignment, within existing 32 KiB plan. Existing
+non-mailbox diagnostic mode and other package formats unchanged.
+Native tests exercise initial deferral, 60-call synthetic clock,
+physical pages, generation, nonpassive memory invalidation and
+combined installation/reconstruction with synthetic RET payloads.
+No automatic hook selection, real guest execution, heartbeat,
+phase-complete history or patch authority. Logging off still leaves
+the explicitly installed metrics wrapper sampling; the INI gates
+report collection, not every recorder's instrumentation overhead.

@@ -14,13 +14,15 @@ extern "C" {
 #define XBT_MAILBOX_LEDGER_WORDS 1029u
 #define XBT_MAILBOX_ARENA_WORDS 13u
 #define XBT_MAILBOX_DEVICE_WORDS 25u
+#define XBT_MAILBOX_METRICS_WORDS 55u
 unsigned int xbt_probe_request(unsigned int *mailbox,unsigned int words);
 int xbt_probe_read(unsigned int *mailbox,unsigned int words,unsigned int generation,
     unsigned int *out,unsigned int out_words);
 /* Experimental writer variants, NOT installed by legacy wrappers.
  * All addresses/lengths must be prequalified and nonoverlapping.
- * The metrics recorder uses a different lock layout and is excluded.
+ * Metrics uses a separate writer-owned adapter for its different lock layout.
  */
+void xbt_metrics_publish_locked(unsigned int *state,unsigned int *mailbox);
 void xbt_lifetime_ledger_publish(unsigned int *state,unsigned int ordinal,unsigned int pointer,
     unsigned int requested_bytes,unsigned int *mailbox,unsigned int mailbox_words);
 void xbt_arena_highwater_publish(unsigned int *state,unsigned int base,unsigned int cursor,

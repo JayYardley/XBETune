@@ -13,11 +13,13 @@ struct DiagnosticRequest{
     bool reviewed=false,fx_context_reviewed=false;
     Bytes payload_record;
     Sha256 expected_record_hash{};
+    bool mailbox=false;
 };
 struct DiagnosticResult{
     Transaction transaction;
     std::uint32_t wrapper_va{},state_va{},payload_entry{},state_bytes{},original_target{};
     std::vector<std::uint32_t> calls;
+    std::uint32_t mailbox_va{};
 };
 // Requalifies an empty workspace. Generates exact direct-call redirects
 // and a tail-jump wrapper. No guessed imports, no display writes.

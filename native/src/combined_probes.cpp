@@ -24,7 +24,11 @@ void scope_gate(const CombinedProbeRequest& r){
         for(unsigned char c:part)require(c>=32&&c!=127&&c!=':'&&c!=92&&!(c>='A'&&c<='Z'),"Noncanonical combined path");
         start=end+1;
     }
-    require(r.ledger||r.arena||r.device,"No combined recorders selected");
+    require(r.ledger||r.arena||r.device||r.metrics,"No combined recorders selected");
+    if(r.metrics)require(r.metrics->original_source==s.source&&r.metrics->mode==DiagnosticMode::metrics&&
+        r.metrics->mailbox&&r.metrics->reviewed&&r.metrics->fx_context_reviewed&&
+        r.metrics->wrapper_component=="metrics-wrapper"&&r.metrics->state_component=="metrics-state"&&
+        r.metrics->payload_component=="metrics-payload","Combined metrics review or component names differ");
     if(r.ledger)require(r.ledger->source==s.source&&r.ledger->ledger&&r.ledger->mailbox,"Combined ledger mode or source differs");
     if(r.arena)require(r.arena->review.scope==s&&r.arena->mailbox,"Combined arena scope or mode differs");
     if(r.device)require(r.device->symbols.source==s.source&&r.device->mailbox,"Combined device mode or source differs");
@@ -171,6 +175,12 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         if(d.file_delivery)word(b,l.delivery_va);
         if(d.ini_controlled){auto hash=sha256(probe_logging_descriptor(req.scope,d.ini_name));b.insert(b.end(),hash.begin(),hash.end());}
     }
+    if(req.metrics){
+        auto& m=*req.metrics;b.insert(b.end(),{'M','E','T',1});
+        b.insert(b.end(),m.expected_record_hash.begin(),m.expected_record_hash.end());
+        word(b,m.original_target);word(b,static_cast<std::uint32_t>(m.calls.size()));
+        for(auto va:m.calls)word(b,va);
+    }
     return b;
 }
 constexpr std::size_t image_cap=32u*1024u*1024u,journal_cap=34u*1024u*1024u,receipt_cap=96u*1024u,manifest_cap=4096;
@@ -248,6 +258,11 @@ std::vector<Component> combined_probe_components(const CombinedProbeRequest& req
             parts.push_back(std::move(item));
         }
     };
+    if(req.metrics){
+        auto& m=*req.metrics;require(m.payload_record.size()<=65536&&sha256(m.payload_record)==m.expected_record_hash,"Metrics payload hash differs");
+        auto p=decode_payload(m.payload_record);require(p.entry_name=="xbt_metrics_tick_publish","Unexpected metrics payload");
+        add({{"metrics-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"metrics-wrapper",Role::code,128},{"metrics-state",Role::data,420}});
+    }
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
@@ -302,6 +317,11 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
             rows.push_back({"combined-"+std::to_string(rows.size()),*va,std::move(c.before),std::move(c.after),"combined",{},{}});
         }
     };
+    if(req.metrics){
+        auto v=install_diagnostic(x,receipt,*req.metrics,limits,stop);
+        out.locations.push_back({{ProbeKind::metrics,0,0},v.state_va,v.mailbox_va,55});
+        out.hook_count+=v.calls.size();add(std::move(v.transaction));
+    }
     if(req.ledger){
         auto v=install_lifetime_recorder(x,receipt,*req.ledger,limits,stop);
         out.locations.push_back({{ProbeKind::ledger,0,0},v.state_va,v.mailbox_va,1029});
@@ -317,7 +337,10 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
         for(auto& h:v.hooks)out.locations.push_back({{ProbeKind::device,h.call_va,0},h.state_va,h.mailbox_va,25});
         out.hook_count+=v.hooks.size();add(std::move(v.transaction));
     }
-    require(!out.locations.empty()&&out.locations.size()<=18,"Invalid combined location count");
+    require(!out.locations.empty()&&out.locations.size()<=19,"Invalid combined location count");
+    std::size_t report_bytes=92;
+    for(auto& p:out.locations)report_bytes+=24+(p.mailbox_words-5)*4;
+    require(report_bytes<=6100,"Combined report exceeds fixed runtime buffer");
     for(auto& p:out.locations){
         auto s=x.section(p.mailbox_va);auto data=x.read(p.mailbox_va,p.mailbox_words*4);
         require(p.mailbox_va%4==0&&s&&!s->executable()&&(s->flags&1)&&s->preloaded()&&data&&
@@ -427,7 +450,7 @@ ProbeReport retrieve_prepared_run(const fs::path& root,const fs::path& package,c
 }
 CombinedReportHistory import_combined_reports(const ProbeContract& contract,
         std::span<const fs::path> paths,std::stop_token stop){
-    require(!paths.empty()&&paths.size()<=128&&!contract.probes.empty()&&contract.probes.size()<=18,"Invalid combined report history extent");
+    require(!paths.empty()&&paths.size()<=128&&!contract.probes.empty()&&contract.probes.size()<=19,"Invalid combined report history extent");
     CombinedReportHistory out;out.contract=contract;out.last_generations.resize(contract.probes.size());
     std::uint32_t sequence=0;
     for(auto& path:paths){

@@ -156,14 +156,20 @@ DiagnosticResult install_diagnostic(const Xbe& x,View receipt,const DiagnosticRe
         require(site!=original.entry()&&site!=target,"Hook overlaps entry or target");
     }
     scan_literals(original,r,calls,stop);
-    const auto& state=component(r,req.state_component,Role::data,req.mode==DiagnosticMode::metrics?metrics_state_bytes:4);
+    require(!req.mailbox||req.mode==DiagnosticMode::metrics,"Mailbox requires metrics mode");
+    const auto bytes=req.mode==DiagnosticMode::metrics?(req.mailbox?420u:metrics_state_bytes):4u;
+    const auto& state=component(r,req.state_component,Role::data,bytes);
+    if(req.mailbox){
+        auto zero=x.read(state.va,bytes);
+        require(zero&&std::all_of(zero->begin(),zero->end(),[](auto v){return v==0;}),"Metrics state not zero");
+    }
     const auto& code=component(r,req.wrapper_component,Role::code,14);
     require(state.va%4==0,"Diagnostic state alignment differs");
     std::vector<Recipe> rows;std::uint32_t entry=0;std::array<std::uint32_t,3> slots{};
     if(req.mode==DiagnosticMode::metrics){
         require(req.fx_context_reviewed&&req.payload_component!=req.wrapper_component&&req.payload_record.size()<=65536&&
             sha256(req.payload_record)==req.expected_record_hash,"Metrics payload or FXSAVE context not reviewed");
-        auto p=decode_payload(req.payload_record);require(p.entry_name=="xbt_native_metrics_tick","Unexpected metrics payload ABI");
+        auto p=decode_payload(req.payload_record);require(p.entry_name==(req.mailbox?"xbt_metrics_tick_publish":"xbt_native_metrics_tick"),"Unexpected metrics payload ABI");
         auto& loc=component(r,req.payload_component,Role::code,p.code.size());
         auto relocated=relocate_payload(p,loc.va);entry=relocated.entry;slots=imports(original);
         rows.push_back({"metrics-payload",loc.va,Bytes(relocated.code.size()),std::move(relocated.code),"diagnostic",{}, {}});
@@ -203,7 +209,7 @@ DiagnosticResult install_diagnostic(const Xbe& x,View receipt,const DiagnosticRe
     if(entry)require(after.instruction(entry)!=nullptr,"Candidate payload entry not reached");
     require(eq(restore(y.bytes(),tx),x.bytes()),"Diagnostic rollback differs");
     check(stop);
-    return {std::move(tx),code.va,state.va,entry,req.mode==DiagnosticMode::metrics?metrics_state_bytes:4,target,{calls.begin(),calls.end()}};
+    return {std::move(tx),code.va,state.va,entry,bytes,target,{calls.begin(),calls.end()},req.mailbox?state.va+metrics_state_bytes:0u};
 }
 std::optional<MetricsSnapshot> coherent_metrics(View a,View b){
     if(a.size()!=metrics_state_bytes||!eq(a,b)||u32(a,4)!=0)return {};

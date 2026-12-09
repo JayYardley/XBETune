@@ -619,6 +619,19 @@ void combined_install(){
     fs::remove(next.directory/"prepared.sha256");
     rejects([&]{verify_probe_session(sessions,reuse_dir,reusable,ix2,base_bytes,Bytes{'h'},next.prepared.contract.run_id);});
     require(sha256(load(reuse_dir/"default.xbe"))==re.candidate,"reusable candidate unchanged");
+    // Independent metrics call at the existing driver site, without a
+    // driver hook there. Original import table supplies all three APIs.
+    auto metrics_bytes=b;put(metrics_bytes,0x2008,0x8000007d);put(metrics_bytes,0x200c,0x800000b5);put(metrics_bytes,0x2010,0x80000067);
+    Xbe mx(metrics_bytes);auto mr=req;mr.scope.source=mx.hash();mr.ledger->source=mx.hash();mr.arena->review.scope=mr.scope;mr.device->symbols.source=mx.hash();
+    auto mp=payload("xbt_metrics_tick_publish");
+    mr.metrics=DiagnosticRequest{mx.hash(),{drive_site},0x11400,"metrics-wrapper","metrics-state","metrics-payload",DiagnosticMode::metrics,true,true,mp,sha256(mp),true};
+    auto ma=allocate_workspace(mx,combined_probe_components(mr),mock);Xbe ms(ma.image);
+    auto mv=install_combined_probes(ms,encode_workspace_receipt(ma.receipt),mr);
+    require(mv.locations.size()==4&&mv.locations[0].spec.kind==ProbeKind::metrics&&mv.locations[0].mailbox_words==55&&
+        mv.locations[0].mailbox_va==mv.locations[0].state_va+200&&mv.hook_count==5,"combined metrics location");
+    auto mrpath=t.path/"metrics.xbe";write(mrpath,metrics_bytes);auto mdir=t.path/"metrics";
+    auto me=export_combined_probes(mrpath,mdir,mr,mock);
+    require(verify_combined_probes(mdir,mr).candidate==me.candidate,"metrics reconstruction");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){

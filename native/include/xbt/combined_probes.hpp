@@ -29,6 +29,7 @@ struct CombinedProbeRequest {
     std::optional<ArenaHighwaterRequest> arena;
     std::optional<DeviceRecordRequest> device;
     std::optional<ProbeDriverRequest> driver;
+    std::optional<DiagnosticRequest> metrics;
 };
 struct ProbeLocation {
     ProbeSpec spec;
