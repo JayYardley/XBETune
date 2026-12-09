@@ -973,3 +973,40 @@ flush/close failure and no retry; synthetic XBE tests cover missing
 imports, reviewed mode and reconstructed workspace. Physical Xbox and
 xemu execution, actual I/O latency, INI loading and automatic report
 retrieval remain outstanding. No release.
+
+## Per-XBE INI-controlled offline collection (experimental)
+
+ProbeDriverRequest.ini_controlled selects xbt_probe_drive_ini and
+requires file_delivery, passive_io_reviewed, context_reviewed and
+enabled=false. The immutable internal config permission word is one
+in this mode, but the adapter never calls the driver unless a separate
+runtime INI gate publishes explicit opt-in. Uses existing XBTC loaded
+image path resolver and strict ASCII xbt_ini_u32 parser, with section
+runtime:<percent-encoded canonical relative XBE>:<original SHA256>:probe-logging
+and key diagnostic_logging=0 or 1. Same game-root xbetune.ini or
+explicit xbetune-N.ini naming as existing runtime config.
+No global fallback; nested XBE resolves the common root. Requires
+unique existing loader-resolved XeImageFileName (326), NtOpenFile
+(202), NtReadFile (219) in addition to file-delivery imports.
+No new imports or fixed kernel function addresses.
+
+Default is off on missing, invalid, ambiguous, oversized, incomplete
+or failed reads. One attempt at reviewed passive site; no retry,
+configuration reread or automatic hook discovery. Reuses 6100-byte
+report buffer before collection: 2049-byte path, 4051-byte scratch
+(maximum 4050-byte file with explicit EOF and at most 64 reads).
+Larger INIs are safely refused; a streaming parser is future work.
+Additional gate state is 16 bytes beyond file delivery, storing
+gate outcome, observed byte count and CRC32. CRC is not a runtime
+cryptographic identity and not yet exported in XBR2. Host contract
+requires caller's intended INI bytes; editing INI does not independently
+verify runtime consumption or authorize automatic refinement.
+The immutable descriptor is included in combined manifest v4; legacy
+modes unchanged. Wrapper saves FX context and passes resolved imports
+and descriptor, with explicit stack cleanup. Shared 32 KiB budget
+remains enforced. 27th payload packages all transitive sources.
+Host mock tests check nested path, explicit off/on, malformed duplicate
+and oversized config, read/open/close failures, IRQL and single read.
+Synthetic installer tests check descriptor and missing imports.
+Actual guest execution, read/write latency, per-title automatic
+selection, full GUI integration and report retrieval remain unverified.

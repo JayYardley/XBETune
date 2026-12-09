@@ -34,7 +34,8 @@ Payload driver_payload(const ProbeDriverRequest& d){
         nonzero(d.experiment)&&nonzero(d.run_id)&&d.payload_record.size()<=65536&&sha256(d.payload_record)==d.payload_hash,
         "Reviewed driver request required");
     require(!d.file_delivery||d.passive_io_reviewed,"File delivery requires independent passive I/O and FPU context review");
-    auto p=decode_payload(d.payload_record);require(p.entry_name==(d.file_delivery?"xbt_probe_drive_file":"xbt_probe_drive"),"Unexpected driver payload");return p;
+    require(!d.ini_controlled||(d.file_delivery&&!d.enabled),"INI mode requires file delivery and no baked opt-in");
+    auto p=decode_payload(d.payload_record);require(p.entry_name==(d.ini_controlled?"xbt_probe_drive_ini":d.file_delivery?"xbt_probe_drive_file":"xbt_probe_drive"),"Unexpected driver payload");return p;
 }
 void analyze_gate(const Analysis& a){
     require(!a.cancelled&&!a.budget_exhausted&&!a.ambiguous,"Combined analysis incomplete");
@@ -55,7 +56,7 @@ std::uint32_t rel32(std::uint32_t site,std::uint32_t target){
 }
 Bytes call(std::uint32_t site,std::uint32_t target){Bytes b{0xe8};word(b,rel32(site,target));return b;}
 std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe& original,const WorkspaceReceipt& r,
-        const ProbeDriverRequest& d,std::span<const ProbeLocation> locations,const Limits& limits,std::stop_token stop){
+        const ProbeDriverRequest& d,const MemoryScope& scope,std::span<const ProbeLocation> locations,const Limits& limits,std::stop_token stop){
     auto p=driver_payload(d);auto a=analyze(original,limits,stop);analyze_gate(a);
     auto ins=a.instruction(d.call_va);auto old=x.read(d.call_va,5);auto section=original.section(d.call_va);
     require(ins&&ins->size==5&&ins->flow==Flow::call&&ins->target==d.target&&old&&eq(*old,call(d.call_va,d.target))&&
@@ -71,14 +72,15 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
         auto v=u32(source,i);require(v<d.call_va||std::uint64_t(v)-d.call_va>=5,"Original literal aliases driver hook");
     }
     auto& payload=driver_component(r,x,"driver-payload",Role::code,p.code.size());
-    auto& config=driver_component(r,x,"driver-config",Role::code,512);
+    auto blob=d.ini_controlled?probe_logging_descriptor(scope,d.ini_name):Bytes{};
+    auto& config=driver_component(r,x,"driver-config",Role::code,512+blob.size());
     auto& wrapper=driver_component(r,x,"driver-wrapper",Role::code,128);
     auto& state=driver_component(r,x,"driver-state",Role::data,1024);
     auto& output=driver_component(r,x,"driver-output",Role::data,6100);
     auto relocated=relocate_payload(p,payload.va);
-    std::uint32_t delivery=0;std::array<std::uint32_t,5> slots{};
+    std::uint32_t delivery=0;std::array<std::uint32_t,5> slots{};std::array<std::uint32_t,3> ini_slots{};
     if(d.file_delivery){
-        delivery=driver_component(r,x,"driver-delivery",Role::data,16).va;
+        delivery=driver_component(r,x,"driver-delivery",Role::data,d.ini_controlled?32:16).va;
         constexpr std::array<std::uint32_t,5> ordinals{190,236,198,187,103};
         for(std::size_t i=0;i<ordinals.size();++i){
             for(auto imp:original.imports())if(imp.ordinal==ordinals[i]){
@@ -89,17 +91,33 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
             require(slots[i]!=0,"Missing original file delivery import");
         }
     }
-    Bytes cfg;for(auto v:{d.enabled?1u:0u,d.stride,d.ticks,static_cast<std::uint32_t>(locations.size())})word(cfg,v);
+    if(d.ini_controlled){
+        constexpr std::array<std::uint32_t,3> ordinals{326,202,219};
+        for(std::size_t i=0;i<ordinals.size();++i){
+            for(auto imp:original.imports())if(imp.ordinal==ordinals[i]){
+                auto sec=original.section(imp.slot);auto raw=original.read(imp.slot,4);
+                require(!ini_slots[i]&&sec&&sec->preloaded()&&raw&&u32(*raw,0)==(0x80000000u|imp.ordinal),"Ambiguous or invalid INI import");
+                ini_slots[i]=imp.slot;
+            }
+            require(ini_slots[i]!=0,"Missing original INI import");
+        }
+    }
+    Bytes cfg;for(auto v:{(d.enabled||d.ini_controlled)?1u:0u,d.stride,d.ticks,static_cast<std::uint32_t>(locations.size())})word(cfg,v);
     cfg.insert(cfg.end(),d.experiment.begin(),d.experiment.end());cfg.insert(cfg.end(),d.run_id.begin(),d.run_id.end());
     for(auto& loc:locations)for(auto v:{static_cast<std::uint32_t>(loc.spec.kind),loc.spec.site,loc.spec.capacity,loc.mailbox_words,loc.mailbox_va})word(cfg,v);
-    require(cfg.size()<=500,"Driver descriptor extent exceeds ABI");cfg.resize(500);
+    require(cfg.size()<=500,"Driver descriptor extent exceeds ABI");cfg.resize(512);if(d.ini_controlled)cfg.insert(cfg.end(),blob.begin(),blob.end());else cfg.resize(500);
     // Integer-only reviewed payload. Preserve registers, flags, direction
     // flag and original return/argument frame by tail-jumping original.
     Bytes body{0x9c,0x60,0xfc};
     if(delivery){
         // Full FX context around potentially FP-using kernel calls.
         // 512-byte aligned FXSAVE; 12-byte pad + 36 bytes of arguments.
-        body.insert(body.end(),{0x89,0xe5,0x83,0xe4,0xf0,0x81,0xec,0,2,0,0,0x0f,0xae,0x04,0x24,0x83,0xec,12});
+        body.insert(body.end(),{0x89,0xe5,0x83,0xe4,0xf0,0x81,0xec,0,2,0,0,0x0f,0xae,0x04,0x24,0x83,0xec,static_cast<std::uint8_t>(d.ini_controlled?8:12)});
+        if(d.ini_controlled){
+            body.push_back(0x68);word(body,static_cast<std::uint32_t>(blob.size()));
+            body.push_back(0x68);word(body,config.va+512);
+            for(auto i=ini_slots.rbegin();i!=ini_slots.rend();++i){body.insert(body.end(),{0xff,0x35});word(body,*i);}
+        }
         for(auto i=slots.rbegin();i!=slots.rend();++i){body.insert(body.end(),{0xff,0x35});word(body,*i);}
         body.push_back(0x68);word(body,delivery);
     }
@@ -107,7 +125,7 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     body.push_back(0x68);word(body,state.va);
     auto site=wrapper.va+static_cast<std::uint32_t>(body.size());auto cb=call(site,relocated.entry);
     body.insert(body.end(),cb.begin(),cb.end());
-    if(delivery)body.insert(body.end(),{0x83,0xc4,48,0x0f,0xae,0x0c,0x24,0x89,0xec});
+    if(delivery)body.insert(body.end(),{0x83,0xc4,static_cast<std::uint8_t>(d.ini_controlled?64:48),0x0f,0xae,0x0c,0x24,0x89,0xec});
     else body.insert(body.end(),{0x83,0xc4,12});
     body.insert(body.end(),{0x61,0x9d});
     require(body.size()+5<=128,"Driver wrapper exceeds reservation");
@@ -125,7 +143,7 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     return {std::move(tx),{wrapper.va,state.va,output.va,config.va,relocated.entry,delivery}};
 }
 Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,View receipt,View journal){
-    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?(req.driver->file_delivery?3:2):1)};
+    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?(req.driver->ini_controlled?4:req.driver->file_delivery?3:2):1)};
     for(auto& v:{r.original,r.transaction.source,r.transaction.candidate,req.scope.hardware_profile,req.scope.configuration,sha256(receipt),sha256(journal)})
         b.insert(b.end(),v.begin(),v.end());
     for(auto& v:{req.ledger?req.ledger->payload_hash:Sha256{},req.arena?req.arena->payload_hash:Sha256{},req.device?req.device->payload_hash:Sha256{}})
@@ -150,6 +168,7 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         for(auto& v:{d.payload_hash,d.experiment,d.run_id})b.insert(b.end(),v.begin(),v.end());
         for(auto v:{d.call_va,d.target,d.stride,d.ticks,d.enabled?1u:0u,l.wrapper_va,l.state_va,l.output_va,l.config_va,l.entry_va})word(b,v);
         if(d.file_delivery)word(b,l.delivery_va);
+        if(d.ini_controlled){auto hash=sha256(probe_logging_descriptor(req.scope,d.ini_name));b.insert(b.end(),hash.begin(),hash.end());}
     }
     return b;
 }
@@ -180,6 +199,37 @@ std::string probe_delivery_filename(const Sha256& run_id){
     auto name=hex(View(run_id).first(16));for(auto& ch:name)if(ch>='a'&&ch<='f')ch=static_cast<char>(ch-32);
     return "XBT-"+name+".XBR";
 }
+std::string probe_logging_section(const MemoryScope& scope){
+    constexpr std::string_view digits="0123456789ABCDEF";std::string section="runtime:";
+    require(!scope.relative_xbe.empty()&&scope.relative_xbe.size()<=1024&&nonzero(scope.source),"Invalid INI scope");
+    for(unsigned char ch:scope.relative_xbe){
+        require(ch>=32&&ch<=126&&ch!=':'&&ch!=92&&ch!='<'&&ch!='>'&&ch!='"'&&ch!='|'&&ch!='?'&&ch!='*'&&!(ch>='A'&&ch<='Z'),"Unsupported INI path");
+        if((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='/'||ch=='.'||ch=='_'||ch=='-'||ch=='~')section+=static_cast<char>(ch);
+        else{section+='%';section+=digits[ch>>4];section+=digits[ch&15];}
+    }
+    section+=":"+hex(scope.source)+":probe-logging";
+    require(section.size()<=2048,"INI section exceeds limit");return section;
+}
+Bytes probe_logging_descriptor(const MemoryScope& scope,std::string_view name){
+    bool valid=name=="xbetune.ini";
+    if(name.size()>=13&&name.size()<=16&&name.starts_with("xbetune-")&&name.ends_with(".ini")){
+        auto n=name.substr(8,name.size()-12);valid=n.front()>='1'&&n.front()<='9'&&std::all_of(n.begin(),n.end(),[](char ch){return ch>='0'&&ch<='9';});
+    }
+    require(valid,"Invalid probe INI name");
+    auto section=probe_logging_section(scope);std::string path=scope.relative_xbe,relative;
+    std::size_t start=0;while(start<path.size()){
+        auto end=path.find('/',start);if(end==std::string::npos)end=path.size();
+        auto part=std::string_view(path).substr(start,end-start);require(!part.empty()&&part!="."&&part!="..","Invalid probe INI relative path");start=end+1;
+    }
+    require(path.ends_with(".xbe"),"Expected XBE path");
+    for(auto& ch:path)if(ch=='/'){ch=92;relative+="..\\";}
+    relative+=name;require(relative.size()<=1024,"Relative INI path exceeds limit");
+    Bytes b{'X','B','T','C',1,0};for(auto n:{path.size(),relative.size(),section.size()}){
+        b.push_back(static_cast<std::uint8_t>(n));b.push_back(static_cast<std::uint8_t>(n>>8));
+    }
+    for(auto& s:{path,relative,section}){b.insert(b.end(),s.begin(),s.end());b.push_back(0);}
+    require(b.size()<=4096,"INI descriptor exceeds limit");return b;
+}
 std::vector<Component> combined_probe_components(const CombinedProbeRequest& req){
     scope_gate(req);std::vector<Component> parts;
     std::uint32_t code_used=0;
@@ -200,7 +250,7 @@ std::vector<Component> combined_probe_components(const CombinedProbeRequest& req
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
-    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,512},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});if(req.driver->file_delivery)add({{"driver-delivery",Role::data,16}});}
+    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,static_cast<std::uint32_t>(512+(req.driver->ini_controlled?probe_logging_descriptor(req.scope,req.driver->ini_name).size():0))},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});if(req.driver->file_delivery)add({{"driver-delivery",Role::data,req.driver->ini_controlled?32u:16u}});}
     auto plan=plan_workspace(parts,32768);
     for(auto& p:plan.components)if(p.part.role==Role::code&&p.part.name.ends_with("-payload"))
         require(p.offset%payload_alignment==0,"Combined payload alignment differs");
@@ -273,7 +323,7 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
             std::all_of(data->begin(),data->end(),[](auto v){return v==0;}),"Combined mailbox mapping differs");
     }
     if(req.driver){
-        auto [tx,location]=install_driver(x,original,r,*req.driver,out.locations,limits,stop);
+        auto [tx,location]=install_driver(x,original,r,*req.driver,req.scope,out.locations,limits,stop);
         out.driver=location;++out.hook_count;add(std::move(tx));
     }
     auto tx=detail::apply_transaction(x,x.hash(),rows,true,stop);Xbe y(tx.image);

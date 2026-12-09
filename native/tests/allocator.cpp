@@ -523,6 +523,19 @@ void combined_install(){
     Xbe fx(load(io_dir/"default.xbe"));auto delivery=fx.read(fe.driver->delivery_va,16);
     require(delivery&&std::all_of(delivery->begin(),delivery->end(),[](auto v){return v==0;}),"delivery state empty");
     require(probe_delivery_filename(file.driver->run_id).size()==40,"FATX filename");
+    auto ini=file;auto ir=payload("xbt_probe_drive_ini");
+    ini.driver->payload_record=ir;ini.driver->payload_hash=sha256(ir);ini.driver->ini_controlled=true;
+    rejects([&]{export_combined_probes(io_path,t.path/"missing-ini",ini,mock);});
+    auto ib=io;const std::array<std::uint32_t,3> ini_ord{326,202,219};
+    for(std::size_t i=0;i<ini_ord.size();++i)put(ib,0x201c+i*4,0x80000000u|ini_ord[i]);
+    Xbe ix2(ib);ini.scope.source=ix2.hash();ini.ledger->source=ix2.hash();ini.arena->review.scope=ini.scope;ini.device->symbols.source=ix2.hash();
+    auto ini_path=t.path/"ini.xbe";write(ini_path,ib);auto ini_dir=t.path/"ini-controlled";
+    auto ie=export_combined_probes(ini_path,ini_dir,ini,mock);
+    require(ie.driver&&verify_combined_probes(ini_dir,ini).driver==ie.driver,"INI package reconstruction");
+    Xbe iy(load(ini_dir/"default.xbe"));auto descriptor=probe_logging_descriptor(ini.scope,"xbetune.ini");
+    auto embedded=iy.read(ie.driver->config_va+512,descriptor.size());
+    require(embedded&&std::equal(embedded->begin(),embedded->end(),descriptor.begin()),"exact runtime INI descriptor");
+    auto mixed=ini;mixed.driver->enabled=true;rejects([&]{combined_probe_components(mixed);});
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){

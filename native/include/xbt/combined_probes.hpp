@@ -10,6 +10,8 @@ struct ProbeDriverRequest {
     std::uint32_t call_va{},target{},stride=4,ticks=128;
     bool context_reviewed=false,enabled=false;
     bool file_delivery=false,passive_io_reviewed=false;
+    bool ini_controlled=false;
+    std::string ini_name="xbetune.ini";
 };
 struct ProbeDriverLocation {
     std::uint32_t wrapper_va{},state_va{},output_va{},config_va{},entry_va{};
@@ -18,6 +20,8 @@ struct ProbeDriverLocation {
 };
 // Exact filename for a preassigned run; binary reports remain private.
 std::string probe_delivery_filename(const Sha256& run_id);
+std::string probe_logging_section(const MemoryScope&);
+Bytes probe_logging_descriptor(const MemoryScope&,std::string_view ini_name);
 struct CombinedProbeRequest {
     MemoryScope scope;
     std::optional<LifetimeRequest> ledger;
