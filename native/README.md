@@ -542,3 +542,21 @@ root pointers to avoid an isolated change leaving stale arena bounds.
 High-water instrumentation recognises this exact zero-offset cursor
 initialisation as classified; it still only records selected later
 cursor updates. Computed aliases and unobserved writers remain unknown.
+
+## Matched grouped arena capacity trials
+
+The native pool-pair engine now shares its reconstruction, exact byte
+differential, export, begin and live-capture paths with grouped arena
+experiments (export_arena_pair / verify_arena_pair / begin_arena_pair /
+capture_arena_pair). The existing single-writer package format remains
+unchanged; grouped trials use pair manifest version 2 and raw-arena.xbtj.
+Both capacity scalar instructions and only affected section digests may
+differ between baseline and trial. All diagnostic bytes and addresses
+must match. Both live capacity instructions are rechecked alongside the
+diagnostic code, and raw source lineage is returned separately from the
+normalised MemoryRun. The session must still be the exact pre-experiment
+checkpoint. These APIs require independently reviewed CapacityEvidence
+and ArenaDependencyReview; they do not turn observed high-water values
+into automatic permission to shrink an arena. Real guest execution,
+physical reclamation, automated deployment and GUI integration remain
+outstanding.

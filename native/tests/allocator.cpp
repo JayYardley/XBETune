@@ -82,6 +82,7 @@ struct Guest:MonitorTransport{
     std::size_t pos{};
     bool change_code=false,change_title=false,change_disk=false,torn=false;
     unsigned file_reads=0,path_reads=0,state_reads=0;
+    std::uint32_t changed_va=0x11001;
     explicit Guest(Bytes b,std::uint32_t va):candidate(std::move(b)),state(va){reply("201- connected\r\n");}
     void reply(std::string_view s){pending.assign(s.begin(),s.end());pos=0;}
     std::size_t read(std::span<std::uint8_t> b,Deadline,std::stop_token)override{
@@ -113,7 +114,7 @@ struct Guest:MonitorTransport{
         auto view=candidate.read(va,n);require(view.has_value(),"mock unmapped read");
         Bytes b(view->begin(),view->end());
         if(va==state&&n==4){++state_reads;b[0]=static_cast<std::uint8_t>(torn?state_reads:42);}
-        else if(change_code&&va==0x11001)b[0]^=1;
+        else if(change_code&&va==changed_va)b[0]^=1;
         reply("202- data\r\n"+hex(b)+"\r\n.\r\n");
     }
 };
@@ -314,8 +315,52 @@ void arena_install(){
     bad_runs=runs;bad_runs.pop_back();require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"missing phase run");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_arena_highwater(dir,req);});
 }
+
+void matched_arena(){
+    auto b=source();
+    const Bytes game{0x90,0x68,0,0,0,2,0xff,0x15,0,0x20,1,0,
+        0xa3,0,0x33,1,0,0x85,0xc0,0x74,0x37,
+        0xa3,4,0x33,1,0,0xb9,0,0,0,2,0x03,0xc1,0xa3,8,0x33,1,0,
+        0xa1,4,0x33,1,0,0x03,0xc1,0x3b,0x05,8,0x33,1,0,0x77,5,0xa3,4,0x33,1,0,
+        0x90,0xff,0x35,0,0x33,1,0,0xff,0x15,4,0x20,1,0,0xe8,0x30,0,0,0,0xc3};
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);b[0x107c]=0xc3;
+    put(b,0x2000,0x8000000e);put(b,0x2004,0x80000011);
+    put(b,0x2008,0x8000007d);put(b,0x200c,0x800000b5);put(b,0x2010,0x80000067);
+    Xbe x(b);auto deps=discover_arena_dependencies(x,analyze(x));
+    require(!deps.incomplete&&deps.groups.size()==1,"matched arena discovery");auto& g=deps.groups.front();
+    DiagnosticRequest req;req.original_source=x.hash();req.calls={0x11047};req.original_target=0x1107c;
+    req.wrapper_component="wrapper";req.state_component="metrics";req.payload_component="payload";
+    req.reviewed=req.fx_context_reviewed=true;req.mode=DiagnosticMode::metrics;
+    Bytes code{0xc3};Payload p{"xbt_native_metrics_tick",sha256(Bytes{'s'}),sha256(code),code,0,{}};
+    req.payload_record=encode_payload(p);req.expected_record_hash=sha256(req.payload_record);
+    Temp t;auto input=t.path/"original.xbe";write(input,b);auto base=t.path/"base",trial=t.path/"trial";
+    auto exported=export_diagnostic(input,base,req,mock);
+    constexpr std::uint32_t MiB=1024*1024;
+    MemoryScope scope{x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"game/default.xbe"};
+    CapacityEvidence e{scope,g.size_writer,32*MiB,24*MiB,2*MiB,true,true,true};
+    MemorySession session(e,exported.candidate,{MemoryPhase::menu,MemoryPhase::gameplay,MemoryPhase::transition});
+    auto before=session;ArenaDependencyReview review{{scope,g.root_call,g.pointer_slot,g.cursor_slot,g.limit_slot,g.capacity_bytes,true},true,true,true};
+    auto pair=export_arena_pair(base,trial,session,review,req);
+    require(pair.writer_va==g.size_writer&&pair.limit_writer_va==g.limit_size_writer&&pair.state_va==exported.state_va,"arena pair identities");
+    require(verify_arena_pair(base,trial,before,review,req).plan==pair.plan,"arena pair reconstruction");
+    require(begin_arena_pair(session,base,trial,review,req).trial==pair.trial&&!session.next_cut(),"pending matched arena");
+    auto raw=load(trial/"default.xbe");Xbe candidate(raw);
+    require(u32(*candidate.read(g.size_writer,5),1)==32*MiB-pair.cut_bytes&&
+        u32(*candidate.read(g.limit_size_writer,5),1)==32*MiB-pair.cut_bytes,"two installed capacity edits");
+    auto guest=std::make_unique<Guest>(raw,pair.state_va);Monitor monitor(std::move(guest));
+    auto captured=capture_arena_pair(monitor,true,base,trial,before,review,req,"E:\\Games\\Test\\default.xbe",
+        sha256(Bytes{'r'}),MemoryPhase::gameplay,false,false);
+    require(captured.raw_proof.source==pair.raw_trial&&captured.observation.capture.source==pair.original&&
+        captured.observation.candidate==pair.trial,"arena capture lineage");
+    auto bad=std::make_unique<Guest>(raw,pair.state_va);bad->change_code=true;bad->changed_va=g.limit_size_writer;Monitor damaged(std::move(bad));
+    rejects([&]{capture_arena_pair(damaged,true,base,trial,before,review,req,"E:\\Games\\Test\\default.xbe",
+        sha256(Bytes{'r'}),MemoryPhase::gameplay,false,false);});
+    fs::remove(trial/"complete.sha256");rejects([&]{verify_arena_pair(base,trial,before,review,req);});
+    require(load(input)==b,"arena source unchanged");
+}
 void run(){
     diagnostic();
+    matched_arena();
     arena_install();
     lifetime_install();
     matched_pool();
