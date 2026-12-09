@@ -815,3 +815,34 @@ or qualify real guest execution. Regression tests construct synthetic
 exports with fake RET payloads, confirm zeroed mailbox storage and
 exact reconstruction and refuse wrong payload modes. Full guest ABI
 execution remains a required qualification before retail use.
+
+## Runtime mailbox report controller (XBR2)
+
+A single-owner freestanding controller coordinates up to 21 mailbox
+recorders (one ledger, four arenas, sixteen devices). Default-disabled
+caller gate, explicit begin, one request/read operation per tick,
+bounded 1..4096 polling calls per cycle, optional early finish. The
+caller must schedule at a reviewed low-frequency safe boundary; ticks
+are not time and no INI parsing or automatic hook exists yet. A stalled
+or inactive producer yields an explicitly unavailable row, never zero
+RAM or a reused snapshot. Abandoned generation numbers remain tracked
+until drained and discarded before a new request is issued. No resets
+or reuse during a run. Caller must maintain exclusively owned output
+and controller state, prequalified disjoint mailbox extents and immutable
+descriptors. No direct reads of game memory, no waits or I/O.
+
+XBR2 retains the 88-byte XBR1 header (magic XBR2, version 2) and CRC32
+trailer. Each row has six LE32 words (kind/site/state bytes/capacity/
+published flag/generation), then one state-sized body. Unpublished flag
+requires zero generation and zero body. A publication requires nonzero
+generation. Max report = 6100 bytes (1525 words). The existing importer
+accepts both formats and explicitly distinguishes writer publication
+from double-sampling and unavailable values. It uses the existing
+state validators for internal consistency, not evidence of a second
+independent observation. No runtime identity, freshness, phase or
+automatic patch authority. Raw reports contain pointers, keep local.
+The new controller is built and linked as freestanding i386 with no
+undefined symbols; it is not yet an injectable payload, no combined
+workspace, metrics adapter, runtime scheduling, file delivery or
+physical console testing. Regression exercises partial completion,
+late publication, fresh next generation, early finish and corruption.

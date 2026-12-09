@@ -57,28 +57,49 @@ ProbeContract make_probe_contract(const Xbe& original,const Xbe& candidate,View 
     validate(c);return c;
 }
 ProbeReport decode_probe_report(View b,const ProbeContract& c){
-    validate(c);require(b.size()>=92&&b.size()<=16384&&eq(b.first(4),Bytes{'X','B','R','1'})&&
-        u32(b,4)==1&&u32(b,8)==b.size()&&u32(b,12)==c.probes.size()&&u32(b,16)&&!u32(b,20),"Invalid probe report header");
+    validate(c);require(b.size()>=92&&b.size()<=16384,"Invalid probe report extent");
+    const bool mailbox=eq(b.first(4),Bytes{'X','B','R','2'})&&u32(b,4)==2;
+    require((mailbox||(eq(b.first(4),Bytes{'X','B','R','1'})&&u32(b,4)==1))&&u32(b,8)==b.size()&&u32(b,12)==c.probes.size()&&u32(b,16)&&!u32(b,20),"Invalid probe report header");
     require(eq(b.subspan(24,32),c.experiment)&&eq(b.subspan(56,32),c.run_id),"Probe experiment or run differs");
     require(crc(b.first(b.size()-4))==u32(b,b.size()-4),"Probe report CRC differs");
-    ProbeReport r;r.intended=c;r.report_hash=sha256(b);r.sequence=u32(b,16);
+    ProbeReport r;r.intended=c;r.report_hash=sha256(b);r.sequence=u32(b,16);r.mailbox_report=mailbox;
     std::size_t at=88,body_end=b.size()-4;
     for(auto p:c.probes){
         auto n=state_bytes(p.kind);
-        require(at<=body_end&&body_end-at>=16+2*n&&u32(b,at)==static_cast<std::uint32_t>(p.kind)&&
+        require(at<=body_end&&body_end-at>=(mailbox?24+n:16+2*n)&&u32(b,at)==static_cast<std::uint32_t>(p.kind)&&
             u32(b,at+4)==p.site&&u32(b,at+8)==n&&u32(b,at+12)==p.capacity,"Probe row differs from expected layout");
-        at+=16;auto first=b.subspan(at,n),second=b.subspan(at+n,n);at+=2*n;
+        auto acquisition=ProbeAcquisition::double_sample;std::uint32_t generation=0;
+        if(mailbox){
+            require(p.kind!=ProbeKind::metrics,"Metrics mailbox unsupported");
+            auto present=u32(b,at+16);generation=u32(b,at+20);
+            require(present<=1&&bool(present)==bool(generation),"Invalid publication status");
+            acquisition=present?ProbeAcquisition::publication:ProbeAcquisition::unavailable;
+            at+=24;
+        }else at+=16;
+        auto first=b.subspan(at,n),second=mailbox?first:b.subspan(at+n,n);at+=mailbox?n:2*n;
+        if(acquisition==ProbeAcquisition::unavailable){
+            require(!nonzero(first),"Unavailable probe contains bytes");
+            ProbeValue value;
+            switch(p.kind){
+            case ProbeKind::metrics:throw Error("Metrics mailbox unsupported");
+            case ProbeKind::ledger:value=LedgerSnapshot{};break;
+            case ProbeKind::arena:value=ArenaPeak{};break;
+            case ProbeKind::device:value=DeviceSnapshot{};break;
+            }
+            r.observations.push_back({p,std::move(value),acquisition,0});continue;
+        }
         switch(p.kind){
         case ProbeKind::metrics:r.observations.push_back({p,coherent_metrics(first,second)});break;
         case ProbeKind::ledger:r.observations.push_back({p,decode_lifetime_ledger(first,second)});break;
         case ProbeKind::arena:r.observations.push_back({p,decode_arena_peak(first,second,p.capacity)});break;
         case ProbeKind::device:r.observations.push_back({p,decode_device_record(first,second)});break;
         }
+        r.observations.back().acquisition=acquisition;r.observations.back().generation=generation;
     }
     require(at==body_end,"Unexpected trailing probe data");return r;
 }
 std::string probe_report_json(const ProbeReport& r){
-    std::ostringstream o;o<<"{\"schema\":\"xbetune-native-probe-report-v1\",\"report_sha256\":\""<<hex(r.report_hash)
+    std::ostringstream o;o<<"{\"schema\":\"xbetune-native-probe-report-v1\",\"mailbox_report\":"<<(r.mailbox_report?"true":"false")<<",\"report_sha256\":\""<<hex(r.report_hash)
         <<"\",\"source_sha256\":\""<<hex(r.intended.scope.source)<<"\",\"intended_candidate_sha256\":\""<<hex(r.intended.candidate)
         <<"\",\"intended_configuration_sha256\":\""<<hex(r.intended.scope.configuration)<<"\",\"hardware_profile_sha256\":\""<<hex(r.intended.scope.hardware_profile)
         <<"\",\"experiment_sha256\":\""<<hex(r.intended.experiment)<<"\",\"run_id\":\""<<hex(r.intended.run_id)
@@ -87,7 +108,8 @@ std::string probe_report_json(const ProbeReport& r){
         <<",\"run_freshness_verified\":false,\"phase_verified\":false,\"atomic_global_snapshot\":false,\"patch_authorized\":false,\"observations\":[";
     bool comma=false;for(auto& row:r.observations){
         if(comma)o<<',';
-        comma=true;o<<"{\"kind\":"<<static_cast<std::uint32_t>(row.spec.kind)<<",\"site\":"<<row.spec.site<<",\"value\":";
+        comma=true;o<<"{\"kind\":"<<static_cast<std::uint32_t>(row.spec.kind)<<",\"site\":"<<row.spec.site<<",\"acquisition\":"<<json_string(row.acquisition==ProbeAcquisition::publication?"writer_publication":row.acquisition==ProbeAcquisition::unavailable?"not_published":"double_sample")<<",\"generation\":"<<row.generation<<",\"value\":";
+        if(row.acquisition==ProbeAcquisition::unavailable){o<<"null}";continue;}
         std::visit([&](const auto& v){
             using T=std::decay_t<decltype(v)>;
             if constexpr(std::is_same_v<T,std::optional<MetricsSnapshot>>)o<<metrics_json(v);

@@ -19,12 +19,16 @@ struct ProbeContract {
     std::vector<ProbeSpec> probes;
 };
 using ProbeValue=std::variant<std::optional<MetricsSnapshot>,LedgerSnapshot,ArenaPeak,DeviceSnapshot>;
-struct ProbeObservation {ProbeSpec spec;ProbeValue value;};
+enum class ProbeAcquisition { double_sample,unavailable,publication };
+struct ProbeObservation {ProbeSpec spec;ProbeValue value;
+    ProbeAcquisition acquisition=ProbeAcquisition::double_sample;std::uint32_t generation{};
+};
 struct ProbeReport {
     ProbeContract intended;
     Sha256 report_hash{};
     std::uint32_t sequence{};
     std::vector<ProbeObservation> observations;
+    bool mailbox_report=false;
 };
 ProbeReport decode_probe_report(View,const ProbeContract&);
 std::string probe_report_json(const ProbeReport&);
