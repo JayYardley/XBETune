@@ -136,6 +136,35 @@ ProbeReport archive_report(const ProbeSession& s,View raw,std::stop_token stop){
     check(stop);write_new(dir/"complete.sha256",sha256(m));return saved;
 }
 }
+ProbeFtpStage stage_probe_session_ftp(const fs::path& root,const ProbeFtpEndpoint& endpoint,std::string_view game_root,
+    const fs::path& package,const CombinedProbeRequest& req,const Xbe& original,View base,View hardware,
+    const Sha256& run,const Limits& limits,std::stop_token stop,const FtpConnect& connector){
+    auto s=verify_probe_session(root,package,req,original,base,hardware,run,limits,stop);
+    auto candidate=bounded(package/"default.xbe",32u*1024u*1024u);
+    require(sha256(candidate)==s.prepared.contract.candidate,"Staging candidate differs");
+    auto dir=s.directory/"staging";require(absent(dir),"Staging already attempted; preserve evidence");
+    auto result=ftp_stage_probe(endpoint,game_root,req.scope.relative_xbe,s.prepared.ini_name,run,
+        original.bytes(),candidate,s.prepared.ini,[&](View remote){
+            check(stop);require(fs::create_directory(dir),"Staging backup directory exists");
+            write_new(dir/"previous.xbe",remote);
+            Bytes m{'X','B','T','S','T','G',1,0};
+            append(m,sha256(bounded(s.directory/"run.xbts",manifest_cap)));
+            append(m,sha256(remote));append(m,s.prepared.contract.candidate);append(m,s.prepared.contract.scope.configuration);
+            string_field(m,endpoint.host);word(m,endpoint.port);string_field(m,std::string(game_root));
+            string_field(m,req.scope.relative_xbe);string_field(m,s.prepared.ini_name);
+            string_field(m,probe_delivery_filename(run).substr(0,36));
+            write_new(dir/"intent.xbtd",m);
+            check(stop);
+        },stop,connector);
+    auto m=bounded(dir/"intent.xbtd",manifest_cap);
+    require(sha256(bounded(dir/"previous.xbe",32u*1024u*1024u))==result.previous_xbe&&
+        result.candidate==s.prepared.contract.candidate&&result.configuration==s.prepared.contract.scope.configuration,"Stage evidence differs");
+    std::string receipt="{\"staged\":true,\"activated\":false,\"remote_directory\":"+json_string(result.remote_directory)+
+        ",\"previous_xbe\":\""+hex(result.previous_xbe)+"\",\"candidate\":\""+hex(result.candidate)+
+        "\",\"configuration\":\""+hex(result.configuration)+"\"}";
+    Bytes b(receipt.begin(),receipt.end());write_new(dir/"stage.json",b);
+    append(m,sha256(b));check(stop);write_new(dir/"staged.sha256",sha256(m));return result;
+}
 ProbeReport verify_collected_probe_session(const fs::path& root,const fs::path& package,const CombinedProbeRequest& req,
     const Xbe& original,View base,View hardware,const Sha256& run,const Limits& limits,std::stop_token stop){
     auto s=verify_probe_session(root,package,req,original,base,hardware,run,limits,stop);

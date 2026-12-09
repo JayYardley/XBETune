@@ -44,9 +44,10 @@ public:
     Reply command(std::string_view verb,std::string_view arg={}){
         live(end_,stop_);std::string s(verb);
         if(!arg.empty()||verb=="PASS"){s+=' ';s+=arg;}s+="\r\n";
-        io_.send(View(reinterpret_cast<const std::uint8_t*>(s.data()),s.size()),end_,stop_);
-        // Don't retain/log credential-bearing commands or server messages.
-        if(verb=="PASS"){volatile char* p=s.data();for(std::size_t i=0;i<s.size();++i)p[i]=0;}
+        auto wipe=[&]{if(verb=="PASS"){volatile char* p=s.data();for(std::size_t i=0;i<s.size();++i)p[i]=0;}};
+        try{io_.send(View(reinterpret_cast<const std::uint8_t*>(s.data()),s.size()),end_,stop_);}
+        catch(...){wipe();throw;}
+        wipe();
         return reply();
     }
 };
@@ -61,39 +62,111 @@ std::uint16_t passive_port(const Reply& r){
     }
     auto port=v[4]*256+v[5];require(port>=1024,"Unsafe FTP data port");return static_cast<std::uint16_t>(port);
 }
-}
-Bytes ftp_probe_report(const ProbeFtpEndpoint& e,const Sha256& run,std::stop_token stop,const FtpConnect& connect){
+constexpr std::size_t xbe_cap=32u*1024u*1024u,ini_cap=256u*1024u;
+void validate_endpoint(const ProbeFtpEndpoint& e){
     require(e.allow_plaintext&&local_ipv4(e.host)&&e.port&&credential(e.username,false)&&credential(e.password,true)&&
         e.timeout>=std::chrono::milliseconds(100)&&e.timeout<=std::chrono::seconds(60),"Explicit trusted-LAN FTP endpoint required");
-    auto filename=probe_delivery_filename(run);
-    auto end=std::chrono::steady_clock::now()+e.timeout;
-    auto dial=[&](std::uint16_t port){
-        live(end,stop);
-        auto channel=connect?connect(e.host,port,end,stop):connect_local_tcp(e.host,port,end,stop);
-        require(bool(channel),"FTP connection unavailable");return channel;
-    };
-    auto channel=dial(e.port);Control c(*channel,end,stop);
-    require(c.reply().code==220,"FTP greeting refused");
-    auto login=c.command("USER",e.username);
-    if(login.code==331)require(c.command("PASS",e.password).code==230,"FTP authentication failed");
-    else require(login.code==230,"FTP authentication failed");
-    require(c.command("TYPE","I").code==200,"FTP binary mode refused");
-    require(c.command("CWD","/E").code==250,"FTP E partition unavailable");
-    auto port=passive_port(c.command("PASV"));
-    // Ignore server-supplied IPv4 address, pin data connection to control
-    // endpoint. No active FTP or arbitrary destinations.
-    auto data=dial(port);
-    auto preliminary=c.command("RETR",filename);
-    require(preliminary.code==125||preliminary.code==150,"FTP report not available");
-    Bytes raw;raw.reserve(6100);std::array<std::uint8_t,512> buf{};
+}
+bool path_component(std::string_view p){
+    if(p.empty()||p.size()>42||p=="."||p==".."||p.front()==' '||p.back()==' '||p.back()=='.')return false;
+    for(unsigned char c:p)if(c<32||c>126||std::string_view("<>:\"/\\|?*+,;=[]").find(static_cast<char>(c))!=std::string_view::npos)return false;
+    return true;
+}
+void relative_path(std::string_view p){
+    require(!p.empty()&&p.size()<=512,"Invalid FTP relative path");
     for(;;){
-        live(end,stop);auto n=data->read(buf,end,stop);
-        require(n<=buf.size()&&n<=6100-raw.size(),"FTP report exceeds size cap");
-        if(!n)break;
-        raw.insert(raw.end(),buf.begin(),buf.begin()+static_cast<std::ptrdiff_t>(n));
+        auto slash=p.find('/');require(path_component(p.substr(0,slash)),"Unsafe FTP path component");
+        if(slash==std::string_view::npos)break;
+        p.remove_prefix(slash+1);
     }
-    data.reset();auto final=c.reply();require(final.code==226||final.code==250,"FTP transfer incomplete");
-    require(raw.size()>=92,"FTP report truncated");
-    live(end,stop);return raw;
+}
+std::string game_path(std::string_view p){
+    require(p.size()>3&&p.size()<=512&&p[0]=='/'&&(p[1]=='E'||p[1]=='F'||p[1]=='G')&&p[2]=='/',"Expected explicit Xbox HDD game folder");
+    relative_path(p.substr(3));return std::string(p);
+}
+class Transfer{
+    const ProbeFtpEndpoint& e_;const FtpConnect& connect_;std::stop_token stop_;
+    Deadline end_;std::unique_ptr<TcpChannel> channel_;Control c_;
+    std::unique_ptr<TcpChannel> dial(std::uint16_t port){
+        live(end_,stop_);
+        auto channel=connect_?connect_(e_.host,port,end_,stop_):connect_local_tcp(e_.host,port,end_,stop_);
+        require(bool(channel),"FTP connection unavailable");return channel;
+    }
+    std::unique_ptr<TcpChannel> passive(){return dial(passive_port(c_.command("PASV")));}
+    void finish(){auto final=c_.reply();require(final.code==226||final.code==250,"FTP transfer incomplete");live(end_,stop_);}
+public:
+    Transfer(const ProbeFtpEndpoint& e,const FtpConnect& connector,std::stop_token stop):
+        e_(e),connect_(connector),stop_(stop),end_(std::chrono::steady_clock::now()+e.timeout),
+        channel_(dial(e.port)),c_(*channel_,end_,stop_){
+        require(c_.reply().code==220,"FTP greeting refused");
+        auto login=c_.command("USER",e.username);
+        if(login.code==331)require(c_.command("PASS",e.password).code==230,"FTP authentication failed");
+        else require(login.code==230,"FTP authentication failed");
+        require(c_.command("TYPE","I").code==200,"FTP binary mode refused");
+    }
+    void cwd(std::string_view p){require(c_.command("CWD",p).code==250,"FTP directory unavailable");}
+    void library(){
+        auto r=c_.command("CWD","XBETune Library");
+        if(r.code==250)return;
+        require(r.code==550&&c_.command("MKD","XBETune Library").code==257,"FTP library unavailable");
+        cwd("XBETune Library");
+    }
+    void mkdir(std::string_view p){require(c_.command("MKD",p).code==257,"FTP fresh stage directory refused");}
+    Bytes download(std::string_view path,std::size_t cap){
+        auto data=passive();
+        auto preliminary=c_.command("RETR",path);
+        require(preliminary.code==125||preliminary.code==150,"FTP file unavailable");
+        Bytes raw;raw.reserve(std::min<std::size_t>(cap,65536));std::array<std::uint8_t,16384> buf{};
+        for(;;){
+            live(end_,stop_);auto n=data->read(buf,end_,stop_);
+            require(n<=buf.size()&&n<=cap-raw.size(),"FTP file exceeds size cap");
+            if(!n)break;
+            raw.insert(raw.end(),buf.begin(),buf.begin()+static_cast<std::ptrdiff_t>(n));
+        }
+        data.reset();finish();return raw;
+    }
+    void upload(std::string_view name,View bytes){
+        auto data=passive();
+        auto r=c_.command("STOR",name);
+        require(r.code==125||r.code==150,"FTP staging upload refused");
+        while(!bytes.empty()){
+            live(end_,stop_);auto n=std::min<std::size_t>(bytes.size(),16384);
+            data->send(bytes.first(n),end_,stop_);bytes=bytes.subspan(n);
+        }
+        data.reset();finish();
+    }
+};
+bool same(View a,View b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin());}
+}
+Bytes ftp_probe_report(const ProbeFtpEndpoint& e,const Sha256& run,std::stop_token stop,const FtpConnect& connect){
+    validate_endpoint(e);auto name=probe_delivery_filename(run);
+    Transfer t(e,connect,stop);t.cwd("/E");
+    auto raw=t.download(name,6100);require(raw.size()>=92,"FTP report truncated");return raw;
+}
+ProbeFtpStage ftp_stage_probe(const ProbeFtpEndpoint& endpoint,std::string_view root,
+        std::string_view relative_xbe,std::string_view ini_name,const Sha256& run,
+        View original,View candidate,View ini,const ProbeBackupSink& backup,
+        std::stop_token stop,const FtpConnect& connector){
+    validate_endpoint(endpoint);
+    auto game=game_path(root);relative_path(relative_xbe);
+    require(relative_xbe.ends_with(".xbe")&&path_component(ini_name)&&ini_name.ends_with(".ini"),"Invalid scoped deployment filenames");
+    require(!original.empty()&&original.size()<=xbe_cap&&!candidate.empty()&&candidate.size()<=xbe_cap&&
+        !ini.empty()&&ini.size()<=ini_cap&&bool(backup),"Invalid staged artifacts");
+    auto folder=probe_delivery_filename(run).substr(0,36);
+    Transfer t(endpoint,connector,stop);
+    t.cwd(game);
+    auto previous=t.download(relative_xbe,xbe_cap);
+    require(same(previous,original)||same(previous,candidate),"Remote executable differs from original and candidate");
+    auto previous_hash=sha256(previous);bool already=same(previous,candidate);
+    // No remote writes before the caller has durably retained the bytes.
+    backup(previous);
+    t.library();t.mkdir(folder);t.cwd(folder);
+    t.upload("candidate.xbe",candidate);
+    require(same(t.download("candidate.xbe",candidate.size()),candidate),"Staged XBE readback differs");
+    t.upload(ini_name,ini);
+    require(same(t.download(ini_name,ini.size()),ini),"Staged INI readback differs");
+    t.cwd(game);
+    require(same(t.download(relative_xbe,xbe_cap),previous),"Live executable changed during staging");
+    return {game+"/XBETune Library/"+folder,previous_hash,sha256(candidate),sha256(ini),already};
 }
 }

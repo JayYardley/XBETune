@@ -31,6 +31,12 @@ ProbeReport collect_probe_session_ftp(const std::filesystem::path& session_root,
     const ProbeFtpEndpoint&,const std::filesystem::path& package,
     const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,
     const Sha256& run,const Limits& limits={},std::stop_token stop={},const FtpConnect& connector={});
+// Stage a verified session without replacing the live game. Saves the
+// current remote executable and staging receipt in a new local directory.
+ProbeFtpStage stage_probe_session_ftp(const std::filesystem::path& session_root,
+    const ProbeFtpEndpoint&,std::string_view game_root,const std::filesystem::path& package,
+    const CombinedProbeRequest&,const Xbe& original,View base_ini,View hardware,
+    const Sha256& run,const Limits& limits={},std::stop_token stop={},const FtpConnect& connector={});
 ProbeReport verify_collected_probe_session(const std::filesystem::path& session_root,
     const std::filesystem::path& package,const CombinedProbeRequest&,
     const Xbe& original,View base_ini,View hardware,const Sha256& run,

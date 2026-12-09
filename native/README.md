@@ -1122,3 +1122,33 @@ failure, cancellation, injection and endpoint checks, plus full session
 archive via fake FTP. Real server compatibility, actual socket tests,
 FTP deployment, CLI/GUI wiring and hardware qualification outstanding.
 No added Xbox code or memory.
+
+## Verified FTP deployment staging (not activation)
+
+Native passive FTP now supports a separate explicit staging API.
+It accepts a private-LAN endpoint, exact E/F/G game directory,
+canonical relative XBE, and prepared session INI. The current remote
+XBE must match the independently supplied original or exact candidate.
+The session wrapper reconstructs the sealed local package, persists
+the remote bytes and intent manifest before any remote write, and
+uses the single XBETune Library directory with a fresh run-named child.
+Standard FTP MKD must refuse an existing child; the server and game
+directory must be trusted and exclusively used during staging.
+
+Uploads only candidate.xbe and the prepared INI to the new child,
+reads both back byte-for-byte, and rereads the live XBE unchanged.
+No live XBE/INI replacement, deletion, rename, execution or remote
+rollback. A failed transfer may leave a partial isolated stage; no
+automatic deletion or reuse. Local staging/previous.xbe, intent.xbtd,
+stage.json and staged.sha256 preserve the exact attempted artifacts
+and evidence of successful staging. Seals are local damage checks,
+not power-loss durability or runtime identity. No credentials saved.
+An interrupted staging attempt is retained for inspection.
+The entire FTP transaction uses the same absolute deadline (up to
+60 seconds), including download/upload, and bounded files (32 MiB
+XBE, 256 KiB INI), cancellation and pinned passive endpoint.
+The protocol tests exercise original/candidate identity, backup
+failure, directory collision, readback mismatch and changed live XBE.
+Actual Xbox FTP server behavior, activation with verified backup and
+rollback, INI-only deployment and GUI integration remain outstanding.
+No added guest memory or proprietary software.
