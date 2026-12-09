@@ -53,10 +53,9 @@ std::vector<LifetimeEvent> label_lifetime_calls(const RecorderSnapshot& r,std::s
         }
     }return events;
 }
-LifetimeWrapper build_lifetime_wrapper(const Xbe& x,std::uint32_t site,std::uint32_t wrapper,
-        std::uint32_t state,std::uint32_t entry,bool reviewed,const Limits& limits,std::stop_token stop){
-    require(reviewed&&!stop.stop_requested(),"Reviewed recorder ABI required");
-    auto a=analyze(x,limits,stop);auto d=discover_heaps(x,a,stop);
+namespace {
+LifetimeWrapper build_one(const Xbe& x,const Analysis& a,const HeapDiscovery& d,std::uint32_t site,std::uint32_t wrapper,
+        std::uint32_t state,std::uint32_t entry,std::stop_token stop){
     require(!d.cancelled&&!d.truncated&&!d.analysis_incomplete&&x.imports_resolved(),"Incomplete recorder discovery");
     std::optional<HeapLead> lead;
     for(auto* list:{&d.allocations,&d.releases})for(auto& l:*list)if(l.call_va==site){
@@ -98,5 +97,27 @@ LifetimeWrapper build_lifetime_wrapper(const Xbe& x,std::uint32_t site,std::uint
     require(b.size()<=128&&!stop.stop_requested(),"Recorder wrapper exceeds bound or cancelled");
     rel(r.redirect,site,wrapper);r.redirect.push_back(0x90);
     return r;
+}
+}
+LifetimeWrapper build_lifetime_wrapper(const Xbe& x,std::uint32_t site,std::uint32_t wrapper,
+        std::uint32_t state,std::uint32_t entry,bool reviewed,const Limits& limits,std::stop_token stop){
+    require(reviewed&&!stop.stop_requested(),"Reviewed recorder ABI required");
+    auto a=analyze(x,limits,stop);auto d=discover_heaps(x,a,stop);
+    return build_one(x,a,d,site,wrapper,state,entry,stop);
+}
+std::vector<LifetimeWrapper> build_lifetime_wrappers(const Xbe& x,std::uint32_t wrapper,
+        std::uint32_t state,std::uint32_t entry,bool reviewed,const Limits& limits,std::stop_token stop){
+    require(reviewed&&!stop.stop_requested(),"Reviewed recorder ABI required");
+    auto a=analyze(x,limits,stop);auto d=discover_heaps(x,a,stop);
+    require(!d.cancelled&&!d.truncated&&!d.analysis_incomplete&&!d.allocations.empty()&&!d.releases.empty()&&
+        d.allocations.size()+d.releases.size()<=24,"Unsupported recorder coverage or hook count");
+    std::set<std::uint32_t> sites;bool pa=false,pf=false,ca=false,cf=false;
+    for(auto& l:d.allocations){require(sites.insert(l.call_va).second,"Duplicate allocation site");if(l.ordinal==14||l.ordinal==15)pa=true;else ca=true;}
+    for(auto& l:d.releases){require(sites.insert(l.call_va).second,"Duplicate release site");if(l.ordinal==17)pf=true;else cf=true;}
+    require(pa==pf&&ca==cf,"Allocator family lacks matching discovered release or allocation");
+    require(std::uint64_t(wrapper)+sites.size()*128<=0x80000000ull,"Wrapper placement overflow");
+    std::vector<LifetimeWrapper> result;
+    for(auto site:sites){result.push_back(build_one(x,a,d,site,wrapper,state,entry,stop));wrapper+=128;}
+    return result;
 }
 }

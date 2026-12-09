@@ -403,3 +403,25 @@ provide long gameplay coverage until a bounded streaming or aggregate
 collector exists. Two stable snapshots are not proof of a fresh run,
 complete scope or phase boundary. Phase labels are caller supplied.
 Do not report physical savings or internal arena occupancy from this log.
+
+## Native allocation recorder installation and capture
+
+`lifetime-test original.xbe new-directory allocator.exe payload.xbtp sha256 --reviewed-abi`
+exports a standalone reviewed allocation diagnostic. The payload is the
+locally trusted xbt_lifetime_record XBTP record. It allocates the existing
+32 KiB qualified Xploder workspace, then installs all discovered direct
+allocation/free sites (maximum 24), refusing missing families, unsupported
+thunks and incomplete discovery. It preserves exact import identity,
+requires literal exclusion for hook/workspace ranges, verifies original
+instruction coverage and rolls back exactly. Computed aliases and actual
+guest ABI safety remain unproven. No runtime allocation parameters change.
+
+`capture-lifetime original.xbe directory local-ip console-path payload.xbtp sha256 --reviewed-abi`
+reconstructs the experiment from receipts and independently supplied
+trusted payload identity, then checks disk hash and changed live code
+at capture boundaries, decodes two stable 4 KiB snapshots and validates
+recorded sites. CLI emits aggregate status only, without pointer values.
+The library retains local records for future phase/lineage integration.
+No automatic deployment, full lifetime/phase collection or physical
+memory claim. The short recorder still overflows after 255 events and
+requires a future aggregate/streaming design. No hardware boot claim.

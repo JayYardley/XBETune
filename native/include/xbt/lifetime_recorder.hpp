@@ -28,4 +28,7 @@ struct LifetimeWrapper {
 LifetimeWrapper build_lifetime_wrapper(const Xbe&,std::uint32_t call_va,
     std::uint32_t wrapper_va,std::uint32_t state_va,std::uint32_t recorder_entry,
     bool abi_reviewed,const Limits& limits={},std::stop_token stop={});
+// Build all discovered sites using one original analysis; 24 maximum.
+std::vector<LifetimeWrapper> build_lifetime_wrappers(const Xbe&,std::uint32_t wrapper_base,
+    std::uint32_t state_va,std::uint32_t recorder_entry,bool abi_reviewed,const Limits& limits={},std::stop_token stop={});
 }

@@ -3,6 +3,7 @@
 #include "xbt/diagnostic.hpp"
 #include "xbt/presentation.hpp"
 #include "xbt/monitor.hpp"
+#include "xbt/lifetime_install.hpp"
 #include "xbt/pool_pair.hpp"
 #include <charconv>
 #include "fixture.hpp"
@@ -237,8 +238,32 @@ void matched_pool(){
     fs::remove(trial/"complete.sha256");rejects([&]{verify_pool_pair(base,trial,before,review,req);});
     require(load(input)==b,"matched source unchanged");
 }
+void lifetime_install(){
+    auto b=source();
+    const Bytes game{0x90,0xff,0x15,0,0x20,1,0,0xff,0x15,4,0x20,1,0,0xc3};
+    std::copy(game.begin(),game.end(),b.begin()+0x1000);put(b,0x2000,0x8000000e);put(b,0x2004,0x80000011);
+    Xbe x(b);Bytes code{0xc3};Payload p{"xbt_lifetime_record",sha256(Bytes{'s'}),sha256(code),code,0,{}};
+    LifetimeRequest req{x.hash(),{},encode_payload(p),true};req.payload_hash=sha256(req.payload_record);
+    Temp t;auto input=t.path/"source.xbe";write(input,b);auto out=t.path/"lifetime";
+    auto result=export_lifetime_recorder(input,out,req,mock);
+    require(result.source==x.hash()&&result.hook_count==2&&result.candidate!=x.hash(),"lifetime export");
+    require(verify_lifetime_recorder(out,req).candidate==result.candidate,"lifetime reconstruction");
+    require(load(input)==b,"lifetime original untouched");
+    auto wrong=req;wrong.payload_hash[0]^=1;rejects([&]{verify_lifetime_recorder(out,wrong);});
+    rejects([&]{export_lifetime_recorder(input,out,req,mock);});
+    auto candidate=load(out/"default.xbe");
+    auto guest=std::make_unique<Guest>(candidate,result.state_va);Monitor monitor(std::move(guest));
+    auto proof=capture_lifetime_recorder(monitor,out,req,"E:\\Games\\Test\\default.xbe");
+    require(proof.snapshot.usable&&proof.snapshot.calls.empty()&&proof.identity.candidate==result.candidate,"empty lifetime capture");
+    auto changed=std::make_unique<Guest>(candidate,result.state_va);changed->change_code=true;Monitor bad(std::move(changed));
+    rejects([&]{capture_lifetime_recorder(bad,out,req,"E:\\Games\\Test\\default.xbe");});
+    fs::remove(out/"complete.sha256");rejects([&]{verify_lifetime_recorder(out,req);});
+    auto missing=b;put(missing,0x2004,0x8000007d);Xbe incomplete(missing);wrong=req;wrong.source=incomplete.hash();
+    write(t.path/"missing.xbe",missing);rejects([&]{export_lifetime_recorder(t.path/"missing.xbe",t.path/"blocked",wrong,mock);});
+}
 void run(){
     diagnostic();
+    lifetime_install();
     matched_pool();
     const std::vector<Component> parts{{"code",Role::code,4097},{"overlay",Role::code,2048},{"state",Role::data,7000}};
     Xbe x(source());auto result=allocate_workspace(x,parts,mock);Xbe y(result.image);
