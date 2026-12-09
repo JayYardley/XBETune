@@ -583,3 +583,25 @@ explicit unknown-byte allocations. Frontbuffer, tiling/compression,
 allocator overhead and texture/driver memory are not inferred.
 Known bytes are scenario arithmetic, not measured free pages.
 No patch, automatic resolution change or hardware fit claim.
+
+## Native device presentation requests
+
+`device-requests original.xbe xbsym.exe` discovers conventional named
+CreateDevice and Reset calls, including explicitly named stack argument
+variants from the existing d3d_sigs.json. It follows exact local PUSH
+arguments and optional LEA of an absolute, EBP or ESP address, then
+contiguous C7 immediate stores into the Xbox 52-byte presentation
+prefix. ESP-relative offsets are normalized for already-pushed
+arguments. Alternate entry points, duplicate writers, unknown
+arguments and conflicting/LTCG symbols block recovery. Missing fields
+remain unknown; neither disk defaults nor arbitrary earlier writes
+are assumed. Named ABI and local field attribution remain static leads,
+not complete callee semantics or effective GPU state.
+
+The report calculates conditional backbuffer/depth bytes using the
+native graphics model, and enumerates individual arithmetic scenarios
+for reduced buffer count, disabled multisampling, 16-bit color/depth
+and a 720p request. Alpha/stencil loss, copy/resolve dependencies,
+dithering and absent HD compositing paths are explicit research
+blockers. No automatic patch or device creation/physical RAM claim.
+No inference of existing HD raster, frontbuffer or tiled layout.
