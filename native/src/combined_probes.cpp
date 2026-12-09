@@ -27,7 +27,7 @@ void scope_gate(const CombinedProbeRequest& r){
         for(unsigned char c:part)require(c>=32&&c!=127&&c!=':'&&c!=92&&!(c>='A'&&c<='Z'),"Noncanonical combined path");
         start=end+1;
     }
-    require(r.ledger||r.arena||r.device||r.metrics,"No combined recorders selected");
+    require(r.ledger||r.arena||r.device||r.metrics||r.surface,"No combined recorders selected");
     if(r.metrics)require(r.metrics->original_source==s.source&&r.metrics->mode==DiagnosticMode::metrics&&
         r.metrics->mailbox&&r.metrics->reviewed&&r.metrics->fx_context_reviewed&&
         r.metrics->wrapper_component=="metrics-wrapper"&&r.metrics->state_component=="metrics-state"&&
@@ -35,6 +35,7 @@ void scope_gate(const CombinedProbeRequest& r){
     if(r.ledger)require(r.ledger->source==s.source&&r.ledger->ledger&&r.ledger->mailbox,"Combined ledger mode or source differs");
     if(r.arena)require(r.arena->review.scope==s&&r.arena->mailbox,"Combined arena scope or mode differs");
     if(r.device)require(r.device->symbols.source==s.source&&r.device->mailbox,"Combined device mode or source differs");
+    if(r.surface)require(r.surface->symbols.source==s.source,"Combined surface source differs");
 }
 Payload driver_payload(const ProbeDriverRequest& d){
     require(d.context_reviewed&&d.call_va&&d.target&&d.stride&&d.stride<=120&&d.ticks&&d.ticks<=4096&&d.delay_calls<=60000&&
@@ -178,6 +179,7 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         if(d.file_delivery)word(b,l.delivery_va);
         if(d.ini_controlled){auto hash=sha256(probe_logging_descriptor(req.scope,d.ini_name));b.insert(b.end(),hash.begin(),hash.end());}
     }
+    if(req.surface){b.insert(b.end(),{'S','U','R',1});auto id=surface_request_identity(*req.surface);b.insert(b.end(),id.begin(),id.end());}
     if(req.device&&req.device->retained)b.insert(b.end(),{'R','E','T',1});
     if(req.driver&&req.driver->delay_calls){b.insert(b.end(),{'D','L','Y',1});word(b,req.driver->delay_calls);}
     if(req.metrics){
@@ -271,6 +273,7 @@ std::vector<Component> combined_probe_components(const CombinedProbeRequest& req
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
+    if(req.surface)add(surface_record_components(*req.surface));
     if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,static_cast<std::uint32_t>(512+(req.driver->ini_controlled?probe_logging_descriptor(req.scope,req.driver->ini_name).size():0))},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});if(req.driver->file_delivery)add({{"driver-delivery",Role::data,req.driver->reusable_run?532u:req.driver->ini_controlled?32u:16u}});}
     auto plan=plan_workspace(parts,32768);
     for(auto& p:plan.components)if(p.part.role==Role::code&&p.part.name.ends_with("-payload"))
@@ -340,6 +343,11 @@ CombinedProbeInstall install_combined_probes(const Xbe& x,View receipt,const Com
     if(req.device){
         auto v=install_device_recorder(x,receipt,*req.device,limits,stop);
         for(auto& h:v.hooks)out.locations.push_back({{ProbeKind::device,h.call_va,0},h.state_va,h.mailbox_va,25,req.device->retained});
+        out.hook_count+=v.hooks.size();add(std::move(v.transaction));
+    }
+    if(req.surface){
+        auto v=install_surface_recorder(x,receipt,*req.surface,limits,stop);
+        out.locations.push_back({{ProbeKind::surface,0,0},v.state_va,v.mailbox_va,261});
         out.hook_count+=v.hooks.size();add(std::move(v.transaction));
     }
     require(!out.locations.empty()&&out.locations.size()<=19,"Invalid combined location count");
@@ -514,6 +522,7 @@ PairPreparation build_matched_pair(const CombinedProbeRequest& request,const Com
     trial_req.metrics->original_source=modified.hash();
     if(trial_req.ledger)trial_req.ledger->source=modified.hash();
     if(trial_req.device)trial_req.device->symbols.source=modified.hash();
+    if(trial_req.surface)trial_req.surface->symbols.source=modified.hash();
     if(trial_req.arena){
         auto& a=trial_req.arena->review;a.scope=trial_req.scope;
         if(arena_capacity&&a.root_call==arena_capacity->first)a.capacity_bytes=arena_capacity->second;

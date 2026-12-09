@@ -1,6 +1,7 @@
 #pragma once
 #include "xbt/lifetime_install.hpp"
 #include "xbt/probe_report.hpp"
+#include "xbt/surface_install.hpp"
 namespace xbt {
 // All requests must identify the same unmodified executable. A single
 // arena is supported initially. No legacy modes or silent partial install.
@@ -31,6 +32,7 @@ struct CombinedProbeRequest {
     std::optional<DeviceRecordRequest> device;
     std::optional<ProbeDriverRequest> driver;
     std::optional<DiagnosticRequest> metrics;
+    std::optional<SurfaceRecordRequest> surface;
 };
 struct ProbeLocation {
     ProbeSpec spec;

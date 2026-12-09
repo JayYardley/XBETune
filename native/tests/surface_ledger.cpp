@@ -41,6 +41,8 @@ void suite(){
     check(snapshot.usable&&snapshot.failures==1&&snapshot.live_count==2&&report.observations[0].generation==1,"surface XBR2");
     auto json=probe_report_json(report);check(json.find("known_peak_nominal_bytes")!=std::string::npos&&json.find("2097152")==std::string::npos,"private pointers omitted");
     event(5,0x11005);check(!decode().usable&&decode().faults==4,"boundary invalidates");
+    state.fill(0);mailbox.fill(0);event(6,1);check(!state[1],"initial device before activity");
+    event(1,1,0,1024);event(2,1,0x200000);event(6,1);check(state[1]==4,"later creation invalidates");
     state.fill(0);mailbox.fill(0);event(3,1,0x200000);check(!decode().usable&&decode().faults==8,"unknown release");
     state.fill(0);mailbox.fill(0);event(1,1,0,1024);event(1,2,0,1024);check(decode().faults==2,"overlapping operation");
     state.fill(0);mailbox.fill(0);event(1,1,0,1024);event(2,1,1);event(1,1,0,1024);event(2,1,1);check(decode().faults==8,"duplicate live identity");

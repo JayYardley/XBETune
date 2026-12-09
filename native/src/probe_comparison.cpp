@@ -112,7 +112,7 @@ ProbeCapacityComparison compare_capacity_probe_sessions(const std::filesystem::p
     require(bm.expected_record_hash==tm.expected_record_hash&&bm.calls==tm.calls&&bm.original_target==tm.original_target&&
         bd.reusable_run&&td.reusable_run&&bd.payload_hash==td.payload_hash&&bd.call_va==td.call_va&&bd.target==td.target&&
         bd.stride==td.stride&&bd.ticks==td.ticks&&bd.delay_calls==td.delay_calls&&bd.ini_name==td.ini_name,"Measurement policy differs");
-    require(bool(baseline.ledger)==bool(trial.ledger)&&bool(baseline.arena)==bool(trial.arena)&&bool(baseline.device)==bool(trial.device),"Recorder families differ");
+    require(bool(baseline.ledger)==bool(trial.ledger)&&bool(baseline.arena)==bool(trial.arena)&&bool(baseline.device)==bool(trial.device)&&bool(baseline.surface)==bool(trial.surface),"Recorder families differ");
     if(baseline.ledger)require(baseline.ledger->payload_hash==trial.ledger->payload_hash,"Ledger payload differs");
     if(baseline.arena){
         auto& a=baseline.arena->review;auto& b=trial.arena->review;
@@ -129,6 +129,10 @@ ProbeCapacityComparison compare_capacity_probe_sessions(const std::filesystem::p
             auto& x=a.symbols.symbols[i];auto& y=b.symbols.symbols[i];
             require(x.va==y.va&&x.build==y.build&&x.library==y.library&&x.name==y.name,"Device symbol differs");
         }
+    }
+    if(baseline.surface){
+        auto a=*baseline.surface;a.symbols.source=trial.scope.source;
+        require(surface_request_identity(a)==surface_request_identity(*trial.surface),"Surface measurement policy differs");
     }
     auto paired=verify_capacity_probe_pair(baseline_package,trial_package,baseline,before,review,limits,stop);
     auto b=verify_combined_probes(baseline_package,baseline,limits,stop),t=verify_combined_probes(trial_package,trial,limits,stop);

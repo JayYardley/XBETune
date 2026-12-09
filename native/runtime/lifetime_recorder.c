@@ -286,7 +286,10 @@ void xbt_surface_ledger_publish(word *s,word event,word site,word object,word by
         if(site||object||bytes||result)fault(s+1,2);
         goto publish;
     }
-    if(event==5){fault(s+1,4);goto publish;}
+    if(event==5||event==6){
+        if(event==5||s[2]||s[3]||s[11])fault(s+1,4);
+        goto publish;
+    }
     if(!site||event>4){fault(s+1,2);goto publish;}
     if(event==1||event==3){
         if(s[3]||result||(event==1?(object||bytes>128u*1024u*1024u):(!object||bytes))){

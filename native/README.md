@@ -1493,3 +1493,52 @@ entry/return, known/unknown bytes, nonfinal/final release, pointer
 reuse, failure, boundary invalidation, bad totals, duplicate identity,
 overlap, saturation and actual XBR2 collection through a simulated
 passive tick. No additional memory for existing patches.
+
+## Reviewed native surface recorder installation (experimental)
+
+discover_surface_hooks reconstructs a conservative inventory of
+conventional CreateImageSurface and Release calls linked by unique
+writable output slots, plus named device creation/reset/release
+boundaries and one independently selected periodic direct call.
+Unknown references to a selected output slot, ambiguous ownership,
+unmatched named release, unsupported/aliased lifecycle calls, and
+incomplete discovery refuse the experiment. These are static leads;
+explicit ABI, integer context, ownership, output-read, lifecycle and
+tick reviews remain mandatory. No inference of absence of inlined
+or unrecognized paths.
+
+The installer allocates one shared surface state/mailbox, a relocated
+trusted payload, and 192 bytes per wrapper (at most 32 hooks). Entry
+and return wrappers preserve integer registers/flags and duplicate
+the exact original stdcall arguments. A reviewed CreateImageSurface
+success reads only the mapped global output slot; failure does not
+read it. No object dereference or reference modification. Release
+passes original object argument and returned refcount. Periodic tick
+and lifecycle wrappers tail-jump to original targets. Device
+creation entry before any ledger activity is permitted (event 6);
+a later creation, reset or device release invalidates the ledger.
+This intentionally narrow policy does not model a new device generation.
+
+Combined package support adds optional SurfaceRecordRequest, a
+domain-separated review identity extension, kind-5 publication
+location and fixed 261-word mailbox descriptor. Reuses the single
+qualified 32 KiB workspace, 6100-byte report cap, package rebuilding,
+journal rollback and existing INI/file-delivery flow. Same-site hook
+conflicts (notably device recorder versus surface lifecycle guards)
+refuse installation; no stacked wrapper or silent omission. Use a
+separate surface experiment if device recording conflicts. Matched
+capacity/display workspace rebuild rebinds the source and refuses
+changed surface site inventory; capacity comparison checks exact
+review identity. Real device lifecycle ABI, resource ownership and
+output-slot safety are assertions requiring independent evidence.
+Raw reports remain private and contain object values; aggregate JSON
+does not expose them. Instrumentation runs even if report logging
+is disabled. No runtime memory cost for non-selected surface mode.
+
+Regression constructs a synthetic conventional create/release,
+initialization/reset and tick sequence, verifies generated wrappers,
+combined descriptor, package reconstruction, exact rollback and
+conflict/refusal paths. Uses a RET fixture payload, not real Xbox
+execution or proof of actual ABI. Full runtime payload placement,
+guest wrapper execution, shared device/surface boundary dispatch,
+continuous coverage and automatic review remain outstanding.

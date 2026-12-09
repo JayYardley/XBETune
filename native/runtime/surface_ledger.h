@@ -12,7 +12,8 @@ extern "C" {
  * 1 = create entry (bytes = known nominal, or zero unknown);
  * 2 = create return (object only on success, result = HRESULT);
  * 3 = release entry (object); 4 = release return (same object,
- * result = refcount); 5 = invalidating device/ownership boundary.
+ * result = refcount); 5 = invalidating device/ownership boundary;
+ * 6 = device creation entry: only allowed before ledger activity.
  * A single in-flight operation across selected hooks, no spin.
  * All unused arguments must be zero. No reset while live. */
 void xbt_surface_ledger_publish(unsigned int *state,unsigned int event,unsigned int site,
