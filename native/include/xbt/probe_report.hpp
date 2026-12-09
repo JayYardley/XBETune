@@ -28,7 +28,8 @@ struct ProbeReport {
 };
 ProbeReport decode_probe_report(View,const ProbeContract&);
 std::string probe_report_json(const ProbeReport&);
-// Import refuses wrong local artifacts; no claims of guest consumption.
+// Derive local artifact hashes; the wire only binds experiment/run IDs.
+// Caller must retain the original independently selected contract.
 ProbeContract make_probe_contract(const Xbe& original,const Xbe& candidate,View ini,View hardware,
     std::string relative_xbe,const Sha256& experiment,const Sha256& run,std::span<const ProbeSpec>);
 }

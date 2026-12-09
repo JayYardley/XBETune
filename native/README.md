@@ -731,13 +731,13 @@ The XBR1 bounded offline container is separate from XBC1 v1 transport,
 which remains unchanged. It carries two caller-supplied stable copies
 of each selected recorder: metrics (200 bytes), allocation ledger
 (4096), up to four arenas (32 each), and up to sixteen device calls
-(80 each). At maximum coverage the report is 11836 bytes. Header:
+(80 each). At maximum coverage the report is 11852 bytes. Header:
 magic, LE32 version=1, total size, row count, nonzero sequence, reserved
 zero, 32-byte experiment ID and 32-byte run ID. Each canonical row
 contains LE32 kind, site, extent, capacity (arena only), then both
 copies. CRC32/ISO-HDLC trailer detects accidental damage, not forgery.
 Experiment ID is a preassigned plan identity, not the executable's
-self-hash. Host contract retains intended local source/candidate/INI/
+self-hash. Host contract labels intended local source/candidate/INI/
 hardware/path scope; XBR1 does not verify those artifacts ran or were
 consumed. Never use this report to authorize capacity reduction.
 
