@@ -445,3 +445,26 @@ the returned report. Monotonic progress checking is available but cannot
 prove run freshness or exclude reboot. Guest concurrency ordering and
 coverage limitations remain; no physical free-page or internal arena
 occupancy claim. No automatic phase tracking or capacity edit.
+
+## Internal arena research
+
+`XBETune-Suite-native arenas original.xbe` reports source-bound
+root-pointer anchors (exact EAX return stored to a writable global,
+and matching direct global PUSH before a free), family ambiguity,
+other decoded references, and exact unsigned cursor-update patterns
+(MOV EAX,[cursor]; ADD EAX,r32; CMP EAX,[limit]; JA failure;
+MOV [cursor],EAX). The root and cursor are independent research leads:
+no automatic association, closure of writers, wrap-safety or semantic
+ownership is assumed. This conservative first pass excludes alternate
+entries and unsupported patterns, and never edits the executable.
+
+The host sample reducer requires an explicitly reviewed association,
+matching nominal root capacity, source identity and stable pointer-valued
+base/cursor/limit observations. It requires two locally identified
+runs per core phase, with repeated samples in each, and rejects
+out-of-range spans or changed base within a run. The returned peak is
+only a lower bound on occupancy between samples. It is not a safe cut,
+does not construct CapacityEvidence, and cannot authorize a resize.
+Run identities and sample stability are caller reports. Native runtime
+sampling and event-based persistent high-water instrumentation remain
+outstanding. No physical memory or hardware qualification claim.
