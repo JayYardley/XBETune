@@ -934,3 +934,42 @@ inactive producer, invalid settings; synthetic combined package tests
 cover descriptors, reconstruction, overlapping hooks and default off.
 No hardware execution, timing proof, real INI loader, delivery,
 heartbeat, or release claim. Output remains private runtime memory.
+
+## Create-new retail offline report delivery (experimental)
+
+ProbeDriverRequest.file_delivery selects the trusted
+xbt_probe_drive_file payload and requires separate passive_io_reviewed
+approval for the original hook's passive level, synchronous I/O safety,
+FXSAVE/FXRSTOR context and stack budget. Do not auto-select a present
+loop or assume IRQL alone proves I/O safety. The original XBE must have
+unique preloaded existing imports 190 NtCreateFile, 236 NtWriteFile,
+198 NtFlushBuffersFile, 187 NtClose and 103 KeGetCurrentIrql (same public
+XboxDev/OpenXDK ordinal mapping as the existing offline tracer). No
+new imports, hardcoded kernel function VAs, SDK or proprietary monitor.
+The wrapper passes loader-resolved values and preserves FX plus integer
+context. Existing no-delivery driver mode and manifest v2 unchanged;
+file delivery uses manifest v3 and 16 extra writable state bytes.
+
+The one-shot driver publishes an immutable XBR2 report. At a reviewed
+passive call the writer checks the header, extent, CRC and experiment/run
+IDs, creates a dedicated native Partition1 (E:) root file using
+FILE_CREATE (fail if exists), writes exactly the complete report at
+offset zero, flushes and closes. Filename XBT-<first 16 run ID bytes in
+uppercase hex>.XBR (40 characters). No arbitrary path, overwrite,
+append, automatic retry or delete. A short write or I/O failure can
+leave an incomplete file; importer rejects invalid length/CRC. Successful
+flush/close is not a power-loss guarantee. A name collision requires a
+new run ID, never deletion of an existing file by the payload. No
+synchronous I/O duration bound; only one attempt, maximum 6100 bytes.
+The diagnostic file contains private pointers and must stay local.
+Host-side import uses the existing verified combined report contract.
+
+Enabled remains an explicit build-time experimental flag, not INI
+consumption. Default off; no file operation if disabled. Payload
+build links all transitive helpers and records source hash, verifies
+three bases, now 26 entries. Mock kernel tests exercise nonpassive
+deferral, create-new semantics, exact report import, short write,
+flush/close failure and no retry; synthetic XBE tests cover missing
+imports, reviewed mode and reconstructed workspace. Physical Xbox and
+xemu execution, actual I/O latency, INI loading and automatic report
+retrieval remain outstanding. No release.

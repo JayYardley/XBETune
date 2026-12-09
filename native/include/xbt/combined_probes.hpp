@@ -9,11 +9,15 @@ struct ProbeDriverRequest {
     Bytes payload_record;
     std::uint32_t call_va{},target{},stride=4,ticks=128;
     bool context_reviewed=false,enabled=false;
+    bool file_delivery=false,passive_io_reviewed=false;
 };
 struct ProbeDriverLocation {
     std::uint32_t wrapper_va{},state_va{},output_va{},config_va{},entry_va{};
+    std::uint32_t delivery_va{};
     bool operator==(const ProbeDriverLocation&)const=default;
 };
+// Exact filename for a preassigned run; binary reports remain private.
+std::string probe_delivery_filename(const Sha256& run_id);
 struct CombinedProbeRequest {
     MemoryScope scope;
     std::optional<LifetimeRequest> ledger;

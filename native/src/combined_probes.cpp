@@ -33,7 +33,8 @@ Payload driver_payload(const ProbeDriverRequest& d){
     require(d.context_reviewed&&d.call_va&&d.target&&d.stride&&d.stride<=120&&d.ticks&&d.ticks<=4096&&
         nonzero(d.experiment)&&nonzero(d.run_id)&&d.payload_record.size()<=65536&&sha256(d.payload_record)==d.payload_hash,
         "Reviewed driver request required");
-    auto p=decode_payload(d.payload_record);require(p.entry_name=="xbt_probe_drive","Unexpected driver payload");return p;
+    require(!d.file_delivery||d.passive_io_reviewed,"File delivery requires independent passive I/O and FPU context review");
+    auto p=decode_payload(d.payload_record);require(p.entry_name==(d.file_delivery?"xbt_probe_drive_file":"xbt_probe_drive"),"Unexpected driver payload");return p;
 }
 void analyze_gate(const Analysis& a){
     require(!a.cancelled&&!a.budget_exhausted&&!a.ambiguous,"Combined analysis incomplete");
@@ -75,16 +76,41 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     auto& state=driver_component(r,x,"driver-state",Role::data,1024);
     auto& output=driver_component(r,x,"driver-output",Role::data,6100);
     auto relocated=relocate_payload(p,payload.va);
+    std::uint32_t delivery=0;std::array<std::uint32_t,5> slots{};
+    if(d.file_delivery){
+        delivery=driver_component(r,x,"driver-delivery",Role::data,16).va;
+        constexpr std::array<std::uint32_t,5> ordinals{190,236,198,187,103};
+        for(std::size_t i=0;i<ordinals.size();++i){
+            for(auto imp:original.imports())if(imp.ordinal==ordinals[i]){
+                auto sec=original.section(imp.slot);auto raw=original.read(imp.slot,4);
+                require(!slots[i]&&sec&&sec->preloaded()&&raw&&u32(*raw,0)==(0x80000000u|imp.ordinal),"Ambiguous or invalid delivery import");
+                slots[i]=imp.slot;
+            }
+            require(slots[i]!=0,"Missing original file delivery import");
+        }
+    }
     Bytes cfg;for(auto v:{d.enabled?1u:0u,d.stride,d.ticks,static_cast<std::uint32_t>(locations.size())})word(cfg,v);
     cfg.insert(cfg.end(),d.experiment.begin(),d.experiment.end());cfg.insert(cfg.end(),d.run_id.begin(),d.run_id.end());
     for(auto& loc:locations)for(auto v:{static_cast<std::uint32_t>(loc.spec.kind),loc.spec.site,loc.spec.capacity,loc.mailbox_words,loc.mailbox_va})word(cfg,v);
     require(cfg.size()<=500,"Driver descriptor extent exceeds ABI");cfg.resize(500);
     // Integer-only reviewed payload. Preserve registers, flags, direction
     // flag and original return/argument frame by tail-jumping original.
-    Bytes body{0x9c,0x60,0xfc,0x68};word(body,output.va);body.push_back(0x68);word(body,config.va);
+    Bytes body{0x9c,0x60,0xfc};
+    if(delivery){
+        // Full FX context around potentially FP-using kernel calls.
+        // 512-byte aligned FXSAVE; 12-byte pad + 36 bytes of arguments.
+        body.insert(body.end(),{0x89,0xe5,0x83,0xe4,0xf0,0x81,0xec,0,2,0,0,0x0f,0xae,0x04,0x24,0x83,0xec,12});
+        for(auto i=slots.rbegin();i!=slots.rend();++i){body.insert(body.end(),{0xff,0x35});word(body,*i);}
+        body.push_back(0x68);word(body,delivery);
+    }
+    body.push_back(0x68);word(body,output.va);body.push_back(0x68);word(body,config.va);
     body.push_back(0x68);word(body,state.va);
     auto site=wrapper.va+static_cast<std::uint32_t>(body.size());auto cb=call(site,relocated.entry);
-    body.insert(body.end(),cb.begin(),cb.end());body.insert(body.end(),{0x83,0xc4,12,0x61,0x9d});
+    body.insert(body.end(),cb.begin(),cb.end());
+    if(delivery)body.insert(body.end(),{0x83,0xc4,48,0x0f,0xae,0x0c,0x24,0x89,0xec});
+    else body.insert(body.end(),{0x83,0xc4,12});
+    body.insert(body.end(),{0x61,0x9d});
+    require(body.size()+5<=128,"Driver wrapper exceeds reservation");
     site=wrapper.va+static_cast<std::uint32_t>(body.size());body.push_back(0xe9);word(body,rel32(site,d.target));
     std::vector<Recipe> rows{
         {"driver-payload",payload.va,Bytes(relocated.code.size()),std::move(relocated.code),"driver",{},{}},
@@ -96,10 +122,10 @@ std::pair<Transaction,ProbeDriverLocation> install_driver(const Xbe& x,const Xbe
     auto tail=after.instruction(site),redirect=after.instruction(d.call_va);
     require(tail&&tail->flow==Flow::jump&&tail->target==d.target&&redirect&&redirect->target==wrapper.va&&
         after.instruction(relocated.entry)&&eq(restore(y.bytes(),tx),x.bytes()),"Driver candidate topology differs");
-    return {std::move(tx),{wrapper.va,state.va,output.va,config.va,relocated.entry}};
+    return {std::move(tx),{wrapper.va,state.va,output.va,config.va,relocated.entry,delivery}};
 }
 Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,View receipt,View journal){
-    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?2:1)};
+    Bytes b{'X','B','T','C','O','M','B',static_cast<std::uint8_t>(req.driver?(req.driver->file_delivery?3:2):1)};
     for(auto& v:{r.original,r.transaction.source,r.transaction.candidate,req.scope.hardware_profile,req.scope.configuration,sha256(receipt),sha256(journal)})
         b.insert(b.end(),v.begin(),v.end());
     for(auto& v:{req.ledger?req.ledger->payload_hash:Sha256{},req.arena?req.arena->payload_hash:Sha256{},req.device?req.device->payload_hash:Sha256{}})
@@ -123,6 +149,7 @@ Bytes manifest(const CombinedProbeInstall& r,const CombinedProbeRequest& req,Vie
         auto& d=*req.driver;auto& l=*r.driver;
         for(auto& v:{d.payload_hash,d.experiment,d.run_id})b.insert(b.end(),v.begin(),v.end());
         for(auto v:{d.call_va,d.target,d.stride,d.ticks,d.enabled?1u:0u,l.wrapper_va,l.state_va,l.output_va,l.config_va,l.entry_va})word(b,v);
+        if(d.file_delivery)word(b,l.delivery_va);
     }
     return b;
 }
@@ -148,6 +175,11 @@ CombinedProbeExport rebuild(const fs::path& dir,const CombinedProbeRequest& req,
     check(stop);return {r.original,r.transaction.candidate,sha256(m),std::move(r.locations),r.hook_count,r.driver};
 }
 }
+std::string probe_delivery_filename(const Sha256& run_id){
+    require(nonzero(run_id),"Invalid report run ID");
+    auto name=hex(View(run_id).first(16));for(auto& ch:name)if(ch>='a'&&ch<='f')ch=static_cast<char>(ch-32);
+    return "XBT-"+name+".XBR";
+}
 std::vector<Component> combined_probe_components(const CombinedProbeRequest& req){
     scope_gate(req);std::vector<Component> parts;
     std::uint32_t code_used=0;
@@ -168,7 +200,7 @@ std::vector<Component> combined_probe_components(const CombinedProbeRequest& req
     if(req.ledger)add(lifetime_record_components(*req.ledger));
     if(req.arena)add(arena_highwater_components(*req.arena));
     if(req.device)add(device_record_components(*req.device));
-    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,512},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});}
+    if(req.driver){auto p=driver_payload(*req.driver);add({{"driver-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},{"driver-config",Role::code,512},{"driver-wrapper",Role::code,128},{"driver-state",Role::data,1024},{"driver-output",Role::data,6100}});if(req.driver->file_delivery)add({{"driver-delivery",Role::data,16}});}
     auto plan=plan_workspace(parts,32768);
     for(auto& p:plan.components)if(p.part.role==Role::code&&p.part.name.ends_with("-payload"))
         require(p.offset%payload_alignment==0,"Combined payload alignment differs");

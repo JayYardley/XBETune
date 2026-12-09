@@ -509,6 +509,20 @@ void combined_install(){
     rejects([&]{export_combined_probes(source_path,t.path/"overlap",overlap,mock);});
     auto enabled=driver;enabled.driver->enabled=true;
     rejects([&]{verify_combined_probes(driver_dir,enabled);});
+    auto file=driver;auto fr=payload("xbt_probe_drive_file");
+    file.driver->payload_record=fr;file.driver->payload_hash=sha256(fr);file.driver->file_delivery=true;
+    rejects([&]{combined_probe_components(file);});
+    file.driver->passive_io_reviewed=true;
+    rejects([&]{export_combined_probes(source_path,t.path/"missing-io",file,mock);});
+    auto io=b;const std::array<std::uint32_t,5> ord{190,236,198,187,103};
+    for(std::size_t i=0;i<ord.size();++i)put(io,0x2008+i*4,0x80000000u|ord[i]);
+    Xbe ix(io);file.scope.source=ix.hash();file.ledger->source=ix.hash();file.arena->review.scope=file.scope;file.device->symbols.source=ix.hash();
+    auto io_path=t.path/"io.xbe";write(io_path,io);auto io_dir=t.path/"file";
+    auto fe=export_combined_probes(io_path,io_dir,file,mock);
+    require(fe.driver&&fe.driver->delivery_va&&verify_combined_probes(io_dir,file).driver==fe.driver,"file delivery package");
+    Xbe fx(load(io_dir/"default.xbe"));auto delivery=fx.read(fe.driver->delivery_va,16);
+    require(delivery&&std::all_of(delivery->begin(),delivery->end(),[](auto v){return v==0;}),"delivery state empty");
+    require(probe_delivery_filename(file.driver->run_id).size()==40,"FATX filename");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_combined_probes(dir,req);});
 }
 void run(){
