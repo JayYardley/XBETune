@@ -3,10 +3,11 @@
 #include "xbt/allocator.hpp"
 #include "xbt/payload.hpp"
 namespace xbt {
-enum class SurfaceHookKind:std::uint32_t {tick=0,create=1,release=3,boundary=5,initial_device=6};
+enum class SurfaceHookKind:std::uint32_t {tick=0,create=1,release=3,boundary=5,initial_device=6,texture=7};
 struct SurfaceHookSite {
     SurfaceHookKind kind{};
     std::uint32_t call_va{},target{},slot{},width{},height{},format{},nominal_bytes{};
+    std::uint32_t levels{},usage{},pool{};
     bool operator==(const SurfaceHookSite&)const=default;
 };
 // Static leads only, never an inferred ownership or ABI approval.

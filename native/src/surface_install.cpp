@@ -23,6 +23,7 @@ std::optional<SurfaceHookKind> classify(const SymbolMatch& s){
     if(s.library!="D3D8")return {};
     auto n=name(s);
     if(n=="D3DDevice_CreateImageSurface")return SurfaceHookKind::create;
+    if(n=="D3DDevice_CreateTexture")return SurfaceHookKind::texture;
     if(n=="D3DResource_Release")return SurfaceHookKind::release;
     if(n=="D3DDevice_Reset"||n=="D3DDevice_Release")return SurfaceHookKind::boundary;
     if(n=="Direct3D_CreateDevice"||n=="Direct3D_CreateDevice_16"||n=="Direct3D_CreateDevice_4")return SurfaceHookKind::initial_device;
@@ -30,7 +31,7 @@ std::optional<SurfaceHookKind> classify(const SymbolMatch& s){
 }
 bool related(const SymbolMatch& s){
     auto n=name(s);
-    return n.find("CreateImageSurface")!=n.npos||n.find("Resource_Release")!=n.npos||
+    return n.find("CreateImageSurface")!=n.npos||n.find("CreateTexture")!=n.npos||n.find("CreateCubeTexture")!=n.npos||n.find("CreateVolumeTexture")!=n.npos||n.find("Resource_Release")!=n.npos||
         n.find("CreateDevice")!=n.npos||n.find("Device_Reset")!=n.npos||n.find("Device_Release")!=n.npos;
 }
 void analysis_gate(const Analysis& a){
@@ -74,11 +75,11 @@ SurfaceHook wrapper(SurfaceHookSite s,std::uint32_t va,std::uint32_t entry,std::
         transfer(b,va,entry);emit({0x83,0xc4,0x20});
     };
     auto kind=s.kind;save();
-    if(kind==SurfaceHookKind::create||kind==SurfaceHookKind::release){
-        const bool create=kind==SurfaceHookKind::create;
+    if(kind==SurfaceHookKind::create||kind==SurfaceHookKind::texture||kind==SurfaceHookKind::release){
+        const bool create=kind!=SurfaceHookKind::release;
         if(!create)emit({0x8b,0x54,0x24,0x28}); // first original arg after 36-byte save
         event(create?1u:3u,!create,false,create?s.nominal_bytes:0u);restore_context();
-        unsigned argc=create?4u:1u;
+        unsigned argc=kind==SurfaceHookKind::texture?7u:create?4u:1u;
         for(unsigned i=0;i<argc;++i)emit({0xff,0x74,0x24,static_cast<std::uint8_t>(argc*4)});
         transfer(b,va,s.target);save();
         if(create){
@@ -117,7 +118,8 @@ std::vector<SurfaceHookSite> discover_surface_hooks(const Xbe& x,const SymbolSca
     for(auto& o:research.origins){
         require(!o.ambiguous_slot&&!o.other_decoded_references&&!o.releases.empty(),"Unresolved surface slot ownership");
         require(!o.nominal_bytes||*o.nominal_bytes<=128u*1024u*1024u,"Surface nominal extent exceeds bound");
-        add({SurfaceHookKind::create,o.call_va,o.target,o.output_slot,o.width,o.height,o.format,static_cast<std::uint32_t>(o.nominal_bytes.value_or(0))});
+        add({o.texture?SurfaceHookKind::texture:SurfaceHookKind::create,o.call_va,o.target,o.output_slot,o.width,o.height,o.format,
+            static_cast<std::uint32_t>(o.nominal_bytes.value_or(0)),o.levels,o.usage,o.pool});
         for(auto va:o.releases){
             auto i=a.instruction(va);require(i&&i->target,"Surface release target unavailable");
             add({SurfaceHookKind::release,va,*i->target,o.output_slot});
@@ -153,6 +155,9 @@ Sha256 surface_request_identity(const SurfaceRecordRequest& r){
     }
     word(b,static_cast<std::uint32_t>(r.sites.size()));
     for(auto& s:r.sites)for(auto v:{static_cast<std::uint32_t>(s.kind),s.call_va,s.target,s.slot,s.width,s.height,s.format,s.nominal_bytes})word(b,v);
+    for(auto& s:r.sites)if(s.kind==SurfaceHookKind::texture){
+        for(auto v:{s.call_va,s.levels,s.usage,s.pool})word(b,v);
+    }
     return sha256(b);
 }
 std::vector<Component> surface_record_components(const SurfaceRecordRequest& r){
@@ -180,7 +185,7 @@ SurfaceRecordInstall install_surface_recorder(const Xbe& x,View receipt,const Su
         if(i>=0x104&&i+4<=fixed&&i%4)continue;
         auto v=u32(raw,i);
         require(!(v>=r.code_va&&std::uint64_t(v)-r.code_va<r.code_bytes)&&
-                !(v>=r.data_va&&std::uint64_t(v)-r.data_va<r.data_bytes),"Original literal aliases surface workspace");
+                !(v>=r.data_va&&std::uint64_t(v)-r.data_va<r.data_bytes),("Original literal aliases surface workspace at file offset "+std::to_string(i)).c_str());
         auto it=sites.upper_bound(v);require(it==sites.begin()||std::uint64_t(v)-*std::prev(it)>=5,"Original literal aliases surface hook");
     }
     std::vector<Recipe> rows{{"surface-payload",payload.va,Bytes(relocated.code.size()),std::move(relocated.code),"surface",{},{}}};
@@ -211,7 +216,7 @@ SurfaceRecordInstall install_surface_recorder(const Xbe& x,View receipt,const Su
     for(auto& h:out.hooks){
         auto b=y.read(h.wrapper_va,h.code.size()),call=y.read(h.site.call_va,5);
         require(b&&call&&eq(*b,h.code)&&eq(*call,h.redirect),"Surface hook readback differs");
-        bool returns=h.site.kind==SurfaceHookKind::create||h.site.kind==SurfaceHookKind::release;
+        bool returns=h.site.kind==SurfaceHookKind::create||h.site.kind==SurfaceHookKind::texture||h.site.kind==SurfaceHookKind::release;
         auto tail=after.instruction(h.wrapper_va+static_cast<std::uint32_t>(h.code.size())-(returns?3u:5u));
         require(tail&&(returns?tail->flow==Flow::ret&&tail->size==3:tail->flow==Flow::jump&&tail->target==h.site.target),"Surface hook tail differs");
     }

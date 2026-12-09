@@ -774,48 +774,54 @@ void surface_install(){
     auto call=[&](std::uint32_t target){auto site=0x11000u+static_cast<std::uint32_t>(code.size());code.push_back(0xe8);word(target-site-5);return site;};
     const std::array<std::uint32_t,13> fields{640,480,6,2,0x11,1,0,0,1,0x2a,0x40,60,1};
     auto params=[&]{for(unsigned i=0;i<fields.size();++i){code.insert(code.end(),{0xc7,0x05});word(0x13340+4*i);word(fields[i]);}push(0x13340);};
-    params();auto initial=call(0x11200);
-    push(0x13300);push(0x06);push(480);push(640);auto create=call(0x11210);
-    code.insert(code.end(),{0xff,0x35});word(0x13300);auto release=call(0x11220);
-    auto tick=call(0x11230);params();auto reset=call(0x11240),drive=call(0x11250);code.push_back(0xc3);
+    params();auto initial=call(0x11800);
+    push(0x13300);push(0x06);push(480);push(640);auto create=call(0x11810);
+    code.insert(code.end(),{0xff,0x35});word(0x13300);auto release=call(0x11820);
+    push(0x13304);push(1);push(0x0c);push(0);push(0);push(256);push(256);auto texture=call(0x11860);
+    code.insert(code.end(),{0xff,0x35});word(0x13304);auto texture_release=call(0x11820);
+    auto tick=call(0x11830);params();auto reset=call(0x11840),drive=call(0x11850);code.push_back(0xc3);
     std::copy(code.begin(),code.end(),b.begin()+0x1000);
-    for(auto o:{0x1230,0x1250})b[o]=0xc3;
-    for(auto o:{0x1200,0x1240}){b[o]=0xc2;b[o+1]=4;b[o+2]=0;}
-    b[0x1210]=0xc2;b[0x1211]=16;b[0x1212]=0;b[0x1220]=0xc2;b[0x1221]=4;b[0x1222]=0;
+    for(auto o:{0x1830,0x1850})b[o]=0xc3;
+    for(auto o:{0x1800,0x1840}){b[o]=0xc2;b[o+1]=4;b[o+2]=0;}
+    b[0x1810]=0xc2;b[0x1811]=16;b[0x1812]=0;b[0x1820]=0xc2;b[0x1821]=4;b[0x1822]=0;
+    b[0x1860]=0xc2;b[0x1861]=28;b[0x1862]=0;
     Xbe x(b);SymbolScan scan{x.hash(),sha256(Bytes{1}),{
-        {0x11200,5849,"D3D8","Direct3D_CreateDevice_4_5849"},
-        {0x11210,5849,"D3D8","D3DDevice_CreateImageSurface_5849"},
-        {0x11220,5849,"D3D8","D3DResource_Release_5849"},
-        {0x11240,5849,"D3D8","D3DDevice_Reset_5849"}}};
-    auto sites=discover_surface_hooks(x,scan,tick,0x11230);
-    require(sites.size()==5&&sites[0].call_va==initial&&sites[0].kind==SurfaceHookKind::initial_device&&
+        {0x11800,5849,"D3D8","Direct3D_CreateDevice_4_5849"},
+        {0x11810,5849,"D3D8","D3DDevice_CreateImageSurface_5849"},
+        {0x11820,5849,"D3D8","D3DResource_Release_5849"},
+        {0x11840,5849,"D3D8","D3DDevice_Reset_5849"},
+        {0x11860,5849,"D3D8","D3DDevice_CreateTexture_5849"}}};
+    auto sites=discover_surface_hooks(x,scan,tick,0x11830);
+    require(sites.size()==7&&sites[0].call_va==initial&&sites[0].kind==SurfaceHookKind::initial_device&&
         sites[1].call_va==create&&sites[1].nominal_bytes==1228800&&sites[2].call_va==release&&
-        sites[3].call_va==tick&&sites[4].call_va==reset,"surface discovery inventory");
+        sites[3].call_va==texture&&sites[3].kind==SurfaceHookKind::texture&&sites[3].nominal_bytes==43704&&
+        sites[4].call_va==texture_release&&sites[5].call_va==tick&&sites[6].call_va==reset,"surface discovery inventory");
     Bytes ret{0xc3};auto payload=[&](const char* name){return encode_payload(Payload{name,sha256(Bytes{'s'}),sha256(ret),ret,0,{}});};
     auto p=payload("xbt_surface_ledger_publish");
     SurfaceRecordRequest sr{scan,sha256(p),p,sites,true,true,true,true,true,true};
     CombinedProbeRequest req;req.scope={x.hash(),sha256(Bytes{'h'}),sha256(Bytes{'c'}),"default.xbe"};req.surface=sr;
     auto dp=payload("xbt_probe_drive");ProbeDriverRequest d;d.payload_hash=sha256(dp);d.payload_record=dp;
-    d.experiment=sha256(Bytes{'e'});d.run_id=sha256(Bytes{'r'});d.call_va=drive;d.target=0x11250;d.context_reviewed=true;req.driver=d;
+    d.experiment=sha256(Bytes{'e'});d.run_id=sha256(Bytes{'r'});d.call_va=drive;d.target=0x11850;d.context_reviewed=true;req.driver=d;
     auto parts=combined_probe_components(req);auto alloc=allocate_workspace(x,parts,mock);Xbe storage(alloc.image);
     auto receipt=encode_workspace_receipt(alloc.receipt);
     auto installed=install_surface_recorder(storage,receipt,sr);
-    require(installed.hooks.size()==5&&restore(installed.transaction.image,installed.transaction)==alloc.image,"surface standalone rollback");
+    require(installed.hooks.size()==7&&restore(installed.transaction.image,installed.transaction)==alloc.image,"surface standalone rollback");
     auto& create_code=installed.hooks[1].code;const Bytes skip{0x31,0xd2,0x85,0xc0,0x78,0x06,0x8b,0x15,0,0x33,1,0};
     require(std::search(create_code.begin(),create_code.end(),skip.begin(),skip.end())!=create_code.end()&&
         create_code[create_code.size()-3]==0xc2&&create_code[create_code.size()-2]==16,"success-only output slot read and stdcall cleanup");
     require(installed.hooks[2].code[installed.hooks[2].code.size()-2]==4,"release argument cleanup");
+    require(installed.hooks[3].code[installed.hooks[3].code.size()-2]==28,"texture seven argument cleanup");
     auto v=install_combined_probes(storage,receipt,req);
     require(v.locations.size()==1&&v.locations[0].spec.kind==ProbeKind::surface&&v.locations[0].mailbox_words==261&&
-        v.hook_count==6&&v.driver,"surface driver integration");
+        v.hook_count==8&&v.driver,"surface driver integration");
     Xbe y(v.transaction.image);auto config=y.read(v.driver->config_va,500);
     require(config&&u32(*config,80)==5&&u32(*config,92)==261&&u32(*config,96)==installed.mailbox_va&&
         restore(y.bytes(),v.transaction)==alloc.image,"surface driver descriptor");
     auto wrong=sr;wrong.sites[1].nominal_bytes++;rejects([&]{install_surface_recorder(storage,receipt,wrong);});
     wrong=sr;wrong.output_read_reviewed=false;rejects([&]{surface_record_components(wrong);});
     wrong=sr;wrong.sites.pop_back();rejects([&]{install_surface_recorder(storage,receipt,wrong);});
-    auto bad=scan;bad.symbols.push_back({0x11220,5849,"D3D8LTCG","D3DResource_Release"});rejects([&]{discover_surface_hooks(x,bad,tick,0x11230);});
-    auto overlap=req;overlap.driver->call_va=tick;overlap.driver->target=0x11230;
+    auto bad=scan;bad.symbols.push_back({0x11820,5849,"D3D8LTCG","D3DResource_Release"});rejects([&]{discover_surface_hooks(x,bad,tick,0x11830);});
+    auto overlap=req;overlap.driver->call_va=tick;overlap.driver->target=0x11830;
     rejects([&]{install_combined_probes(storage,receipt,overlap);});
     Temp t;auto input=t.path/"original.xbe",dir=t.path/"surface";write(input,b);
     auto ex=export_combined_probes(input,dir,req,mock);
@@ -829,7 +835,7 @@ void surface_install(){
     auto separate_device=install_device_recorder(empty,br,*shared.device);
     auto separate_surface=install_surface_recorder(empty,br,sr);
     auto merged=install_combined_probes(empty,br,shared);Xbe combined(merged.transaction.image);
-    require(merged.hook_count==6&&merged.locations.size()==3&&merged.locations[0].spec.site==initial&&
+    require(merged.hook_count==8&&merged.locations.size()==3&&merged.locations[0].spec.site==initial&&
         merged.locations[1].spec.site==reset&&merged.locations[2].spec.kind==ProbeKind::surface,"unique shared hook inventory");
     auto analysis=analyze(combined);
     for(auto& d:separate_device.hooks){
@@ -844,7 +850,7 @@ void surface_install(){
     auto bd=t.path/"shared";auto be=export_combined_probes(input,bd,shared,mock);
     require(be.candidate==merged.transaction.candidate&&verify_combined_probes(bd,shared).experiment==be.experiment,"shared package verification");
     auto changed=shared;changed.device->symbols.helper[0]^=1;rejects([&]{install_combined_probes(empty,br,changed);});
-    changed=shared;changed.driver->call_va=reset;changed.driver->target=0x1240;rejects([&]{install_combined_probes(empty,br,changed);});
+    changed=shared;changed.driver->call_va=reset;changed.driver->target=0x11840;rejects([&]{install_combined_probes(empty,br,changed);});
 }
 void run(){
     diagnostic();

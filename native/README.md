@@ -1579,3 +1579,37 @@ permitted; reset still invalidates the ledger, even if the device
 recorder successfully observes it. Texture creation instrumentation,
 reset-generation tracking, actual compiled-payload execution and
 hardware qualification remain outstanding.
+
+## Conventional 2D texture diagnostics and shared fixture correction
+
+The shared graphics regression fixture introduced accidental unaligned
+literal values in the workspace range from its synthetic E8 call
+displacements. Move its synthetic targets farther away, retaining all
+production alias checks. Surface refusal now includes the raw file
+offset. Batch 55 Linux failed this test; rerun required.
+
+Conventional D3D8 CreateTexture (seven stack arguments) joins
+CreateImageSurface discovery, with reviewed global output slot and
+Release relationship. SetTexture is a recognized slot consumer, not
+a runtime binding recorder. All arguments must be recovered exactly;
+unknown/inlined/cube/volume or ambiguous ownership paths still refuse
+the reviewed combined ledger. Texture wrapper uses the same create
+entry/return events, success-only output-slot read, original stdcall
+argument copying and 28-byte return cleanup. Request identity binds
+levels, usage and pool for texture hooks, preserving the prior
+non-texture identity format. No new runtime payload or writable state.
+
+texture_cost models tightly packed power-of-two 2D mip levels, including
+the full chain when Levels=0, rectangular chains and minimum 4x4
+blocks for DXT1 (8 bytes), DXT2/3 and DXT4/5 (16 bytes). Unsupported
+formats/layouts remain unknown; no palette storage, alignment, tiling,
+metadata or actual residency inferred. Reference: public Cxbx-Reloaded
+XbD3D8Types.h and Direct3D9.cpp.unused-patches (conventional signature);
+public XboxDevWiki XPR format reference. Independently authored
+arithmetic and wrapper, no copied private SDK code.
+Tests cover block arithmetic, invalid formats/levels, mixed synthetic
+surface/texture wrapper and shared lifecycle package reconstruction.
+Texture locks, uploads, mip selection, render-target aliasing, resource
+generations, effective GPU state, actual allocations and hardware
+execution remain unqualified. No texture format or resolution edits
+are automatically authorized by this analysis.

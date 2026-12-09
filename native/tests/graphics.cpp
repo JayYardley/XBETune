@@ -6,6 +6,10 @@ namespace {
 void check(bool v,const char* msg){if(!v)throw Error(msg);}
 template<class F>void rejects(F f){try{f();}catch(const Error&){return;}throw Error("Expected refusal");}
 void suite(){
+    auto dxt=texture_cost(256,256,0x0c,0);check(dxt&&dxt->levels==9&&dxt->bytes==43704,"DXT1 full mip chain");
+    check(texture_cost(256,256,0x0e,1)->bytes==65536&&texture_cost(2,2,0x0f,0)->bytes==32,"block minimum and DXT3/5");
+    check(texture_cost(256,128,0x06,0)->bytes==174764,"rectangular mip chain");
+    check(!texture_cost(256,128,0x12,0)&&!texture_cost(3,4,0x0c,0)&&!texture_cost(4,4,0x0c,4)&&!texture_cost(0,4,6,1),"unknown or unsupported texture layouts");
     SurfaceLayout l{1280,720,0x06};auto cost=surface_cost(l);check(cost&&cost->bytes==3686400,"720p color");
     l.format=0x05;check(surface_cost(l)->bytes==1843200,"16 bit");
     l.sample_mode=0x1022;check(surface_cost(l)->bytes==7372800,"AA dimensions");

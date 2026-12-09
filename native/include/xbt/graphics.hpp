@@ -34,12 +34,19 @@ struct SurfaceInterval {
 };
 struct SurfacePeak {std::uint64_t known_peak_bytes{};std::uint32_t unknown_peak_allocations{};};
 SurfacePeak surface_peak(std::span<const SurfaceInterval>);
+// Conditional tightly packed 2D mip chain only; no tile/pitch,
+// metadata, palette, alignment, allocator or residency overhead.
+struct TextureCost {std::uint32_t levels{};std::uint64_t bytes{};};
+std::optional<TextureCost> texture_cost(std::uint32_t width,std::uint32_t height,std::uint32_t format,std::uint32_t levels);
 struct SurfaceOrigin {
     std::uint32_t call_va{},target{},output_slot{},width{},height{},format{};
     std::optional<std::uint64_t> nominal_bytes;
     bool ambiguous_slot=false;
     std::vector<std::uint32_t> color_bindings,depth_bindings,copy_sources,copy_destinations,releases;
     std::size_t other_decoded_references{};
+    bool texture=false;
+    std::uint32_t levels{},usage{},pool{};
+    std::vector<std::uint32_t> texture_bindings;
 };
 struct SurfaceBinding {
     std::uint32_t call_va{},color_slot{},depth_slot{};

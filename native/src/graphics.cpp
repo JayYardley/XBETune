@@ -30,19 +30,21 @@ std::optional<std::pair<unsigned,unsigned>> samples(std::uint32_t v){
 }
 bool align_ok(std::uint32_t n){return n&&n<=65536&&(n&(n-1))==0;}
 std::uint64_t aligned(std::uint64_t v,std::uint32_t a){return (v+a-1)/a*a;}
-enum class Api{unknown,create,bind,copy,release};
+enum class Api{unknown,create,bind,copy,release,texture,texture_bind};
 Api api(const SymbolMatch& s){
     if(s.library!="D3D8")return Api::unknown;
     auto n=std::string_view(s.name);
     auto i=n.rfind('_');
     if(i!=std::string_view::npos&&n.size()-i==5&&std::all_of(n.begin()+static_cast<std::ptrdiff_t>(i+1),n.end(),[](char c){return c>='0'&&c<='9';}))n=n.substr(0,i);
     if(n=="D3DDevice_CreateImageSurface")return Api::create;
+    if(n=="D3DDevice_CreateTexture")return Api::texture;
+    if(n=="D3DDevice_SetTexture")return Api::texture_bind;
     if(n=="D3DDevice_SetRenderTarget")return Api::bind;
     if(n=="D3DDevice_CopyRects")return Api::copy;
     if(n=="D3DResource_Release")return Api::release;
     return Api::unknown;
 }
-bool related(std::string_view n){return n.find("CreateImageSurface")!=n.npos||n.find("SetRenderTarget")!=n.npos||n.find("CopyRects")!=n.npos||n.find("Resource_Release")!=n.npos;}
+bool related(std::string_view n){return n.find("CreateImageSurface")!=n.npos||n.find("CreateTexture")!=n.npos||n.find("CreateCubeTexture")!=n.npos||n.find("CreateVolumeTexture")!=n.npos||(n.find("SetTexture")!=n.npos&&n.find("SetTextureStage")==n.npos&&n.find("SetTextureState")==n.npos)||n.find("SetRenderTarget")!=n.npos||n.find("CopyRects")!=n.npos||n.find("Resource_Release")!=n.npos;}
 bool slot(const Xbe& x,std::uint32_t v){
     auto s=x.section(v);
     return v%4==0&&s&&s->preloaded()&&!s->executable()&&(s->flags&1)&&x.read(v,4)&&
@@ -109,6 +111,29 @@ SurfacePeak surface_peak(std::span<const SurfaceInterval> list){
         out.unknown_peak_allocations=std::max(out.unknown_peak_allocations,static_cast<std::uint32_t>(unknown));}
     return out;
 }
+std::optional<TextureCost> texture_cost(std::uint32_t w,std::uint32_t h,std::uint32_t format,std::uint32_t levels){
+    if(!w||!h||w>4096||h>4096)return {};
+    // Power-of-two textures only for the modeled mipmapped/swizzled path.
+    if((w&(w-1))||(h&(h-1)))return {};
+    std::uint32_t full=1;for(auto n=std::max(w,h);n>1;n/=2)++full;
+    if(!levels)levels=full;
+    if(levels>full)return {};
+    unsigned block=0,bpp=0;
+    if(format==0x0c)block=8;
+    else if(format==0x0e||format==0x0f)block=16;
+    else switch(format){
+        case 0x00:case 0x01:case 0x0b:case 0x19:bpp=1;break;
+        case 0x02:case 0x03:case 0x04:case 0x05:bpp=2;break;
+        case 0x06:case 0x07:bpp=4;break;
+        default:return {};
+    }
+    std::uint64_t total=0;
+    for(std::uint32_t i=0;i<levels;++i){
+        total+=block?std::uint64_t((w+3)/4)*((h+3)/4)*block:std::uint64_t(w)*h*bpp;
+        w=std::max(1u,w/2);h=std::max(1u,h/2);
+    }
+    return TextureCost{levels,total};
+}
 GraphicsResearch discover_graphics(const Xbe& x,const SymbolScan& scan,const Limits& limits,std::stop_token stop){
     if(scan.source!=x.hash()||scan.symbols.size()>65536)throw Error("Graphics symbol identity differs");
     GraphicsResearch r;r.source=x.hash();auto a=analyze(x,limits,stop);
@@ -137,16 +162,20 @@ GraphicsResearch discover_graphics(const Xbe& x,const SymbolScan& scan,const Lim
         if(stop.stop_requested()){r.cancelled=true;break;}
         auto& ins=a.instructions[i];if(ins.flow!=Flow::call||!ins.target)continue;
         auto f=valid.find(*ins.target);if(f==valid.end())continue;
-        auto kind=f->second;auto v=args(x,a,i,kind==Api::create?4:kind==Api::bind?2:kind==Api::copy?5:1);
+        auto kind=f->second;auto v=args(x,a,i,kind==Api::texture?7:kind==Api::create?4:(kind==Api::bind||kind==Api::texture_bind)?2:kind==Api::copy?5:1);
         if(!v){++r.unresolved_named_calls;continue;}
-        if(kind==Api::create){
-            auto& p=*v;
-            if(std::any_of(p.begin(),p.end(),[](auto z){return z.indirect;})||!slot(x,p[3].value)||
+        if(kind==Api::create||kind==Api::texture){
+            auto& p=*v;auto output=kind==Api::texture?6u:3u;
+            if(std::any_of(p.begin(),p.end(),[](auto z){return z.indirect;})||!slot(x,p[output].value)||
                 !p[0].value||!p[1].value||p[0].value>4096||p[1].value>4096){++r.unresolved_named_calls;continue;}
             if(r.origins.size()>=256){r.truncated=true;break;}
-            SurfaceOrigin o;o.call_va=ins.va;o.target=*ins.target;o.output_slot=p[3].value;
-            o.width=p[0].value;o.height=p[1].value;o.format=p[2].value;
-            if(auto f2=xbox_pixel_format(o.format))o.nominal_bytes=std::uint64_t(o.width)*o.height*f2->bytes;
+            SurfaceOrigin o;o.call_va=ins.va;o.target=*ins.target;o.output_slot=p[output].value;
+            o.width=p[0].value;o.height=p[1].value;o.texture=kind==Api::texture;
+            o.format=p[o.texture?4:2].value;
+            if(o.texture){
+                o.levels=p[2].value;o.usage=p[3].value;o.pool=p[5].value;
+                if(auto cost=texture_cost(o.width,o.height,o.format,o.levels))o.nominal_bytes=cost->bytes;
+            }else if(auto f2=xbox_pixel_format(o.format))o.nominal_bytes=std::uint64_t(o.width)*o.height*f2->bytes;
             r.origins.push_back(std::move(o));
         }else{
             if(uses.size()>=2048){r.truncated=true;break;}
@@ -170,17 +199,18 @@ GraphicsResearch discover_graphics(const Xbe& x,const SymbolScan& scan,const Lim
             if(u.kind==Api::bind){add(u,0,o.color_bindings);add(u,1,o.depth_bindings);}
             if(u.kind==Api::copy){add(u,0,o.copy_sources);add(u,3,o.copy_destinations);}
             if(u.kind==Api::release)add(u,0,o.releases);
+            if(u.kind==Api::texture_bind&&o.texture)add(u,1,o.texture_bindings);
         }
         for(auto ref:a.incoming(o.output_slot)){
             auto ins=a.instruction(ref.from);
             // Exclude only the exact creation-output PUSH immediately within
             // its own four-argument sequence, never arbitrary equal literals.
             bool origin=false;
-            if(ins&&ref.kind==RefKind::address_literal&&ref.from<o.call_va&&o.call_va-ref.from<=20){
+            if(ins&&ref.kind==RefKind::address_literal&&ref.from<o.call_va&&o.call_va-ref.from<=(o.texture?35u:20u)){
                 auto call=std::lower_bound(a.instructions.begin(),a.instructions.end(),o.call_va,[](auto& i,auto v){return i.va<v;});
                 if(call!=a.instructions.end()&&call->va==o.call_va){
-                    auto p=args(x,a,static_cast<std::size_t>(call-a.instructions.begin()),4);
-                    origin=p&&(*p)[3].va==ref.from;
+                    auto p=args(x,a,static_cast<std::size_t>(call-a.instructions.begin()),o.texture?7u:4u);
+                    origin=p&&(*p)[o.texture?6u:3u].va==ref.from;
                 }
             }
             if(!origin&&!recognized.contains(ref.from))++o.other_decoded_references;
@@ -198,6 +228,7 @@ std::string graphics_research_json(const GraphicsResearch& r){
         if(comma)o<<',';comma=true;o<<"{\"call_va\":"<<s.call_va<<",\"output_slot\":"<<s.output_slot<<",\"width\":"<<s.width
         <<",\"height\":"<<s.height<<",\"format\":"<<s.format<<",\"nominal_pixel_bytes\":";
         if(s.nominal_bytes)o<<*s.nominal_bytes;else o<<"null";
+        if(s.texture){o<<",\"texture\":true,\"levels_requested\":"<<s.levels<<",\"usage\":"<<s.usage<<",\"pool\":"<<s.pool<<",\"texture_binding_calls\":";arr(s.texture_bindings);}
         o<<",\"ambiguous_slot\":"<<(s.ambiguous_slot?"true":"false")<<",\"other_decoded_references\":"<<s.other_decoded_references
         <<",\"color_binding_calls\":";arr(s.color_bindings);o<<",\"depth_binding_calls\":";arr(s.depth_bindings);
         o<<",\"copy_source_calls\":";arr(s.copy_sources);o<<",\"copy_destination_calls\":";arr(s.copy_destinations);o<<",\"release_calls\":";arr(s.releases);o<<'}';
