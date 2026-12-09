@@ -34,15 +34,17 @@ Sha256 scan_identity(const SymbolScan& scan){
     return sha256(b);
 }
 Bytes manifest(const DeviceRecordInstall& r,const DeviceRecordRequest& req,View receipt,View journal){
-    Bytes b{'X','B','T','D','E','V','R',1};
+    Bytes b{'X','B','T','D','E','V','R',static_cast<std::uint8_t>(req.mailbox?2:1)};
     for(auto& hash:{r.original,r.transaction.source,r.transaction.candidate,req.payload_hash,
         scan_identity(req.symbols),sha256(receipt),sha256(journal)})b.insert(b.end(),hash.begin(),hash.end());
     word(b,r.payload_entry);word(b,static_cast<std::uint32_t>(r.hooks.size()));
-    for(auto& h:r.hooks)for(auto v:{h.call_va,h.target,h.wrapper_va,h.state_va,h.argc,h.parameter_index})word(b,v);
+    for(auto& h:r.hooks){for(auto v:{h.call_va,h.target,h.wrapper_va,h.state_va,h.argc,h.parameter_index})word(b,v);
+        if(req.mailbox)word(b,h.mailbox_va);}
     return b;
 }
 DeviceExport identity(const DeviceRecordInstall& r,View m){
-    return {r.original,r.transaction.candidate,sha256(m),r.hooks.size()};
+    DeviceExport out{r.original,r.transaction.candidate,sha256(m),r.hooks.size(),{}};
+    for(auto& h:r.hooks)if(h.mailbox_va)out.mailbox_vas.push_back(h.mailbox_va);return out;
 }
 struct Rebuilt {DeviceRecordInstall install;DeviceExport id;};
 Rebuilt rebuild(const fs::path& dir,const DeviceRecordRequest& req,const Limits& limits,std::stop_token stop,bool sealed=true){
@@ -107,6 +109,7 @@ const char* device_outcome_name(DeviceOutcome o) noexcept{
 }
 DeviceCapture capture_device_recorder(Monitor& monitor,const fs::path& dir,const DeviceRecordRequest& req,
         std::string_view path,const Limits& limits,std::stop_token stop){
+    require(!req.mailbox,"Mailbox mode requires retail report delivery, not legacy capture");
     auto r=rebuild(dir,req,limits,stop);Xbe candidate(r.install.transaction.image);
     auto expected=folded(console_path(path));auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     auto budget=[&]{check(stop);require(std::chrono::steady_clock::now()<deadline,"Device capture deadline exceeded");};

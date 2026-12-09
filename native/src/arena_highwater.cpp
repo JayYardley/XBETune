@@ -16,7 +16,7 @@ Payload trusted(const ArenaHighwaterRequest& r){
         r.review.pointer_slot!=r.review.cursor_slot&&r.review.pointer_slot!=r.review.limit_slot&&
         r.review.cursor_slot!=r.review.limit_slot&&
         r.payload_record.size()<=65536&&sha256(r.payload_record)==r.payload_hash,"Reviewed arena and payload required");
-    auto p=decode_payload(r.payload_record);require(p.entry_name=="xbt_arena_highwater","Wrong arena payload ABI");return p;
+    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.mailbox?"xbt_arena_highwater_publish":"xbt_arena_highwater"),"Wrong arena payload ABI");return p;
 }
 const LocatedComponent& component(const WorkspaceReceipt& r,const char* name,Role role,std::size_t bytes){
     auto i=std::find_if(r.components.begin(),r.components.end(),[&](auto& c){return c.placement.part.name==name;});
@@ -27,16 +27,18 @@ void transfer(Bytes& b,std::uint32_t base,std::uint8_t op,std::uint32_t target){
     b.push_back(op);auto d=std::int64_t(target)-static_cast<std::int64_t>(std::uint64_t(base)+b.size()+4);
     require(d>=INT32_MIN&&d<=INT32_MAX,"Arena relative transfer outside range");word(b,static_cast<std::uint32_t>(d));
 }
-Bytes wrapper(std::uint32_t va,std::uint32_t site,std::uint32_t state,std::uint32_t entry,const ArenaReview& r,View original){
+Bytes wrapper(std::uint32_t va,std::uint32_t site,std::uint32_t state,std::uint32_t entry,const ArenaReview& r,View original,std::uint32_t mailbox){
     // Replay exact five-byte MOV [cursor], EAX before saving flags and
     // registers. MOV itself does not change flags. Payload integer-only.
     Bytes b(original.begin(),original.end());
     auto emit=[&](std::initializer_list<std::uint8_t> v){b.insert(b.end(),v);};
-    emit({0x9c,0x60,0xfc,0x68});word(b,r.capacity_bytes);
+    emit({0x9c,0x60,0xfc});
+    if(mailbox){emit({0x6a,13,0x68});word(b,mailbox);}
+    emit({0x68});word(b,r.capacity_bytes);
     emit({0xff,0x35});word(b,r.limit_slot);
     emit({0x50,0xff,0x35});word(b,r.pointer_slot);
     emit({0x68});word(b,state);transfer(b,va,0xe8,entry);
-    emit({0x83,0xc4,20,0x61,0x9d});transfer(b,va,0xe9,site+5);
+    emit({0x83,0xc4,static_cast<std::uint8_t>(mailbox?28:20),0x61,0x9d});transfer(b,va,0xe9,site+5);
     return b;
 }
 void literal_gate(const Xbe& x,const WorkspaceReceipt& r,const std::set<std::uint32_t>& stores,std::stop_token stop){
@@ -78,8 +80,9 @@ std::string arena_peak_json(const ArenaPeak& r){
     o<<'}';return o.str();
 }
 std::vector<Component> arena_highwater_components(const ArenaHighwaterRequest& req){
-    auto p=trusted(req);return {{"arena-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
+    auto p=trusted(req);std::vector<Component> parts{{"arena-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
         {"arena-wrappers",Role::code,16*128},{"arena-state",Role::data,arena_highwater_bytes}};
+    if(req.mailbox)parts.push_back({"arena-mailbox",Role::data,52});return parts;
 }
 ArenaHighwaterInstall install_arena_highwater(const Xbe& x,View receipt,const ArenaHighwaterRequest& req,
         const Limits& limits,std::stop_token stop){
@@ -109,6 +112,9 @@ ArenaHighwaterInstall install_arena_highwater(const Xbe& x,View receipt,const Ar
     auto& payload=component(r,"arena-payload",Role::code,p.code.size());
     auto relocated=relocate_payload(p,payload.va);
     auto state=x.read(data.va,arena_highwater_bytes);require(data.va%4==0&&state&&zero(*state),"Arena state not empty");
+    std::uint32_t mailbox=0;
+    if(req.mailbox){auto& m=component(r,"arena-mailbox",Role::data,52);auto v=x.read(m.va,52);
+        require(m.va%4==0&&v&&zero(*v),"Arena mailbox not empty");mailbox=m.va;}
     std::vector<Recipe> rows{{"arena-payload",payload.va,Bytes(relocated.code.size()),std::move(relocated.code),"arena",{},{}}};
     std::map<std::uint32_t,std::uint32_t> targets;std::uint32_t va=code.va;
     for(auto site:stores){
@@ -116,7 +122,7 @@ ArenaHighwaterInstall install_arena_highwater(const Xbe& x,View receipt,const Ar
         auto b=x.read(site,5),old=original.read(site,5);auto ins=a.instruction(site);
         require(b&&old&&eq(*b,*old)&&ins&&ins->size==5&&ins->flow==Flow::normal&&(*b)[0]==0xa3&&u32(*b,1)==review.cursor_slot,
             "Arena store differs");
-        auto body=wrapper(va,site,data.va,relocated.entry,review,*b);require(body.size()<=128,"Arena wrapper too large");
+        auto body=wrapper(va,site,data.va,relocated.entry,review,*b,mailbox);require(body.size()<=128,"Arena wrapper too large");
         Bytes redirect;transfer(redirect,site,0xe9,va);auto id=std::to_string(site);
         rows.push_back({"arena-wrapper-"+id,va,Bytes(body.size()),std::move(body),"arena",{"arena-payload"},{}});
         rows.push_back({"arena-store-"+id,site,Bytes(b->begin(),b->end()),std::move(redirect),"arena",{"arena-wrapper-"+id},{}});
@@ -133,7 +139,7 @@ ArenaHighwaterInstall install_arena_highwater(const Xbe& x,View receipt,const Ar
         auto old=a.instruction(i.va);require(old,"Unexpected original arena instruction");
         if(auto target=targets.find(i.va);target!=targets.end()){
             require(i.size==5&&i.flow==Flow::jump&&i.target==target->second&&after.instruction(target->second),"Arena redirect differs");
-            auto b=original.read(i.va,5);auto body=wrapper(target->second,i.va,data.va,relocated.entry,review,*b);
+            auto b=original.read(i.va,5);auto body=wrapper(target->second,i.va,data.va,relocated.entry,review,*b,mailbox);
             auto actual=y.read(target->second,body.size());
             auto tail=after.instruction(target->second+static_cast<std::uint32_t>(body.size())-5);
             require(actual&&eq(*actual,body)&&tail&&tail->flow==Flow::jump&&tail->target==i.va+5,"Arena replay or return differs");
@@ -141,6 +147,6 @@ ArenaHighwaterInstall install_arena_highwater(const Xbe& x,View receipt,const Ar
         ++seen;
     }
     require(seen==a.instructions.size()&&eq(restore(y.bytes(),tx),x.bytes())&&!stop.stop_requested(),"Arena rollback or coverage differs");
-    return {std::move(tx),original.hash(),data.va,relocated.entry,{stores.begin(),stores.end()},unknown};
+    return {std::move(tx),original.hash(),data.va,relocated.entry,{stores.begin(),stores.end()},unknown,mailbox};
 }
 }

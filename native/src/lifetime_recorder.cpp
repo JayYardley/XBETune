@@ -55,7 +55,7 @@ std::vector<LifetimeEvent> label_lifetime_calls(const RecorderSnapshot& r,std::s
 }
 namespace {
 LifetimeWrapper build_one(const Xbe& x,const Analysis& a,const HeapDiscovery& d,std::uint32_t site,std::uint32_t wrapper,
-        std::uint32_t state,std::uint32_t entry,std::stop_token stop,bool ledger=false){
+        std::uint32_t state,std::uint32_t entry,std::stop_token stop,bool ledger=false,std::uint32_t mailbox=0){
     require(!d.cancelled&&!d.truncated&&!d.analysis_incomplete&&x.imports_resolved(),"Incomplete recorder discovery");
     std::optional<HeapLead> lead;
     for(auto* list:{&d.allocations,&d.releases})for(auto& l:*list)if(l.call_va==site){
@@ -73,6 +73,8 @@ LifetimeWrapper build_one(const Xbe& x,const Analysis& a,const HeapDiscovery& d,
     require(wrapper%16==0&&state%4==0&&extent(wrapper,128)&&extent(state,lifetime_recorder_bytes)&&extent(entry,1)&&
         !overlap(wrapper,128,state,lifetime_recorder_bytes)&&!overlap(entry,1,wrapper,128)&&!overlap(entry,1,state,lifetime_recorder_bytes),
         "Invalid recorder placement");
+    if(mailbox)require(ledger&&mailbox%4==0&&extent(mailbox,4116)&&!overlap(mailbox,4116,state,lifetime_recorder_bytes)&&
+        !overlap(mailbox,4116,wrapper,128)&&!overlap(mailbox,4116,entry,1),"Invalid ledger mailbox placement");
     unsigned argc=0;bool free=false;
     switch(lead->ordinal){
         case 14:case 165:argc=1;break;
@@ -90,10 +92,12 @@ LifetimeWrapper build_one(const Xbe& x,const Analysis& a,const HeapDiscovery& d,
     // Preserve post-kernel integer state and flags. The recorder is built
     // integer-only, no x87/MMX/SSE, and uses four-byte stack alignment.
     emit({0x9c,0x60,0xfc});
-    if(free)emit({0x6a,0,0xff,0x74,0x24,44}); // size=0; original pointer at +40, then +44
-    else emit({0xff,0x74,0x24,40,0xff,0x74,0x24,32}); // original size; saved EAX
+    if(mailbox){emit({0x68});word(b,1029);emit({0x68});word(b,mailbox);}
+    const auto extra=mailbox?8u:0u;
+    if(free)emit({0x6a,0,0xff,0x74,0x24,static_cast<std::uint8_t>(44+extra)});
+    else emit({0xff,0x74,0x24,static_cast<std::uint8_t>(40+extra),0xff,0x74,0x24,static_cast<std::uint8_t>(32+extra)});
     emit({0x68});word(b,ledger?lead->ordinal:site);emit({0x68});word(b,state);
-    rel(b,wrapper,entry);emit({0x83,0xc4,16,0x61,0x9d,0xc2,static_cast<std::uint8_t>(argc*4),0});
+    rel(b,wrapper,entry);emit({0x83,0xc4,static_cast<std::uint8_t>(mailbox?24:16),0x61,0x9d,0xc2,static_cast<std::uint8_t>(argc*4),0});
     require(b.size()<=128&&!stop.stop_requested(),"Recorder wrapper exceeds bound or cancelled");
     rel(r.redirect,site,wrapper);r.redirect.push_back(0x90);
     return r;
@@ -106,7 +110,7 @@ LifetimeWrapper build_lifetime_wrapper(const Xbe& x,std::uint32_t site,std::uint
     return build_one(x,a,d,site,wrapper,state,entry,stop);
 }
 std::vector<LifetimeWrapper> build_lifetime_wrappers(const Xbe& x,std::uint32_t wrapper,
-        std::uint32_t state,std::uint32_t entry,bool reviewed,const Limits& limits,std::stop_token stop,bool ledger){
+        std::uint32_t state,std::uint32_t entry,bool reviewed,const Limits& limits,std::stop_token stop,bool ledger,std::uint32_t mailbox){
     require(reviewed&&!stop.stop_requested(),"Reviewed recorder ABI required");
     auto a=analyze(x,limits,stop);auto d=discover_heaps(x,a,stop);
     require(!d.cancelled&&!d.truncated&&!d.analysis_incomplete&&!d.allocations.empty()&&!d.releases.empty()&&
@@ -117,7 +121,7 @@ std::vector<LifetimeWrapper> build_lifetime_wrappers(const Xbe& x,std::uint32_t 
     require(pa==pf&&ca==cf,"Allocator family lacks matching discovered release or allocation");
     require(std::uint64_t(wrapper)+sites.size()*128<=0x80000000ull,"Wrapper placement overflow");
     std::vector<LifetimeWrapper> result;
-    for(auto site:sites){result.push_back(build_one(x,a,d,site,wrapper,state,entry,stop,ledger));wrapper+=128;}
+    for(auto site:sites){result.push_back(build_one(x,a,d,site,wrapper,state,entry,stop,ledger,mailbox));wrapper+=128;}
     return result;
 }
 }

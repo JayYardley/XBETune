@@ -5,6 +5,7 @@ namespace xbt {
 struct DeviceExport {
     Sha256 source{},candidate{},experiment{};
     std::size_t hook_count{};
+    std::vector<std::uint32_t> mailbox_vas;
 };
 DeviceExport export_device_recorder(const std::filesystem::path& original,const std::filesystem::path& new_directory,
     const DeviceRecordRequest&,const AllocationRunner&,const Limits& limits={},std::stop_token stop={});

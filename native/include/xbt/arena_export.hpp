@@ -5,6 +5,7 @@ struct ArenaExport {
     Sha256 source{},candidate{},experiment{};
     std::uint32_t state_va{};
     std::size_t store_count{},unclassified_cursor_references{};
+    std::uint32_t mailbox_va{};
 };
 ArenaExport export_arena_highwater(const std::filesystem::path& original,const std::filesystem::path& new_directory,
     const ArenaHighwaterRequest&,const AllocationRunner&,const Limits& limits={},std::stop_token stop={});

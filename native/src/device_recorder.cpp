@@ -13,7 +13,7 @@ constexpr std::uint32_t max_hooks=16,wrapper_bytes=128;
 Payload trusted(const DeviceRecordRequest& r){
     require(r.abi_reviewed&&r.integer_context_reviewed&&r.prefix_read_reviewed&&
         r.payload_record.size()<=65536&&sha256(r.payload_record)==r.payload_hash,"Reviewed device recorder required");
-    auto p=decode_payload(r.payload_record);require(p.entry_name=="xbt_device_record","Wrong device payload");return p;
+    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.mailbox?"xbt_device_record_publish":"xbt_device_record"),"Wrong device payload");return p;
 }
 const LocatedComponent& component(const WorkspaceReceipt& r,const char* name,Role role,std::size_t bytes){
     auto i=std::find_if(r.components.begin(),r.components.end(),[&](auto& c){return c.placement.part.name==name;});
@@ -24,24 +24,28 @@ void call(Bytes& b,std::uint32_t va,std::uint32_t target){
     b.push_back(0xe8);auto d=std::int64_t(target)-static_cast<std::int64_t>(std::uint64_t(va)+b.size()+4);
     require(d>=INT32_MIN&&d<=INT32_MAX,"Device relative call outside range");word(b,static_cast<std::uint32_t>(d));
 }
-DeviceHook make_hook(const DeviceRequest& r,std::uint32_t va,std::uint32_t state,std::uint32_t entry){
+DeviceHook make_hook(const DeviceRequest& r,std::uint32_t va,std::uint32_t state,std::uint32_t entry,std::uint32_t mailbox){
     unsigned argc=0,index=0;
     if(r.api=="Direct3D_CreateDevice"){argc=6;index=4;}
     else if(r.api=="Direct3D_CreateDevice_16"){argc=4;index=3;}
     else if(r.api=="Direct3D_CreateDevice_4"||r.api=="D3DDevice_Reset")argc=1;
     require(argc,"Unsupported device ABI");
-    DeviceHook h{r.call_va,r.target,va,state,argc,index,{},{}};
+    DeviceHook h{r.call_va,r.target,va,state,argc,index,{},{},mailbox};
     auto& b=h.code;auto emit=[&](std::initializer_list<std::uint8_t> bytes){b.insert(b.end(),bytes);};
     // At entry [esp+4] is first original argument. PUSHFD/PUSHAD
     // save 36 bytes; after pushing result=0 the parameter is +44+4*i.
-    emit({0x9c,0x60,0xfc,0x6a,0,0xff,0x74,0x24,static_cast<std::uint8_t>(44+index*4),0x6a,0,0x68});
-    word(b,state);call(b,va,entry);emit({0x83,0xc4,16,0x61,0x9d});
+    emit({0x9c,0x60,0xfc});
+    if(mailbox){emit({0x6a,25,0x68});word(b,mailbox);}
+    emit({0x6a,0,0xff,0x74,0x24,static_cast<std::uint8_t>(44+index*4+(mailbox?8:0)),0x6a,0,0x68});
+    word(b,state);call(b,va,entry);emit({0x83,0xc4,static_cast<std::uint8_t>(mailbox?24:16),0x61,0x9d});
     // Preserve original args by copying the stdcall frame. The target
     // consumes copies. No change to request, output pointer or EAX result.
     for(unsigned i=0;i<argc;++i)emit({0xff,0x74,0x24,static_cast<std::uint8_t>(argc*4)});
     call(b,va,r.target);
-    emit({0x9c,0x60,0xfc,0x50,0x6a,0,0x6a,1,0x68});word(b,state);
-    call(b,va,entry);emit({0x83,0xc4,16,0x61,0x9d,0xc2,static_cast<std::uint8_t>(argc*4),0});
+    emit({0x9c,0x60,0xfc});
+    if(mailbox){emit({0x6a,25,0x68});word(b,mailbox);}
+    emit({0x50,0x6a,0,0x6a,1,0x68});word(b,state);
+    call(b,va,entry);emit({0x83,0xc4,static_cast<std::uint8_t>(mailbox?24:16),0x61,0x9d,0xc2,static_cast<std::uint8_t>(argc*4),0});
     require(b.size()<=wrapper_bytes,"Device wrapper too large");call(h.redirect,r.call_va,va);return h;
 }
 void literals(const Xbe& x,const WorkspaceReceipt& r,const std::set<std::uint32_t>& sites,std::stop_token stop){
@@ -88,8 +92,9 @@ std::string device_record_json(const DeviceSnapshot& r){
     }o<<'}';return o.str();
 }
 std::vector<Component> device_record_components(const DeviceRecordRequest& req){
-    auto p=trusted(req);return {{"device-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
+    auto p=trusted(req);std::vector<Component> parts{{"device-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
         {"device-wrappers",Role::code,max_hooks*wrapper_bytes},{"device-state",Role::data,max_hooks*device_record_bytes}};
+    if(req.mailbox)parts.push_back({"device-mailboxes",Role::data,max_hooks*100});return parts;
 }
 DeviceRecordInstall install_device_recorder(const Xbe& x,View receipt,const DeviceRecordRequest& req,
         const Limits& limits,std::stop_token stop){
@@ -104,6 +109,9 @@ DeviceRecordInstall install_device_recorder(const Xbe& x,View receipt,const Devi
     auto relocated=relocate_payload(p,payload.va);
     auto reserved=x.read(state.va,max_hooks*device_record_bytes);
     require(state.va%4==0&&wrappers.va%16==0&&reserved&&zero(*reserved),"Device state or alignment differs");
+    std::uint32_t mailbox=0;
+    if(req.mailbox){auto& m=component(r,"device-mailboxes",Role::data,max_hooks*100);auto v=x.read(m.va,max_hooks*100);
+        require(m.va%4==0&&v&&zero(*v),"Device mailboxes not empty");mailbox=m.va;}
     std::set<std::uint32_t> sites;
     for(auto& q:research.requests)require(sites.insert(q.call_va).second,"Duplicate device site");
     literals(original,r,sites,stop);
@@ -112,12 +120,12 @@ DeviceRecordInstall install_device_recorder(const Xbe& x,View receipt,const Devi
     auto a=analyze(original,limits,stop);std::uint32_t va=wrappers.va,sv=state.va;
     for(auto& q:research.requests){
         require(!stop.stop_requested(),"Device recorder cancelled");
-        auto h=make_hook(q,va,sv,relocated.entry);auto before=x.read(q.call_va,5),old=original.read(q.call_va,5);
+        auto h=make_hook(q,va,sv,relocated.entry,mailbox);auto before=x.read(q.call_va,5),old=original.read(q.call_va,5);
         require(before&&old&&eq(*before,*old),"Device original call differs");
         auto id=std::to_string(q.call_va);
         rows.push_back({"device-wrapper-"+id,va,Bytes(h.code.size()),h.code,"device",{"device-payload"},{}});
         rows.push_back({"device-call-"+id,q.call_va,Bytes(before->begin(),before->end()),h.redirect,"device",{"device-wrapper-"+id},{}});
-        hooks.push_back(std::move(h));va+=wrapper_bytes;sv+=device_record_bytes;
+        hooks.push_back(std::move(h));va+=wrapper_bytes;sv+=device_record_bytes;if(mailbox)mailbox+=100;
     }
     auto tx=detail::apply_transaction(x,x.hash(),rows,true,stop);Xbe y(tx.image);auto after=analyze(y,limits,stop);
     require(!a.cancelled&&!a.budget_exhausted&&!a.ambiguous&&!after.cancelled&&!after.budget_exhausted&&!after.ambiguous&&

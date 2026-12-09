@@ -13,12 +13,13 @@ bool eq(View a,View b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b
 bool zero(View a){return std::all_of(a.begin(),a.end(),[](auto n){return n==0;});}
 constexpr std::size_t journal_cap=34u*1024u*1024u;
 Payload trusted(const LifetimeRequest& r){
-    require(r.abi_reviewed&&r.payload_record.size()<=65536&&sha256(r.payload_record)==r.payload_hash,"Reviewed lifetime payload identity required");
-    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.ledger?"xbt_lifetime_ledger":"xbt_lifetime_record"),"Wrong lifetime payload ABI");return p;
+    require((!r.mailbox||r.ledger)&&r.abi_reviewed&&r.payload_record.size()<=65536&&sha256(r.payload_record)==r.payload_hash,"Reviewed lifetime payload identity required");
+    auto p=decode_payload(r.payload_record);require(p.entry_name==(r.mailbox?"xbt_lifetime_ledger_publish":r.ledger?"xbt_lifetime_ledger":"xbt_lifetime_record"),"Wrong lifetime payload ABI");return p;
 }
-std::vector<Component> parts(const Payload& p){
-    return {{"lifetime-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
+std::vector<Component> parts(const Payload& p,bool mailbox){
+    std::vector<Component> out{{"lifetime-payload",Role::code,static_cast<std::uint32_t>(p.code.size())},
         {"lifetime-wrappers",Role::code,24*128},{"lifetime-state",Role::data,lifetime_recorder_bytes}};
+    if(mailbox)out.push_back({"lifetime-mailbox",Role::data,4116});return out;
 }
 const LocatedComponent& component(const WorkspaceReceipt& r,const char* name,Role role,std::size_t n){
     auto i=std::find_if(r.components.begin(),r.components.end(),[&](auto& c){return c.placement.part.name==name;});
@@ -49,14 +50,15 @@ void write(const fs::path& p,View b){
     f.close();require(bool(f),"Lifetime artifact close failed");
 }
 Bytes manifest(const LifetimeInstall& r){
-    Bytes b{'X','B','T','L','I','F','E',static_cast<std::uint8_t>(r.ledger?2:1)};
+    Bytes b{'X','B','T','L','I','F','E',static_cast<std::uint8_t>(r.mailbox_va?3:r.ledger?2:1)};
     for(auto& h:{r.original,r.transaction.source,r.transaction.candidate})b.insert(b.end(),h.begin(),h.end());
     auto put=[&](std::uint32_t n){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(n>>(8*i)));};
     put(r.state_va);put(static_cast<std::uint32_t>(r.wrappers.size()));
     for(auto& w:r.wrappers){put(w.call_va);put(w.slot);put(w.wrapper_va);}
+    if(r.mailbox_va)put(r.mailbox_va);
     return b;
 }
-LifetimeExport identity(const LifetimeInstall& r){return {r.original,r.transaction.candidate,r.state_va,r.wrappers.size(),r.ledger};}
+LifetimeExport identity(const LifetimeInstall& r){return {r.original,r.transaction.candidate,r.state_va,r.wrappers.size(),r.ledger,r.mailbox_va};}
 LifetimeInstall rebuild(const fs::path& dir,const LifetimeRequest& req,const Limits& limits,std::stop_token stop){
     require(!fs::is_symlink(dir)&&fs::is_directory(dir),"Invalid lifetime directory");
     auto m=read(dir/"lifetime.xbtl",512);
@@ -78,7 +80,10 @@ LifetimeInstall install_lifetime_recorder(const Xbe& x,View receipt,const Lifeti
     auto& wrappers=component(r,"lifetime-wrappers",Role::code,24*128);
     auto& state=component(r,"lifetime-state",Role::data,lifetime_recorder_bytes);
     auto relocated=relocate_payload(p,payload.va);
-    auto ws=build_lifetime_wrappers(original,wrappers.va,state.va,relocated.entry,req.abi_reviewed,limits,stop,req.ledger);
+    std::uint32_t mailbox=0;
+    if(req.mailbox){auto& m=component(r,"lifetime-mailbox",Role::data,4116);auto v=x.read(m.va,4116);
+        require(m.va%4==0&&v&&zero(*v),"Ledger mailbox not empty");mailbox=m.va;}
+    auto ws=build_lifetime_wrappers(original,wrappers.va,state.va,relocated.entry,req.abi_reviewed,limits,stop,req.ledger,mailbox);
     literals(original,r,ws,stop);
     auto reserved=x.read(state.va,lifetime_recorder_bytes);require(reserved&&zero(*reserved),"Lifetime state not empty");
     std::vector<Recipe> rows;
@@ -115,13 +120,13 @@ LifetimeInstall install_lifetime_recorder(const Xbe& x,View receipt,const Lifeti
         require(a&&b&&eq(*a,w.code)&&eq(*b,w.redirect)&&after.instruction(w.wrapper_va),"Installed lifetime code differs");
     }
     require(eq(restore(y.bytes(),tx),x.bytes()),"Lifetime rollback differs");check(stop);
-    return {std::move(tx),original.hash(),state.va,std::move(ws),req.ledger};
+    return {std::move(tx),original.hash(),state.va,std::move(ws),req.ledger,mailbox};
 }
 LifetimeExport export_lifetime_recorder(const fs::path& path,const fs::path& dir,const LifetimeRequest& req,
     const AllocationRunner& runner,const Limits& limits,std::stop_token stop){
     auto p=trusted(req);Xbe original=Xbe::open(path);require(original.hash()==req.source,"Lifetime source differs");
     require(!fs::exists(dir)&&!fs::is_symlink(dir),"Choose fresh lifetime directory");
-    auto allocation=allocate_workspace(original,parts(p),runner,32768,stop);
+    auto allocation=allocate_workspace(original,parts(p,req.mailbox),runner,32768,stop);
     auto receipt=encode_workspace_receipt(allocation.receipt);
     auto r=install_lifetime_recorder(Xbe(std::move(allocation.image)),receipt,req,limits,stop);
     auto j=encode_journal(r.transaction),m=manifest(r);check(stop);
@@ -138,6 +143,7 @@ LifetimeExport verify_lifetime_recorder(const fs::path& dir,const LifetimeReques
 }
 LifetimeCapture capture_lifetime_recorder(Monitor& monitor,const fs::path& dir,const LifetimeRequest& req,
         std::string_view path,const Limits& limits,std::stop_token stop){
+    require(!req.mailbox,"Mailbox mode requires retail report delivery, not legacy capture");
     auto r=rebuild(dir,req,limits,stop);Xbe candidate(r.transaction.image);
     auto expected=folded(console_path(path));auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     auto budget=[&]{check(stop);require(std::chrono::steady_clock::now()<deadline,"Lifetime capture deadline exceeded");};

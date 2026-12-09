@@ -789,3 +789,29 @@ fault reporting, saturation, correct device entry/return and a
 single-producer/single-reader threaded stress test. No Xbox timing,
 guest execution, atomic cross-recorder capture, XBR1 acquisition
 integration or file delivery claim.
+
+## Mailbox-enabled recorder injection (experimental)
+
+Explicit library request flag mailbox selects the corresponding trusted
+publish payload for arena, device and lifetime ledger experiments. It
+reserves separate qualified zero-initialized writable components
+(52 bytes per arena, 4116 per ledger, 1600 for sixteen device slots).
+The same bounded 32 KiB workspace planner and original source checks
+apply; no implicit enlargement or combined allocation. Wrappers pass
+mailbox pointer and extent as final C arguments, adjust original-stack
+offsets for the additional pushes, preserve integer context and clean up
+the enlarged cdecl recorder argument frame. Original stdcall argument
+cleanup remains unchanged. Export manifests distinguish mailbox mode
+(arena/device v2, lifetime v3); reconstruction verifies candidate,
+journal and mailbox placement. Original legacy package schemas remain
+unchanged. Mailbox-enabled packages refuse legacy live XBDM capture.
+
+The payload build now registers all three publish variants plus the
+request/read helper entry points (24 records total). Each is linked
+at three bases and checked with the existing relocation tool. This
+does not yet install a reader, request snapshots at runtime, combine
+separate recorder packages, support metrics publication, write files,
+or qualify real guest execution. Regression tests construct synthetic
+exports with fake RET payloads, confirm zeroed mailbox storage and
+exact reconstruction and refuse wrong payload modes. Full guest ABI
+execution remains a required qualification before retail use.

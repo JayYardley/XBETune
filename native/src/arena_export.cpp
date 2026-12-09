@@ -37,17 +37,18 @@ void scope_gate(const MemoryScope& s){
 }
 Bytes manifest(const ArenaHighwaterInstall& r,const ArenaHighwaterRequest& req,View receipt,View journal){
     auto& v=req.review;scope_gate(v.scope);
-    Bytes b{'X','B','T','A','R','E','N',1};
+    Bytes b{'X','B','T','A','R','E','N',static_cast<std::uint8_t>(req.mailbox?2:1)};
     for(auto& h:{r.original,r.transaction.source,r.transaction.candidate,v.scope.hardware_profile,v.scope.configuration,req.payload_hash,sha256(receipt),sha256(journal)})
         b.insert(b.end(),h.begin(),h.end());
     word(b,static_cast<std::uint32_t>(v.scope.relative_xbe.size()));b.insert(b.end(),v.scope.relative_xbe.begin(),v.scope.relative_xbe.end());
     for(auto n:{v.root_call,v.pointer_slot,v.cursor_slot,v.limit_slot,v.capacity_bytes,r.state_va,r.payload_entry,
         static_cast<std::uint32_t>(r.stores.size()),static_cast<std::uint32_t>(r.unclassified_cursor_references)})word(b,n);
     for(auto site:r.stores)word(b,site);
+    if(req.mailbox)word(b,r.mailbox_va);
     return b;
 }
 ArenaExport identity(const ArenaHighwaterInstall& r,View m){
-    return {r.original,r.transaction.candidate,sha256(m),r.state_va,r.stores.size(),r.unclassified_cursor_references};
+    return {r.original,r.transaction.candidate,sha256(m),r.state_va,r.stores.size(),r.unclassified_cursor_references,r.mailbox_va};
 }
 struct Rebuilt{ArenaHighwaterInstall install;ArenaExport id;};
 Rebuilt rebuild(const fs::path& dir,const ArenaHighwaterRequest& req,const Limits& limits,std::stop_token stop){
@@ -64,7 +65,7 @@ Rebuilt rebuild(const fs::path& dir,const ArenaHighwaterRequest& req,const Limit
 std::string folded(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);return s;}
 bool same(const ArenaExport& a,const ArenaExport& b){
     return a.source==b.source&&a.candidate==b.candidate&&a.experiment==b.experiment&&a.state_va==b.state_va&&
-        a.store_count==b.store_count&&a.unclassified_cursor_references==b.unclassified_cursor_references;
+        a.store_count==b.store_count&&a.unclassified_cursor_references==b.unclassified_cursor_references&&a.mailbox_va==b.mailbox_va;
 }
 bool peak_ok(const ArenaPeak& p,std::uint32_t cap){
     return p.coherent&&p.usable&&!p.faults&&p.updates&&p.capacity_bytes==cap&&p.last_bytes<=p.peak_bytes&&p.peak_bytes<=cap;
@@ -92,6 +93,7 @@ ArenaExport verify_arena_highwater(const fs::path& dir,const ArenaHighwaterReque
 }
 ArenaCapture capture_arena_highwater(Monitor& monitor,const fs::path& dir,const ArenaHighwaterRequest& req,
         std::string_view path,const Limits& limits,std::stop_token stop){
+    require(!req.mailbox,"Mailbox mode requires retail report delivery, not legacy capture");
     auto r=rebuild(dir,req,limits,stop);Xbe candidate(r.install.transaction.image);
     auto expected=folded(console_path(path));auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     auto budget=[&]{check(stop);require(std::chrono::steady_clock::now()<deadline,"Arena capture deadline exceeded");};

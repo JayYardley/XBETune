@@ -17,10 +17,12 @@ struct DeviceRecordRequest {
     Sha256 payload_hash{};
     Bytes payload_record;
     bool abi_reviewed=false,integer_context_reviewed=false,prefix_read_reviewed=false;
+    bool mailbox=false;
 };
 struct DeviceHook {
     std::uint32_t call_va{},target{},wrapper_va{},state_va{},argc{},parameter_index{};
     Bytes redirect,code;
+    std::uint32_t mailbox_va{};
 };
 struct DeviceRecordInstall {
     Transaction transaction;

@@ -6,6 +6,7 @@ struct LifetimeRequest {
     Bytes payload_record;
     bool abi_reviewed=false;
     bool ledger=false;
+    bool mailbox=false;
 };
 struct LifetimeInstall {
     Transaction transaction;
@@ -13,6 +14,7 @@ struct LifetimeInstall {
     std::uint32_t state_va{};
     std::vector<LifetimeWrapper> wrappers;
     bool ledger=false;
+    std::uint32_t mailbox_va{};
 };
 // Requalify empty workspace, bind exact reviewed record and automatically
 // choose all supported discovered sites, or refuse the entire experiment.
@@ -23,6 +25,7 @@ struct LifetimeExport {
     std::uint32_t state_va{};
     std::size_t hook_count{};
     bool ledger=false;
+    std::uint32_t mailbox_va{};
 };
 LifetimeExport export_lifetime_recorder(const std::filesystem::path& original,const std::filesystem::path& new_directory,
     const LifetimeRequest&,const AllocationRunner&,const Limits& limits={},std::stop_token stop={});

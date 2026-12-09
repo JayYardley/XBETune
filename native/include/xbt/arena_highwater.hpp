@@ -15,6 +15,7 @@ struct ArenaHighwaterRequest {
     Sha256 payload_hash{};
     Bytes payload_record;
     bool integer_context_reviewed=false;
+    bool mailbox=false;
 };
 struct ArenaHighwaterInstall {
     Transaction transaction;
@@ -22,6 +23,7 @@ struct ArenaHighwaterInstall {
     std::uint32_t state_va{},payload_entry{};
     std::vector<std::uint32_t> stores;
     std::size_t unclassified_cursor_references{};
+    std::uint32_t mailbox_va{};
 };
 // Reviewed exact store hooks; does not prove all writers or capacity
 // ownership. No file output/deployment; caller retains receipt/journal.

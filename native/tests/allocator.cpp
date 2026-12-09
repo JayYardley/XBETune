@@ -270,6 +270,15 @@ void lifetime_install(){
     auto lp=capture_lifetime_recorder(lm,ledger_dir,ledger,"E:\\Games\\Test\\default.xbe");
     require(lp.ledger&&lp.ledger->usable&&lp.ledger->sequence==0,"ledger capture");
     auto wrong_mode=ledger;wrong_mode.ledger=false;rejects([&]{verify_lifetime_recorder(ledger_dir,wrong_mode);});
+    auto published=ledger;published.mailbox=true;p.entry_name="xbt_lifetime_ledger_publish";
+    published.payload_record=encode_payload(p);published.payload_hash=sha256(published.payload_record);
+    auto pub_dir=t.path/"published";auto pe=export_lifetime_recorder(input,pub_dir,published,mock);
+    require(pe.mailbox_va&&pe.mailbox_va!=pe.state_va&&verify_lifetime_recorder(pub_dir,published).mailbox_va==pe.mailbox_va,"ledger mailbox export");
+    Xbe py(load(pub_dir/"default.xbe"));auto pm=py.read(pe.mailbox_va,4116);
+    require(pm&&std::all_of(pm->begin(),pm->end(),[](auto v){return v==0;}),"empty ledger mailbox");
+    rejects([&]{verify_lifetime_recorder(pub_dir,ledger);});
+    auto pg=std::make_unique<Guest>(load(pub_dir/"default.xbe"),pe.state_va);Monitor pmon(std::move(pg));
+    rejects([&]{capture_lifetime_recorder(pmon,pub_dir,published,"E:\\Games\\Test\\default.xbe");});
     auto missing=b;put(missing,0x2004,0x8000007d);Xbe incomplete(missing);wrong=req;wrong.source=incomplete.hash();
     write(t.path/"missing.xbe",missing);rejects([&]{export_lifetime_recorder(t.path/"missing.xbe",t.path/"blocked",wrong,mock);});
 }
@@ -316,6 +325,13 @@ void arena_install(){
     bad_runs=runs;bad_runs.back().last.identity.experiment[0]^=1;require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"wrong experiment");
     bad_runs=runs;bad_runs.pop_back();require(!qualify_arena_runs(dir,req,bad_runs,phases).ready,"missing phase run");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_arena_highwater(dir,req);});
+    auto published=req;published.mailbox=true;p.entry_name="xbt_arena_highwater_publish";
+    published.payload_record=encode_payload(p);published.payload_hash=sha256(published.payload_record);
+    auto pub_dir=t.path/"arena-mailbox";auto pe=export_arena_highwater(input,pub_dir,published,mock);
+    require(pe.mailbox_va&&pe.mailbox_va!=pe.state_va&&verify_arena_highwater(pub_dir,published).mailbox_va==pe.mailbox_va,"arena mailbox export");
+    Xbe py(load(pub_dir/"default.xbe"));auto pm=py.read(pe.mailbox_va,52);
+    require(pm&&std::all_of(pm->begin(),pm->end(),[](auto v){return v==0;}),"empty arena mailbox");
+    rejects([&]{verify_arena_highwater(pub_dir,req);});
 }
 
 void matched_arena(){
@@ -404,6 +420,13 @@ void device_record_install(){
     rejects([&]{export_device_recorder(input,dir,req,mock);});
     require(load(input)==b,"device original unchanged");
     fs::remove(dir/"complete.sha256");rejects([&]{verify_device_recorder(dir,req);});
+    auto published=req;published.mailbox=true;p.entry_name="xbt_device_record_publish";
+    published.payload_record=encode_payload(p);published.payload_hash=sha256(published.payload_record);
+    auto pub_dir=t.path/"device-mailbox";auto pe=export_device_recorder(input,pub_dir,published,mock);
+    require(pe.mailbox_vas.size()==1&&pe.mailbox_vas==verify_device_recorder(pub_dir,published).mailbox_vas,"device mailbox export");
+    Xbe py(load(pub_dir/"default.xbe"));auto pm=py.read(pe.mailbox_vas.front(),100);
+    require(pm&&std::all_of(pm->begin(),pm->end(),[](auto v){return v==0;}),"empty device mailbox");
+    rejects([&]{verify_device_recorder(pub_dir,req);});
 }
 void run(){
     diagnostic();
