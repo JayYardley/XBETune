@@ -213,3 +213,64 @@ def test_attacker_owned_diagnostic_workspace_does_not_get_overwritten(tmp_path,m
     result=build(folder,s,helper)
     assert result["generated"]==0 and result["blocked"]==1
     assert src.read_bytes()==raw
+
+
+def test_generated_entry_executes_in_unicorn_without_changing_game_registers(
+        tmp_path,monkeypatch):
+    """Exercise the *actual generated candidate* rather than an isolated stub.
+
+    This is x86 instruction-level evidence only, NOT an Xbox game boot.
+    It stops immediately at the original entry before running game code.
+    """
+    u=pytest.importorskip("unicorn")
+    from unicorn import x86_const as C
+    folder,game,s,targets,helper=setup(tmp_path,monkeypatch)
+    result=build(folder,s,helper)
+    assert result["generated"]==1
+    path=Q.Path(result["folder"])
+    candidate=(path/"candidates"/"default.xbe").read_bytes()
+    journal=json.loads((path/"proof"/"000.json").read_text())
+    x=Xbe(candidate)
+    vm=u.Uc(u.UC_ARCH_X86,u.UC_MODE_32)
+    vm.mem_map(0x10000,0x50000)
+    vm.mem_map(0x90000,0x1000)
+    for section in x.sections:
+        if section.raw_size:
+            vm.mem_write(section.vaddr,x.section_bytes(section))
+    regs=(
+        C.UC_X86_REG_EAX,C.UC_X86_REG_EBX,C.UC_X86_REG_ECX,
+        C.UC_X86_REG_EDX,C.UC_X86_REG_ESI,C.UC_X86_REG_EDI,
+        C.UC_X86_REG_EBP,
+    )
+    values=tuple(0x10203400+i*101 for i in range(len(regs)))
+    for r,value in zip(regs,values):
+        vm.reg_write(r,value)
+    sp=0x90800
+    vm.reg_write(C.UC_X86_REG_ESP,sp)
+    vm.reg_write(C.UC_X86_REG_EFLAGS,0x246)
+    vm.emu_start(x.entry_point,journal["original_entry_va"],count=64)
+    assert vm.reg_read(C.UC_X86_REG_EIP)==journal["original_entry_va"]
+    assert tuple(vm.reg_read(r) for r in regs)==values
+    assert vm.reg_read(C.UC_X86_REG_ESP)==sp
+    assert vm.reg_read(C.UC_X86_REG_EFLAGS)==0x246
+    assert struct.unpack("<I",vm.mem_read(journal["counter_va"],4))[0]==1
+
+
+def test_compact_workspace_via_actual_pinned_allocator_when_available(
+        tmp_path,monkeypatch):
+    """Use the exact Windows CI-built XboxImageXploder, not a mocked helper."""
+    import os
+    helper=os.environ.get("XBETUNE_TEST_XPLODER")
+    if not helper:
+        pytest.skip("Real pinned XboxImageXploder checked in Windows CI only")
+    folder,game,s,targets,_=setup(tmp_path,monkeypatch)
+    source=(game/"default.xbe").read_bytes()
+    result=Q.prepare(folder,s,helper=helper)
+    assert result["generated"]==1 and result["blocked"]==0
+    path=Q.Path(result["folder"])
+    candidate=(path/"candidates"/"default.xbe").read_bytes()
+    j=json.loads((path/"proof"/"000.json").read_text())
+    assert j["workspace_mode"]=="compact_new"
+    assert len(candidate)==len(source)+8192
+    assert Q.restore_entry(candidate,j)==source
+    assert (game/"default.xbe").read_bytes()==source

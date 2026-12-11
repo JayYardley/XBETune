@@ -55,14 +55,25 @@ folder**, this same operation also assembles an entirely separate
 verified test assets, preserves empty subdirectories, and replaces only
 the exact relative XBEs for which entry-only qualification succeeded.
 This is a PC-local, unlaunched research copy, not a validated playable
-game or an installed Companion. It does not build an ISO, transfer
-through FTP, change the active test, or automatically approve any patch.
+game or an installed Companion. It never transfers through FTP, changes
+the active test, or automatically approves a patch. If the selected
+target is xemu and a trusted xdvdfs tool is available (or can be
+installed through the ordinary managed-tools flow), Suite can also
+build a separate optional XISO from the *complete* game/ directory,
+then independently unpack and SHA-256-check **every** asset, including
+the nested XBE replacements. An isolated archive is published only
+when the readback inventory, paths, directory set and every file byte
+match; otherwise the disc is removed and the full copied folder
+remains available. A verified archive does not prove the game boots.
 
 When the selected test is *incremental* or has no complete verified
 game folder, the report marks complete media **unavailable** and keeps
 the sparse candidate files. It must never construct an XBE-only
-`test.iso` that cannot actually load a game's assets. The normal
-complete-game XISO/FTP/manual game-test workflow is unchanged.
+`test.iso` that cannot actually load a game's assets. If the trusted
+packer is unavailable, disk capacity cannot hold the complete ISO and
+independent unpack, or readback differs, only the separate full
+game/ folder is retained. The normal complete-game XISO/FTP/manual
+game-test workflow is unchanged.
 
 Output layout:
 
@@ -77,8 +88,13 @@ Output layout:
   prepared game tree can be independently copied and checked. Every
   asset, INI and empty subdirectory is preserved, and each eligible
   XBE is replaced with its exact entry-only research candidate.
-  The other executables remain unchanged. This is not a verified boot
-  or gameplay result and no XISO is produced.
+  The other executables remain unchanged. This is not a verified boot.
+- entry-research.iso: **optional**, only when xdvdfs successfully packs
+  the complete *separate* game/ folder and then unpacks the resulting
+  archive into a disposable directory for a full file/directory and
+  SHA-256 comparison. The archive is removed when validation fails.
+  No game disc is generated from the sparse candidates/ folder.
+  This image has not been launched in xemu or qualified on Xbox.
 - proof/[member index].json: explicit two-layer recovery journal, including
   reviewed entry code and the Xploder source-header reservation proof.
   **This journal can contain original XBE header/certificate bytes;
@@ -129,7 +145,12 @@ really executed the candidate. This stage intentionally has **no sender**.
    research folder. Rehash all copied files and verify unchanged assets
    and the complete source on reuse. A missing/linked source, changed
    file or insufficient disk must never yield a success-labelled image.
-8. Keep every positive hardware/runtime/graphics/security qualification
+8. Optionally pack only the isolated, complete game/ folder with
+   a selected xdvdfs, unpack the entire ISO into temporary storage,
+   and require exact files, directories and hashes. Refuse/erase any
+   incomplete archive; retain the complete separate research folder
+   on pack or readback failure. An ISO build is not a boot test.
+9. Keep every positive hardware/runtime/graphics/security qualification
    flag false. The ordinary Suite/Xbox game output is not replaced,
    and no new memory reclaim or 720p patch is approved by this test.
 

@@ -133,8 +133,24 @@ class PipelineWorker(C.QThread):
                 self.done.emit(check(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
             if self.action=="qualify_companion_entry":
                 from .companion_entry_qualification import prepare
+                session=args[1] if isinstance(args[1],dict) else {}
+                current=session.get("current") or {}
+                hardware=session.get("hardware") or {}
+                packer=configured("xdvdfs")
+                if (hardware.get("environment")=="xemu" and
+                    current.get("game_folder")=="game" and
+                    not current.get("incremental") and not packer):
+                    try:
+                        packer=self.tool("xdvdfs")
+                    except (OSError,ValueError):
+                        # Full copied assets and exact entry proof remain
+                        # useful if the optional ISO tool is offline.
+                        self.progress.emit(
+                            "Full game remains available; optional XISO tool unavailable.")
                 result=prepare(
-                    args[0],args[1],helper=str(settings().value("xploder_path","")),
+                    args[0],session,
+                    helper=str(settings().value("xploder_path","")),
+                    packer=packer,
                     progress=self.progress.emit,
                     stopped=self.isInterruptionRequested)
                 self.done.emit(result);return
@@ -1262,17 +1278,23 @@ class AutomaticWindow(W.QMainWindow):
         generated=int(result.get("generated",0))
         blocked=int(result.get("blocked",0))
         media=(result.get("game_copy") or {})
+        iso=(result.get("xiso") or {})
+        iso_ready=iso.get("status")=="complete_iso_full_readback_verified"
         media_ready=media.get("status")=="copied_complete_selected_game"
         media_note=(
             " A separate complete game copy preserves the assets "
             "but is not boot-tested." if media_ready else
             " Complete game media unavailable; candidate XBEs "
             "alone cannot launch the game.")
+        iso_note=(
+            " Full-asset XISO also built and independently read back; "
+            "gameplay has NOT been tested." if iso_ready else
+            " No verified research XISO was built.")
         self.status.setText(tr(
             f"Entry-only attachment safety check: {generated} prepared, "
             f"{blocked} unsupported. Your tested game was not changed. "
             "No networked Companion or automatic Xbox transfer was enabled."
-            +media_note))
+            +media_note+iso_note))
         folder=Path(result["folder"])
         if folder.is_dir() and generated:
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(folder)))

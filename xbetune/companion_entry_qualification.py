@@ -228,11 +228,12 @@ def _source_location(primary, multi, relative):
     return primary
 
 
-def _fingerprint(session, targets, allocator_available):
+def _fingerprint(session, targets, allocator_available, packer_digest):
     current=session["current"]
     record={
-        "qualification_revision":3,
+        "qualification_revision":4,
         "allocator_available":bool(allocator_available),
+        "xiso_packer_sha256":packer_digest,
         "session":session.get("id"),
         "key":current.get("key"),
         "candidate":current.get("sha256"),
@@ -299,10 +300,13 @@ def _check_existing(location, fingerprint, targets, source_folder, session):
     from .companion_entry_media import verify_existing
     verify_existing(source_folder,session,folder,targets,manifest["members"],
                     manifest.get("full_game_copy"))
+    from .companion_entry_xiso import verify_existing as verify_xiso
+    verify_xiso(folder,manifest.get("xiso"),manifest.get("full_game_copy"))
     return manifest
 
 
 def prepare(folder,session,*,helper=None,runner=None,
+            packer=None,xiso_runner=None,
             progress=lambda text:None,stopped=lambda:False):
     """Single action for all members. Never mutate the current test or game.
 
@@ -331,13 +335,21 @@ def prepare(folder,session,*,helper=None,runner=None,
         allocator_available=True
     except PatchError:
         allocator_available=False
-    fingerprint=_fingerprint(s,targets,allocator_available)
+    try:
+        from .companion_entry_xiso import TOOL_NAMES
+        p=Path(packer) if packer else None
+        packer_digest=_file_sha(p) if (p and not p.is_symlink()
+              and p.is_file() and p.name.casefold() in TOOL_NAMES) else None
+    except (OSError,ValueError):
+        packer_digest=None
+    fingerprint=_fingerprint(s,targets,allocator_available,packer_digest)
     location=folder/("companion-entry-"+fingerprint[:16])
     if location.exists() or location.is_symlink():
         checked=_check_existing(location,fingerprint,targets,folder,s)
         return {"folder":str(location),"members":checked["members"],
                 "generated":checked["generated"],"blocked":checked["blocked"],
                 "game_copy":checked["full_game_copy"],
+                "xiso":checked["xiso"],
                 "reused_existing":True,"network_enabled":False}
     temp=Path(tempfile.mkdtemp(prefix=".companion-entry-",dir=folder))
     members=[];generated=blocked=0
@@ -412,9 +424,18 @@ def prepare(folder,session,*,helper=None,runner=None,
                 "files_copied":0,
                 "gameplay_verified":False,
             }
+        if full_game_copy["status"]=="copied_complete_selected_game":
+            from .companion_entry_xiso import pack_verified
+            xiso=pack_verified(temp,packer,runner=xiso_runner,
+                               progress=progress,stopped=stopped)
+        else:
+            xiso={"status":"unavailable",
+                  "reason":"An independently verified full game is required before ISO packaging.",
+                  "boot_verified":False}
         report={
             "schema":SCHEMA,
             "full_game_copy":full_game_copy,
+            "xiso":xiso,
             "fingerprint":fingerprint,
             "generated":generated,
             "blocked":blocked,
@@ -448,6 +469,7 @@ def prepare(folder,session,*,helper=None,runner=None,
         return {"folder":str(location),"members":members,
                 "generated":generated,"blocked":blocked,
                 "game_copy":full_game_copy,
+                "xiso":xiso,
                 "reused_existing":False,"network_enabled":False}
     finally:
         if temp.exists():
