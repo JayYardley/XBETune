@@ -4,6 +4,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string>
 #include <stdexcept>
 using namespace xbt::model;
 unsigned checks=0;

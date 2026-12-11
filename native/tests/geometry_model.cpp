@@ -4,6 +4,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string>
 #include <stdexcept>
 #include <array>
 using namespace xbt::model;

@@ -138,6 +138,15 @@ Capstone is the repository's exact pinned 5.0.3 commit
 No stub parser, mock disassembler or replacement transaction engine
 was used for the adapter integration tests.
 
+The first native Windows CI run found a missing direct `<string>`
+include in the coordinate test's `std::to_string` failure reporter.
+Linux's transitive includes had hidden that portability defect. The
+coordinate and geometry tests now both declare that dependency
+directly; production transformation behavior is unchanged. The
+existing legacy Linux/Windows tests and portable application packaging
+passed for the integration commit. Native Windows must be rerun on
+the include correction before its gate can be marked passed.
+
 | Gate | Observed result |
 | --- | --- |
 | Complete Linux Release build | Passed |
