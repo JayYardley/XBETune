@@ -1111,11 +1111,12 @@ class AutomaticWindow(W.QMainWindow):
         movie_required=c.get("fmv_playback_required") is True
         panel=W.QGroupBox(tr("Gameplay and cinematic checks required" if movie_required else "What did you test?"));layout=W.QVBoxLayout(panel)
         panel.setObjectName("testingChecklist")
-        layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetNoConstraint)
         selected=set((s.get("ui_checklists") or {}).get(key,[]))
         toggle=W.QToolButton();toggle.setObjectName("checklistToggle");toggle.setCheckable(True);toggle.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
         toggle.setMinimumWidth(0)
-        toggle.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        toggle.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Preferred)
+        toggle.setAccessibleName(tr("Show or hide the testing checklist"))
         layout.addWidget(toggle)
         contents=W.QWidget();checks=W.QVBoxLayout(contents);checks.setContentsMargins(0,0,0,0);checks.setSpacing(3);layout.addWidget(contents)
         note=WrappingNote(tr("Tick only what you tried. Untested checks stay unknown; stop at the first problem."))
@@ -1123,7 +1124,10 @@ class AutomaticWindow(W.QMainWindow):
         note.setObjectName("testingChecklistInstructions");checks.addWidget(note)
         def refresh_checklist():
             count=len(set((s.get("ui_checklists") or {}).get(key,[]))&{row[0] for row in CHECKS})
-            toggle.setText(tr("Checks tried: ")+str(count)+" / "+str(len(CHECKS))+" · "+tr("Hide checklist" if toggle.isChecked() else "Show checklist"))
+            # Compact text is essential for 480p-sized Windows and font
+            # enlargement. The accessible name and the expanded guidance
+            # retain the full meaning; never force a 700px toolbar button.
+            toggle.setText(f"{count}/{len(CHECKS)} · "+tr("Hide checks" if toggle.isChecked() else "Show checks"))
             toggle.setArrowType(C.Qt.DownArrow if toggle.isChecked() else C.Qt.RightArrow)
             contents.setVisible(toggle.isChecked());note.schedule_height()
         toggle.toggled.connect(lambda on:refresh_checklist());toggle.setChecked(movie_required);refresh_checklist()
@@ -1136,12 +1140,26 @@ class AutomaticWindow(W.QMainWindow):
             P.save(self.folder,s)
             refresh_checklist()
             self.refresh_activity()
+        short_labels={
+            "startup":"Boot and logos",
+            "intro":"Intro video and audio",
+            "menu":"Menus, text and HUD",
+            "gameplay":"Gameplay and controls",
+            "stress":"Busy scenes and effects",
+            "fmv":"Cinematics and return",
+            "transition":"Level transitions",
+        }
         for check,label,detail in CHECKS:
-            box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));checks.addWidget(box)
-        # Leave room for stylesheet borders and the scroll viewport;
-        # the old 560px group box overhung by four pixels.
-        panel.setMinimumWidth(0);panel.setMaximumWidth(500)
-        panel.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Minimum)
+            box=W.QCheckBox(tr(short_labels.get(check,label)))
+            box.setAccessibleName(tr(label))
+            box.setChecked(check in selected)
+            box.setToolTip(tr(label)+"\n"+tr(GUIDANCE[detail]))
+            box.toggled.connect(lambda on,check=check:change(check,on))
+            checks.addWidget(box)
+        # Preserve the original 560px design maximum, but allow the panel
+        # to choose a smaller preferred width from its concise controls.
+        panel.setMinimumWidth(0);panel.setMaximumWidth(560)
+        panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter)
         # Recalculate after polish/layout has assigned the actual available width.
         note.schedule_height()

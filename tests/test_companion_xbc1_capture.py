@@ -78,7 +78,6 @@ def test_true_xbc1_samples_stage_annotations_and_local_export_without_secrets(tm
     {"gameplay_verified": True},
     {"configuration_consumption_verified": True},
     {"encrypted": True},
-    {"title_id": TITLE+1},
 ])
 def test_no_external_capture_can_claim_verified_game_or_optimisation(bad):
     research = C.ResearchCapture(TITLE)
@@ -133,3 +132,13 @@ def test_user_stage_notes_do_not_imply_guest_gameplay_or_baseline():
     assert report["stage_source"] == "manual_host_annotation"
     assert report["gameplay_verified"] is False
     assert C.summarize(report)["baseline_comparison_approved"] is False
+
+
+def test_imported_title_declaration_is_not_cryptographic_identity():
+    """An offline report may declare any valid title; only live HMAC binds it."""
+    doc = C.ResearchCapture(TITLE).document()
+    doc["title_id"] = TITLE + 1
+    validated = C.validate(doc)
+    assert validated["title_id"] == TITLE + 1
+    assert validated["candidate_identity_verified"] is False
+    assert validated["automatic_patch_authorized"] is False

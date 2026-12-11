@@ -33,7 +33,24 @@ def _self_test() -> None:
     with tempfile.TemporaryDirectory(prefix="xbetune-smoke-") as tmp:
         from xbetune.auto_pipeline_ui import AutomaticWindow
         automatic=AutomaticWindow(os.path.join(tmp, "xbetune-kb.json"),resume=False,root=tmp,report_dir=tmp)
-        automatic.show();app.processEvents();automatic.close();automatic.deleteLater();app.processEvents()
+        automatic.show();app.processEvents()
+        # Production ZIP smoke covers the advanced Suite/Companion entry points,
+        # not just initial Qt startup. No socket, FTP or pairing is launched.
+        from xbetune.companion_xbc1_ui import CompanionResearchDialog
+        from xbetune.companion_xbd1_ui import CompanionDiscoveryDialog
+        from xbetune.companion_xbc1_capture import ResearchCapture, summarize
+        research = CompanionResearchDialog(automatic)
+        discovery = CompanionDiscoveryDialog(research)
+        if research.worker is not None or discovery.worker is not None:
+            raise RuntimeError("Advanced Companion research unexpectedly started networking")
+        if research.export_button.isEnabled():
+            raise RuntimeError("Unattributed Companion export enabled without samples")
+        empty = summarize(ResearchCapture(0x12345678).document())
+        if empty["automatic_patch_authorized"] or empty["samples"]:
+            raise RuntimeError("Unverified Companion capture was promoted")
+        discovery.show();app.processEvents();discovery.close();discovery.deleteLater()
+        research.show();app.processEvents();research.close();research.deleteLater()
+        automatic.close();automatic.deleteLater();app.processEvents()
         window = MainWindow(os.path.join(tmp, "xbetune-kb.json"))
         app.processEvents()
         window.close()

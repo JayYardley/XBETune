@@ -254,6 +254,14 @@ omitted one zero byte from the six-byte reserved tail. This made a valid
 now exact. Windows also found compact-header Settings text too wide
 at enlarged font sizes and a centered checklist group box extending
 four pixels beyond its scroll viewport. At compact widths Settings
-uses its accessible icon/menu, while the checklist is constrained to
-a smaller centered, resizable panel. Both the small-window tests and
-all original per-XBE source/patch data are retained.
+uses its accessible icon/menu. The checklist retains its original
+560-pixel maximum and centered layout, but uses shorter readable
+button labels and separate full accessible names/tooltips instead of
+unbounded minimum widths. The previous Ignored size policies could
+produce zero-width controls and are intentionally not retained.
+Both the small-window tests and all original per-XBE patch data remain.
+
+The native Windows portable GUI self-test now also constructs both advanced
+Companion research dialogs, confirms neither creates a network listener at
+startup and validates an empty research capture. That checks bundled lazy
+imports and packaged GUI availability, not a console connection or game boot.
