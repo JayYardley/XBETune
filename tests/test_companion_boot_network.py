@@ -57,6 +57,21 @@ def fragments(sock,data,step=13):
         sock.sendall(data[pos:pos+step])
 
 
+def rejected_without_ack(sock):
+    """FIN or WSAECONNRESET are both correct rejection; an ACK is never OK.
+
+    On Windows a peer which closes with unread invalid bytes can reset
+    the connection rather than send an orderly FIN. A timeout is NOT
+    accepted as evidence of explicit refusal.
+    """
+    try:
+        result = read_exact(sock, 64, 2)
+    except CompanionError as exc:
+        assert str(exc) == "Companion receive failed"
+        return
+    assert result is None
+
+
 def test_authenticated_boot_claim_before_telemetry_over_real_tcp():
     thread,port,done,identities,events=threaded_run()
     try:
@@ -134,7 +149,7 @@ def test_title_switch_requires_a_new_boot_identity_in_another_session():
             # telemetry stream while the former game/session is alive.
             c.sendall(prelude(path="demo/new.xbe"))
             c.shutdown(socket.SHUT_WR)
-            assert read_exact(c,64,2) is None
+            rejected_without_ack(c)
         thread.join(timeout=6)
         assert isinstance(done.get_nowait(), CompanionError)
         assert len(identities)==1 and len(events)==1
@@ -147,7 +162,7 @@ def test_title_switch_requires_a_new_boot_identity_in_another_session():
                 c.sendall(prelude())
                 c.shutdown(socket.SHUT_WR)
                 c.setblocking(False)
-                assert read_exact(c,64,2) is None
+                rejected_without_ack(c)
             another.join(timeout=6)
             assert isinstance(done2.get_nowait(),CompanionError)
             assert not identities2 and not events2

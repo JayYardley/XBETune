@@ -75,7 +75,7 @@ def test_single_scope_uses_staged_candidate_not_bundle_hash(tmp_path,monkeypatch
 def test_modified_nested_member_fails_preflight(tmp_path,monkeypatch):
     game,s,m,rows=prepared(tmp_path,monkeypatch)
     (game/"levels"/"engine.xbe").write_bytes(b"changed after preparation")
-    with pytest.raises(CompanionError,match="scope"):
+    with pytest.raises(CompanionError,match="Prepared XBE differs from sealed member"):
         S.current_prepared_targets(tmp_path,s)
 
 
