@@ -26,3 +26,19 @@ Recommended frequency: qualified frame statistics every 500 ms; memory
 and link heartbeat once per second; video modes 2–5 seconds/on change;
 monitor change only on actual external PC report; screenshot manually
 on request only, after separate GPU ownership/CPU/memory qualification.
+
+## Authenticated native Companion research path
+
+`companion_live_wire.py` implements the separate actual native XBI1/XBC1/XVD1
+wire, without changing the older proposed XBS1 challenge protocol. An already
+approved fresh session must authenticate XBI1 and match its exact title, XBE,
+relative-path and optional INI digests against a caller-supplied prepared-member
+allowlist. The process-lifetime replay ledger refuses reused session IDs and
+boot nonces; the new session clears old telemetry and video. The host receives
+bounded XBC1 telemetry/ACK and XVD1 video with independent HMAC domains. Guest
+monitor claims and old epochs are rejected; video cannot prolong heartbeat
+liveness. Rates expire after 1.5 seconds and setup after 5 seconds (or earlier
+when heartbeat is stale). The socket adapter is deliberately opt-in and only
+operates on an existing approved connection. No automatic pairing, network
+listener, GUI activation, deployment permission or loaded-instruction proof.
+Native contract: Companion commit 05cd626 and docs/video-link-v1.md.
