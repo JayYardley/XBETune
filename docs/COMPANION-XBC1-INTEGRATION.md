@@ -152,3 +152,11 @@ A mere configured IP, matching FTP address, overlay flag or arbitrary
 companion_connected boolean never creates a paired device or turns the live
 status positive. Research reception remains in its advanced window only.
 The original manual test and FTP deployment controls are unaffected.
+
+
+The trusted LAN advanced dialog now proposes the actual connected PC adapter
+selected by the same network planner as the FTP interface inventory, with a
+common ICS subnet taking priority over the normal Wi-Fi default route.
+It never hardcodes an available address or treats a proposed PC adapter as
+proof of the Xbox's identity. The Xbox peer address and pre-provisioned
+session key remain explicit, and listening starts only on user approval.

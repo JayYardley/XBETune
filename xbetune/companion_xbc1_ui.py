@@ -22,6 +22,23 @@ def _hex(text, max_value, label):
     return result
 
 
+def suggested_bind_ip():
+    """Prefer an actual Xbox-facing PC adapter, not the default Wi-Fi route.
+
+    This is only a helpful local interface suggestion, not a verified Xbox
+    endpoint or authorization to listen. LAN mode remains an explicit choice.
+    """
+    try:
+        from .xbox_deploy_ui import connected_adapters
+        from .xbox_discovery import plan_networks
+        for plan in plan_networks(connected_adapters()):
+            if plan.local_addresses:
+                return plan.local_addresses[0]
+    except (OSError, ValueError, ImportError):
+        pass
+    return ""
+
+
 class ResearchWorker(C.QThread):
     listening = C.Signal(int)
     observed = C.Signal(object)
@@ -146,7 +163,8 @@ class CompanionResearchDialog(W.QDialog):
             self.bind_ip.setText("127.0.0.1")
             self.peer_ip.setText("127.0.0.1")
         elif self.bind_ip.text() == "127.0.0.1":
-            self.bind_ip.setText("192.168.137.1")
+            self.bind_ip.setText(suggested_bind_ip())
+            self.bind_ip.setPlaceholderText("Actual Xbox-facing PC IPv4, e.g. 192.168.137.1")
             self.peer_ip.setText("")
             self.peer_ip.setPlaceholderText("Xbox IPv4 on this link, e.g. 192.168.137.42")
 

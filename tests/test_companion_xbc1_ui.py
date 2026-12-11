@@ -37,7 +37,8 @@ def test_research_receiver_requires_explicit_credentials_and_never_stores_keys(t
         app.processEvents()
 
 
-def test_trusted_lan_is_explicit_and_does_not_use_default_wifi(tmp_path):
+def test_trusted_lan_is_explicit_and_does_not_use_default_wifi(tmp_path, monkeypatch):
+    monkeypatch.setattr(UI, 'suggested_bind_ip', lambda: '192.168.137.1')
     app = W.QApplication.instance() or W.QApplication([])
     dialog = UI.CompanionResearchDialog()
     try:
@@ -66,3 +67,18 @@ def test_trusted_lan_is_explicit_and_does_not_use_default_wifi(tmp_path):
         dialog.close()
         dialog.deleteLater()
         app.processEvents()
+
+
+def test_bind_suggestion_uses_real_ics_interface_before_router_wifi(monkeypatch):
+    from xbetune import xbox_deploy_ui as D
+    monkeypatch.setattr(D, "connected_adapters", lambda: (
+        ("192.168.8.27", 24),
+        ("192.168.137.1", 24),
+        ("192.168.8.28", 24)))
+    assert UI.suggested_bind_ip() == "192.168.137.1"
+
+
+def test_bind_suggestion_does_not_invent_an_interface(monkeypatch):
+    from xbetune import xbox_deploy_ui as D
+    monkeypatch.setattr(D, "connected_adapters", lambda: ())
+    assert UI.suggested_bind_ip() == ""
