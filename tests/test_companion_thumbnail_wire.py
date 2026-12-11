@@ -2,7 +2,39 @@ import hashlib,hmac,socket,struct
 import pytest
 from xbetune import companion_live_wire as c
 from xbetune import companion_thumbnail_wire as t
-from test_companion_live_wire import KEY,KEY2,ROOT,CHILD,Clock,boot,telem,video,ack
+
+# Standalone independently signed fixtures; pytest importlib mode does not
+# add the tests directory to sys.path. No cross-test module dependency.
+KEY=bytes(range(1,33))
+KEY2=bytes(range(33,65))
+TITLE=0x4b550001
+ROOT=c.Member(TITLE,hashlib.sha256(b"root").digest(),c.relative_path_sha256("default.xbe"))
+CHILD=c.Member(TITLE,hashlib.sha256(b"child").digest(),c.relative_path_sha256("nested/game.xbe"))
+
+
+class Clock:
+    now=0
+    def __call__(self):return self.now
+
+
+def sign(domain,body,key=KEY):
+    return body+hmac.digest(key,domain+body,"sha256")
+
+
+def boot(sid=42,member=ROOT,epoch=7,nonce=b"a"*16,*,key=KEY):
+    return sign(b"XBETune Companion XBI1 boot identity v1",
+        struct.pack("<4sHHIQII16s32s32s32sI16s",b"XBI1",1,1,160,sid,
+        member.title_id,epoch,nonce,member.xbe_sha256,member.path_sha256,
+        member.ini_sha256,int(any(member.ini_sha256)),bytes(16)),key)
+
+
+def telem(sid=42,seq=1,title=TITLE,clock=100,*,key=KEY):
+    sample=struct.pack("<4sHH14I",b"XBT1",1,64,seq,title,3,clock,16384,15000,
+                       14900,0,0,0,0,0,0,0)
+    return sign(b"XBETune Companion XBC1 auth v1",
+        struct.pack("<4sHHIQIII",b"XBC1",1,1,96,sid,seq,0,0)+sample,key)
+
+
 
 IMAGE=bytes((i*37)&255 for i in range(t.BYTES))
 REQUEST=0x12345678
@@ -108,8 +140,15 @@ def test_real_loopback_bounded_reader():
                 assert snap["thumbnail_metadata"]["sha256"]==hashlib.sha256(IMAGE).hexdigest()
     _,s,_=live()
     s.authorize_thumbnail(REQUEST)
+    # Windows socketpair() is itself TCP loopback; use an explicit address
+    # adapter so this negative test works on every CI platform.
+    class UnapprovedPeer:
+        def __init__(self,sock):self.sock=sock
+        def __getattr__(self,name):return getattr(self.sock,name)
+        def getpeername(self):return ("192.0.2.1",12345)
     a,b=socket.socketpair()
     with a,b:
         b.sendall(chunk(0))
-        with pytest.raises(c.CompanionError):c.read_one(a,s)
+        with pytest.raises(c.CompanionError,match="requires loopback"):
+            c.read_one(UnapprovedPeer(a),s)
         assert not s.snapshot()["authenticated_telemetry"]
