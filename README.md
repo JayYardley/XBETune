@@ -59,6 +59,18 @@ These annotations are not automatic gameplay detection and cannot authorize
 an optimisation, source-to-candidate comparison or Xbox transfer.
 See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
 
+**Companion loader-entry safety qualification:** From a prepared test,
+Suite can now automatically inspect every sibling/nested XBE and build
+isolated 8 KiB RX/RW entry-only research copies when the original loader,
+empty expansion and exact rollback all verify. This never touches the
+active patch/game, sends network telemetry, or auto-transfers; blocked
+members remain unchanged, with source-specific reasons and a safe manual
+overlay/INI path. The same package emits native 100-byte per-XBE boot
+identity expectations for later **separately qualified** XBI1 sender
+tests. Static preparation does not prove boot, INI use, measured RAM
+cost, retail attachment or 720p. See
+[entry qualification and rollback](docs/COMPANION-ENTRY-QUALIFICATION.md).
+
 **Boot-bound video research (XVD1):** After a successful XBI1
 handshake, the same advanced Suite receiver now accepts HMAC-signed
 XVD1 guest video snapshots alongside XBC1 telemetry. Game internal

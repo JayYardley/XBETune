@@ -1,0 +1,117 @@
+# Transactional per-XBE entry attachment qualification
+
+## Current checkpoint — an executable entry control, not a networked attacher
+
+The first production attachment risk is changing an Xbox executable's
+loader entry without changing anything else. Suite can now prepare an
+independent, **dormant entry-only research candidate** for every XBE in
+the current sealed test, not just the main default.xbe. This is a step
+toward Companion attachment, **not** an installed retail Companion.
+
+For a conventional eligible XBE, a 14-byte reviewed x86 bootstrap
+preserves general-purpose registers, stack and arithmetic flags:
+it atomically increments one private aligned DWORD, then jumps directly
+to the original loader entry. It never touches the game heap or input,
+renders pixels, downloads data, opens a file, starts a socket, sends a
+packet or reads the INI. It cannot survive a title reboot or follow
+another XBE by itself. This marker shows whether the entry transfer
+was reached only when independently observed at runtime; its mere
+presence in an output XBE proves nothing about execution.
+
+The generated copy adds two preloaded pages through the pinned, reviewed
+XboxImageXploder control: one RX code page and one RW state page. The
+total *file-backed* increment is just **8 KiB**, rather than allocating
+the previous generic 32/64 KiB workspace. This is a static lower bound,
+**not** measured total physical RAM pressure: page tables, GPU/driver
+reservations, other diagnostics, heap sharing and Xbox loader overhead
+must be measured before granting anything a production memory budget.
+An existing *empty*, independently journal-verified workspace can be
+reused without appending pages. Occupied, ambiguous or unproven
+sections are refused, never silently overwritten.
+
+## User flow
+
+With a prepared Suite test, open **More test options → Prepare entry-only
+attachment safety copies…**. One worker verifies the current sealed
+test and processes up to 128 root, sibling and nested executable
+members, including unchanged launchers. There are no per-XBE prompts
+or offset entry fields. A missing/unsupported allocator, nonstandard
+entry key, occupied reservation or incompatible XBE blocks only that
+member; the rest are still checked.
+
+Output is an isolated research folder next to the saved Suite test,
+named companion-entry-[digest]. The current patched XBE and complete
+game folder are **never modified**. The process cannot auto-transfer
+to an Xbox or replace the active test; manual XBE+INI/diagnostic-overlay
+testing remains available even when no entry candidate qualifies.
+Cancelling removes every partial temporary file. Repeating the same
+request independently validates an existing package instead of
+blindly overwriting it.
+
+Output layout:
+
+- entry-qualification.json: per-member plain-language static result,
+  isolated block reasons, entry/counter addresses and memory estimate;
+  explicitly false values for loaded runtime, physical hardware,
+  gameplay, pairing and automated patch authority.
+- candidates/[relative XBE path]: only file-backed entry-control copies,
+  preserving nested executable names. These are sparse replacements,
+  **not standalone game discs** or a verified patched game.
+- proof/[member index].json: explicit two-layer recovery journal, including
+  reviewed entry code and the Xploder source-header reservation proof.
+  To verify restoration, Suite reverses the entry jump, code bytes,
+  section digest and header; then reverses section expansion and compares
+  the entire original prepared XBE SHA-256.
+- boot-expectations/[member index].bin: exact 100-byte native Companion
+  receiver expectation: LE title ID, SHA-256 of this **entry candidate**
+  file, SHA-256 of exact normalized relative XBE path, and the optional
+  prepared INI SHA-256 or 32 zeros. This has no key, session ID or nonce,
+  is not an XBI1 message, and **must not** be treated as pairing.
+
+The native expectation files close the host/guest identity-format gap
+without shipping hardcoded credentials inside retail game executables.
+An authored sender with independently provisioned secure credentials
+could later use the same expectation format after qualifying that it
+really executed the candidate. This stage intentionally has **no sender**.
+
+## Exact safety and failure gates
+
+1. Verify all existing prepared XBE and INI bytes through Suite's sealed
+   test manifest *before* creating output.
+2. Require a unique game-relative path per member. Files in different
+   directories remain distinct even when they share the same name or
+   title certificate ID. No literal string reference is claimed to
+   prove an actual launch transition.
+3. Accept a supported loader encoding only after the existing
+   native_bootstrap entry transfer reconstructs the original preloaded
+   executable target. Reject ambiguous keys, non-preloaded entry,
+   read/write/executable overlap or missing free Xploder header space.
+4. Allocate only the small private RX/RW sections through the pinned
+   helper. Preserve the original game section data, imports, original
+   entry, libraries, certificate and TLS. The generated loader marker
+   never calls kernel or SDK functions before the original entry.
+5. Verify the whole reversible chain in memory, on disk and again
+   whenever a previous output is reused. Reject modified candidates,
+   code, metadata, expectation tuples, reserved sections or rollback
+   header changes before presenting them.
+6. Check the source digest again after each member. Cancellation,
+   missing source, concurrent mutation or unexpected output collision
+   aborts the transaction and cleans all partial files. A structurally
+   incompatible member is marked unsupported while the remaining
+   members continue.
+7. Keep every positive hardware/runtime/graphics/security qualification
+   flag false. The ordinary Suite/Xbox game output is not replaced,
+   and no new memory reclaim or 720p patch is approved by this test.
+
+The **next executable runtime gate** is to boot a disposable, full
+game test copy containing only the selected entry candidate, compare
+against its unmodified baseline in xemu, and (where explicitly
+available) observe the counter and original loader entry in the
+emulated process. After that, real physical Xbox tests on stock
+64 MiB and multiple exact revisions must confirm normal boot, menu,
+gameplay, transition, exit and memory footprint. Only then should an
+optional guest-side Companion sender be admitted with a secure
+network stack/credential implementation and fresh XBI1/XVD1 session
+on *each* executable launch. There is still no universal safe
+retail-game attachment claim or automatic qualification from these
+static results.

@@ -51,6 +51,13 @@ def _self_test() -> None:
             raise RuntimeError("Identity-bound research unexpectedly opened a connection")
         if bound.export_button.isEnabled() or bound.stage_selector.isEnabled():
             raise RuntimeError("Unauthenticated XBI1 export or scene labeling was enabled")
+        from xbetune.companion_entry_qualification import (
+            MINIMAL_WORKSPACE, COMPONENTS, SCHEMA as ENTRY_SCHEMA)
+        from xbetune import xploder_adapter as ENTRY_ALLOCATOR
+        if (MINIMAL_WORKSPACE != 8192 or len(COMPONENTS) != 2
+            or "entry-qualification-v1" not in ENTRY_SCHEMA
+            or ENTRY_ALLOCATOR.shared_plan(COMPONENTS,capacity=8192)["data_bytes"] != 4096):
+            raise RuntimeError("Packaged compact XBE entry qualification is missing")
         from xbetune.companion_video_link import (
             SNAPSHOT, WIRE_BYTES as VIDEO_WIRE_BYTES)
         if SNAPSHOT.size != 112 or VIDEO_WIRE_BYTES != 176:

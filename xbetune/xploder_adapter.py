@@ -225,7 +225,7 @@ def shared_plan(parts,*,capacity=WORKSPACE_SECTION_BYTES):
     """
     if not isinstance(parts,(list,tuple)) or not 2<=len(parts)<=64:
         raise PatchError("Provide bounded code and data components")
-    if capacity not in (WORKSPACE_SECTION_BYTES,WORKSPACE_BYTES):raise PatchError("Unsupported workspace capacity")
+    if capacity not in (2*PAGE,WORKSPACE_SECTION_BYTES,WORKSPACE_BYTES):raise PatchError("Unsupported workspace capacity")
     offsets={"code":0,"data":0}; entries=[]; names=set()
     for item in parts:
         if not isinstance(item,(list,tuple)) or len(item)!=3:
@@ -251,7 +251,7 @@ def shared_plan(parts,*,capacity=WORKSPACE_SECTION_BYTES):
             "used_data_bytes":offsets["data"],"components":entries}
 
 def shared_workspace(path,parts,helper=None,*,runner=None,stopped=lambda:False,capacity=WORKSPACE_SECTION_BYTES):
-    """Allocate exactly 32 KiB total, with independently mapped RX/RW pages.
+    """Allocate a bounded 8/32/64 KiB RX/RW workspace (32 KiB by default).
 
     All original bytes are recoverable. Return exact placed component VAs
     and raw offsets; the caller still needs independent hook/loader review.

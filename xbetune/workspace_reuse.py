@@ -18,7 +18,7 @@ def reservation(x):
     a,b=x.sections[-2:]
     if (a.name,a.flags,b.name,b.flags)!=(".xbtcod",6,".xbtdat",3):raise PatchError("Existing workspace section permissions or order differ")
     total=a.raw_size+b.raw_size
-    if total not in (32768,65536) or any(s.vsize!=s.raw_size or s.raw_size<4096 or s.raw_size%4096 or s.vaddr%4096 or s.raw_addr%4096 for s in (a,b)):
+    if total not in (8192,32768,65536) or any(s.vsize!=s.raw_size or s.raw_size<4096 or s.raw_size%4096 or s.vaddr%4096 or s.raw_addr%4096 for s in (a,b)):
         raise PatchError("Existing workspace extent differs")
     if b.raw_addr!=a.raw_addr+a.raw_size or b.raw_addr+b.raw_size!=len(x.data):raise PatchError("Existing workspace is not an appended reservation")
     if any(x.section_bytes(s)!=bytes(s.raw_size) for s in (a,b)):raise PatchError("Existing diagnostic workspace is occupied; do not overwrite an installed payload")

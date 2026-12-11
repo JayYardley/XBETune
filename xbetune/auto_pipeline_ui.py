@@ -131,6 +131,13 @@ class PipelineWorker(C.QThread):
             if self.action=="verify_launch":
                 from .launch_identity import check
                 self.done.emit(check(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
+            if self.action=="qualify_companion_entry":
+                from .companion_entry_qualification import prepare
+                result=prepare(
+                    args[0],args[1],helper=str(settings().value("xploder_path","")),
+                    progress=self.progress.emit,
+                    stopped=self.isInterruptionRequested)
+                self.done.emit(result);return
             if self.action=="prepare_bound_scope":
                 from .companion_boot_scope import current_prepared_targets
                 if self.isInterruptionRequested():raise ValueError("Identity research cancelled")
@@ -1230,6 +1237,38 @@ class AutomaticWindow(W.QMainWindow):
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(location)))
         except Exception as exc:self.error(str(exc))
 
+    def qualify_companion_entry(self):
+        """One-click, separate entry-only safety copies for every prepared XBE."""
+        if self.busy() or not self.session or not self.folder:
+            return
+        s=self.session
+        c=s.get("current") or {}
+        if s.get("phase")!="test" or not c:
+            return
+        identity=(s.get("id"),c.get("key"),c.get("sha256"))
+        self.start_worker(
+            "qualify_companion_entry",(self.folder,copy.deepcopy(s)),
+            lambda result:self.entry_qualification_ready(identity,result))
+
+    def entry_qualification_ready(self,identity,result):
+        if (not self.session or self.session.get("phase")!="test"
+            or (self.session.get("id"),
+                (self.session.get("current") or {}).get("key"),
+                (self.session.get("current") or {}).get("sha256"))!=identity):
+            self.status.setText(tr(
+                "The selected test changed. Old entry-test results "
+                "were not applied to the new test."))
+            return
+        generated=int(result.get("generated",0))
+        blocked=int(result.get("blocked",0))
+        self.status.setText(tr(
+            f"Entry-only attachment safety check: {generated} prepared, "
+            f"{blocked} unsupported. Your tested game was not changed. "
+            "No networked Companion or automatic Xbox transfer was enabled."))
+        folder=Path(result["folder"])
+        if folder.is_dir() and generated:
+            G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(folder)))
+
     def open_companion_boot_research(self):
         """Advanced authored-client experiment; never part of ordinary pairing."""
         if self.busy() or not self.session or not self.folder:
@@ -1331,6 +1370,8 @@ class AutomaticWindow(W.QMainWindow):
             menu.addAction(tr("Check active game XBE (optional, read-only)…"),
                            self.inspect_running_xbe)
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)
+        menu.addAction(tr("Prepare entry-only attachment safety copies…"),
+                       self.qualify_companion_entry)
         menu.addAction(tr("Research: identify a prepared XBE with Companion…"),
                        self.open_companion_boot_research)
         menu.addAction(tr("Advanced diagnostic experiments…"),lambda:self.show_overlay_dialog(multi))
@@ -1532,7 +1573,7 @@ class AutomaticWindow(W.QMainWindow):
         elif self.investigation is not None:self.investigation.reject()
     def start_worker(self,action,args,callback):
         if self.busy():return
-        self.loading("Running automatic xemu diagnostics" if action=="native_xemu" else "Collecting game measurements" if action=="native_capture" else "Transferring diagnostic patch" if action=="native_deploy" else "Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Opening original game")
+        self.loading("Running automatic xemu diagnostics" if action=="native_xemu" else "Collecting game measurements" if action=="native_capture" else "Transferring diagnostic patch" if action=="native_deploy" else "Preparing independent overlay and INI" if action=="independent_overlay" else "Analysing original game" if action=="begin_analysis" else "Checking running Xbox executable" if action=="verify_launch" else "Transferring isolated test game" if action=="deploy" else "Preparing your next test" if action in ("advance","media","recovery","refine_recovery","allocation_order","reservation_recovery","storage_control","overlay_checkout","qualified_overlay") else "Checking entry-only attachment safety for every XBE" if action=="qualify_companion_entry" else "Opening original game")
         if action=="native_xemu":self.description.setText(tr("While xemu runs, you can play normally. Navigate menus, load a level, pause, use effects and change areas. Collection ends when observations settle or the bounded window expires. No HD changes yet."))
         self.worker=PipelineWorker(action,args,self,analysis=self.analysis if action in ("advance","media","qualified_overlay") else None,sync_reports=settings().value("auto_sync_reports",True,type=bool))
         worker=self.worker;worker.log_folder=self.folder if action!="create" else None
