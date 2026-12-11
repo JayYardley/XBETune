@@ -3,6 +3,46 @@ import json
 from PySide6 import QtWidgets as W,QtCore,QtGui
 from . import reports as R
 
+OUTCOME_LABELS={
+    "works":"Worked in this test", "black_screen":"Black screen", "freeze":"Game froze",
+    "crash":"Game crashed", "distorted":"Picture looked wrong", "slow":"Performance was poor",
+    "hud":"Menus or HUD looked wrong", "fmv":"Video playback problem",
+    "no_improvement":"No improvement noticed", "no_patch":"No usable patch yet", "unknown":"Result not specified",
+}
+
+def plain(text,name=None):
+    label=W.QLabel(str(text));label.setTextFormat(QtCore.Qt.PlainText);label.setWordWrap(True)
+    label.setMinimumWidth(0);label.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
+    if name:label.setObjectName(name)
+    return label
+
+def responsive_form(form):
+    form.setRowWrapPolicy(W.QFormLayout.WrapLongRows)
+    form.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow)
+    form.setLabelAlignment(QtCore.Qt.AlignLeft)
+    form.setVerticalSpacing(10)
+    return form
+
+def result_overview(report):
+    """Presentation of the saved report, without promoting its evidence level."""
+    outcome=report.get("outcome","unknown")
+    heading=OUTCOME_LABELS.get(outcome,"Result not specified")
+    hardware=report.get("hardware") or {}
+    environment={"original_xbox":"Original Xbox","xemu":"xemu"}.get(hardware.get("environment"),"Test system not specified")
+    when=report.get("when","unknown")
+    context=environment+(" · "+str(when).replace("_"," ").capitalize() if when!="unknown" else "")
+    if report.get("baseline")!="yes" and outcome!="no_patch":
+        action="Next: check the original game in the same conditions, then compare this test."
+    elif outcome=="works":
+        action="Next: check gameplay, menus, video playback and a level transition before keeping this patch."
+    elif outcome=="no_patch":
+        action="Next: continue the guided investigation. This result does not mean the game cannot be improved."
+    elif outcome=="unknown":
+        action="Next: record what happened when you ran this exact test copy."
+    else:
+        action="Next: continue with another isolated test. Keep this result so XBETune can compare attempts."
+    return heading,context,action
+
 def report_root():
     return Path(QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.AppLocalDataLocation))/"reports"
 
@@ -11,6 +51,8 @@ def evidence_records():
 
 def select(form,label,values):
     c=W.QComboBox()
+    c.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon);c.setMinimumContentsLength(12)
+    c.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed);c.setMinimumWidth(0)
     for key,text in values:c.addItem(text,key)
     form.addRow(label,c);return c
 
@@ -20,6 +62,8 @@ class CpuFrequency(W.QComboBox):
         super().__init__(parent)
         for key,text in ((None,"Unknown"),(733,"733 MHz"),(1000,"1 GHz"),(1400,"1.4 GHz")):self.addItem(text,key)
         self.setEditable(True)
+        self.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon);self.setMinimumContentsLength(12)
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed);self.setMinimumWidth(0)
         self.setInsertPolicy(W.QComboBox.NoInsert)
         self.lineEdit().setPlaceholderText("e.g. 925 MHz or 1.4 GHz")
         self.setToolTip("Enter the CPU speed your Xbox is already running at, not a requested overclock.")
@@ -34,8 +78,8 @@ class CpuFrequency(W.QComboBox):
 
 class FailureFields(W.QWidget):
     def __init__(self,parent=None):
-        super().__init__(parent);f=W.QFormLayout(self)
-        self.outcome=select(f,"What happened?",[(x,x.replace("_"," ").capitalize()) for x in ("unknown",)+R.OUTCOMES[:-1]])
+        super().__init__(parent);f=responsive_form(W.QFormLayout(self))
+        self.outcome=select(f,"What happened?",[(x,OUTCOME_LABELS[x]) for x in ("unknown",)+R.OUTCOMES[:-1]])
         self.when=select(f,"When?",[(x,x.capitalize()) for x in ("unknown",)+R.STAGES[:-1]])
         tri=[("unknown","Unsure"),("yes","Yes"),("no","No")]
         self.baseline=select(f,"Original game works?",tri)
@@ -73,22 +117,50 @@ class SharedWorker(QtCore.QThread):
 
 class ReportDashboard(W.QWidget):
     def __init__(self,host):
-        super().__init__();self.host=host;self.worker=None;self.shared=R.load_shared_cache(report_root());v=W.QVBoxLayout(self)
-        self.summary=W.QLabel();v.addWidget(self.summary)
-        self.table=W.QTreeWidget();self.table.setHeaderLabels(["Outcome","Stage","Revision","RAM","Environment","Issue"]);v.addWidget(self.table,1)
+        super().__init__();self.host=host;self.worker=None;self.shared=R.load_shared_cache(report_root())
+        outer=W.QVBoxLayout(self);outer.setContentsMargins(0,0,0,0)
+        scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
+        content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
+        v.setSpacing(12)
+        v.addWidget(plain("Test results","heroTitle"))
+        v.addWidget(plain("Select a saved result to see what happened and what to try next. Each result belongs to one exact test copy.","mutedText"))
+        self.summary=plain("");v.addWidget(self.summary)
+        self.table=W.QTreeWidget();self.table.setObjectName("savedResults")
+        self.table.setHeaderLabels(["Reported result","Test","Test system","RAM"])
+        self.table.setRootIsDecorated(False);self.table.setMinimumHeight(120)
+        self.table.header().setSectionResizeMode(0,W.QHeaderView.Stretch)
+        self.table.setColumnWidth(1,90);self.table.setColumnWidth(2,110);self.table.setColumnWidth(3,65)
+        v.addWidget(self.table,1)
         self.table.itemSelectionChanged.connect(self.detail)
-        self.details=W.QPlainTextEdit();self.details.setReadOnly(True);self.details.setMaximumHeight(160);v.addWidget(self.details)
-        self.sync_btn=W.QPushButton("Refresh shared GitHub reports");self.sync_btn.clicked.connect(self.sync);v.addWidget(self.sync_btn)
-        b=W.QPushButton("Refresh local reports");b.clicked.connect(self.refresh);v.addWidget(b)
-        b=W.QPushButton("Developer investigation queue…");b.clicked.connect(self.triage);v.addWidget(b)
-        b=W.QPushButton("Open shared developer report inbox");b.clicked.connect(lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl(R.REPO+"/issues?q=is%3Aissue+%22%5BTest+report%5D%22")));v.addWidget(b)
-        b=W.QPushButton("Review / submit selected local report");b.clicked.connect(self.share);v.addWidget(b)
+        card=W.QFrame();card.setObjectName("surfaceCard");body=W.QVBoxLayout(card)
+        self.result_heading=plain("Choose a result","heading");body.addWidget(self.result_heading)
+        self.result_context=plain("","mutedText");body.addWidget(self.result_context)
+        self.result_action=plain("");body.addWidget(self.result_action);v.addWidget(card)
+        self.technical_toggle=W.QPushButton("Show technical details");self.technical_toggle.setCheckable(True)
+        self.technical_toggle.setEnabled(False);v.addWidget(self.technical_toggle)
+        self.details=W.QPlainTextEdit();self.details.setObjectName("reportTechnicalDetails");self.details.setReadOnly(True)
+        self.details.setMaximumHeight(220);self.details.hide();v.addWidget(self.details)
+        self.technical_toggle.toggled.connect(self.details.setVisible)
+        self.technical_toggle.toggled.connect(lambda on:self.technical_toggle.setText("Hide technical details" if on else "Show technical details"))
+        self.share_btn=W.QPushButton("Share selected result…");self.share_btn.setEnabled(False);self.share_btn.clicked.connect(self.share);v.addWidget(self.share_btn)
+        tools=W.QGridLayout()
+        self.sync_btn=W.QPushButton("Fetch community reports");self.sync_btn.clicked.connect(self.sync);tools.addWidget(self.sync_btn,0,1)
+        b=W.QPushButton("Refresh saved results");b.clicked.connect(self.refresh);tools.addWidget(b,0,0)
+        more=W.QToolButton();more.setText("More report tools");more.setPopupMode(W.QToolButton.InstantPopup)
+        menu=W.QMenu(more);menu.addAction("Developer investigation queue…",self.triage)
+        menu.addAction("Open shared report inbox",lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl(R.REPO+"/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
+        more.setMenu(menu);tools.addWidget(more,1,0,1,2);v.addLayout(tools)
         self.refresh()
     def refresh(self):
         local=R.read_reports(report_root());self.records=list({r["report_id"]:r for r in local+self.shared}.values());self.table.clear()
-        a=R.aggregate(self.records);self.summary.setText(str(a["total"])+" local / shared reports · "+", ".join(f"{k}: {v}" for k,v in a["outcomes"].items()))
+        a=R.aggregate(self.records);self.summary.setText(f"{a['total']} saved / community results" if a["total"] else "No results yet. Run a test and record what you observed.")
         for i,r in enumerate(self.records):
-            item=W.QTreeWidgetItem([r["outcome"],r["stage"],r["source_sha256"][:12],str(r["hardware"].get("ram_mb") or "?"),r["hardware"].get("environment","unknown"),str(r.get("issue",""))]);item.setData(0,256,i);self.table.addTopLevelItem(item)
+            environment={"original_xbox":"Original Xbox","xemu":"xemu"}.get(r["hardware"].get("environment"),"Unspecified")
+            test_name=str(r.get("stage") or "Unspecified").replace("_"," ").replace("-"," ")
+            item=W.QTreeWidgetItem([OUTCOME_LABELS.get(r["outcome"],"Result not specified"),test_name,environment,str(r["hardware"].get("ram_mb") or "?")])
+            item.setData(0,256,i);item.setToolTip(0,"Exact source: "+r["source_sha256"]+"\nTest: "+r["stage"]);self.table.addTopLevelItem(item)
+        if self.records:self.table.setCurrentItem(self.table.topLevelItem(0))
+        else:self.detail()
     def triage(self):
         from .report_triage import build
         # Retain duplicate copies until the triage builder checks conflicts.
@@ -133,8 +205,16 @@ class ReportDashboard(W.QWidget):
         if truncated:self.summary.setText(self.summary.text()+" · newest 1000 issues only")
     def detail(self):
         i=self.table.currentItem()
-        if i is None:self.details.clear();return
+        self.share_btn.setEnabled(i is not None);self.technical_toggle.setEnabled(i is not None)
+        if i is None:
+            self.result_heading.setText("Choose a result");self.result_context.clear();self.result_action.clear()
+            self.details.clear();self.technical_toggle.setChecked(False);return
         r=self.records[i.data(0,256)]
+        heading,context,action=result_overview(r)
+        self.result_heading.setText(heading)
+        self.result_context.setText(context+" · source "+r["source_sha256"][:12]+"\n"+"Report scope: one test copy. Full-game compatibility remains unverified.")
+        self.result_action.setText(action)
+        self.share_btn.setText("Open community report…" if isinstance(r.get("issue"),int) else "Share selected result…")
         self.details.setPlainText("\n".join(R.advice(r))+"\n\n"+json.dumps(r,indent=2))
 
 
@@ -149,14 +229,16 @@ def report_no_patch(parent,xbe):
 def choose_hardware(parent,initial=None,required=False):
     """Confirm actual hardware; every field has an explicit unknown answer."""
     d=W.QDialog(parent);d.setWindowTitle("Target Xbox details" if required else "Match recommendations to your hardware")
-    v=W.QVBoxLayout(d)
-    note=W.QLabel("Choose the Xbox or emulator you will actually test on. Select I don't know for any detail you are unsure of. These details are kept with every result.");note.setWordWrap(True);v.addWidget(note)
+    d.resize(560,600);d.setMinimumSize(340,320)
+    outer=W.QVBoxLayout(d);scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
+    content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
+    note=plain("Choose where you will test. Leave any unfamiliar hardware detail as I don't know; it stays unknown in the result.","mutedText");v.addWidget(note)
     fields=FailureFields(d)
     for widget in (fields.outcome,fields.when,fields.baseline,fields.audio,fields.signal):
         label=fields.layout().labelForField(widget)
         if label:label.hide()
         widget.hide()
-    f=W.QFormLayout();env=select(f,"Testing on",[("unknown","I don't know"),("original_xbox","Original Xbox"),("xemu","xemu")]);v.addLayout(f);v.addWidget(fields)
+    f=responsive_form(W.QFormLayout());env=select(f,"Testing on",[("unknown","I don't know"),("original_xbox","Original Xbox"),("xemu","xemu")]);v.addLayout(f);v.addWidget(fields)
     controls={"environment":env,"ram_mb":fields.ram,"cpu_mhz":fields.cpu,**{k:getattr(fields,k) for k in ("encoder","cable","bios","region")}}
     for k,c in controls.items():
         for i in range(c.count()):
@@ -168,6 +250,7 @@ def choose_hardware(parent,initial=None,required=False):
                 if i>=0:c.setCurrentIndex(i)
     bar=W.QDialogButtonBox(W.QDialogButtonBox.Ok|W.QDialogButtonBox.Cancel)
     bar.button(W.QDialogButtonBox.Ok).setText("Confirm target and continue" if required else "Confirm hardware")
+    bar.button(W.QDialogButtonBox.Ok).setObjectName("primaryButton")
     from .cpu_compat import status_text
     cpu_note=W.QLabel();cpu_note.setWordWrap(True);v.addWidget(cpu_note)
     def update_cpu_note():
@@ -176,7 +259,7 @@ def choose_hardware(parent,initial=None,required=False):
         except ValueError as exc:
             cpu_note.setText(str(exc));bar.button(W.QDialogButtonBox.Ok).setEnabled(False)
     fields.cpu.editTextChanged.connect(update_cpu_note);env.currentIndexChanged.connect(update_cpu_note);update_cpu_note()
-    bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);v.addWidget(bar)
+    bar.accepted.connect(d.accept);bar.rejected.connect(d.reject);outer.addWidget(bar)
     if d.exec()!=W.QDialog.Accepted:return None
     return {**fields.hardware(),"environment":env.currentData()}
 

@@ -1,0 +1,74 @@
+name: XBETune Suite native C++ foundation
+on:
+  push:
+    branches: [main, 'dev/**']
+    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', 'scripts/build-xbsym.ps1', 'tools/xbsym.c', '.github/workflows/native-build.yml']
+  pull_request:
+    paths: ['native/**', 'runtime/**', 'scripts/build-xploder.ps1', 'scripts/build-xbsym.ps1', 'tools/xbsym.c', '.github/workflows/native-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S native -B build/native -A x64 -DBUILD_TESTING=ON
+      - run: cmake --build build/native --config Release --parallel
+      - name: Build pinned XboxImageXploder
+        shell: pwsh
+        run: |
+          ./scripts/build-xploder.ps1 -OutputDirectory build/native/Release/tools/XboxImageXploder
+          $helper = (Resolve-Path build/native/Release/tools/XboxImageXploder/XboxImageXploder.exe).Path
+          "XBT_TEST_XPLODER=$helper" >> $env:GITHUB_ENV
+      - name: Build pinned XbSymbolDatabase helper
+        shell: pwsh
+        run: ./scripts/build-xbsym.ps1 -OutputDirectory build/native/Release/tools/XbSymbolDatabase
+      - run: ctest --test-dir build/native -C Release --output-on-failure
+      - name: Verify Suite executable identity
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/native/Release/XBETune-Suite-native.exe
+          if ($exe.VersionInfo.ProductName -ne 'XBETune Suite') { throw 'Native product name differs' }
+          if ($exe.VersionInfo.OriginalFilename -ne 'XBETune-Suite-native.exe') { throw 'Native filename metadata differs' }
+          $version = & $exe.FullName --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^XBETune Suite ') { throw 'Native CLI brand differs' }
+      - run: build/native/Release/xbt_benchmark.exe
+      - uses: actions/upload-artifact@v5
+        with:
+          name: XBETune-Suite-native-foundation-windows-x64
+          path: |
+            build/native/Release/XBETune-Suite-native.exe
+            build/native/Release/licenses/Capstone-LICENSE.TXT
+            build/native/Release/licenses/Capstone-LICENSE_LLVM.TXT
+            build/native/Release/tools/XboxImageXploder/
+            build/native/Release/tools/XbSymbolDatabase/
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        sanitize: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -qq && sudo apt-get install -y libssl-dev ninja-build
+      - run: cmake -S native -B build/native -G Ninja -DBUILD_TESTING=ON -DXBT_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - run: cmake --build build/native --parallel 2
+      - run: ctest --test-dir build/native --output-on-failure
+      - run: build/native/XBETune-Suite-native --version
+      - if: matrix.sanitize == 'OFF'
+        run: build/native/xbt_benchmark
+      - if: matrix.sanitize == 'OFF'
+        name: Build and independently verify all repository i386 payloads without Python
+        run: bash native/scripts/build-payloads.sh build/native/xbt_payload_tool runtime/ini_reader.c build/native/runtime-payloads
+      - if: matrix.sanitize == 'OFF'
+        uses: actions/upload-artifact@v5
+        with:
+          name: XBETune-Suite-native-i386-payloads
+          path: build/native/runtime-payloads/
+          if-no-files-found: error

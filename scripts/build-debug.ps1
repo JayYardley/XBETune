@@ -15,11 +15,11 @@ try {
     Copy-Item "$symbols/xbsym.exe" xbetune/bin/xbsym.exe -Force
     py -3.11 -m pytest -q
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed; refusing to package debug build' }
-    py -3.11 -m PyInstaller --noconfirm --clean --onedir --windowed --name XBETune-Debug --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_gui.py
+    py -3.11 -m PyInstaller --noconfirm --clean --onedir --windowed --name XBETune-Debug --version-file scripts/windows-version/XBETune-Debug.txt --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_gui.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
-    py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name diag-overlay-patcher --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_diag_overlay.py
+    py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name diag-overlay-patcher --version-file scripts/windows-version/diag-overlay-patcher.txt --collect-data xbetune --collect-binaries xbetune --hidden-import capstone tools/launch_diag_overlay.py
     if ($LASTEXITCODE -ne 0) { throw 'Standalone PyInstaller failed' }
-    py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name xbetune-ini-editor --collect-data xbetune tools/launch_ini_editor.py
+    py -3.11 -m PyInstaller --noconfirm --onedir --windowed --name xbetune-ini-editor --version-file scripts/windows-version/xbetune-ini-editor.txt --collect-data xbetune tools/launch_ini_editor.py
     if ($LASTEXITCODE -ne 0) { throw 'INI editor build failed' }
     Copy-Item docs/README-INI-EDITOR.txt dist/xbetune-ini-editor/README.txt
     Copy-Item docs/THIRD-PARTY-NOTICES.md dist/xbetune-ini-editor/THIRD-PARTY-NOTICES.md

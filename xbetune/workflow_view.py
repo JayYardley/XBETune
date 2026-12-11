@@ -12,6 +12,111 @@ CHECKS=(
     ("transition","Level transition or checkpoint reload","transition"),
 )
 
+def workflow_overview(session):
+    """Return concise presentation state without changing workflow decisions.
+
+    ``stage`` is 0 (choose), 1 (prepare), 2 (test), or 3 (results).
+    ``tone`` is a stable style token; all other strings are translated here.
+    This is not artifact validation, a test result, or connection evidence.
+    In particular, saved files, transfers and checklist ticks never promote
+    a candidate to a successful gameplay test.
+    """
+    def view(stage,status,next_step,detail,tone="neutral"):
+        return {"stage":stage,"status":tr(status),"next_step":tr(next_step),
+                "detail":tr(detail),"tone":tone}
+    if not isinstance(session,dict) or not session:
+        return view(0,"Choose a game",
+            "Open your game folder, an XBE, or a disc image.",
+            "XBETune checks the available game files and prepares separate test copies.")
+    phase=session.get("phase")
+    if phase not in ("baseline","prepare","test","complete","blocked","exhausted"):
+        return view(1,"Session needs a review",
+            "Review the saved session or start another game.",
+            "The next step is not available from this session's current state.","warning")
+    if session.get("hardware_confirmed") is not True:
+        return view(1,"Confirm your test setup",
+            "Check your Xbox and video settings before continuing.",
+            "Choose I don't know for details you are unsure about; XBETune keeps unknown information separate.","active")
+    if phase in ("complete","blocked","exhausted"):
+        if phase=="complete":
+            return view(3,"Results saved",
+                "Review your results and keep the test copy you want to use.",
+                "Results cover the checks you reported. Untested scenes, videos and transitions remain unverified.")
+        return view(3,"More investigation needed" if phase=="blocked" else "Available tests finished",
+            "Review the saved results and the available next steps below.",
+            "An unfinished investigation is not a successful patch. Earlier observations remain useful.","warning")
+    if phase=="baseline":
+        return view(1,"Ready to analyse your game",
+            "Choose your test options, then select Check my game.",
+            "XBETune checks the original game and optional diagnostics, then memory and performance before higher-resolution tests.","active")
+    current=session.get("current")
+    current=current if isinstance(current,dict) else {}
+    if phase=="test":
+        if not current:
+            return view(1,"Test preparation is incomplete",
+                "Resume preparation before recording a result.",
+                "There is no current test copy identified in this session.","warning")
+        if current.get("media_pending"):
+            return view(1,"Test preparation is incomplete",
+                "Finish or retry preparation using the actions below.",
+                "The patch may be saved, but the complete test files are not ready yet.","warning")
+        key=str(current.get("key",""))
+        qualification=session.get("qualification_return")
+        qualification=qualification if isinstance(qualification,dict) else {}
+        candidate=current.get("sha256")
+        waiting=bool(qualification and candidate and (
+            (candidate==qualification.get("sha256") and not session.get("overlay_parent")) or
+            (key.startswith("overlay:") and session.get("qualification_ready")!=candidate)))
+        if waiting:
+            return view(1,"Diagnostic preparation is pending",
+                "Continue diagnostic preparation or skip the optional overlay.",
+                "The existing game files are retained while the separate diagnostic copy is prepared.","active")
+        if key.startswith("memory-opt:"):
+            return view(2,"Original-resolution memory test ready",
+                "Try menus, gameplay, a video and a transition, then report what you checked.",
+                "Memory and performance preparation comes before higher resolution. Savings and speed gains still need measurements.","active")
+        if key.startswith(("storage:","overlay-storage:","overlay-hook:")):
+            return view(2,"Compatibility test ready",
+                "Check that the game starts and plays as before, then report the result.",
+                "This test checks diagnostic storage or hooks. It does not establish an improvement in picture quality or speed.","active")
+        if qualification.get("scope")=="original":
+            return view(2,"Original-resolution diagnostic test ready",
+                "Play the prepared copy and check the optional overlay if one was requested.",
+                "Report only what you observe. Memory and performance checks come before higher-resolution tests.","active")
+        return view(2,"Ready for your test",
+            "Launch the prepared copy, try the checks below, then report what happened.",
+            "Prepared or transferred files do not establish a successful gameplay test.","active")
+    if session.get("diagnostic_route")=="hardware" and not session.get("hardware_diagnostic_reviewed"):
+        return view(1,"Waiting for your Xbox observations",
+            "Use the Xbox testing actions below, then select Report gameplay and continue.",
+            "Report only what you tried. If testing is unfinished, save it for later without recording a result.","active")
+    state=session.get("native_continuation")
+    state=state if isinstance(state,dict) else {}
+    if state.get("emulator_paused") is True and not state.get("skipped") and not state.get("completed"):
+        return view(1,"Diagnostics paused",
+            "Retry the remaining checks or continue with the results already collected.",
+            "Untested areas remain unverified. Memory and performance checks still come before higher-resolution tests.","warning")
+    memory=session.get("memory_preparation")
+    memory=memory if isinstance(memory,dict) else {}
+    # Do not display another executable's saved memory result as current.
+    matching_memory=bool(session.get("source_sha256") and
+        memory.get("source_sha256")==session.get("source_sha256"))
+    if matching_memory and memory.get("status")=="awaiting_measurement":
+        return view(1,"Memory checks need test observations",
+            "Continue the memory comparison or choose to continue without heap changes.",
+            "XBETune checks memory use at the original resolution before trying a supported reduction.","active")
+    if matching_memory and memory.get("status")=="runtime_trial_ready":
+        return view(1,"Preparing memory and performance tests",
+            "Continue automatic preparation for the next original-resolution test.",
+            "Supported changes are tried before higher resolution. A prepared trial is not proof of recovered memory.","active")
+    if matching_memory and memory.get("status")=="analysis_incomplete":
+        return view(1,"Memory analysis is incomplete",
+            "Continue with the supported checks and review any unavailable results below.",
+            "Unknown memory use stays unknown. XBETune does not treat missing readings as free memory.","warning")
+    return view(1,"Preparing the next test",
+        "Continue automatic preparation; XBETune will show when a test needs your input.",
+        "Original-game diagnostics, memory and performance checks come before higher-resolution tests. Unsupported changes are left out.","active")
+
 def transfer_location(folder,current):
     directory=Path(folder)/current["directory"]
     if current.get("disc"):
@@ -31,6 +136,32 @@ def current_details(folder,s,title,description,delivery):
     if delivery:lines.append(delivery)
     if c.get("media_note"):lines.append(tr("Media: ")+str(c["media_note"]))
     if c.get("author"):lines.append(tr("Patch source: ")+str(c["author"]))
+    # Resumed sessions may predate the activity events. Retain their saved
+    # explanations here even when the main page uses concise instructions.
+    # Never borrow an explicitly different source's notes. Old unscoped
+    # notes stay readable, with the missing identity stated on every line.
+    source=s.get("source_sha256")
+    def saved_note(record,label,value):
+        if not isinstance(record,dict) or not isinstance(value,str) or not value.strip():return
+        recorded=record.get("source_sha256")
+        if recorded and recorded!=source:return
+        prefix="" if source and recorded==source else tr("Legacy note (source identity unavailable): ")
+        lines.append(prefix+tr(label)+value.strip()[:1024])
+    overlay=s.get("baseline_overlay_result")
+    if isinstance(overlay,dict):
+        for key,label in (("outcome","Original overlay result: "),
+                          ("visibility","Reported original overlay visibility: "),
+                          ("note","Original overlay note: ")):
+            saved_note(overlay,label,overlay.get(key))
+    memory=s.get("memory_preparation")
+    if isinstance(memory,dict):
+        for key,label in (("note","Memory preparation: "),
+                          ("optimization_note","Original-resolution optimization: "),
+                          ("optimization_blocker","Optimization limitation: ")):
+            saved_note(memory,label,memory.get(key))
+        performance=memory.get("performance_preparation")
+        if isinstance(performance,dict):
+            saved_note(memory,"Performance preparation: ",performance.get("note"))
     if s.get("phase") in ("prepare","test","complete","blocked","exhausted"):
         from .online_safety import WARNING
         lines.append(tr(WARNING))

@@ -20,7 +20,7 @@ add_executable(xbsym xbsym.c)
 target_link_libraries(xbsym PRIVATE libXbSymbolDatabase)
 set_target_properties(xbsym PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 '@
-    cmake -S $work -B "$work/build" -G 'Visual Studio 17 2022' -A x64 -DXBSDB_BUILD_CLI=OFF -DXBSDB_BUILD_UNITTEST=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    cmake -S $work -B "$work/build" -A x64 -DXBSDB_BUILD_CLI=OFF -DXBSDB_BUILD_UNITTEST=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
     if ($LASTEXITCODE -ne 0) { throw 'Symbol database configure failed' }
     cmake --build "$work/build" --config Release --target xbsym --parallel 2
     if ($LASTEXITCODE -ne 0) { throw 'Symbol database build failed' }

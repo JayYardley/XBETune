@@ -1,4 +1,4 @@
-"""Default XBETune experience: original -> one test -> result -> next test."""
+"""Default XBETune Suite experience: original -> one test -> result -> next test."""
 from pathlib import Path
 import json,shutil,copy
 from PySide6 import QtCore as C,QtGui as G,QtWidgets as W
@@ -8,6 +8,7 @@ from .kb import default_kb_path
 from .report_ui import report_root,preview
 from .tool_manager_ui import configured,ToolDialog
 from . import tool_manager as TM
+from .workflow_widgets import ActionButton,WorkflowStrip
 
 class WrappingNote(W.QLabel):
     """Reserve wrapped height without resizing from inside a resize event."""
@@ -231,41 +232,51 @@ class AutomaticWindow(W.QMainWindow):
         if raw:
             try:self.profile.update(json.loads(raw))
             except (ValueError,TypeError):pass
-        self.setWindowTitle("XBETune — "+tr("Automatic game testing"))
-        self.resize(850,760);self.setMinimumSize(630,500);self.setAcceptDrops(True)
-        shell=W.QWidget();self.setCentralWidget(shell);outer=W.QVBoxLayout(shell);outer.setContentsMargins(24,18,24,18);outer.setSpacing(12)
+        self.setWindowTitle("XBETune Suite — "+tr("Automatic game testing"))
+        self.resize(960,820);self.setMinimumSize(630,500);self.setAcceptDrops(True)
+        from .style import apply_style
+        if W.QApplication.instance().property("xbetuneDark") is None:
+            apply_style(W.QApplication.instance(),settings().value("dark",True,type=bool))
+        shell=W.QWidget();shell.setObjectName("mainContent");self.setCentralWidget(shell)
+        outer=W.QVBoxLayout(shell);outer.setContentsMargins(24,18,24,16);outer.setSpacing(12)
         from .revision import DEVELOPMENT_REVISION
-        top=W.QHBoxLayout();brand=W.QLabel("XBETune");brand.setStyleSheet("font-size:25px;font-weight:700");top.addWidget(brand)
-        revision=W.QLabel("Rev. "+str(DEVELOPMENT_REVISION));revision.setStyleSheet("color:#8795a8;font-size:12px");top.addWidget(revision);top.addStretch()
-        self.overlay_btn=W.QPushButton(tr("Prepare overlay + INI…"));self.overlay_btn.clicked.connect(self.independent_overlay);top.addWidget(self.overlay_btn)
+        top=W.QHBoxLayout();brand=W.QLabel("XBETune Suite");brand.setObjectName("brandTitle");top.addWidget(brand)
+        self.revision_badge=W.QLabel("Rev. "+str(DEVELOPMENT_REVISION));self.revision_badge.setObjectName("revisionBadge");top.addWidget(self.revision_badge);top.addStretch()
         self.settings_btn=W.QToolButton();self.settings_btn.setText(tr("Settings"));self.settings_btn.setPopupMode(W.QToolButton.InstantPopup)
         menu=W.QMenu(self.settings_btn)
         std=W.QStyle.StandardPixmap
         def icon(kind):return self.style().standardIcon(kind)
         self.settings_btn.setIcon(icon(std.SP_FileDialogDetailedView))
         self.settings_btn.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
-        menu.addAction(icon(std.SP_ComputerIcon),tr("Test target specs/definitions"),self.configure_hardware)
-        menu.addAction(tr("Diagnostic testing method…"),self.choose_diagnostic_route)
-        menu.addAction(icon(std.SP_DirIcon),tr("Current patch output directory"),self.choose_storage)
+        menu.addAction(icon(std.SP_ComputerIcon),tr("Your Xbox or emulator…"),self.configure_hardware)
+        menu.addAction(tr("How to test…"),self.choose_diagnostic_route)
+        menu.addAction(tr("XBETune Companion status…"),self.companion_status)
+        menu.addAction(icon(std.SP_DirIcon),tr("Where test files are saved…"),self.choose_storage)
         menu.addAction(icon(std.SP_DialogOpenButton),tr("Resume saved test…"),self.pick_session)
-        self.hardware_ini_action=menu.addAction(tr("Export experimental hardware INI declarations…"),self.edit_hardware_ini)
+        advanced_menu=menu.addMenu(tr("Advanced tools"))
+        self.overlay_btn=advanced_menu.addAction(tr("Prepare separate overlay + INI…"),self.independent_overlay)
+        self.hardware_ini_action=advanced_menu.addAction(tr("Export experimental hardware INI declarations…"),self.edit_hardware_ini)
         self.export_log_action=menu.addAction(icon(std.SP_DialogSaveButton),tr("Export session log…"),self.export_session_log)
         menu.addSeparator()
         from .xemu_firmware_ui import configure_firmware
-        menu.addAction(icon(std.SP_DriveHDIcon),tr("Emulator environment (advanced)"),lambda:configure_firmware(self))
-        menu.addAction(tr("Open emulator screenshots and logs…"),self.open_emulator_evidence)
-        menu.addAction(icon(std.SP_FileDialogContentsView),tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
-        menu.addAction(icon(std.SP_MessageBoxInformation),tr("Debug Xbox runtime tool"),self.open_hardware_debugger)
-        menu.addAction(icon(std.SP_FileIcon),tr("Overlay-only patcher…"),self.open_overlay_only)
+        advanced_menu.addAction(icon(std.SP_DriveHDIcon),tr("Emulator environment…"),lambda:configure_firmware(self))
+        advanced_menu.addAction(tr("Open emulator screenshots and logs…"),self.open_emulator_evidence)
+        advanced_menu.addAction(icon(std.SP_FileDialogContentsView),tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
+        advanced_menu.addAction(icon(std.SP_MessageBoxInformation),tr("Legacy Xbox debugger…"),self.open_hardware_debugger)
+        advanced_menu.addAction(icon(std.SP_FileIcon),tr("Overlay-only patcher…"),self.open_overlay_only)
         menu.addSeparator()
         from .app_updates_ui import show_updates
         menu.addAction(icon(std.SP_BrowserReload),tr("Update now"),lambda:show_updates(self,"XBETune-Debug",central=True))
         menu.addSeparator()
-        menu.addAction(icon(std.SP_FileDialogDetailedView),tr("Expert mode"),self.open_advanced)
-        menu.addAction(icon(std.SP_DirHomeIcon),tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
+        advanced_menu.addAction(icon(std.SP_FileDialogDetailedView),tr("Expert mode"),self.open_advanced)
+        advanced_menu.addAction(icon(std.SP_DirHomeIcon),tr("Developer report inbox"),lambda:G.QDesktopServices.openUrl(C.QUrl("https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22")))
         sync_option=menu.addAction(icon(std.SP_DialogApplyButton),tr("Use public community test results"));sync_option.setCheckable(True);sync_option.setChecked(settings().value("auto_sync_reports",True,type=bool));sync_option.toggled.connect(lambda on:settings().setValue("auto_sync_reports",bool(on)))
         # Legacy opt-in no longer interrupts gameplay testing. Sharing is manual only.
         settings().remove("auto_report_drafts")
+        appearance=menu.addMenu(tr("Appearance"));themes=G.QActionGroup(appearance);themes.setExclusive(True)
+        for dark,label in ((True,"Dark"),(False,"Light")):
+            action=appearance.addAction(tr(label));action.setCheckable(True);action.setChecked(W.QApplication.instance().property("xbetuneDark")==dark);themes.addAction(action)
+            action.triggered.connect(lambda checked,dark=dark:self.set_theme(dark) if checked else None)
         from .localization import LANGUAGES,preference,set_preference
         languages=menu.addMenu(icon(std.SP_DialogHelpButton),tr("Language"));group=G.QActionGroup(languages);group.setExclusive(True)
         for code,label in LANGUAGES.items():
@@ -273,30 +284,46 @@ class AutomaticWindow(W.QMainWindow):
             a.triggered.connect(lambda checked,code=code:(set_preference(code),W.QMessageBox.information(self,tr("Language"),tr("Restart XBETune to apply the new language. Your current session is unchanged."))) if checked else None)
         from .credits import credits_panel, about_button
         self.settings_btn.setMenu(menu);top.addWidget(self.settings_btn);top.addWidget(about_button(self));outer.addLayout(top)
-        self.step=W.QLabel();self.step.setStyleSheet("font-size:13px;font-weight:600;color:#8795a8");outer.addWidget(self.step)
-        self.game=W.QLabel();self.game.setTextFormat(C.Qt.PlainText);self.game.setWordWrap(True);self.game.setStyleSheet("font-size:14px;font-weight:500");outer.addWidget(self.game)
-        scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame);outer.addWidget(scroll,1)
-        body=W.QWidget();scroll.setWidget(body);self.body=W.QVBoxLayout(body);self.body.setContentsMargins(0,0,0,0);self.body.setSpacing(14);self.body.setSizeConstraint(W.QLayout.SetMinimumSize)
-        self.title=W.QLabel();self.title.setWordWrap(True);self.title.setStyleSheet("font-size:26px;font-weight:650");self.body.addWidget(self.title)
-        self.description=W.QLabel();self.description.setWordWrap(True);self.description.setTextFormat(C.Qt.PlainText);self.description.setStyleSheet("font-size:15px");self.body.addWidget(self.description)
-        self.activity_box=W.QGroupBox(tr("Session activity"));activity=W.QVBoxLayout(self.activity_box)
+        self.journey=WorkflowStrip();outer.addWidget(self.journey)
+        self.game=WrappingNote();self.game.setObjectName("mutedText");outer.addWidget(self.game)
+        self.scroll=W.QScrollArea();self.scroll.setObjectName("workflowScroll");self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(W.QFrame.NoFrame);outer.addWidget(self.scroll,1)
+        content=W.QWidget();content.setObjectName("workflowContent");self.scroll.setWidget(content)
+        content_layout=W.QVBoxLayout(content);content_layout.setContentsMargins(0,0,8,0);content_layout.setSpacing(16)
+        body=W.QFrame();body.setObjectName("taskCard");body.setMaximumWidth(880)
+        body.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Minimum)
+        content_layout.addWidget(body)
+        self.body=W.QVBoxLayout(body);self.body.setContentsMargins(24,20,24,20);self.body.setSpacing(10);self.body.setSizeConstraint(W.QLayout.SetMinimumSize)
+        self.workflow_status=WrappingNote();self.workflow_status.setObjectName("workflowStatus");self.body.addWidget(self.workflow_status)
+        self.step=WrappingNote();self.step.setObjectName("workflowStep");self.body.addWidget(self.step)
+        self.title=WrappingNote();self.title.setObjectName("heroTitle");self.body.addWidget(self.title)
+        self.description=WrappingNote();self.description.setObjectName("description");self.body.addWidget(self.description)
+        self.next_step=WrappingNote();self.next_step.setObjectName("nextStep");self.body.addWidget(self.next_step)
+        self.activity_box=W.QGroupBox(tr("Technical details and activity"));activity=W.QVBoxLayout(self.activity_box)
         self.activity=W.QPlainTextEdit();self.activity.setReadOnly(True);self.activity.setMinimumHeight(120);self.activity.setMaximumHeight(225);self.activity.setMaximumBlockCount(2500);activity.addWidget(self.activity)
         self.activity_box.setCheckable(True);self.activity_box.setChecked(False)
         self.activity.hide();self.activity_box.toggled.connect(self.activity.setVisible)
         from .online_safety import WARNING
-        self.online_warning=W.QLabel(tr("Offline testing only — do not use experimental patches in online multiplayer."));self.online_warning.setToolTip(tr(WARNING));self.online_warning.setObjectName("onlineSafetyWarning");self.online_warning.setTextFormat(C.Qt.PlainText);self.online_warning.setWordWrap(True);self.online_warning.setStyleSheet("font-weight:600;");self.body.addWidget(self.online_warning)
+        self.online_warning=WrappingNote(tr("Offline test only. Keep the original for online play."));self.online_warning.setToolTip(tr(WARNING));self.online_warning.setObjectName("onlineSafetyWarning");self.body.addWidget(self.online_warning)
         self.cpu_note=W.QLabel();self.cpu_note.setObjectName("cpuCompatibilityNote");self.cpu_note.setWordWrap(True);self.cpu_note.setTextFormat(C.Qt.PlainText);self.body.addWidget(self.cpu_note)
-        self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.body.addWidget(self.busy_bar)
-        self.output=W.QLabel();self.output.setTextFormat(C.Qt.PlainText);self.output.setWordWrap(True);self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
+        self.busy_bar=W.QProgressBar();self.busy_bar.setRange(0,0);self.busy_bar.setTextVisible(False);self.busy_bar.setAccessibleName(tr("Working"));self.body.addWidget(self.busy_bar)
+        self.output=WrappingNote();self.output.setTextInteractionFlags(C.Qt.TextSelectableByMouse);self.body.addWidget(self.output)
         self.action_host=W.QWidget(body);self.action_host.setObjectName("automaticActionHost");self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9);self.body.addWidget(self.action_host)
         self.body.addWidget(self.activity_box)
-        self.body.addStretch()
-        self.credits=credits_panel(body);self.body.addWidget(self.credits)
-        self.retry_btn=W.QPushButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.setMinimumHeight(43);self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
-        footer=W.QHBoxLayout();self.status=W.QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
-        self.new_btn=W.QPushButton(tr("Start another game"));self.new_btn.clicked.connect(self.new_game);footer.addWidget(self.new_btn)
-        self.share_btn=W.QPushButton(tr("Share results (optional)…"));self.share_btn.clicked.connect(self.share);footer.addWidget(self.share_btn)
-        self.log_btn=W.QPushButton(tr("Export session log…"));self.log_btn.clicked.connect(self.export_session_log);footer.addWidget(self.log_btn);outer.addLayout(footer)
+        self.companion_card=W.QFrame();self.companion_card.setObjectName("companionCard");self.companion_card.setMaximumWidth(880)
+        companion_layout=W.QVBoxLayout(self.companion_card);companion_layout.setContentsMargins(18,14,18,14);companion_layout.setSpacing(6)
+        companion_head=W.QHBoxLayout();companion_title=W.QLabel("XBETune Companion");companion_title.setObjectName("heading");companion_head.addWidget(companion_title);companion_head.addStretch()
+        help_button=W.QToolButton();help_button.setText(tr("About testing"));help_button.clicked.connect(self.companion_status);companion_head.addWidget(help_button);companion_layout.addLayout(companion_head)
+        self.companion_note=WrappingNote(tr("Manual Xbox testing is available. Live Companion collection is not connected to this desktop screen yet."));self.companion_note.setObjectName("mutedText");companion_layout.addWidget(self.companion_note)
+        content_layout.addWidget(self.companion_card)
+        self.credits=credits_panel(content,compact=True);self.credits.setMaximumWidth(880);content_layout.addWidget(self.credits);content_layout.addStretch()
+        self.retry_btn=ActionButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
+        footer=W.QHBoxLayout();self.status=WrappingNote();self.status.setObjectName("sessionStatus");self.status.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred);footer.addWidget(self.status,1)
+        self.session_menu=W.QToolButton();self.session_menu.setText(tr("Session options"));self.session_menu.setPopupMode(W.QToolButton.InstantPopup)
+        session_actions=W.QMenu(self.session_menu)
+        self.new_btn=session_actions.addAction(tr("Start another game…"),self.new_game)
+        self.share_btn=session_actions.addAction(tr("Share results (optional)…"),self.share)
+        self.log_btn=session_actions.addAction(tr("Export session log…"),self.export_session_log)
+        self.session_menu.setMenu(session_actions);footer.addWidget(self.session_menu);outer.addLayout(footer)
         self.render()
         if resume:
             last=str(settings().value("auto_last_session",""))
@@ -304,8 +331,51 @@ class AutomaticWindow(W.QMainWindow):
                 try:self.resume_session(Path(last))
                 except Exception as e:self.status.setText(tr("Could not resume saved test: ")+str(e))
     def busy(self):return self.worker is not None or self.investigation is not None
+    def set_theme(self,dark):
+        from .style import apply_style
+        settings().setValue("dark",bool(dark));apply_style(W.QApplication.instance(),dark)
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"revision_badge"):self.revision_badge.setVisible(self.width()>=760)
+    def companion_status(self):
+        self.show_text_details("Testing with XBETune Companion",tr(
+            "Suite prepares and compares patches on your PC. Companion provides supported diagnostics on your Xbox.\n\n"
+            "This desktop screen does not yet establish a live Companion network session. Copying files by FTP, displaying an overlay or connecting a legacy debugger does not establish that connection.\n\n"
+            "You can test now: copy the prepared files to your Xbox, launch the indicated game and record what you observed here. You can also choose optional xemu testing in Settings.\n\n"
+            "Your reports stay with the exact test and settings that produced them. Untested checks remain unknown."
+        ))
+    def update_overview(self):
+        from .workflow_view import workflow_overview
+        presented=self.session
+        if presented and not P.profile_ready(presented.get("hardware")):
+            presented={**presented,"hardware_confirmed":False}
+        view=workflow_overview(presented)
+        self.journey.set_stage(view["stage"])
+        self.workflow_status.setText(view["status"]);self.workflow_status.setProperty("tone",view["tone"])
+        self.workflow_status.style().unpolish(self.workflow_status);self.workflow_status.style().polish(self.workflow_status)
+        self.next_step.setText(tr("Next: ")+view["next_step"]);self.next_step.setToolTip(view["detail"])
+        test_ready=view["stage"]==2
+        self.workflow_status.setVisible(not test_ready)
+        self.next_step.setVisible(self.session is not None and not test_ready)
+        # The old stage numbers varied with optional overlays. The common strip
+        # now owns navigation; retain the detailed phase as supplementary context.
+        self.step.hide();self.title.setToolTip(self.step.text())
+        self.game.setVisible(self.session is not None)
+        self.session_menu.setVisible(self.session is not None)
+        for note in (self.title,self.description,self.workflow_status,self.next_step,self.status,self.game):note.schedule_height()
+    def finish_later(self):
+        if self.busy() or not self.session or not self.folder:return
+        try:
+            P.save(self.folder,self.session)
+            settings().setValue("auto_last_session",str(self.folder))
+            self.status.setText(tr("Saved for later. Close this window when ready; the same test will resume next time."))
+            self.next_step.setText(tr("Your test is saved. Return when you have time to try it; no result has been recorded."))
+            self.next_step.show()
+            self.status.schedule_height();self.next_step.schedule_height()
+        except Exception as exc:self.error(str(exc))
     def clear_actions(self):
         self._center_actions=False
+        self._primary_assigned=False
         # Remove the whole previous page synchronously. deleteLater alone
         # leaves visible orphan widgets until the outer event loop resumes.
         old=self.action_host
@@ -316,18 +386,19 @@ class AutomaticWindow(W.QMainWindow):
         self.actions=W.QVBoxLayout(self.action_host);self.actions.setContentsMargins(0,0,0,0);self.actions.setSpacing(9)
         self.body.insertWidget(index,self.action_host)
     def button(self,text,callback,primary=False,*,result=None):
-        b=W.QPushButton(tr(text));b.setMinimumHeight(43 if primary or result is not None else 34)
-        if primary:b.setObjectName("primaryButton")
+        b=ActionButton(tr(text));b.setMinimumHeight(43)
+        if primary and not self._primary_assigned:
+            b.setObjectName("primaryButton");self._primary_assigned=True
         if result is not None:
-            from .style import result_button_style
-            b.setStyleSheet(result_button_style(result))
+            b.setProperty("result","success" if result else "problem")
+            b.setObjectName("reportedWorkingButton" if result else "reportedProblemButton")
             b.setIcon(self.style().standardIcon(W.QStyle.SP_DialogApplyButton if result else W.QStyle.SP_DialogCancelButton))
         b.clicked.connect(callback);b.setMaximumWidth(420)
-        if self._center_actions:b.setMinimumWidth(260)
+        if self._center_actions:b.setMinimumWidth(240)
         self.actions.addWidget(b,0,C.Qt.AlignHCenter if self._center_actions else C.Qt.AlignLeft);return b
     def lock_folder(self,folder):
         lock=C.QLockFile(str(Path(folder)/"session.lock"))
-        if not lock.tryLock(0):raise P.PipelineError("This test session is open in another XBETune window.")
+        if not lock.tryLock(0):raise P.PipelineError("This test session is open in another XBETune Suite window.")
         if self.lock:self.lock.unlock()
         self.lock=lock
     def resume_session(self,folder):
@@ -381,8 +452,15 @@ class AutomaticWindow(W.QMainWindow):
                 G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(d.result_path)))
         except Exception as exc:self.error(str(exc))
     def render(self):
+        key=(self.session or {}).get("phase"),((self.session or {}).get("current") or {}).get("directory")
+        changed=key!=getattr(self,"_page_key",None);self._page_key=key
         self._render_page()
+        self.update_overview()
         self.refresh_activity(snapshot=True)
+        if changed:
+            self.scroll.verticalScrollBar().setValue(0)
+            primary=self.action_host.findChild(W.QPushButton,"primaryButton")
+            if primary:primary.setFocus(C.Qt.OtherFocusReason)
 
     def _render_page(self):
         self.clear_actions();self.busy_bar.hide();self.output.hide();self.retry_btn.hide();self.credits.setVisible(self.session is None)
@@ -395,11 +473,13 @@ class AutomaticWindow(W.QMainWindow):
         self.log_btn.setVisible(self.session is not None);self.log_btn.setEnabled(not self.busy())
         self.export_log_action.setEnabled(self.session is not None and not self.busy())
         self.game.setText(self.session["title"] if self.session else "")
+        self.status.setText(tr("Your original files stay unchanged.") if not self.session else tr("Results saved locally: ")+str(len(self.session.get("reports",[]))))
         if not self.session:
-            self.step.setText(tr("1 · Open game"));self.title.setText(tr("Choose your original Xbox game"))
-            self.description.setText(tr("XBETune will choose, create and refine your patches automatically. Your original game is never changed."))
-            self.button("Open game folder…",self.pick_folder,True);self.button("Open XBE or disc image…",self.pick_file)
-            self.status.setText(tr("Target Xbox details are required before testing. Choose I don’t know for anything uncertain."));return
+            self.step.setText(tr("1 · Open game"));self.title.setText(tr("Start with your original game"))
+            self.description.setText(tr("Choose a game. XBETune checks its files, prepares supported changes and guides you through testing."))
+            self.button("Choose game folder…",self.pick_folder,True);self.button("Choose a disc image or XBE…",self.pick_file)
+            hint=WrappingNote(tr("A complete game folder or disc image gives the best starting point. You can also drop it into this window."));hint.setObjectName("mutedText");self.actions.addWidget(hint)
+            return
         s=self.session
         if not s.get("hardware_confirmed") or not P.profile_ready(s.get("hardware")):
             self.step.setText(tr("Target Xbox"));self.title.setText(tr("Confirm your testing hardware"));self.description.setText(tr("Older sessions must be confirmed before continuing. Start a new session if your testing hardware has changed."));self.button("Confirm target Xbox…",self.confirm_session,True);self.button("Start another game",self.new_game);return
@@ -409,10 +489,10 @@ class AutomaticWindow(W.QMainWindow):
         coverage=s.get("multi_summary")
         if phase=="baseline":
             self.step.setText(tr("Stage 1 · Configuration"))
-            self.title.setText(tr("Configure prerequisites and begin"))
-            self.description.setText(tr("Choose your test options, then begin analysing the original game. XBETune will check game files and guide you through testing, memory and performance optimisation before developing 720p."))
+            self.title.setText(tr("Ready to check your game"))
+            self.description.setText(tr("We'll check the game files and look for supported changes. Memory and performance come before higher-resolution tests."))
+            self.button("Check my game",self.begin_analysis,True)
             self.preparation_options()
-            self.button("Begin analysis",self.begin_analysis,True)
             self.status.setText(tr("Your original game will not be changed."))
             return
         if phase=="test" and str(s["current"].get("key","")).startswith("multi:"):
@@ -441,7 +521,7 @@ class AutomaticWindow(W.QMainWindow):
                 state=s.get("native_continuation") or {}
                 paused=state.get("emulator_paused")
                 self.title.setText(tr("Diagnostics paused — results retained" if paused else "Collecting original-resolution diagnostics"))
-                self.description.setText(tr("XBETune collects original-resolution memory and graphics evidence automatically. No visible overlay is required. Physical testing is a fallback, not a prerequisite."))
+                self.description.setText(tr("Collect available memory and graphics measurements at the original resolution. You can use xemu or test on your Xbox; missing measurements remain unknown."))
                 self._center_actions=True
                 self.diagnostic_results_panel()
                 self.section_heading("Automatic xemu diagnostics")
@@ -494,7 +574,7 @@ class AutomaticWindow(W.QMainWindow):
             p=Path(self.folder)/c["directory"];self.output.show()
             output=p/(c.get("disc") or ("changes" if c.get("incremental") else c.get("game_folder")) or "default.xbe")
             self.output.setText(tr("Local test prepared. Xbox transfer not yet recorded.") if s["hardware"].get("environment")=="original_xbox" else tr("Local test prepared."))
-            self.description.setText(tr("Launch the current test on the same setup as the original, then choose what happened. XBETune saves the result locally and prepares the next step.")+"\n"+tr("Experimental patch — not hardware verified."))
+            self.description.setText(tr("Try this copy on the same setup as the original. Play a familiar level, then record only what you tried."))
             from .qualification import waiting
             if waiting(s):
                 original=s.get("qualification_return",{}).get("scope")=="original"
@@ -521,13 +601,13 @@ class AutomaticWindow(W.QMainWindow):
                 self.result_controls(boot_only=True);self.more_test_actions(output=output);self.patch_visual();return
             if c["key"].startswith("storage:"):
                 self.title.setText(tr("Storage-only compatibility test"))
-                self.description.setText(tr("This copy only extends existing executable storage. There should be NO improvement in resolution or speed. On the same console or emulator, cold boot, watch intro video and audio, navigate menus, load the same save, check HUD and gameplay, then a level transition or cinematic. Compare to the unmodified original. Stop at the first new problem. Never overwrite the original. Report only whether behaviour matches."))
+                self.description.setText(tr("This copy tests extra executable storage only. Expect the same resolution and speed; compare menus, videos, gameplay and transitions with the original."))
                 self.result_controls(boot_only=True)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 self.status.setText(tr("Storage-only control; not an HD patch."));return
             if c["key"].startswith("overlay:"):
                 self.title.setText(tr("Test the overlay — original resolution" if original_overlay else "Test the overlay on the HD patch"))
-                self.description.setText(tr("No 720p changes have been applied yet. This test checks the overlay at the game's original resolution. Launch the prepared XBE, check gameplay and confirm whether the overlay is visible. XBETune will then check memory and develop the 720p patch." if original_overlay else "Test the complete experimental overlay on this HD candidate. Confirm gameplay, output and overlay visibility. If the game fails, XBETune isolates the cause."))
+                self.description.setText(tr("This copy tests the overlay at the original resolution. Play the game and check whether the overlay appears. Memory and 720p tests follow." if original_overlay else "This copy adds an overlay to the HD test. Check gameplay, picture and overlay visibility, then record what happened."))
                 self.result_controls(boot_only=original_overlay,success=self.choose_overlay_success)
                 self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
                 return
@@ -535,20 +615,17 @@ class AutomaticWindow(W.QMainWindow):
                 self.diagnostic_results_panel()
                 self.step.setText(tr("Memory and performance preparation — original resolution"))
                 self.title.setText(tr("Test the memory-saving changes"))
-                self.description.setText(tr("This test reduces recognized graphics-memory costs at the game's original resolution. It contains no 720p or overlay edits. Check menus, video playback, gameplay and transitions before reporting. XBETune will prefer working settings for a matching HD candidate. Actual free RAM and speed are not yet measured."))
+                self.description.setText(tr("This copy tests memory-related changes at the original resolution, without an overlay. Check menus, videos, gameplay and transitions. RAM savings and speed still need measurement."))
                 self.result_controls(boot_only=True);self.more_test_actions(output=output);self.patch_visual();return
             if c["key"].startswith(("hd:","plan:")):
-                self.description.setText(self.description.text()+"\n"+tr("This XBE contains no overlay. Resolution changes are being tested separately."))
+                self.description.setText(tr("This copy tests resolution changes without an overlay. Compare the picture and gameplay with the original, then record only what you tried."))
                 from .qualification import baseline_needed
                 if baseline_needed(s):self.button("Prepare overlay on original game first",self.start_baseline_overlay,True)
-                result=s.get("baseline_overlay_result")
-                if result:self.description.setText(self.description.text()+"\n"+tr("Original overlay qualification:")+" "+result.get("visibility","unknown")+" — "+result.get("note",""))
-                memory=s.get("memory_preparation") or {}
-                if memory:
-                    self.description.setText(self.description.text()+"\n"+tr("Memory preparation:")+" "+str(memory.get("note",""))+"\n"+str(memory.get("optimization_note") or memory.get("optimization_blocker") or ""))
+                # Full overlay and memory history remains in the session activity
+                # and recorded patch details, rather than repeating above actions.
             self.result_controls();self.more_test_actions(output=output);self.overlay_status_panel();self.patch_visual()
         else:
-            self.step.setText(tr("5 · Result"));self.title.setText(tr("Test complete") if phase=="complete" else tr("Investigation needed"))
+            self.step.setText(tr("5 · Result"));self.title.setText(tr("Your results are saved") if phase=="complete" else tr("Let's review the next step"))
             self.description.setText(s.get("message",""))
             self.diagnostic_results_panel()
             good=next((h for h in reversed(s["history"]) if h["key"]!="baseline" and h["outcome"]=="works"),None)
@@ -576,7 +653,7 @@ class AutomaticWindow(W.QMainWindow):
         diagnosis=s.get("last_diagnosis")
         if isinstance(diagnosis,dict) and diagnosis.get("code") not in ("no_failure_evidence","baseline_unknown",None) and phase in ("test","blocked","exhausted"):
             self.description.setText(self.description.text()+"\n\n"+tr("Previous test observation: ")+str(diagnosis.get("observation",""))+"\n"+str(diagnosis.get("next_action","")))
-        self.status.setText(str(len(s["history"]))+" "+tr("test results saved locally. Your original game is unchanged."))
+        self.status.setText(tr("Results saved locally: ")+str(len(s.get("reports",[])))+" · "+tr("Original game unchanged."))
     def toggle_scaled_fallback(self):
         if self.busy() or not self.session:return
         s=self.session;enabled=s.get("allow_scaled_output") is not True
@@ -786,12 +863,16 @@ class AutomaticWindow(W.QMainWindow):
     def prepare_hardware_probe(self):
         self.session["hardware_probe_requested"]=True;P.save(self.folder,self.session);self.advance()
     def report_hardware_diagnostic(self):
-        choices=["Played successfully with overlay","Game ran but overlay missing","Game failed or not tested"]
+        if self.busy() or not self.session:return
+        choices=["Played successfully with overlay","Game ran but overlay missing","Game failed during testing","I haven't finished testing yet"]
         value,ok=W.QInputDialog.getItem(self,tr("Physical Xbox observation"),tr("What happened during the diagnostic game test?"),[tr(v) for v in choices],0,False)
         if not ok:return
+        selected=choices[[tr(v) for v in choices].index(value)]
+        if selected=="I haven't finished testing yet":
+            self.finish_later();return
         from .session_log import append
         self.session["hardware_diagnostic_reviewed"]=True
-        self.session["hardware_manual_observation"]={"outcome":choices[[tr(v) for v in choices].index(value)],"user_reported":True,"measured_reclaimed_bytes":None,"runtime_verified":False}
+        self.session["hardware_manual_observation"]={"outcome":selected,"user_reported":True,"measured_reclaimed_bytes":None,"runtime_verified":False}
         append(self.folder,"hardware_manual_diagnostic",result=self.session["hardware_manual_observation"])
         from .native_continuation import skip
         skip(self.folder,self.session);self.render();C.QTimer.singleShot(0,self.advance)
@@ -893,15 +974,28 @@ class AutomaticWindow(W.QMainWindow):
         except Exception as e:self.error(str(e))
     def preparation_options(self):
         s=self.session
-        panel=W.QGroupBox(tr("Test options"));form=W.QFormLayout(panel)
+        panel=W.QGroupBox(tr("Test setup"));layout=W.QVBoxLayout(panel)
+        route_form=W.QFormLayout();route_form.setRowWrapPolicy(W.QFormLayout.WrapLongRows)
+        route=W.QComboBox();route.setAccessibleName(tr("How to test"))
+        for label,key in (("On my Xbox","hardware"),("In xemu automatically","xemu"),("Play in xemu myself","xemu_manual")):route.addItem(tr(label),key)
+        selected=s.get("diagnostic_route",str(settings().value("diagnostic_route","xemu")))
+        route.setCurrentIndex(max(0,route.findData(selected)))
+        def route_changed():
+            s["diagnostic_route"]=route.currentData();settings().setValue("diagnostic_route",route.currentData());P.save(self.folder,s)
+        route.currentIndexChanged.connect(route_changed)
+        route_form.addRow(tr("How to test"),route);layout.addLayout(route_form)
+        toggle=W.QToolButton();toggle.setText(tr("Optional on-screen diagnostics"));toggle.setCheckable(True);toggle.setArrowType(C.Qt.RightArrow);toggle.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon);layout.addWidget(toggle)
+        options=W.QWidget();form=W.QFormLayout(options);form.setContentsMargins(0,4,0,0);form.setRowWrapPolicy(W.QFormLayout.WrapLongRows);layout.addWidget(options);options.hide()
+        def expand(on):options.setVisible(on);toggle.setArrowType(C.Qt.DownArrow if on else C.Qt.RightArrow)
+        toggle.toggled.connect(expand)
         from .overlay_choices import OPTIONS
         mode=W.QComboBox()
         for key,label,detail in OPTIONS:
             mode.addItem(tr(label),key);mode.setItemData(mode.count()-1,tr(detail),C.Qt.ItemDataRole.ToolTipRole)
         mode.setCurrentIndex(max(0,mode.findData(s.get("overlay_preference","none"))))
-        heartbeat=W.QCheckBox(tr("PC debugger red/green indicator"))
+        heartbeat=W.QCheckBox(tr("Show legacy debugger connection status"))
         heartbeat.setChecked(s.get("overlay_heartbeat") is True)
-        hidden=W.QCheckBox(tr("Allow remote overlay control while starting hidden"));hidden.setChecked(s.get("overlay_remote_when_hidden") is True)
+        hidden=W.QCheckBox(tr("Allow legacy remote overlay control"));hidden.setChecked(s.get("overlay_remote_when_hidden") is True)
         hidden.setVisible(mode.currentData()=="none");heartbeat.setEnabled(mode.currentData()!="none" or hidden.isChecked())
         def changed(*_):
             key=mode.currentData();hidden.setVisible(key=="none");active=key!="none" or hidden.isChecked();heartbeat.setEnabled(active)
@@ -913,7 +1007,7 @@ class AutomaticWindow(W.QMainWindow):
             fallback.setChecked(s.get("allow_scaled_output") is True)
             fallback.toggled.connect(lambda on:P.set_scaled_fallback(self.folder,s,bool(on)))
             form.addRow("",fallback)
-        note=W.QLabel(tr("An overlay is optional. XBETune tests it at the original resolution first, checks memory, then develops 720p. Unsupported memory changes are skipped."))
+        note=WrappingNote(tr("An overlay is optional and tested separately at the original resolution. Connection indicators here use the legacy debugger; they do not establish a Companion session."))
         note.setWordWrap(True);form.addRow(note)
         self.actions.addWidget(panel)
 
@@ -953,17 +1047,20 @@ class AutomaticWindow(W.QMainWindow):
         if not v["rows"] and not v.get("research_actions"):return
         panel=W.QGroupBox(tr("Diagnostic results — original resolution"))
         layout=W.QFormLayout(panel)
-        layout.addRow(tr("Verified runs"),W.QLabel(str(v["verified"])))
-        layout.addRow(tr("Runtime samples"),W.QLabel(str(v["samples"])))
-        layout.addRow(tr("Game asset reuses"),W.QLabel(str(v["reused"])))
+        layout.setRowWrapPolicy(W.QFormLayout.WrapLongRows)
+        layout.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow)
+        def reading(name,value):
+            layout.addRow(WrappingNote(tr(name)),WrappingNote(str(value)))
+        reading("Diagnostic captures verified",v["verified"])
+        reading("Runtime samples",v["samples"])
+        reading("Game asset reuses",v["reused"])
         if "minimum_mib" in v:
-            layout.addRow(tr("Lowest available RAM"),W.QLabel(f'{v["minimum_mib"]:.2f} / {v["total_mib"]:.0f} MiB'))
-            layout.addRow(tr("Last sampled free RAM"),W.QLabel(f'{v["free_mib"]:.2f} MiB'))
+            reading("Lowest available RAM",f'{v["minimum_mib"]:.2f} / {v["total_mib"]:.0f} MiB')
+            reading("Last sampled free RAM",f'{v["free_mib"]:.2f} MiB')
         for name,status in v["rows"]:
-            label=W.QLabel(tr(status));label.setWordWrap(True)
-            layout.addRow(tr(name),label)
-        layout.addRow(tr("Optimization trials tested"),W.QLabel(str(v["optimization_trials"])))
-        layout.addRow(tr("Screen capture"),W.QLabel(tr("Image collected" if v["screen_captured"] else "No non-black image recorded")))
+            reading(name,tr(status))
+        reading("Optimization trials tested",v["optimization_trials"])
+        reading("Screen capture",tr("Image collected" if v["screen_captured"] else "No non-black image recorded"))
         if v["reason"] and v["status"] in ("interrupted","partial","no_observations"):
             reason=WrappingNote(tr("Diagnostic limitation: ")+str(v["reason"]));layout.addRow(reason)
         for action in v.get("research_actions",[])[:3]:
@@ -973,37 +1070,46 @@ class AutomaticWindow(W.QMainWindow):
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter);note.schedule_height()
 
     def section_heading(self,text):
-        label=W.QLabel(tr(text));label.setStyleSheet("font-size:16px;font-weight:650");label.setWordWrap(True);label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label)
+        label=WrappingNote(tr(text));label.setObjectName("heading");label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label)
 
     def transfer_controls(self,automatic,disc):
         self._center_actions=True
-        self.section_heading("Step 1: Send files for testing")
-        if automatic:self.button("Auto-transfer patch",self.deploy_xbox,True)
+        c=(self.session or {}).get("current") or {};d=c.get("deployment") or {}
+        transferred=bool(c.get("sha256") and d.get("patched_sha256")==c["sha256"])
+        self.section_heading("1. Open the test in xemu" if disc else "1. Copy the test to your Xbox")
+        if automatic:self.button("Send to Xbox again…" if transferred else "Send to Xbox…",self.deploy_xbox,not transferred)
         elif disc:self.button("Launch test in xemu",self.launch_xemu,True)
-        if automatic or disc:
-            label=W.QLabel(tr("or"));label.setStyleSheet("color:#8795a8");label.setAlignment(C.Qt.AlignCenter);self.actions.addWidget(label,0,C.Qt.AlignHCenter)
-        self.button("Manually transfer patch" if not disc else "Open test image location",self.open_current_files,not (automatic or disc))
+        self.button("Open files to copy…" if not disc else "Open test image location",self.open_current_files,not (automatic or disc))
 
     def result_controls(self,boot_only=False,success=None):
         self._center_actions=True
         line=W.QFrame();line.setFrameShape(W.QFrame.HLine);line.setMinimumWidth(260);line.setMaximumWidth(560);line.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed);self.actions.addWidget(line,0,C.Qt.AlignHCenter)
-        self.section_heading("Step 2: Report findings")
+        self.section_heading("2. Play, then record what happened")
         self.test_checklist()
-        self.button("Something didn’t work",self.choose_failure,result=False)
-        self.button("Game booted normally - Next step" if boot_only else "Something worked",success or (lambda:self.record("works")),result=True)
+        self.button("The checks I tried worked",success or (lambda:self.record("works")),result=True)
+        self.button("I found a problem",self.choose_failure,result=False)
+        self.button("Finish testing later",self.finish_later).setObjectName("finishLaterButton")
 
     def test_checklist(self):
         from .test_guidance import GUIDANCE
         from .workflow_view import CHECKS
         s=self.session;c=s["current"];key=c["directory"]
         movie_required=c.get("fmv_playback_required") is True
-        panel=W.QGroupBox(tr("Testing checklist — gameplay and cinematic required" if movie_required else "Testing checklist (optional)"));layout=W.QVBoxLayout(panel)
+        panel=W.QGroupBox(tr("Gameplay and cinematic checks required" if movie_required else "What did you test?"));layout=W.QVBoxLayout(panel)
         panel.setObjectName("testingChecklist")
         layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetMinimumSize)
-        note=WrappingNote(tr("Use the same Xbox and video setup. Tick only checks performed; unchecked items remain unverified. Stop at the first problem.")+"\n\n"+tr("Menus alone do not prove gameplay works. Appearance alone does not prove native resolution or FPS."))
-        if movie_required:note.setText(tr("Play the same in-game cinematic to the end. Check picture, colour, audio and return to gameplay. Tick Gameplay and Cinematic playback only if tested. Without both, a working result remains unqualified."))
-        note.setObjectName("testingChecklistInstructions");layout.addWidget(note)
         selected=set((s.get("ui_checklists") or {}).get(key,[]))
+        toggle=W.QToolButton();toggle.setObjectName("checklistToggle");toggle.setCheckable(True);toggle.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon);layout.addWidget(toggle)
+        contents=W.QWidget();checks=W.QVBoxLayout(contents);checks.setContentsMargins(0,0,0,0);checks.setSpacing(3);layout.addWidget(contents)
+        note=WrappingNote(tr("Tick only what you tried. Untested checks stay unknown; stop at the first problem."))
+        if movie_required:note.setText(tr("Play the same in-game cinematic to the end. Check picture, colour, audio and return to gameplay. Tick Gameplay and Cinematic playback only if tested. Without both, a working result remains unqualified."))
+        note.setObjectName("testingChecklistInstructions");checks.addWidget(note)
+        def refresh_checklist():
+            count=len(set((s.get("ui_checklists") or {}).get(key,[]))&{row[0] for row in CHECKS})
+            toggle.setText(tr("Checks tried: ")+str(count)+" / "+str(len(CHECKS))+" · "+tr("Hide checklist" if toggle.isChecked() else "Show checklist"))
+            toggle.setArrowType(C.Qt.DownArrow if toggle.isChecked() else C.Qt.RightArrow)
+            contents.setVisible(toggle.isChecked());note.schedule_height()
+        toggle.toggled.connect(lambda on:refresh_checklist());toggle.setChecked(movie_required);refresh_checklist()
         def change(check,on):
             values=s.setdefault("ui_checklists",{}).setdefault(key,[])
             if on and check not in values:values.append(check)
@@ -1011,9 +1117,10 @@ class AutomaticWindow(W.QMainWindow):
             from .session_log import append
             append(self.folder,"checklist_updated",attempt=key,check=check,checked=bool(on))
             P.save(self.folder,s)
+            refresh_checklist()
             self.refresh_activity()
         for check,label,detail in CHECKS:
-            box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));layout.addWidget(box)
+            box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));checks.addWidget(box)
         panel.setMaximumWidth(560);panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter)
         # Recalculate after polish/layout has assigned the actual available width.
@@ -1023,7 +1130,7 @@ class AutomaticWindow(W.QMainWindow):
     def choose_overlay_success(self):
         hidden=self.session["current"].get("overlay_status",{}).get("requested")=="none"
         choices=[("Game works; overlay visible","visible"),("Game works; overlay intentionally hidden","unknown") if hidden else ("Game works; overlay missing","missing")]
-        label,ok=W.QInputDialog.getItem(self,tr("Something worked"),tr("Did the diagnostic overlay appear while the game was running?"),[tr(v[0]) for v in choices],0,False)
+        label,ok=W.QInputDialog.getItem(self,tr("Record your test"),tr("Did the diagnostic overlay appear while the game was running?"),[tr(v[0]) for v in choices],0,False)
         if ok:
             value=next(v[1] for v in choices if tr(v[0])==label)
             self.record("distorted" if value=="missing" else "works",overlay_visibility=value)
@@ -1033,7 +1140,7 @@ class AutomaticWindow(W.QMainWindow):
                  ("Freezes or crashes","freeze","unknown"),("Picture is wrong / overlay missing","distorted","unknown"),
                  ("Game runs, but no visible improvement","no_improvement","unknown"),("Runs poorly","slow","unknown"),
                  ("Menus or cinematics broken","fmv","unknown"),("Specific gameplay or graphics problem…","specific","unknown")]
-        label,ok=W.QInputDialog.getItem(self,tr("Something didn’t work"),tr("What happened?"),[tr(v[0]) for v in choices],0,False)
+        label,ok=W.QInputDialog.getItem(self,tr("Record a problem"),tr("What happened?"),[tr(v[0]) for v in choices],0,False)
         if not ok:return
         _,outcome,audio=next(v for v in choices if tr(v[0])==label)
         if outcome=="specific":self.record_integrity_failure()
@@ -1055,7 +1162,7 @@ class AutomaticWindow(W.QMainWindow):
                 dialog=W.QMessageBox(self)
                 dialog.setWindowTitle(tr("Manually transfer patch"))
                 dialog.setText(tr("Files are ready with their original replacement names."))
-                dialog.setInformativeText(tr("Close the game. Copy these files into the matching Xbox game folder, preserving subfolders. Back up existing files first if you want to restore them. You decide which files to replace; XBETune will not modify your Xbox during manual transfer.")+"\n\n"+tr("Launch after copying: ")+launch+"\n"+tr("Companion INI: ")+ini+"\n"+tr("Keep the supplied INI filename. For this static patch it records patch metadata; it is not a live configuration reader."))
+                dialog.setInformativeText(tr("Close the game. Copy these files into the matching Xbox game folder, preserving subfolders. Back up existing files first if you want to restore them. You decide which files to replace; XBETune will not modify your Xbox during manual transfer.")+"\n\n"+tr("Launch after copying: ")+launch+"\n"+tr("Patch settings file (INI): ")+ini+"\n"+tr("Keep the supplied INI filename. For this static patch it records patch metadata; it is not a live configuration reader."))
                 dialog.setStandardButtons(W.QMessageBox.Open|W.QMessageBox.Cancel)
                 dialog.setDefaultButton(W.QMessageBox.Open)
                 if dialog.exec()!=W.QMessageBox.Open:return
@@ -1271,6 +1378,9 @@ class AutomaticWindow(W.QMainWindow):
         self.activity_box.show();self.overlay_btn.setEnabled(False);self.hardware_ini_action.setEnabled(False)
         self.clear_actions();self.retry_btn.hide();self.title.setText(tr(title));self.description.setText(tr("Working automatically. Your original game is unchanged."));self.output.hide();self.busy_bar.show()
         self.settings_btn.setEnabled(False);self.new_btn.setEnabled(False);self.share_btn.setEnabled(False);self.log_btn.setEnabled(False)
+        self.journey.set_stage(1);self.workflow_status.setText(tr("Working on your game"));self.workflow_status.setProperty("tone","active")
+        self.workflow_status.style().unpolish(self.workflow_status);self.workflow_status.style().polish(self.workflow_status)
+        self.next_step.setText(tr("Please wait. You can stop after the current operation; your original files stay unchanged."));self.next_step.show()
         if self.session:self.diagnostic_results_panel()
         self.button("Stop after current operation",self.stop)
     def finish_diagnostic(self):
@@ -1548,7 +1658,7 @@ class AutomaticWindow(W.QMainWindow):
             self.hardware_debugger=DebuggerTab(self)
             self.hardware_debugger.native_observation.connect(self.native_continuation_result)
             self.hardware_debugger.setWindowFlag(C.Qt.Window,True)
-            self.hardware_debugger.setWindowTitle("XBETune — Xbox debugger")
+            self.hardware_debugger.setWindowTitle("XBETune Suite — Xbox debugger")
             self.hardware_debugger.resize(760,650)
         self.hardware_debugger.show();self.hardware_debugger.raise_();self.hardware_debugger.activateWindow()
     def return_from_advanced(self,*_):

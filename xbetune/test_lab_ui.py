@@ -42,87 +42,112 @@ class TestReportDialog(W.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("What happened when you tested it?")
-        self.resize(700, 730)
+        self.resize(620, 680);self.setMinimumSize(340,320)
         outer=W.QVBoxLayout(self);scroll=W.QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll)
-        content=W.QWidget();scroll.setWidget(content);v=W.QVBoxLayout(content)
+        scroll.setFrameShape(W.QFrame.NoFrame)
+        content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);v=W.QVBoxLayout(content)
         v.setSpacing(12)
         title = W.QLabel(tr("Record your observations"))
         title.setObjectName("heading")
         v.addWidget(title)
-        intro = W.QLabel("Only record results after actually running the patched game. "
-                         "This is a user report, not an automatic verification of native 720p.")
+        intro = W.QLabel("Describe what you saw when running this test copy. You can leave measurements unknown.")
         intro.setWordWrap(True)
         v.addWidget(intro)
         self.where = W.QComboBox()
         self.where.addItem("xemu", "xemu")
         self.where.addItem("Original Xbox hardware", "original_xbox")
         v.addWidget(self.where)
-        from .report_ui import FailureFields
+        from .report_ui import FailureFields,responsive_form
         self.failure=FailureFields(self);v.addWidget(self.failure)
-        self.boot = W.QCheckBox("Game starts and reaches playable content")
-        self.video = W.QCheckBox("Picture appears correctly on screen")
-        self.perspective = W.QCheckBox("3D geometry/projection is not visibly stretched")
-        self.hud = W.QCheckBox("HUD and menus appear correctly positioned")
-        self.internal = W.QCheckBox("I independently measured the internal render-target size")
+        seen=W.QGroupBox("What looked correct?");seen_layout=W.QVBoxLayout(seen)
+        self.boot = W.QCheckBox("Game reaches gameplay")
+        self.video = W.QCheckBox("Picture looks correct")
+        self.perspective = W.QCheckBox("3D view has correct proportions")
+        self.hud = W.QCheckBox("Menus and HUD look correct")
+        for c in (self.boot, self.video, self.perspective, self.hud):seen_layout.addWidget(c)
+        v.addWidget(seen)
+        self.measurements_toggle=W.QPushButton("Show measurements (optional)");self.measurements_toggle.setCheckable(True)
+        v.addWidget(self.measurements_toggle)
+        self.measurements=W.QWidget();measurement_layout=W.QVBoxLayout(self.measurements);measurement_layout.setContentsMargins(0,0,0,0)
+        self.measurements.hide();v.addWidget(self.measurements)
+        self.measurements_toggle.toggled.connect(self.measurements.setVisible)
+        self.measurements_toggle.toggled.connect(lambda on:self.measurements_toggle.setText("Hide measurements" if on else "Show measurements (optional)"))
+        self.internal = W.QCheckBox("Internal render size measured")
         self.internal.setToolTip("A 720p output signal or a sharper screenshot alone is insufficient.")
-        for c in (self.boot, self.video, self.perspective, self.hud, self.internal):
-            v.addWidget(c)
-        measured = W.QHBoxLayout()
+        measurement_layout.addWidget(self.internal)
+        measured = responsive_form(W.QFormLayout())
         self.internal_width = W.QSpinBox()
         self.internal_width.setRange(1, 8192)
         self.internal_width.setValue(1280)
         self.internal_height = W.QSpinBox()
         self.internal_height.setRange(1, 8192)
         self.internal_height.setValue(720)
-        measured.addWidget(W.QLabel("Render target: "))
-        measured.addWidget(self.internal_width)
-        measured.addWidget(W.QLabel("×"))
-        measured.addWidget(self.internal_height)
+        measured.addRow("Render width (pixels)",self.internal_width)
+        measured.addRow("Render height (pixels)",self.internal_height)
         self.measurement_method = W.QLineEdit()
         self.measurement_method.setPlaceholderText("How measured? e.g. GPU trace")
-        measured.addWidget(self.measurement_method, 1)
-        v.addLayout(measured)
+        measured.addRow("How measured?",self.measurement_method)
+        measurement_layout.addLayout(measured)
         for field in (self.internal_width, self.internal_height, self.measurement_method):
             field.setEnabled(False)
             self.internal.toggled.connect(field.setEnabled)
-        performance=W.QFormLayout()
+        performance=responsive_form(W.QFormLayout())
         self.fps=W.QDoubleSpinBox();self.fps.setRange(-1,1000);self.fps.setSpecialValueText(tr("Not measured"));self.fps.setValue(-1);self.fps.setDecimals(1)
         self.ram_free=W.QDoubleSpinBox();self.ram_free.setRange(-1,256);self.ram_free.setSpecialValueText(tr("Not measured"));self.ram_free.setValue(-1);self.ram_free.setDecimals(2)
         self.telemetry_source=W.QComboBox();self.telemetry_source.setEditable(True)
+        self.telemetry_source.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon);self.telemetry_source.setMinimumContentsLength(12)
         self.telemetry_source.addItems(["","Cerbios debug","XBDM / external profiler","XBETune diagnostic strip","xemu statistics","Other (describe)"])
         if QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool):
             self.telemetry_source.setCurrentText("Cerbios debug")
         performance.addRow(tr("Measured FPS"),self.fps);performance.addRow(tr("Free RAM (MiB)"),self.ram_free)
-        performance.addRow(tr("Measurement source"),self.telemetry_source);v.addLayout(performance)
+        performance.addRow(tr("Measurement source"),self.telemetry_source);measurement_layout.addLayout(performance)
+        scope=W.QLabel("Measured values stay separate from your visual observations. A 720p TV signal alone does not establish the game's internal rendering size.")
+        scope.setWordWrap(True);scope.setObjectName("mutedText");measurement_layout.addWidget(scope)
         self.notes = W.QPlainTextEdit()
         self.notes.setPlaceholderText("What happened? Boot problems, flickering, black screens, FPS, image stretching, how you measured resolution…")
         self.notes.setMaximumHeight(80)
         v.addWidget(self.notes)
         bar = W.QDialogButtonBox(W.QDialogButtonBox.Save | W.QDialogButtonBox.Cancel)
+        bar.button(W.QDialogButtonBox.Save).setText("Save result");bar.button(W.QDialogButtonBox.Save).setObjectName("primaryButton")
         bar.accepted.connect(self.accept)
         bar.rejected.connect(self.reject)
         outer.addWidget(bar)
+
+
+class ScreenshotPreview(W.QWidget):
+    """Scale the original image at paint time without imposing a fixed width."""
+    def __init__(self,pixmap,parent=None):
+        super().__init__(parent);self.image=pixmap
+        self.setMinimumSize(0,140);self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Expanding)
+    def sizeHint(self):return QtCore.QSize(360,240)
+    def paintEvent(self,event):
+        painter=QtGui.QPainter(self)
+        if self.image.isNull():
+            painter.drawText(self.rect(),QtCore.Qt.AlignCenter,"Image unavailable");return
+        size=self.image.size().scaled(self.size(),QtCore.Qt.KeepAspectRatio)
+        target=QtCore.QRect((self.width()-size.width())//2,(self.height()-size.height())//2,size.width(),size.height())
+        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+        painter.drawPixmap(target,self.image)
 
 
 class ScreenshotDialog(W.QDialog):
     def __init__(self, original, patched, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Compare baseline and test screenshots")
-        self.resize(1050, 670)
-        v = W.QVBoxLayout(self)
-        v.addWidget(W.QLabel("Screenshots may reveal stretching or HUD errors, but do not prove the GPU's internal render size."))
-        row = W.QHBoxLayout()
+        self.resize(980, 670);self.setMinimumSize(340,340)
+        outer=W.QVBoxLayout(self);scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
+        content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
+        intro=W.QLabel("Compare framing, proportions and menus. Captured pixels do not establish the GPU's internal render size.")
+        intro.setWordWrap(True);intro.setObjectName("mutedText");v.addWidget(intro)
+        self.comparison_row = W.QBoxLayout(W.QBoxLayout.LeftToRight)
         for caption, path in (("Baseline", original), ("Patched", patched)):
             box = W.QGroupBox(caption)
             bv = W.QVBoxLayout(box)
             pix = QtGui.QPixmap(str(path))
-            label = W.QLabel()
-            label.setAlignment(QtCore.Qt.AlignCenter)
-            label.setPixmap(pix.scaled(490, 450, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
-            bv.addWidget(label)
+            bv.addWidget(ScreenshotPreview(pix),1)
             bv.addWidget(W.QLabel(f"{pix.width()} × {pix.height()} captured pixels"))
-            row.addWidget(box, 1)
-        v.addLayout(row)
+            self.comparison_row.addWidget(box,1)
+        v.addLayout(self.comparison_row,1)
         try:
             metrics = diff_images(str(original), str(patched))
             info = (f"Pixel difference (aligned screenshots): {metrics['pct_pixels_changed']:.1f}% changed; "
@@ -135,7 +160,12 @@ class ScreenshotDialog(W.QDialog):
         v.addWidget(label)
         done = W.QPushButton(tr("Close comparison"))
         done.clicked.connect(self.accept)
-        v.addWidget(done)
+        outer.addWidget(done)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"comparison_row"):
+            self.comparison_row.setDirection(W.QBoxLayout.LeftToRight if self.width()>=760 else W.QBoxLayout.TopToBottom)
 
 
 class TestLabTab(W.QWidget):
@@ -151,6 +181,7 @@ class TestLabTab(W.QWidget):
         self._dirty = False
         self._pack_worker = None
         self._last_iso = None
+        self._last_report = None
         # The Lab must remain usable at 480p/720p display sizes rather than
         # clipping its important testing buttons below the window edge.
         outer = W.QVBoxLayout(self)
@@ -176,9 +207,9 @@ class TestLabTab(W.QWidget):
         sub.setWordWrap(True)
         layout.addWidget(sub)
         self.steps=W.QButtonGroup(self);self.steps.setExclusive(True)
-        nav=W.QHBoxLayout()
+        nav=W.QGridLayout()
         for i,label in enumerate((tr("1  Setup"),tr("2  Choose patch"),tr("3  Play test"),tr("4  Results"))):
-            b=W.QPushButton(label);b.setCheckable(True);self.steps.addButton(b,i);nav.addWidget(b)
+            b=W.QPushButton(label);b.setCheckable(True);self.steps.addButton(b,i);nav.addWidget(b,i//2,i%2)
         layout.addLayout(nav)
         self.stack=W.QStackedWidget();layout.addWidget(self.stack,1)
         self.steps.idClicked.connect(self.stack.setCurrentIndex)
@@ -190,7 +221,8 @@ class TestLabTab(W.QWidget):
         self.steps.button(0).setChecked(True)
         choices = W.QFrame()
         choices.setObjectName("surfaceCard")
-        form = W.QGridLayout(choices)
+        from .report_ui import responsive_form
+        form = responsive_form(W.QFormLayout(choices))
         form.setContentsMargins(18, 16, 18, 16)
         form.setHorizontalSpacing(16)
         self.cable = W.QComboBox()
@@ -206,26 +238,28 @@ class TestLabTab(W.QWidget):
         self.mode.addItem(tr("720p source branch"), "720p")
         self.mode.addItem(tr("SD widescreen source branch"), "sd_wide")
         self.mode.addItem(tr("All branches (advanced)"), "any")
-        for col, (label, widget) in enumerate(((tr("AV CABLE"), self.cable), (tr("DESIRED RESULT"), self.target), (tr("CONSOLE RAM"), self.hardware))):
-            form.addWidget(W.QLabel(label), 0, col)
-            form.addWidget(widget, 1, col)
+        for label, widget in ((tr("AV CABLE"), self.cable), (tr("DESIRED RESULT"), self.target), (tr("CONSOLE RAM"), self.hardware)):
+            widget.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon);widget.setMinimumContentsLength(12)
+            widget.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+            form.addRow(label,widget)
         self.existing_mode_box = W.QWidget()
-        mode_row = W.QHBoxLayout(self.existing_mode_box)
+        mode_row = W.QVBoxLayout(self.existing_mode_box)
         mode_row.setContentsMargins(0, 0, 0, 0)
         mode_row.addWidget(W.QLabel(tr("Existing game code branch (advanced)")))
         mode_row.addWidget(self.mode, 1)
         self.existing_mode_box.hide()
-        self.branch_toggle = W.QCheckBox(tr("Advanced: choose an existing code branch manually"))
+        self.branch_toggle = W.QCheckBox(tr("Choose source branch manually"))
         self.branch_toggle.toggled.connect(self.existing_mode_box.setVisible)
-        form.addWidget(self.branch_toggle, 2, 0, 1, 3)
-        form.addWidget(self.existing_mode_box, 3, 0, 1, 3)
+        form.addRow(self.branch_toggle)
+        form.addRow(self.existing_mode_box)
         setup.addWidget(choices)
         self.hint = W.QLabel(tr("Open an XBE from Home to discover its video settings."))
         self.hint.setObjectName("mutedText")
         self.hint.setWordWrap(True)
         setup.addWidget(self.hint)
         self.ram_hint=W.QLabel();self.ram_hint.setWordWrap(True);setup.addWidget(self.ram_hint)
-        self.external_telemetry=W.QCheckBox(tr("I can measure FPS / RAM myself (Cerbios debug, XBDM, etc.)"))
+        self.external_telemetry=W.QCheckBox(tr("I have my own FPS / RAM measurements"))
+        self.external_telemetry.setToolTip("Optional measurements from a diagnostic overlay or an external profiler.")
         self.external_telemetry.setChecked(QtCore.QSettings("xbetune","xbetune").value("external_telemetry",False,type=bool))
         self.external_telemetry.toggled.connect(lambda on:QtCore.QSettings("xbetune","xbetune").setValue("external_telemetry",on));setup.addWidget(self.external_telemetry)
         self.dependency_hint=W.QLabel(tr("Media dependencies checked before creating a disc."));self.dependency_hint.setWordWrap(True);setup.addWidget(self.dependency_hint)
@@ -236,6 +270,7 @@ class TestLabTab(W.QWidget):
         choose.addWidget(W.QLabel(tr("Choose a test · start with the simplest available patch")))
         b=W.QPushButton(tr("Check Xbox HD Patcher by Mulzoffh…"));b.clicked.connect(self.open_hd_catalog);choose.addWidget(b)
         self.list = W.QListWidget()
+        self.list.setWordWrap(True);self.list.setTextElideMode(QtCore.Qt.ElideNone);self.list.setResizeMode(W.QListView.Adjust)
         self.list.setMinimumHeight(150)
         self.list.setAlternatingRowColors(False)
         self.list.currentRowChanged.connect(self._selected)
@@ -252,8 +287,17 @@ class TestLabTab(W.QWidget):
         choose.addWidget(self.create_btn)
         b=W.QPushButton(tr("Explore advanced graphics options"));b.clicked.connect(self.open_adaptive);choose.addWidget(b)
         self.report_btn = W.QPushButton(tr("Record test result"))
+        self.report_btn.setObjectName("primaryButton")
         self.report_btn.clicked.connect(self.record_result)
         results.addWidget(self.report_btn)
+        saved=W.QFrame();saved.setObjectName("surfaceCard");saved_layout=W.QVBoxLayout(saved)
+        from .report_ui import plain
+        self.saved_heading=plain("No result saved for this test","heading");saved_layout.addWidget(self.saved_heading)
+        self.saved_context=plain("","mutedText");saved_layout.addWidget(self.saved_context)
+        self.saved_action=plain("Run the test copy, then record what you observed.");saved_layout.addWidget(self.saved_action)
+        results.addWidget(saved)
+        self.share_btn=W.QPushButton("Share saved result…");self.share_btn.setEnabled(False)
+        self.share_btn.clicked.connect(self.share_saved_result);results.addWidget(self.share_btn)
         quick_report=W.QPushButton("Report test result / failure…");quick_report.clicked.connect(self.record_result);play.addWidget(quick_report)
         retry=W.QPushButton("Generate diagnostic alternatives…");retry.clicked.connect(self.recovery_variants);results.addWidget(retry)
         probe=W.QPushButton("Advanced runtime diagnostics…");probe.clicked.connect(self.open_adaptive);results.addWidget(probe)
@@ -281,6 +325,7 @@ class TestLabTab(W.QWidget):
         self.compare_btn.setIcon(self.style().standardIcon(W.QStyle.SP_FileDialogDetailedView))
         play.addWidget(self.coverage_btn)
         self.test_file=W.QLabel(tr("No test created yet. Create a test XBE or open a previous manifest."));self.test_file.setWordWrap(True)
+        self.test_file.setTextFormat(QtCore.Qt.PlainText);self.test_file.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         play.insertWidget(0,self.test_file)
         b=W.QPushButton(tr("Open a previously created test…"));b.clicked.connect(self.open_test);play.insertWidget(1,b)
         b=W.QPushButton(tr("Install or locate xemu / disc tools…"));b.clicked.connect(self.manage_tools);play.addWidget(b)
@@ -297,6 +342,7 @@ class TestLabTab(W.QWidget):
         self.status = W.QLabel("Ready when you are. All analysis is read-only until you approve a new test XBE.")
         self.status.setObjectName("mutedText")
         self.status.setWordWrap(True)
+        self.status.setTextFormat(QtCore.Qt.PlainText)
         self.status.setContentsMargins(24, 9, 24, 9)
         outer.addWidget(self.status)
         for widget in (self.target, self.hardware, self.mode):
@@ -319,6 +365,7 @@ class TestLabTab(W.QWidget):
         self.xbe, self.analysis = xbe, result
         self.last_manifest = None
         self._last_iso = None
+        self.clear_saved_result()
         self._dirty = True
         self.test_file.setText("No test selected.");self.stack.setCurrentIndex(0)
         # Large analyses should not rebuild hundreds of plan rows three times
@@ -374,8 +421,8 @@ class TestLabTab(W.QWidget):
             return
         for c in self.candidates:
             symbol = "●" if c.ready else "○"
-            suffix = f"{len(c.recipes)} verified-byte edit(s)" if c.ready else "Needs more evidence"
-            item = W.QListWidgetItem(f"{symbol}  {c.title}    ·    {suffix}")
+            suffix = f"Ready to prepare · {len(c.recipes)} byte edits" if c.ready else "More evidence needed"
+            item = W.QListWidgetItem(f"{symbol}  {c.title}\n{suffix}")
             item.setData(QtCore.Qt.UserRole, c.key)
             self.list.addItem(item)
         self.list.blockSignals(False)
@@ -439,6 +486,7 @@ class TestLabTab(W.QWidget):
             return
         self.last_manifest = output_info["manifest"]
         self._last_iso = None
+        self.clear_saved_result()
         self.test_file.setText("Selected test: "+output_info["output"]);self.stack.setCurrentIndex(2)
         self.status.setText(f"Created {Path(output_info['output']).name} with rollback journal. "
                             "Now repack it into a game disc image or deploy to your Xbox, then record what happened.")
@@ -473,7 +521,7 @@ class TestLabTab(W.QWidget):
         self.stack.setCurrentIndex(3)
         try:
             from . import reports as R
-            from .report_ui import report_root,preview
+            from .report_ui import report_root,result_overview
             import json
             m=json.loads(Path(path).read_text(encoding="utf-8"))
             report=R.manifest_report(m,observation,dialog.failure.hardware(),{"title_id":m.get("title_id","")})
@@ -490,9 +538,22 @@ class TestLabTab(W.QWidget):
             if hasattr(host,"kb") and not host._scan_running():
                 host.kb.add_event("structured_test_report",sha=report["source_sha256"],report=report);host.kb.save()
             self.last_manifest=path
-            self.status.setText("Report saved. "+ " ".join(R.advice(report)))
-            if W.QMessageBox.question(self,"Share report?","Local report saved. Review an optional public GitHub report?")==W.QMessageBox.StandardButton.Yes:preview(self,report)
+            self._last_report=report;self.share_btn.setEnabled(True)
+            heading,context,action=result_overview(report)
+            self.saved_heading.setText(heading);self.saved_context.setText(context+" · saved locally")
+            self.saved_action.setText(action)
+            self.status.setText("Result saved for this test copy. Sharing is available when you choose it.")
         except Exception as exc:W.QMessageBox.warning(self,"Local observation saved",str(exc))
+
+    def clear_saved_result(self):
+        self._last_report=None;self.share_btn.setEnabled(False)
+        self.saved_heading.setText("No result saved for this test")
+        self.saved_context.clear();self.saved_action.setText("Run the test copy, then record what you observed.")
+
+    def share_saved_result(self):
+        if self._last_report is not None:
+            from .report_ui import preview
+            preview(self,self._last_report)
 
     def compare_screenshots(self):
         original, _ = W.QFileDialog.getOpenFileName(self, "Select BASELINE screenshot", "", "Images (*.png *.jpg *.jpeg *.bmp)")
@@ -707,7 +768,7 @@ class TestLabTab(W.QWidget):
         if hashlib.sha256(patched.read_bytes()).hexdigest()!=m["patched_sha256"]:raise ValueError("Test XBE hash mismatch")
         host_xbe=self.xbe or getattr(self.window(),"xbe",None)
         if host_xbe and host_xbe.sha256() not in (m["source_sha256"],m.get("input_sha256")):raise ValueError("Test belongs to a different original XBE")
-        self.last_manifest=str(p);self._last_iso=None;self.test_file.setText("Selected test: "+str(patched));self.stack.setCurrentIndex(2)
+        self.last_manifest=str(p);self._last_iso=None;self.clear_saved_result();self.test_file.setText("Selected test: "+str(patched));self.stack.setCurrentIndex(2)
 
     def open_test(self):
         path,_=W.QFileDialog.getOpenFileName(self,"Open test manifest","","XBETune tests (*.xbetune-lab.json)")

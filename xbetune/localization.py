@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 from PySide6 import QtCore
+from .branding import display_name
 
 LANGUAGES={"auto":"Automatic (system language)","en":"English","es":"Español","pt":"Português (Brasil)","fr":"Français","de":"Deutsch","it":"Italiano","nl":"Nederlands","pl":"Polski","ru":"Русский","uk":"Українська","tr":"Türkçe","zh-Hans":"简体中文","zh-Hant":"繁體中文","ja":"日本語","ko":"한국어","ar":"العربية","hi":"हिन्दी","id":"Bahasa Indonesia"}
 _active="en"
@@ -31,7 +32,7 @@ def load_catalog(language):
     path=Path(__file__).resolve().parent/"locales"/(language+".json")
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 def active():return _active
-def tr(text):return _catalog.get(text,text)
+def tr(text):return display_name(_catalog.get(text,text))
 def set_preference(value):
     if value not in LANGUAGES:raise ValueError("Unknown language")
     s=QtCore.QSettings("xbetune","xbetune");s.setValue("language",value);s.sync()

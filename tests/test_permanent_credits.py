@@ -40,7 +40,9 @@ def test_actual_front_pages_and_about(tmp_path):
     try:
         for win in (auto,advanced,standalone):
             win.show();app.processEvents();check(win)
+            assert "XBETune Suite" in win.windowTitle()
             about=AboutDialog(win)
+            assert "XBETune Suite" in about.windowTitle()
             panel=about.findChild(W.QGroupBox,"permanentCredits")
             assert panel is not None
             assert_credits(" ".join(v.text() for v in panel.findChildren(W.QLabel)))

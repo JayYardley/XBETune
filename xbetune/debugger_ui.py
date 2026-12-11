@@ -260,7 +260,7 @@ class DebuggerTab(W.QWidget):
     def busy(self):return self.worker is not None
     def select_configuration(self):
         if self.busy():return
-        path,_=W.QFileDialog.getOpenFileName(self,"Select local copy of the deployed INI","","XBETune INI (xbetune*.ini)")
+        path,_=W.QFileDialog.getOpenFileName(self,"Select local copy of the deployed INI","","XBETune Suite INI (xbetune*.ini)")
         if not path:return
         from .debug_configuration import read
         try:read(path)
@@ -283,7 +283,7 @@ class DebuggerTab(W.QWidget):
             scope=matches[choices.index(choice)]
         else:scope=matches[0]
         if clean(scope,patched_sha)!=scope:raise ValueError("Invalid configuration scope")
-        if W.QMessageBox.question(self,"Confirm deployed INI revision","Confirm this exact INI revision and game-relative executable are deployed on the console. When enabled, XBETune compares the deployed INI bytes and running path. Actual runtime consumption remains unverified.\n\n"+scope["relative_xbe"]+"\nINI SHA-256: "+scope["ini_sha256"])!=W.QMessageBox.Yes:raise ValueError("Configuration confirmation cancelled")
+        if W.QMessageBox.question(self,"Confirm deployed INI revision","Confirm this exact INI revision and game-relative executable are deployed on the console. When enabled, XBETune Suite compares the deployed INI bytes and running path. Actual runtime consumption remains unverified.\n\n"+scope["relative_xbe"]+"\nINI SHA-256: "+scope["ini_sha256"])!=W.QMessageBox.Yes:raise ValueError("Configuration confirmation cancelled")
         return self.configuration_path,scope
     def inspect(self):
         if self.busy():return
@@ -419,7 +419,7 @@ class DebuggerTab(W.QWidget):
         path,ok=W.QInputDialog.getText(self,"Exact deployed XBE path","Running XBE path reported by Inspect console (include drive or device path):")
         if not ok:return
         if W.QMessageBox.question(self,"Enable connection indicator",
-            "Connect only to your own debug-enabled Xbox running this reviewed candidate. XBETune will revalidate its generated code and write only the dedicated heartbeat sequence (when installed) and explicitly selected None/Basic/Advanced command word (when supported), for up to 30 minutes or until stopped. The guest turns red after the heartbeat expires. Unsupported monitors remain offline.")!=W.QMessageBox.Yes:return
+            "Connect only to your own debug-enabled Xbox running this reviewed candidate. XBETune Suite will revalidate its generated code and write only the dedicated heartbeat sequence (when installed) and explicitly selected None/Basic/Advanced command word (when supported), for up to 30 minutes or until stopped. The guest turns red after the heartbeat expires. Unsupported monitors remain offline.")!=W.QMessageBox.Yes:return
         self.probe_path=None;self.snapshot=None;self.pending_checkpoint=None
         for b in (self.connect_btn,self.probe_btn,self.arena_btn,self.runtime_btn,self.heartbeat_btn,self.surface_btn,
                   self.checkpoint_btn,self.reset_checkpoint_btn):b.setEnabled(False)
@@ -464,7 +464,7 @@ class DebuggerTab(W.QWidget):
         self.worker.success.connect(self.show_result);self.worker.failure.connect(self.out.setPlainText);self.worker.finished.connect(self.ready);self.worker.start()
     def read_probe(self):
         if self.busy():return
-        p,_=W.QFileDialog.getOpenFileName(self,"Select instrumented XBE probe descriptor","","XBETune probe (*.xbetune-probe.json)")
+        p,_=W.QFileDialog.getOpenFileName(self,"Select instrumented XBE probe descriptor","","XBETune Suite probe (*.xbetune-probe.json)")
         if not p:return
         if W.QMessageBox.question(self,"Confirm running game","Only continue if the exact instrumented XBE is running on your own debug-enabled Xbox. Compatible mapped-memory queries are required.")!=W.QMessageBox.Yes:return
         try:
@@ -484,7 +484,7 @@ class DebuggerTab(W.QWidget):
         from .stage_probe import validate_descriptor
         p=self.memory_path
         if p is None:
-            p,_=W.QFileDialog.getOpenFileName(self,"Select memory ledger probe","","XBETune probe (*.xbetune-probe.json)")
+            p,_=W.QFileDialog.getOpenFileName(self,"Select memory ledger probe","","XBETune Suite probe (*.xbetune-probe.json)")
             if not p:return
         try:
             d,_,_=validate_descriptor(p)

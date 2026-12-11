@@ -10,14 +10,15 @@ class BeginnerPatchDialog(W.QDialog):
         self.saved=None;self.next_page=None;self.ready=[];self.boxes=[];self.evidence_hw=None
         self.setWindowTitle(tr("Patch this game"));self.resize(700,560)
         v=W.QVBoxLayout(self)
-        title=W.QLabel(tr("Choose a patch and save a new XBE"));title.setStyleSheet("font-size:20px;font-weight:600");v.addWidget(title)
+        title=W.QLabel(tr("Prepare a game test"));title.setStyleSheet("font-size:20px;font-weight:600");v.addWidget(title)
         label=W.QLabel(self.xbe.identity().get("title_name") or Path(self.xbe.path or "default.xbe").name);label.setWordWrap(True);v.addWidget(label)
         self.info=W.QLabel();self.info.setWordWrap(True);v.addWidget(self.info)
+        self.next_step=W.QLabel();self.next_step.setWordWrap(True);self.next_step.setObjectName("beginnerNextStep");v.addWidget(self.next_step)
         self.source=W.QComboBox()
         if match:self.source.addItem("Xbox HD Patcher — Mulzoffh","known")
         self.source.addItem(tr("XBETune experimental patches"),"generated")
         v.addWidget(self.source)
-        evidence=W.QPushButton("Use community and local test recommendations…");evidence.clicked.connect(self.choose_evidence);v.addWidget(evidence)
+        evidence=W.QPushButton(tr("Use community and local test recommendations…"));evidence.clicked.connect(self.choose_evidence);v.addWidget(evidence)
         self.panel=W.QStackedWidget();v.addWidget(self.panel)
         known=W.QWidget();kv=W.QVBoxLayout(known)
         credit=W.QLabel('<a href="https://github.com/mulzoffh/xbox-hd-patcher">Xbox HD Patcher — Mulzoffh</a>');credit.setOpenExternalLinks(True);kv.addWidget(credit)
@@ -41,8 +42,8 @@ class BeginnerPatchDialog(W.QDialog):
         form.addRow(tr("Cable"),self.cable);form.addRow(tr("CONSOLE RAM"),self.ram);form.addRow(tr("DESIRED RESULT"),self.target);ev.addLayout(form)
         self.variants=W.QComboBox();ev.addWidget(self.variants);self.panel.addWidget(experimental)
         self.details=W.QPlainTextEdit();self.details.setReadOnly(True);v.addWidget(self.details,1)
-        row=W.QHBoxLayout();self.save=W.QPushButton(tr("Save patched XBE…"));self.save.setObjectName("primaryButton");self.save.setMinimumHeight(44);self.save.clicked.connect(self.export);row.addWidget(self.save,1)
-        self.no_patch=W.QPushButton("Report no usable patch…");self.no_patch.clicked.connect(self.report_no_patch);row.addWidget(self.no_patch)
+        row=W.QHBoxLayout();self.save=W.QPushButton(tr("Save test XBE…"));self.save.setObjectName("primaryButton");self.save.setMinimumHeight(44);self.save.clicked.connect(self.export);row.addWidget(self.save,1)
+        self.no_patch=W.QPushButton(tr("Report no usable patch…"));self.no_patch.clicked.connect(self.report_no_patch);row.addWidget(self.no_patch)
         research=W.QPushButton(tr("Explore research tools…"));research.clicked.connect(self.research);row.addWidget(research)
         cancel=W.QPushButton(tr("Cancel"));cancel.clicked.connect(self.reject);row.addWidget(cancel);v.addLayout(row)
         self.source.currentIndexChanged.connect(self.refresh)
@@ -70,6 +71,8 @@ class BeginnerPatchDialog(W.QDialog):
         valid=key in g["combos"] and key!=self.match.key
         self.save.setEnabled(valid)
         self.info.setText(tr("Exact game revision matched. These patches are supplied by Mulzoffh."))
+        self.next_step.setText(tr("Next: Save a separate XBE, then test the parts of the game you use.") if valid else
+            tr("Next: Choose a supported combination that changes this game file."))
         opts,memory=upstream_text(g)
         details=memory+[o["label"]+"\n"+o.get("info","") for o,b in zip(opts,self.boxes) if b.isChecked()]
         if not valid:details.insert(0,tr("Choose a supported combination that changes the current XBE."))
@@ -87,6 +90,7 @@ class BeginnerPatchDialog(W.QDialog):
             if self.evidence_hw.get("ram_mb")==self.ram.currentData() and self.evidence_hw.get("cable")==self.cable.currentData():self.ready=rank_candidates(self.ready,evidence_records(),self.xbe.sha256(),self.evidence_hw)
         for c,warnings in self.ready:self.variants.addItem(c.title)
         self.variants.blockSignals(False)
+        self.variants.setVisible(bool(self.ready))
         self.blocked=blocked
         self.update_variant()
     def update_variant(self,*_):
@@ -94,7 +98,8 @@ class BeginnerPatchDialog(W.QDialog):
         i=self.variants.currentIndex()
         if 0<=i<len(self.ready):
             c,warnings=self.ready[i];self.save.setEnabled(True)
-            self.info.setText(tr("Experimental patch available. Save a separate XBE and test it before relying on it."))
+            self.info.setText(tr("Experimental test available. Your gameplay test is still needed."))
+            self.next_step.setText(tr("Next: Save the test copy, try it on your Xbox or in xemu, then record what happened."))
             extra=""
             if self.evidence_hw and self.evidence_hw.get("ram_mb")==self.ram.currentData() and self.evidence_hw.get("cable")==self.cable.currentData():
                 from .report_ui import evidence_records
@@ -104,7 +109,8 @@ class BeginnerPatchDialog(W.QDialog):
             self.details.setPlainText(c.description+"\n\n"+f"{len(c.recipes)} byte edits\n"+extra+"\n"+"\n".join(warnings))
         else:
             self.save.setEnabled(False)
-            self.info.setText(tr("No validated automatic patch is available for this executable."))
+            self.info.setText(tr("No eligible experimental patch found for this game file."))
+            self.next_step.setText(tr("Next: Review the reason below. Use Report no usable patch to save this finding, or return to choose another game."))
             self.details.setPlainText("\n\n".join(([self.catalog_error] if self.catalog_error else [])+self.blocked) or tr("No supported patch or eligible analysis findings."))
     def choose_evidence(self):
         from .report_ui import choose_hardware,evidence_records

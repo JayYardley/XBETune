@@ -47,7 +47,7 @@ def test_quiet_process_policy(monkeypatch):
     assert process_utils.quiet_process_kwargs()=={"creationflags":0x08000000}
 
 
-def test_first_page_only_has_begin_analysis(tmp_path,monkeypatch):
+def test_first_page_starts_analysis_without_a_boot_claim(tmp_path,monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
     pytest.importorskip("PySide6")
     from PySide6 import QtWidgets as W
@@ -61,17 +61,17 @@ def test_first_page_only_has_begin_analysis(tmp_path,monkeypatch):
     try:
         win.folder=folder;win.session=s;win.render()
         buttons={b.text():b for b in win.action_host.findChildren(W.QPushButton)}
-        assert "Begin analysis" in buttons
+        assert "Check my game" in buttons
         assert "Game booted normally - Next step" not in buttons
         assert "Something didn’t work" not in buttons
         calls=[]
         monkeypatch.setattr(win,"start_worker",lambda *args:calls.append(args))
-        buttons["Begin analysis"].click()
+        buttons["Check my game"].click()
         assert calls[0][0]=="begin_analysis"
         assert P.load(folder)["reports"]==[]
         win.analysis_started(P.begin_analysis(folder,s))
         buttons={b.text() for b in win.action_host.findChildren(W.QPushButton)}
-        assert "Begin analysis" not in buttons
+        assert "Check my game" not in buttons
         assert "Game booted normally - Next step" not in buttons
         assert "Something didn’t work" not in buttons
     finally:

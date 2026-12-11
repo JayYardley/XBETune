@@ -22,6 +22,7 @@ on:
       - 'tools/xbsym.c'
       - 'docs/THIRD-PARTY-NOTICES.md'
       - 'scripts/build-debug.ps1'
+      - 'scripts/windows-version/**'
       - 'scripts/package_portable.py'
       - 'scripts/verify_app_packages.py'
       - 'scripts/ci_test_shard.py'
@@ -46,6 +47,7 @@ on:
       - 'tools/xbsym.c'
       - 'docs/THIRD-PARTY-NOTICES.md'
       - 'scripts/build-debug.ps1'
+      - 'scripts/windows-version/**'
       - 'scripts/package_portable.py'
       - 'scripts/verify_app_packages.py'
       - 'scripts/ci_test_shard.py'
@@ -243,7 +245,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --onedir --windowed `
-            --name XBETune-Debug --collect-data xbetune --collect-binaries xbetune `
+            --name XBETune-Debug --version-file scripts/windows-version/XBETune-Debug.txt --collect-data xbetune --collect-binaries xbetune `
             --hidden-import capstone tools/launch_gui.py
           if (!(Test-Path 'dist/XBETune-Debug/XBETune-Debug.exe')) { throw 'Missing built exe' }
       - name: Install required symbol scanner in portable GUI
@@ -277,7 +279,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m PyInstaller --noconfirm --onedir --windowed `
-            --name diag-overlay-patcher --collect-data xbetune --collect-binaries xbetune `
+            --name diag-overlay-patcher --version-file scripts/windows-version/diag-overlay-patcher.txt --collect-data xbetune --collect-binaries xbetune `
             --hidden-import capstone tools/launch_diag_overlay.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path 'dist/diag-overlay-patcher/diag-overlay-patcher.exe')) { throw 'Standalone build failed' }
           $env:XBETUNE_SELFTEST_LOG = Join-Path $env:RUNNER_TEMP 'overlay-selftest.log'
@@ -296,7 +298,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m PyInstaller --noconfirm --onedir --windowed `
-            --name xbetune-ini-editor --collect-data xbetune tools/launch_ini_editor.py
+            --name xbetune-ini-editor --version-file scripts/windows-version/xbetune-ini-editor.txt --collect-data xbetune tools/launch_ini_editor.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path 'dist/xbetune-ini-editor/xbetune-ini-editor.exe')) { throw 'INI editor build failed' }
           $p = Start-Process -FilePath 'dist/xbetune-ini-editor/xbetune-ini-editor.exe' -ArgumentList '--self-test' -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'INI editor startup timeout' }
@@ -311,6 +313,10 @@ jobs:
           Copy-Item $helper 'dist/XBETune-Debug/tools/XboxImageXploder' -Recurse -Force
           Copy-Item 'docs/README-DEBUG.txt' 'dist/XBETune-Debug/README-DEBUG.txt' -Force
           Copy-Item 'docs/TESTING.md' 'dist/XBETune-Debug/TESTING.md' -Force
+          foreach ($app in @('XBETune-Debug','diag-overlay-patcher','xbetune-ini-editor')) {
+            $exe = Get-Item "dist/$app/$app.exe"
+            if ($exe.VersionInfo.ProductName -ne 'XBETune Suite' -or $exe.VersionInfo.OriginalFilename -ne "$app.exe") { throw "Suite branding mismatch: $app" }
+          }
           python -m xbetune.build_identity --output dist/XBETune-Debug/BUILD-IDENTITY.json --commit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed' }
           python scripts/package_portable.py --split dist
@@ -440,7 +446,7 @@ jobs:
             test -s docs/BETA-11.2.md
             gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune Beta 11.2 — Revision $RELEASE_REVISION — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
+              --title "XBETune Suite Beta 11.2 — Revision $RELEASE_REVISION — original-media hotfix" --notes-file docs/BETA-11.2.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and (.assets | any(.name == "XBETune-Debug-windows-x64.zip" and .size > 0)) and (.assets | any(.name == "SHA256SUMS.txt" and .size > 0))'
             exit 0
           fi
@@ -449,7 +455,7 @@ jobs:
             test -s docs/DEBUG-700.md
             gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-700.md --prerelease
+              --title "XBETune Suite $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-700.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","XBETune-Debug-windows-x64.zip","XBETune-updates.json","diag-overlay-patcher-windows-x64.zip","xbetune-ini-editor-windows-x64.zip"])'
             exit 0
           fi
@@ -458,12 +464,12 @@ jobs:
             test -s docs/DEBUG-701.md
             gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-701.md --prerelease
+              --title "XBETune Suite $RELEASE_TAG — Revision $RELEASE_REVISION" --notes-file docs/DEBUG-701.md --prerelease
             gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets,url | jq -e '.isPrerelease and (.isDraft | not) and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","XBETune-Debug-windows-x64.zip","XBETune-updates.json","diag-overlay-patcher-windows-x64.zip","xbetune-ini-editor-windows-x64.zip"])'
             exit 0
           fi
           gh release create "$RELEASE_TAG" "$ASSET" "$DIAG" "$INI" "$DIR/XBETune-updates.json" "$DIR/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "XBETune $RELEASE_TAG — Revision $RELEASE_REVISION" \
+            --title "XBETune Suite $RELEASE_TAG — Revision $RELEASE_REVISION" \
             --notes "Windows x64 portable debug build. Three independent portable application ZIPs with in-app update support and a verified release index. Download only the tools you need. Credits: Mulzoffh, Grimdoomer, XbSymbolDatabase/Cxbx-Reloaded, xemu, xdvdfs, xverter, nxdk; see bundled THIRD-PARTY-NOTICES.md. This is a test release; keep XBE backups. Hardware/xemu functionality is not verified by CI." \
             --prerelease

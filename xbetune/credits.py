@@ -1,4 +1,4 @@
-"""Permanent author acknowledgements shared by all XBETune frontends.
+"""Permanent author acknowledgements shared by all XBETune Suite frontends.
 
 Do not remove these credits when redesigning the UI or updating releases.
 See AGENTS.md for the mandatory project attribution policy.
@@ -9,9 +9,9 @@ from .localization import tr
 
 CONTRIBUTORS=(
     ("mulzoffh","Xbox HD Patcher","https://github.com/mulzoffh/xbox-hd-patcher",
-     "For their extensive research with Xbox HD Patcher, which informs XBETune's graphics analysis and patching."),
+     "For their extensive research with Xbox HD Patcher, which informs XBETune Suite's graphics analysis and patching."),
     ("Grimdoomer","XboxImageXploder","https://github.com/grimdoomer/XboxImageXploder",
-     "For XboxImageXploder, the XBE section-expansion tool used by XBETune's shared patch workspace."),
+     "For XboxImageXploder, the XBE section-expansion tool used by XBETune Suite's shared patch workspace."),
     ("XbSymbolDatabase authors / Cxbx-Reloaded","XbSymbolDatabase","https://github.com/Cxbx-Reloaded/XbSymbolDatabase",
      "For SDK function signatures used by the integrated analysis checkpoints."),
     ("xemu contributors","xemu","https://github.com/xemu-project/xemu",
@@ -43,20 +43,22 @@ def credits_panel(parent=None,*,compact=False):
     return panel
 
 class AboutDialog(W.QDialog):
-    def __init__(self,parent=None,product="XBETune"):
+    def __init__(self,parent=None,product="XBETune Suite"):
         super().__init__(parent)
         from . import __version__
+        from .branding import display_name
+        product=display_name(product)
         self.setWindowTitle(tr("About")+" "+product);self.resize(620,520)
         layout=W.QVBoxLayout(self)
         title=W.QLabel(f"<b>{escape(product)}</b> · {escape(__version__)}")
         layout.addWidget(title)
         desc=W.QLabel(tr("Original Xbox executable analysis, diagnostics and patching."));desc.setWordWrap(True);layout.addWidget(desc)
         scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(credits_panel(self));layout.addWidget(scroll,1)
-        source=W.QLabel('<a href="https://github.com/JayYardley/XBETune">XBETune — GitHub</a>');source.setOpenExternalLinks(True);layout.addWidget(source)
+        source=W.QLabel('<a href="https://github.com/JayYardley/XBETune">XBETune Suite — GitHub</a>');source.setOpenExternalLinks(True);layout.addWidget(source)
         layout.addStretch()
         buttons=W.QDialogButtonBox(W.QDialogButtonBox.Close);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
 
-def about_button(parent=None,product="XBETune"):
+def about_button(parent=None,product="XBETune Suite"):
     b=W.QPushButton(tr("About"),parent);b.setObjectName("aboutXBETune")
     b.clicked.connect(lambda:AboutDialog(parent,product).exec())
     return b

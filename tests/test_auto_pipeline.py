@@ -101,7 +101,7 @@ def test_default_ui_single_path(tmp_path,source,monkeypatch):
     folder,s=P.create(tmp_path/"sessions",source,HW)
     w=UI.AutomaticWindow(str(tmp_path/"kb.json"),resume=False,root=tmp_path/"sessions",report_dir=tmp_path/"reports")
     w.resume_session(folder)
-    assert w.title.text()=="Configure prerequisites and begin"
+    assert w.title.text()=="Ready to check your game"
     assert w.online_warning.isHidden()
     calls=[]
     monkeypatch.setattr(w,"advance",lambda:calls.append("advance"))
@@ -327,7 +327,7 @@ def test_render_replaces_action_host_before_deferred_delete(tmp_path,source,monk
         assert not any(b.isVisible() for b in buttons)
         for _ in range(3):w.render()
         assert w.body.parentWidget().findChildren(W.QWidget,"automaticActionHost",C.Qt.FindDirectChildrenOnly)==[w.action_host]
-        assert sum(b.text()=="Something worked" for b in w.findChildren(W.QPushButton))==1
+        assert len(w.findChildren(W.QPushButton,"reportedWorkingButton"))==1
         assert not local.contains("auto_report_drafts")
         w.record("black_screen")
         assert not opened

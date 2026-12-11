@@ -22,7 +22,7 @@ REQUIRED = {
     "xbetune-ini-editor/README.txt",
     "START-HERE.txt",
 }
-START = """XBETune portable Windows x64 suite
+START = """XBETune Suite — portable Windows x64
 
 Extract the entire ZIP into one folder. Keep the three application folders intact.
 Choose the executable you need:
@@ -30,7 +30,7 @@ Choose the executable you need:
   diag-overlay-patcher/diag-overlay-patcher.exe    Standalone overlay patcher
   xbetune-ini-editor/xbetune-ini-editor.exe         Standalone INI editor
 
-No Python installation or additional XBETune download is required.
+No Python installation or additional XBETune Suite download is required.
 Optional external emulator/disc tools retain their normal setup.
 See XBETune-Debug/README-DEBUG.txt and BUILD-IDENTITY.json.
 Unsigned test build: preserve originals and verify on your own hardware.

@@ -28,23 +28,8 @@ MONO = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
 
 # ------------------------------------------------------------------ theme
 def apply_theme(app, dark: bool):
-    from .style import stylesheet
-    app.setStyle("Fusion")
-    app.setStyleSheet(stylesheet(dark))
-    if not dark:
-        app.setPalette(app.style().standardPalette())
-        return
-    p = QtGui.QPalette()
-    c = QtGui.QColor
-    for role, col in ((QtGui.QPalette.Window, "#2b2d30"), (QtGui.QPalette.WindowText, "#dfe1e5"), (QtGui.QPalette.Base, "#1e1f22"),
-                      (QtGui.QPalette.AlternateBase, "#2b2d30"), (QtGui.QPalette.ToolTipBase, "#2b2d30"), (QtGui.QPalette.ToolTipText, "#dfe1e5"),
-                      (QtGui.QPalette.Text, "#dfe1e5"), (QtGui.QPalette.Button, "#393b40"), (QtGui.QPalette.ButtonText, "#dfe1e5"),
-                      (QtGui.QPalette.BrightText, "#ff6b6b"), (QtGui.QPalette.Link, "#6ea8ff"), (QtGui.QPalette.Highlight, "#3a6ea5"),
-                      (QtGui.QPalette.HighlightedText, "#ffffff"), (QtGui.QPalette.PlaceholderText, "#7d8085")):
-        p.setColor(role, c(col))
-    for role in (QtGui.QPalette.Text, QtGui.QPalette.ButtonText, QtGui.QPalette.WindowText):
-        p.setColor(QtGui.QPalette.Disabled, role, c("#7d8085"))
-    app.setPalette(p)
+    from .style import apply_style
+    apply_style(app, dark)
 
 
 # ------------------------------------------------------------------ sorting
@@ -688,7 +673,7 @@ class PatchReviewDialog(W.QDialog):
 class MainWindow(W.QMainWindow):
     def __init__(self, kb_path=None):
         super().__init__()
-        self.setWindowTitle("XBETune - Original Xbox graphics workbench")
+        self.setWindowTitle("XBETune Suite - Original Xbox graphics workbench")
         screen = QtGui.QGuiApplication.primaryScreen()
         area = screen.availableGeometry() if screen else QtCore.QRect(0, 0, 1366, 768)
         self.resize(max(750, min(1280, area.width() - 50)),
@@ -1208,7 +1193,7 @@ class MainWindow(W.QMainWindow):
         self.sum_text.setPlainText("The scanner could not complete. Try another XBE or check the technical error details.")
         dialog = W.QMessageBox(self)
         dialog.setWindowTitle("Couldn't analyse this game")
-        dialog.setText("XBETune could not finish analysing the XBE. No patch has been written.")
+        dialog.setText("XBETune Suite could not finish analysing the XBE. No patch has been written.")
         dialog.setInformativeText("Review the details to diagnose missing dependencies or an unsupported file.")
         dialog.setDetailedText(error)
         dialog.setIcon(W.QMessageBox.Warning)
@@ -1223,7 +1208,7 @@ class MainWindow(W.QMainWindow):
         if self._last_kb_stats is None:
             self._last_kb_stats = self.kb.stats()
         s = self._last_kb_stats
-        self.setWindowTitle("XBETune" + (f" — {os.path.basename(self.xbe.path)}" if self.xbe and self.xbe.path else ""))
+        self.setWindowTitle("XBETune Suite" + (f" — {os.path.basename(self.xbe.path)}" if self.xbe and self.xbe.path else ""))
         self.status.setToolTip(f"KB manifest: {self.kb.path}\nIndexed store: {self.kb.store_path}")
         self.status.setText(f"KB v{s['kb_version']} | {s['xbes']} games | {extra}")
 
@@ -1272,7 +1257,7 @@ class MainWindow(W.QMainWindow):
         try:
             new_xbe = Xbe.load(path)
         except (OSError, ValueError, XbeError, IndexError) as exc:
-            W.QMessageBox.warning(self, "Cannot open XBE", f"XBETune could not read this file as an Original Xbox XBE.\n\n{exc}")
+            W.QMessageBox.warning(self, "Cannot open XBE", f"XBETune Suite could not read this file as an Original Xbox XBE.\n\n{exc}")
             return
         self.xbe = new_xbe; self.res = None
         self.layout_preview_btn.setEnabled(False)
@@ -1500,7 +1485,7 @@ class MainWindow(W.QMainWindow):
             if not out:
                 return
             if os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(self.xbe.path or "")):
-                self.q_msg.setText("Choose a different filename. XBETune will not overwrite the original game XBE.")
+                self.q_msg.setText("Choose a different filename. XBETune Suite will not overwrite the original game XBE.")
                 return
             if os.path.exists(out):
                 self.q_msg.setText("That output file already exists. Choose a new name to avoid overwriting a prior test.")
@@ -1710,7 +1695,7 @@ class MainWindow(W.QMainWindow):
         if not self.res:
             return
         durations = self.res.stats.get("timings_seconds", {})
-        value = "XBETune performance (seconds)\n" + "\n".join(
+        value = "XBETune Suite performance (seconds)\n" + "\n".join(
             f"{name}: {time_value:.3f}" for name, time_value in durations.items())
         W.QApplication.clipboard().setText(value)
         self.statusBar().showMessage("Analysis timings copied", 2500)
@@ -1851,6 +1836,7 @@ class MainWindow(W.QMainWindow):
 
 def main(kb_path=None, xbe_path=None):
     app = W.QApplication.instance() or W.QApplication(sys.argv)
+    app.setApplicationDisplayName("XBETune Suite")
     apply_theme(app, bool(QtCore.QSettings("xbetune", "xbetune").value("dark", True, type=bool)))
     from .auto_pipeline_ui import AutomaticWindow
     w = AutomaticWindow(kb_path,resume=not bool(xbe_path)); w.show()

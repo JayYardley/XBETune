@@ -43,3 +43,13 @@ def test_all_language_catalogs_and_english_fallback(monkeypatch):
         monkeypatch.setattr(loc,"_catalog",catalog)
         assert loc.tr("Settings")==catalog["Settings"]
         assert loc.tr("untranslated test sentinel")=="untranslated test sentinel"
+
+
+def test_suite_brand_preserves_translation_keys_and_technical_names(monkeypatch):
+    from xbetune import localization as loc
+    from xbetune.branding import display_name,APPLICATION_NAMES
+    monkeypatch.setattr(loc,"_catalog",{"Restart XBETune":"Reiniciar XBETune"})
+    assert loc.tr("Restart XBETune")=="Reiniciar XBETune Suite"
+    assert loc.tr("XBETune Suite")=="XBETune Suite"
+    assert display_name("XBETune-Debug.exe / XBETune-updates.json / XBETune Library / XBETune | Companion / https://github.com/JayYardley/XBETune")=="XBETune-Debug.exe / XBETune-updates.json / XBETune Library / XBETune | Companion / https://github.com/JayYardley/XBETune"
+    assert tuple(APPLICATION_NAMES)==("XBETune-Debug","diag-overlay-patcher","xbetune-ini-editor")
