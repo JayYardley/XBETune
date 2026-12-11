@@ -1261,10 +1261,18 @@ class AutomaticWindow(W.QMainWindow):
             return
         generated=int(result.get("generated",0))
         blocked=int(result.get("blocked",0))
+        media=(result.get("game_copy") or {})
+        media_ready=media.get("status")=="copied_complete_selected_game"
+        media_note=(
+            " A separate complete game copy preserves the assets "
+            "but is not boot-tested." if media_ready else
+            " Complete game media unavailable; candidate XBEs "
+            "alone cannot launch the game.")
         self.status.setText(tr(
             f"Entry-only attachment safety check: {generated} prepared, "
             f"{blocked} unsupported. Your tested game was not changed. "
-            "No networked Companion or automatic Xbox transfer was enabled."))
+            "No networked Companion or automatic Xbox transfer was enabled."
+            +media_note))
         folder=Path(result["folder"])
         if folder.is_dir() and generated:
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(folder)))

@@ -65,7 +65,11 @@ isolated 8 KiB RX/RW entry-only research copies when the original loader,
 empty expansion and exact rollback all verify. This never touches the
 active patch/game, sends network telemetry, or auto-transfers; blocked
 members remain unchanged, with source-specific reasons and a safe manual
-overlay/INI path. The same package emits native 100-byte per-XBE boot
+overlay/INI path. If the current selected test contains a complete
+verified game folder, an additional isolated research copy preserves
+every asset and original nested file path while substituting only
+eligible entry-control XBEs. Incremental output never pretends to be
+a complete game or creates an XBE-only disc. The same package emits native 100-byte per-XBE boot
 identity expectations for later **separately qualified** XBI1 sender
 tests. Static preparation does not prove boot, INI use, measured RAM
 cost, retail attachment or 720p. See

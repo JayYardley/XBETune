@@ -45,8 +45,24 @@ game folder are **never modified**. The process cannot auto-transfer
 to an Xbox or replace the active test; manual XBE+INI/diagnostic-overlay
 testing remains available even when no entry candidate qualifies.
 Cancelling removes every partial temporary file. Repeating the same
-request independently validates an existing package instead of
-blindly overwriting it.
+request independently validates an existing package, including all
+asset bytes of an available complete game copy, instead of blindly
+overwriting it.
+
+When the **current prepared Suite test already contains a complete game
+folder**, this same operation also assembles an entirely separate
+`game/` directory inside the qualification output. It copies all
+verified test assets, preserves empty subdirectories, and replaces only
+the exact relative XBEs for which entry-only qualification succeeded.
+This is a PC-local, unlaunched research copy, not a validated playable
+game or an installed Companion. It does not build an ISO, transfer
+through FTP, change the active test, or automatically approve any patch.
+
+When the selected test is *incremental* or has no complete verified
+game folder, the report marks complete media **unavailable** and keeps
+the sparse candidate files. It must never construct an XBE-only
+`test.iso` that cannot actually load a game's assets. The normal
+complete-game XISO/FTP/manual game-test workflow is unchanged.
 
 Output layout:
 
@@ -54,11 +70,19 @@ Output layout:
   isolated block reasons, entry/counter addresses and memory estimate;
   explicitly false values for loaded runtime, physical hardware,
   gameplay, pairing and automated patch authority.
-- candidates/[relative XBE path]: only file-backed entry-control copies,
-  preserving nested executable names. These are sparse replacements,
-  **not standalone game discs** or a verified patched game.
+- candidates/[relative XBE path]: file-backed entry-control copies
+  preserving nested executable names. This folder alone is a sparse
+  collection of replacements, **not** standalone game media.
+- game/[all original test media]: present **only when** a complete
+  prepared game tree can be independently copied and checked. Every
+  asset, INI and empty subdirectory is preserved, and each eligible
+  XBE is replaced with its exact entry-only research candidate.
+  The other executables remain unchanged. This is not a verified boot
+  or gameplay result and no XISO is produced.
 - proof/[member index].json: explicit two-layer recovery journal, including
   reviewed entry code and the Xploder source-header reservation proof.
+  **This journal can contain original XBE header/certificate bytes;
+  keep it private and do not publish or send the complete report folder.**
   To verify restoration, Suite reverses the entry jump, code bytes,
   section digest and header; then reverses section expansion and compares
   the entire original prepared XBE SHA-256.
@@ -99,12 +123,19 @@ really executed the candidate. This stage intentionally has **no sender**.
    aborts the transaction and cleans all partial files. A structurally
    incompatible member is marked unsupported while the remaining
    members continue.
-7. Keep every positive hardware/runtime/graphics/security qualification
+7. If a full prepared game is available, independently hash and copy
+   every asset, check case-insensitive file/directory inventories, then
+   install each candidate by its *original nested path* in the separate
+   research folder. Rehash all copied files and verify unchanged assets
+   and the complete source on reuse. A missing/linked source, changed
+   file or insufficient disk must never yield a success-labelled image.
+8. Keep every positive hardware/runtime/graphics/security qualification
    flag false. The ordinary Suite/Xbox game output is not replaced,
    and no new memory reclaim or 720p patch is approved by this test.
 
-The **next executable runtime gate** is to boot a disposable, full
-game test copy containing only the selected entry candidate, compare
+The **next executable runtime gate** is to boot the prepared but still
+unlaunched full game research copy (where available), testing one
+entry candidate at a time against its unchanged baseline, compare
 against its unmodified baseline in xemu, and (where explicitly
 available) observe the counter and original loader entry in the
 emulated process. After that, real physical Xbox tests on stock

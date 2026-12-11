@@ -231,7 +231,7 @@ def _source_location(primary, multi, relative):
 def _fingerprint(session, targets, allocator_available):
     current=session["current"]
     record={
-        "qualification_revision":2,
+        "qualification_revision":3,
         "allocator_available":bool(allocator_available),
         "session":session.get("id"),
         "key":current.get("key"),
@@ -246,7 +246,7 @@ def _fingerprint(session, targets, allocator_available):
     return _sha(json.dumps(record,sort_keys=True,separators=(",",":")).encode())
 
 
-def _check_existing(location, fingerprint, targets):
+def _check_existing(location, fingerprint, targets, source_folder, session):
     folder=Path(location)
     _require(folder.is_dir() and not folder.is_symlink(),
              "Existing entry qualification is not a safe directory")
@@ -296,6 +296,9 @@ def _check_existing(location, fingerprint, targets):
             _require(row.get("status")=="blocked"
                      and not (folder/"candidates"/row["path"]).exists(),
                      "Existing blocked candidate is inconsistent")
+    from .companion_entry_media import verify_existing
+    verify_existing(source_folder,session,folder,targets,manifest["members"],
+                    manifest.get("full_game_copy"))
     return manifest
 
 
@@ -331,9 +334,10 @@ def prepare(folder,session,*,helper=None,runner=None,
     fingerprint=_fingerprint(s,targets,allocator_available)
     location=folder/("companion-entry-"+fingerprint[:16])
     if location.exists() or location.is_symlink():
-        checked=_check_existing(location,fingerprint,targets)
+        checked=_check_existing(location,fingerprint,targets,folder,s)
         return {"folder":str(location),"members":checked["members"],
                 "generated":checked["generated"],"blocked":checked["blocked"],
+                "game_copy":checked["full_game_copy"],
                 "reused_existing":True,"network_enabled":False}
     temp=Path(tempfile.mkdtemp(prefix=".companion-entry-",dir=folder))
     members=[];generated=blocked=0
@@ -396,8 +400,21 @@ def prepare(folder,session,*,helper=None,runner=None,
             _require(_file_sha(src)==target.executable_sha256,
                      "Prepared source changed while qualification was running")
             members.append(row)
+        if generated:
+            from .companion_entry_media import stage as stage_game
+            full_game_copy=stage_game(
+                folder,s,temp,targets,members,
+                progress=progress,stopped=stopped)
+        else:
+            full_game_copy={
+                "status":"unavailable",
+                "reason":"No eligible entry-only XBE; no duplicate full game copy was created.",
+                "files_copied":0,
+                "gameplay_verified":False,
+            }
         report={
             "schema":SCHEMA,
+            "full_game_copy":full_game_copy,
             "fingerprint":fingerprint,
             "generated":generated,
             "blocked":blocked,
@@ -414,13 +431,14 @@ def prepare(folder,session,*,helper=None,runner=None,
             "automatic_patch_authorised":False,
             "physical_hardware_qualified":False,
             "instructions":(
-                "These are separate entry-only research replacements, not "
-                "a game or working networked Companion. Keep the game and "
-                "the current tested XBE unchanged. A qualified test replaces "
-                "only the matching relative XBE in a SECOND backed-up game "
-                "copy; do not upload this folder or install automatically. "
-                "Use the normal Suite XBE+INI/manual overlay test if any "
-                "entry candidate is blocked."),
+                "These are unbooted entry-only controls, not a working "
+                "networked Companion. Your active game and tested XBE "
+                "have not changed. If the separate game/ folder exists, "
+                "all source assets were copied but gameplay was NOT "
+                "qualified; otherwise only sparse XBE replacements "
+                "were generated and those are not a complete game. "
+                "Do not upload this folder or auto-install. Normal "
+                "Suite XBE+INI/overlay/manual testing remains available."),
         }
         _json_new(temp/"entry-qualification.json",report)
         _require(not stopped(),"Entry qualification cancelled")
@@ -429,6 +447,7 @@ def prepare(folder,session,*,helper=None,runner=None,
         os.rename(temp,location)
         return {"folder":str(location),"members":members,
                 "generated":generated,"blocked":blocked,
+                "game_copy":full_game_copy,
                 "reused_existing":False,"network_enabled":False}
     finally:
         if temp.exists():

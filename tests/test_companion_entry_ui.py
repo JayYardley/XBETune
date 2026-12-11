@@ -33,7 +33,7 @@ def test_menu_action_uses_one_worker_and_retains_current_game(tmp_path,monkeypat
         monkeypatch.setattr(UI.G.QDesktopServices,"openUrl",
                             lambda uri:opened.append(uri.toLocalFile()) or True)
         tasks[0][2]({"generated":2,"blocked":1,"folder":str(bundle)})
-        assert opened==[str(bundle)]
+        assert [UI.Path(p) for p in opened]==[bundle]
         assert "2 prepared" in w.status.text()
         assert "not changed" in w.status.text()
         # A finished worker from another selected test must not open a

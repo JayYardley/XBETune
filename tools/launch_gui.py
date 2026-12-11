@@ -54,6 +54,10 @@ def _self_test() -> None:
         from xbetune.companion_entry_qualification import (
             MINIMAL_WORKSPACE, COMPONENTS, SCHEMA as ENTRY_SCHEMA)
         from xbetune import xploder_adapter as ENTRY_ALLOCATOR
+        from xbetune.companion_entry_media import (
+            RESERVE_BYTES as ENTRY_MEDIA_RESERVE, CHUNK as ENTRY_MEDIA_CHUNK)
+        if ENTRY_MEDIA_RESERVE != 64*1024*1024 or ENTRY_MEDIA_CHUNK != 1024*1024:
+            raise RuntimeError("Packaged complete-game qualification copy is missing")
         if (MINIMAL_WORKSPACE != 8192 or len(COMPONENTS) != 2
             or "entry-qualification-v1" not in ENTRY_SCHEMA
             or ENTRY_ALLOCATOR.shared_plan(COMPONENTS,capacity=8192)["data_bytes"] != 4096):
