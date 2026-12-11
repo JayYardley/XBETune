@@ -24,6 +24,8 @@ def prepared(tmp_path, monkeypatch):
         "levels/default.xbe": sha((game/"levels"/"default.xbe").read_bytes()),
     }
     manifest = {"schema":"xbetune-multi-test-v1",
+        "configuration":{"name":"xbetune.ini",
+                         "sha256":sha((game/"xbetune.ini").read_bytes())},
         "members": [
             {"path":path, "source_sha256": want if path == "default.xbe" else "a"*64,
              "patched_sha256": want, "status":
@@ -53,6 +55,7 @@ def test_all_multi_xbes_and_assets_upload_into_one_isolated_folder(
     assert result["primary_xbe_sha256"]==hashes["default.xbe"]
     assert result["primary_xbe_sha256"]!=result["bundle_sha256"]
     assert result["deployment_kind"]=="multi_complete"
+    assert result["configuration_sha256"]==sha((game/"xbetune.ini").read_bytes())
     assert result["files_verified"]==5
     assert ftp.files["default.xbe"]==(game/"default.xbe").read_bytes()
     assert ftp.files["engine.xbe"]==(game/"engine.xbe").read_bytes()
@@ -123,3 +126,16 @@ def test_standalone_full_game_ftp_keeps_single_xbe_receipt_unchanged(
     assert r["patched_sha256"]==sha(b"single-game-xbe")
     assert "bundle_sha256" not in r
     assert "primary_xbe_sha256" not in r
+
+
+
+def test_modified_game_configuration_is_refused_before_ftp_login(
+        tmp_path,monkeypatch):
+    game,hashes,manifest,s=prepared(tmp_path,monkeypatch)
+    (game/"xbetune.ini").write_bytes(b"unexpected altered configuration")
+    class Never(FTP):
+        def connect(self,*args,**kwargs):
+            pytest.fail("Mutated INI reached the Xbox FTP service")
+    with pytest.raises(D.DeploymentError,match="INI changed before transfer"):
+        D.deploy_current(tmp_path,s,"192.168.137.42","xbox","xbox","F",
+                         approved=True,ftp_factory=Never)

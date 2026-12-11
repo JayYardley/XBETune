@@ -1242,7 +1242,7 @@ class AutomaticWindow(W.QMainWindow):
                 "This optional read-only check requires an existing "
                 "debug-enabled Xbox deployment. Manual tests are still available."))
             return
-        expected=c["sha256"]
+        expected=(s.get("id"),c["sha256"])
         self.start_worker(
             "inspect_multi_xbe",
             (self.folder,copy.deepcopy(s),d["verification_host"]),
@@ -1253,7 +1253,10 @@ class AutomaticWindow(W.QMainWindow):
         if not self.session or not isinstance(self.session.get("current"),dict):
             return
         c=self.session["current"]
-        if c.get("sha256")!=expected:
+        if (not isinstance(expected,tuple) or len(expected)!=2
+            or self.session.get("id")!=expected[0]
+            or c.get("sha256")!=expected[1]
+            or self.session.get("phase")!="test"):
             self.status.setText(tr(
                 "The test copy changed while the running-XBE check completed. "
                 "The old result was not attached to this test."))

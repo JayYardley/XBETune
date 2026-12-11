@@ -49,11 +49,20 @@ multi-XBE manifest's actual `<test>/game/default.xbe` location, not a
 nonexistent `<test>/game/game` folder. It passes the verified root
 `default.xbe` **file SHA-256** to the existing FTP uploader, and
 preflights every sibling/nested XBE against its own manifest digest
-before opening the FTP connection. Every file (including assets and
-the INI) is uploaded and read back into one fresh isolated
+before opening the FTP connection. It also independently verifies the
+selected generated XBETune INI against its sealed configuration digest
+before FTP contact and again while uploading. Every file (including
+assets and the INI) is uploaded and read back into one fresh isolated
 `XBETune Library` directory; the launcher is uploaded last.
 If an XBE changes while uploading, deployment fails closed and the
 partially staged directory is not authorized for launch.
+
+The ordinary transfer dialog now accepts a complete multi-XBE package
+in **separate test folder** mode. Being a linked multi-XBE game no longer
+forces the destructive changed-file replacement path. Only the explicit
+incremental option selects backed-up replacement; ordinary complete-game
+FTP creates a fresh folder and never overwrites installed originals.
+This resolves an additional prior UI rejection before FTP could start.
 
 The completion receipt contains both `primary_xbe_sha256` (the exact
 root launcher's verified file hash) and `bundle_sha256` (the sealed
@@ -93,6 +102,13 @@ service does not provide these read-only operations, the check stays
 unavailable. Ordinary hardware and xemu users can always continue.
 
 ## Evidence and Companion boundaries
+
+The last 32 strict nonauthorising read-only snapshots are stored with
+the finished multi-game `observation.json` file; they are sanitized and
+their transition markers recomputed when saving. This prevents valuable
+launcher-versus-gameplay observations from disappearing when Suite clears
+the current test while preserving the fact that the intervening XBE jump
+was not continuously observed. Stale or malformed notes are dropped.
 
 These snapshots **do not** prove that Companion is attached, an INI was
 opened or consumed, gameplay is compatible, any FPS improvement happened,

@@ -61,7 +61,9 @@ class DeployDialog(W.QDialog):
         self.scan_status.setWordWrap(True);v.addWidget(self.scan_status)
         # Clicking Transfer is the explicit approval; no repetitive opt-ins.
         # Replacement is the normal changed-file path, never a full-game overwrite.
-        message=("Close the game first. XBETune backs up and replaces the matching XBEs and INI, verifies the transfer and attempts rollback if it fails." if incremental else "XBETune creates a separate test folder and verifies the transferred files.")
+        message=("Close the game first. XBETune backs up and replaces the matching XBEs and INI, verifies the transfer and attempts rollback if it fails." if incremental
+                 else "XBETune creates a separate test folder with all prepared game executables, the INI and assets, then verifies the transferred files. Your installed originals are not overwritten." if linked
+                 else "XBETune creates a separate test folder and verifies the transferred files.")
         self.transfer_note=W.QLabel(message+" Free space is checked when supported; otherwise ensure there is enough space. Transfer only to an Xbox you control.")
         self.transfer_note.setWordWrap(True);v.addWidget(self.transfer_note)
         v.addStretch()
@@ -132,7 +134,10 @@ class DeployDialog(W.QDialog):
         try:
             host=local_address(self.host.text());drive,parts=destination(self.drive.text())
             if self.incremental and not parts:raise ValueError("Enter the existing game folder, not just a drive.")
-            if self.linked and not self.incremental:raise ValueError("Linked executable replacement requires a changed-file test.")
+            # A complete multi-XBE game is *not* an incremental replacement:
+            # transfer the full game into a fresh isolated test directory.
+            # Only the explicitly chosen changed-file route may replace
+            # existing installed files with backup and rollback safeguards.
             if not self.user.text() or not self.password.text():raise ValueError("Enter dashboard FTP credentials.")
             self.settings.setValue("deploy_remember",self.remember.isChecked())
             for key,value in (("deploy_host",host),("deploy_user",self.user.text()),("deploy_destination",self.drive.text().strip())):

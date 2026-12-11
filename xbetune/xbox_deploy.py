@@ -97,7 +97,7 @@ def required_bytes(items):
     # allowance and 32 MiB spare space; not an exact FATX allocation model.
     return sum(((size+65535)//65536)*65536+65536 for _,_,size in items)+32*1048576
 
-def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,allow_unknown_space=False,expected_members=None,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,allow_unknown_space=False,expected_members=None,expected_configuration=None,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
     if approved is not True:raise DeploymentError("Explicit transfer approval required")
     host=local_address(host)
     drive,parts=destination(drive)
@@ -122,6 +122,22 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
                 raise DeploymentError("Invalid per-XBE deployment digest")
             if A.digest(actual[key][0])!=want:
                 raise DeploymentError("A prepared game executable changed before transfer")
+    config_name=None
+    config_sha=None
+    if expected_configuration is not None:
+        if (not isinstance(expected_configuration,dict)
+            or not isinstance(expected_configuration.get("name"),str)
+            or not re.fullmatch(r"xbetune(?:-[1-9][0-9]{0,3})?\.ini",
+                                expected_configuration["name"])
+            or not isinstance(expected_configuration.get("sha256"),str)
+            or not re.fullmatch(r"[0-9a-f]{64}",
+                                expected_configuration["sha256"])):
+            raise DeploymentError("Invalid prepared configuration identity")
+        config_name=expected_configuration["name"]
+        config_sha=expected_configuration["sha256"]
+        if ((config_name,) not in {rel for rel,_,_ in items}
+            or A.digest(root/config_name)!=config_sha):
+            raise DeploymentError("Prepared XBETune INI changed before transfer")
     # New root directly under selected drive; MKD must succeed. Do not use
     # CWD fallback for existing directories. Use a high-entropy unique name.
     remote="xbetune-test-"+uuid4().hex[:24]
@@ -170,6 +186,8 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
             if (expected_members is not None and rel[-1].casefold().endswith(".xbe")
                 and expected_members[("/".join(rel)).casefold()]!=local_hash):
                 raise DeploymentError("Multi-XBE changed while uploading: "+name)
+            if config_name is not None and rel==(config_name,) and local_hash!=config_sha:
+                raise DeploymentError("XBETune INI changed while uploading")
             received=0;verify=hashlib.sha256()
             def downloaded(chunk):
                 nonlocal received
@@ -234,16 +252,19 @@ def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=Fal
                 primary=sha
         if primary is None or A.digest(out)!=primary:
             raise DeploymentError("Root launcher identity differs from complete-game bundle")
+        config=meta.get("configuration")
         receipt=deploy(out.parent,host,username,password,drive,primary,
                        approved=approved,allow_unknown_space=allow_unknown_space,
-                       expected_members=hashes,progress=progress,stopped=stopped,
-                       ftp_factory=ftp_factory)
+                       expected_members=hashes,expected_configuration=config,
+                       progress=progress,stopped=stopped,ftp_factory=ftp_factory)
         # The receipt is bound to the *bundle* for Suite sessions, and
         # separately records the readback root XBE hash. Do not confuse them.
         receipt["primary_xbe_sha256"]=primary
         receipt["bundle_sha256"]=s["current"]["sha256"]
         receipt["patched_sha256"]=s["current"]["sha256"]
         receipt["deployment_kind"]="multi_complete"
+        if config is not None:
+            receipt["configuration_sha256"]=config["sha256"]
         return receipt
     return deploy(out.parent/"game",host,username,password,drive,s["current"]["sha256"],approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory)
 

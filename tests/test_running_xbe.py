@@ -44,6 +44,7 @@ def fixture(tmp_path, monkeypatch):
                 "patched_sha256": "e" * 64,
                 "remote_path": r"F:\Games\XBETune Library\one-test",
                 "launch_filename": "default.xbe", "files_verified": 4,
+                "deployment_kind": "multi_complete",
             },
         },
     }
@@ -188,6 +189,7 @@ def test_missing_or_stale_ftp_receipt_never_connects(tmp_path, monkeypatch):
         {"files_verified": 0},
         {"patched_sha256": "b" * 64},
         {"remote_path": ""},
+        {"deployment_kind": "unknown"},
     ):
         d = s["current"]["deployment"].copy()
         d.update(changes)
@@ -261,3 +263,63 @@ def test_cancel_before_network_or_during_readback_never_proves_match(tmp_path, m
                      stopped=stop_midway,monitor_factory=fake)
     assert result["status"] in ("unavailable", "not_checked")
     assert not result["patched_member_observed"]
+
+
+
+def test_read_only_check_requires_approved_debug_profile(tmp_path, monkeypatch):
+    _, _, s=fixture(tmp_path,monkeypatch)
+    def no_network(*args,**kwargs):
+        pytest.fail("Read-only monitor contacted without debug setup")
+    s["hardware"]["bios"]="stock"
+    assert X.inspect(tmp_path,s,"192.168.137.42",
+                     monitor_factory=no_network)["status"]=="not_checked"
+    s["hardware"]["bios"]="Cerbios debug"
+    s["hardware"]["environment"]="xemu"
+    assert X.inspect(tmp_path,s,"192.168.137.42",
+                     monitor_factory=no_network)["status"]=="not_checked"
+
+
+
+def test_completed_game_preserves_only_sanitized_point_in_time_snapshots(
+        tmp_path, monkeypatch):
+    import json
+    from xbetune import multi_game as M, executable_state as E
+    from xbetune import multi_refinement as F, multi_recovery as MR
+    directory=tmp_path/"test-multi-final"
+    directory.mkdir()
+    s={
+        "id": "c"*32, "phase": "test",
+        "hardware": {"environment": "original_xbox"},
+        "current": {"key":"multi:"+"b"*64,"sha256":"b"*64,
+                    "directory":directory.name},
+    }
+    first=X._observation("running_unchanged_member_disk_match",
+                         "default.xbe",kind="unchanged")
+    second=X._observation("running_patched_member_disk_match",
+                          "engine.xbe",kind="patched")
+    X.append_timeline(s["current"],first)
+    X.append_timeline(s["current"],second)
+    # An imported or mutated optional note cannot add new permissions.
+    s["current"]["running_xbe_snapshots"].append({
+        "schema":X.SCHEMA,"status":"running_patched_member_disk_match",
+        "member_path":"fake.xbe","member_kind":"patched",
+        "companion_session_verified":True,
+    })
+    monkeypatch.setattr(M,"verify",lambda folder,session:(None,{"members":[]}))
+    monkeypatch.setattr(E,"observe",lambda *args:None)
+    monkeypatch.setattr(F,"collect",lambda *args:({},[]))
+    monkeypatch.setattr(F,"persist",lambda *args:None)
+    monkeypatch.setattr(MR,"request",lambda *args:None)
+    monkeypatch.setattr(P,"save",lambda *args:None)
+    report=M.record(tmp_path,s,"works",{"launch_identity":
+                                        "running_patched_member_disk_match"})
+    assert s["phase"]=="complete" and s["current"] is None
+    assert s["multi_result"]["running_xbe_checks_saved"]==2
+    assert report["running_xbe_memory_or_gameplay_verified"] is False
+    assert report["companion_identity_verified"] is False
+    assert [x["member_path"] for x in report["running_xbe_observations"]]==[
+        "default.xbe","engine.xbe"]
+    assert report["running_xbe_observations"][-1]["changed_since_previous_check"]
+    stored=json.loads((directory/"observation.json").read_text())
+    assert stored["running_xbe_observations"]==report["running_xbe_observations"]
+    assert "fake.xbe" not in str(stored)

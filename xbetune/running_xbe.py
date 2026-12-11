@@ -146,8 +146,13 @@ def inspect(folder, session, host, *, progress=lambda _: None,
     s = session if isinstance(session, dict) else {}
     c = s.get("current") or {}
     d = c.get("deployment") or {}
+    hw = s.get("hardware") or {}
     if (s.get("phase") != "test" or not str(c.get("key", "")).startswith("multi:")
+        or hw.get("environment") != "original_xbox"
+        or hw.get("bios") != "Cerbios debug"
         or d.get("patched_sha256") != c.get("sha256")
+        or not (d.get("deployment_kind") == "multi_complete"
+                or d.get("replacement") is True)
         or type(d.get("files_verified")) is not int
         or d["files_verified"] <= 0
         or not d.get("remote_path") or stopped()):
@@ -243,3 +248,31 @@ def append_timeline(current, observed, *, max_entries=32):
     }
     current["running_xbe_snapshots"] = (rows + [row])[-max_entries:]
     return row
+
+
+
+def preserved_history(current):
+    """Sanitize saved snapshots before a completed multi-game report.
+
+    This is intentionally *not* a continuously authenticated executable
+    history. Only records matching the pure nonauthorising shape survive.
+    Missing, tampered or unbounded notes are discarded rather than making
+    normal gameplay reporting depend on an optional debug monitor.
+    """
+    rows = current.get("running_xbe_snapshots") if isinstance(current, dict) else None
+    if not isinstance(rows, list):
+        return []
+    kept = {}
+    for row in rows[-32:]:
+        if not isinstance(row, dict):
+            continue
+        try:
+            canonical = _observation(
+                row.get("status"), row.get("member_path"),
+                kind=row.get("member_kind"))
+            if any(row.get(k) != v for k, v in canonical.items()):
+                continue
+            append_timeline(kept, canonical)
+        except (TypeError, ValueError, KeyError):
+            continue
+    return kept.get("running_xbe_snapshots", [])

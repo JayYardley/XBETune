@@ -261,6 +261,13 @@ def verify(folder,s):
 def record(folder,s,outcome,obs):
     _,m=verify(folder,s);c=s["current"]
     r={"schema":"xbetune-multi-observation-v1","report_id":R.sha256((s["id"]+":"+c["key"]).encode()).hexdigest()[:32],"outcome":outcome,"hardware":s["hardware"],"observation":obs,"bundle":m,"scope":"combined_game_test_not_individual_executable_evidence"}
+    from .running_xbe import preserved_history
+    # Keep the last bounded, nonauthorising read-only observations with
+    # the *finished* test bundle. The session's current copy is cleared
+    # below, so leaving the history only there would silently lose it.
+    r["running_xbe_observations"]=preserved_history(c)
+    r["running_xbe_memory_or_gameplay_verified"]=False
+    r["companion_identity_verified"]=False
     from . import executable_state as E
     E.observe(folder,s,m,r)
     from . import multi_refinement as F
@@ -273,7 +280,8 @@ def record(folder,s,outcome,obs):
     r["diagnostic_investigations"]=[v for v in leads.values()]
     r["diagnostic_warnings"]=warnings[:16]
     A.atomic(Path(folder)/c["directory"]/"observation.json",r)
-    s["multi_result"]={"directory":c["directory"],"outcome":outcome,"report_id":r["report_id"]}
+    s["multi_result"]={"directory":c["directory"],"outcome":outcome,"report_id":r["report_id"],
+                       "running_xbe_checks_saved":len(r["running_xbe_observations"])}
     s["current"]=None;s["phase"]="complete" if outcome=="works" else "exhausted"
     s["message"]="Combined test result saved. Individual executable compatibility remains unverified." if outcome=="works" else "Combined test did not pass. Original game unchanged; individual patch manifest and observation saved for investigation."
     isolation=s.get("multi_isolation")

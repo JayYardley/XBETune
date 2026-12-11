@@ -25,6 +25,7 @@ def _session():
                 "remote_path": r"F:\Games\XBETune Library\unit",
                 "verification_host": "192.168.137.42",
                 "files_verified": 3,
+                "deployment_kind": "multi_complete",
             },
         },
     }
@@ -86,6 +87,14 @@ def test_stale_worker_result_cannot_attach_to_next_game_or_force_debug(tmp_path,
         w.inspect_running_xbe()
         w.session["current"]["sha256"]="d"*64
         calls[0][2](_observation("running_patched_member_disk_match",
+                                "levels/engine.xbe",kind="patched"))
+        assert "running_xbe_snapshots" not in w.session["current"]
+        assert "not attached" in w.status.text()
+        calls.clear()
+        w.session["current"]["sha256"]="b"*64
+        w.inspect_running_xbe()
+        w.session["id"]="another-session"
+        calls[-1][2](_observation("running_patched_member_disk_match",
                                 "levels/engine.xbe",kind="patched"))
         assert "running_xbe_snapshots" not in w.session["current"]
         assert "not attached" in w.status.text()

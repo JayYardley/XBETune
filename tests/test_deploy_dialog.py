@@ -7,7 +7,7 @@ from xbetune.xbox_deploy_ui import DeployDialog
 from xbetune.style import stylesheet
 
 @pytest.mark.parametrize("dark",[True,False])
-@pytest.mark.parametrize("incremental,linked",[(True,False),(True,True),(False,False)])
+@pytest.mark.parametrize("incremental,linked",[(True,False),(True,True),(False,False),(False,True)])
 def test_dialog_minimum_geometry_and_single_transfer(tmp_path,monkeypatch,dark,incremental,linked):
     app=W.QApplication.instance() or W.QApplication([])
     dlg=DeployDialog(incremental=incremental,linked=linked)
@@ -91,3 +91,27 @@ def test_find_xbox_no_adapter_keeps_manual_entry(monkeypatch):
         dlg.close()
         dlg.deleteLater()
         app.processEvents()
+
+
+
+def test_complete_multi_xbe_never_forces_replacement_or_existing_game_overwrite(
+        tmp_path, monkeypatch):
+    app=W.QApplication.instance() or W.QApplication([])
+    dlg=DeployDialog(incremental=False, linked=True)
+    dlg.settings=QtCore.QSettings(str(tmp_path/"multi.ini"),QtCore.QSettings.IniFormat)
+    try:
+        assert "separate test folder" in dlg.transfer_note.text()
+        assert "originals are not overwritten" in dlg.transfer_note.text()
+        dlg.remember.setChecked(False)
+        dlg.host.setText("192.168.137.42")
+        dlg.user.setText("xbox")
+        dlg.password.setText("xbox")
+        dlg.drive.setText(r"F:\Games")
+        monkeypatch.setattr(W.QMessageBox,"warning",
+                            lambda *a,**kw:pytest.fail("Valid isolated multi-XBE transfer rejected"))
+        dlg.submit()
+        assert dlg.result()==W.QDialog.Accepted
+        assert dlg.values[-1] is False  # replace_existing=False, no destructive route
+        assert dlg.values[4] is True    # explicit Transfer click approval
+    finally:
+        dlg.close();dlg.deleteLater();app.processEvents()
