@@ -97,7 +97,7 @@ def required_bytes(items):
     # allowance and 32 MiB spare space; not an exact FATX allocation model.
     return sum(((size+65535)//65536)*65536+65536 for _,_,size in items)+32*1048576
 
-def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,allow_unknown_space=False,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
+def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,allow_unknown_space=False,expected_members=None,progress=lambda t:None,stopped=lambda:False,ftp_factory=ftplib.FTP):
     if approved is not True:raise DeploymentError("Explicit transfer approval required")
     host=local_address(host)
     drive,parts=destination(drive)
@@ -106,6 +106,22 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
     root=Path(root)
     dirs,items=inventory(root)
     if A.digest(root/"default.xbe")!=expected_sha256:raise DeploymentError("Test executable changed")
+    if expected_members is not None:
+        # For multi-XBE games the current bundle digest is NOT the digest
+        # of default.xbe. Verify each independently before any FTP contact.
+        if not isinstance(expected_members,dict) or not 1<=len(expected_members)<=128:
+            raise DeploymentError("Missing bounded per-XBE deployment inventory")
+        actual={("/".join(rel)).casefold():(p,size)
+                for rel,p,size in items if rel[-1].casefold().endswith(".xbe")}
+        if set(actual)!=set(expected_members):
+            raise DeploymentError("Complete-game XBE paths do not match prepared manifest")
+        for key,want in expected_members.items():
+            if (not isinstance(key,str) or key!=key.casefold()
+                or not isinstance(want,str)
+                or not re.fullmatch(r"[0-9a-f]{64}",want)):
+                raise DeploymentError("Invalid per-XBE deployment digest")
+            if A.digest(actual[key][0])!=want:
+                raise DeploymentError("A prepared game executable changed before transfer")
     # New root directly under selected drive; MKD must succeed. Do not use
     # CWD fallback for existing directories. Use a high-entropy unique name.
     remote="xbetune-test-"+uuid4().hex[:24]
@@ -151,6 +167,9 @@ def deploy(root,host,username,password,drive,expected_sha256,*,approved=False,al
             if sent!=size:raise DeploymentError("Local file changed during upload")
             local_hash=digest.hexdigest()
             if rel==("default.xbe",) and local_hash!=expected_sha256:raise DeploymentError("Uploaded XBE identity mismatch")
+            if (expected_members is not None and rel[-1].casefold().endswith(".xbe")
+                and expected_members[("/".join(rel)).casefold()]!=local_hash):
+                raise DeploymentError("Multi-XBE changed while uploading: "+name)
             received=0;verify=hashlib.sha256()
             def downloaded(chunk):
                 nonlocal received
@@ -190,6 +209,42 @@ def deploy_current(folder,s,host,username,password,drive,allow_unknown_space=Fal
         known=known_receipts(Path(folder)/"deployment-backups",s["source_sha256"],sessions=sessions,history=history,stopped=stopped)
         return deploy_incremental(out.parent/info["directory"],info,host,username,password,drive,approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory,known=known)
     if s["current"].get("game_folder")!="game":raise DeploymentError("Prepare the complete game folder before FTP deployment")
+    if str(s["current"].get("key","")).startswith("multi:"):
+        # multi_game.verify returns <test>/game/default.xbe; the previous
+        # single-XBE branch incorrectly addressed <test>/game/game and used
+        # the JSON bundle digest as though it were the root XBE SHA-256.
+        rows=meta.get("members",[])
+        if not isinstance(rows,list) or not 1<=len(rows)<=128:
+            raise DeploymentError("Invalid complete-game executable manifest")
+        hashes={}
+        primary=None
+        for row in rows:
+            if not isinstance(row,dict):
+                raise DeploymentError("Invalid complete-game member")
+            name=row.get("path")
+            sha=row.get("patched_sha256")
+            if (not isinstance(name,str) or not name or
+                not isinstance(sha,str) or not re.fullmatch(r"[0-9a-f]{64}",sha)):
+                raise DeploymentError("Invalid complete-game XBE identity")
+            key=name.replace("\\","/").casefold()
+            if key in hashes:
+                raise DeploymentError("Duplicate complete-game XBE path")
+            hashes[key]=sha
+            if key=="default.xbe":
+                primary=sha
+        if primary is None or A.digest(out)!=primary:
+            raise DeploymentError("Root launcher identity differs from complete-game bundle")
+        receipt=deploy(out.parent,host,username,password,drive,primary,
+                       approved=approved,allow_unknown_space=allow_unknown_space,
+                       expected_members=hashes,progress=progress,stopped=stopped,
+                       ftp_factory=ftp_factory)
+        # The receipt is bound to the *bundle* for Suite sessions, and
+        # separately records the readback root XBE hash. Do not confuse them.
+        receipt["primary_xbe_sha256"]=primary
+        receipt["bundle_sha256"]=s["current"]["sha256"]
+        receipt["patched_sha256"]=s["current"]["sha256"]
+        receipt["deployment_kind"]="multi_complete"
+        return receipt
     return deploy(out.parent/"game",host,username,password,drive,s["current"]["sha256"],approved=approved,allow_unknown_space=allow_unknown_space,progress=progress,stopped=stopped,ftp_factory=ftp_factory)
 
 

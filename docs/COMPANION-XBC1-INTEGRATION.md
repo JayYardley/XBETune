@@ -265,3 +265,19 @@ The native Windows portable GUI self-test now also constructs both advanced
 Companion research dialogs, confirms neither creates a network listener at
 startup and validates an empty research capture. That checks bundled lazy
 imports and packaged GUI availability, not a console connection or game boot.
+
+
+## Multi-XBE bridge: current read-only qualification, not pairing
+
+Suite's optional running-XBE research check now supports individual
+XBE paths in complete multi-file game bundles: a matching launcher
+is explicitly **not** a matching patched gameplay child. The check
+requires an existing debug-enabled setup and current FTP file readback;
+stock retail and normal user testing never require XBDM or debugger
+commands. It verifies one reported backing-file digest and checks the
+running path again, but neither executes any retail Companion hook
+nor binds XBC1 telemetry to the patched game. An XBE-to-XBE reboot
+loses prior processes, sockets and Companion runtime state; a future
+confirmed bootstrap in each supported target will be required before
+per-XBE session re-establishment. See
+[MULTI-XBE-RUNTIME-EVIDENCE.md](MULTI-XBE-RUNTIME-EVIDENCE.md).

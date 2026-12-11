@@ -240,3 +240,23 @@ bounded, privacy-minimised JSON record locally. Suite does not perform
 the transfer or repeat the test automatically from these research data.
 The default Xbox XBE + INI copy, FTP readback and manual-test options
 remain available regardless of Companion status.
+
+
+## Multiple Xbox executable files
+
+Some games launch a small `default.xbe` first and then jump into another
+XBE, sometimes in a nested folder. XBETune checks the complete game's
+file inventory and prepares every eligible target separately; it does not
+assume the initial menu/launcher is the game that was patched.
+
+For normal Xbox use, simply test through the usual menus, gameplay,
+cinematics and transitions. Your original XBE files are preserved for
+rollback, and an INI/test copy can still be transferred manually. If you
+have a separately configured debug-enabled console and have already
+transferred a verified test copy, **More test options → Check active game
+XBE** offers an optional read-only check. It tells you if the Xbox
+currently reports an unchanged launcher or a patched sibling/nested
+XBE's *backing file*. Repeat the check during gameplay if you want to
+observe a possible change. This does not prove the executable is running
+unchanged in RAM, that the INI loaded or that Companion attached.
+See [multi-XBE running evidence](MULTI-XBE-RUNTIME-EVIDENCE.md).

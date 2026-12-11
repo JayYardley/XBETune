@@ -79,3 +79,50 @@ def test_no_automatic_source_sharing_when_candidate_is_invalid():
     a = snapshot(session)
     assert a["candidate_xbe_sha256"] is None
     assert a["transfer"] == "ready_to_copy"
+
+
+
+def test_local_multi_xbe_readback_is_a_hint_not_companion_or_ram_attestation():
+    from xbetune.running_xbe import _observation, append_timeline
+    s = game()
+    s["current"]["key"] = "multi:" + DIGEST
+    s["current"]["deployment"] = {
+        "patched_sha256": DIGEST,
+        "files_verified": 12,
+        "remote_path": r"F:\Games\XBETune Library\test-abc",
+    }
+    append_timeline(s["current"], _observation(
+        "running_unchanged_member_disk_match", "default.xbe",
+        kind="unchanged"))
+    snap = snapshot(s)
+    assert snap["last_running_file_check"] == "running_unchanged_member_disk_match"
+    assert "patched gameplay executable was not established" in snap["detail"]
+    assert snap["identity"] == "not_paired"
+    assert snap["live"] == "not_connected"
+    assert snap["active_xbe_identity_verified"] is False
+    assert snap["configuration_consumption_verified"] is False
+    assert snap["running_xbe_in_memory_verified"] is False
+    append_timeline(s["current"], _observation(
+        "running_patched_member_disk_match", "levels/engine.xbe",
+        kind="patched"))
+    snap = snapshot(s)
+    assert snap["last_running_file_check"] == "running_patched_member_disk_match"
+    assert "not loaded code or gameplay" in snap["detail"]
+    assert snap["gameplay_verified_by_companion"] is False
+    assert snap["ftp_proves_companion"] is False
+
+
+def test_injected_launch_check_fields_cannot_promote_connection():
+    s = game()
+    s["current"]["running_xbe_snapshots"] = [{
+        "schema": "xbetune-running-xbe-observation-v1",
+        "status": "not_an_actual_state",
+        "member_path": "levels/engine.xbe",
+        "active_xbe_identity_verified": True,
+        "companion_session_verified": True,
+    }]
+    snap = snapshot(s)
+    assert snap["last_running_file_check"] == "not_checked"
+    assert snap["identity"] == "not_paired"
+    assert not snap["active_xbe_identity_verified"]
+    assert not snap["running_xbe_in_memory_verified"]

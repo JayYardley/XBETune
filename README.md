@@ -59,6 +59,14 @@ These annotations are not automatic gameplay detection and cannot authorize
 an optimisation, source-to-candidate comparison or Xbox transfer.
 See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
 
+**Multi-XBE running-file checks:** Optional read-only debug-capable Xbox
+verification now distinguishes a matching launcher from the matching
+patched sibling or nested gameplay XBE, using exact paths and bounded
+file readback. No debugger is required for ordinary Xbox tests, and
+evidence never promotes an XBC1 capture into verified gameplay or
+configuration loading. See [multi-XBE runtime evidence and safety
+limits](docs/MULTI-XBE-RUNTIME-EVIDENCE.md).
+
 ## Revision 216 — preceding FMV memory-first development preview
 
 The preceding Windows debug prerelease introduced optional automatic movie texture

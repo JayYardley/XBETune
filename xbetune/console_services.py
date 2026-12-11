@@ -47,6 +47,23 @@ def snapshot(session):
               and receipt["remote_path"].strip()):
             transfer = "readback_recorded"
 
+    # Saved read-only observations describe the last *reported disk file*,
+    # not live memory, connected Companion or a continuous launch trace.
+    last = (current.get("running_xbe_snapshots") or [])
+    last = last[-1] if isinstance(last, list) and last else {}
+    last = last if isinstance(last, dict) else {}
+    valid_statuses = (
+        "running_patched_member_disk_match",
+        "running_unchanged_member_disk_match",
+        "unmapped_device_path", "different_path",
+        "different_disk_bytes", "unavailable", "not_checked",
+    )
+    last_status = last.get("status") if (
+        last.get("schema") == "xbetune-running-xbe-observation-v1"
+        and last.get("status") in valid_statuses
+        and isinstance(last.get("member_path"), (str, type(None)))
+    ) else "not_checked"
+
     if transfer == "readback_recorded":
         detail = ("Xbox test files were transferred and read back. "
                   "That does not prove the game ran. "
@@ -64,11 +81,24 @@ def snapshot(session):
                   "Automatic Companion pairing and live collection are not connected "
                   "to this workflow. FTP is a separate service.")
 
+    if last_status == "running_patched_member_disk_match":
+        detail += (" The last optional check matched the backing file of "
+                   "a prepared patched XBE, not loaded code or gameplay.")
+    elif last_status == "running_unchanged_member_disk_match":
+        detail += (" The last optional check saw an unchanged XBE. "
+                   "The patched gameplay executable was not established.")
+    elif last_status in ("different_path", "different_disk_bytes",
+                         "unmapped_device_path"):
+        detail += (" The last optional running-XBE check did not establish "
+                   "the intended prepared game copy.")
+
     return {
         "schema": "xbetune-console-services-v1",
         "identity": "not_paired",
         "live": "not_connected",
         "transfer": transfer,
+        "last_running_file_check": last_status,
+        "running_xbe_in_memory_verified": False,
         "candidate_xbe_sha256": candidate if _sha(candidate) else None,
         "active_xbe_identity_verified": False,
         "configuration_consumption_verified": False,

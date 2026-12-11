@@ -8,7 +8,9 @@ import re
 from .xbdm_reader import Monitor, DebugError, validated_console_path
 
 STATES=("not_checked","unavailable","different_path","different_disk_bytes",
-        "running_path_disk_match","running_device_path_disk_match")
+        "running_path_disk_match","running_device_path_disk_match",
+        "unmapped_device_path","running_patched_member_disk_match",
+        "running_unchanged_member_disk_match")
 
 def path_relation(expected,actual):
     expected=validated_console_path(expected,".xbe").casefold()
@@ -23,8 +25,14 @@ def path_relation(expected,actual):
 def check(folder,s,host,*,progress=lambda _:None,stopped=lambda:False,monitor_factory=Monitor):
     from . import auto_pipeline as A
     c=s.get("current") or {};d=c.get("deployment") or {}
-    if s.get("phase")!="test" or str(c.get("key","")).startswith("multi:") or d.get("patched_sha256")!=c.get("sha256"):
+    if s.get("phase")!="test" or d.get("patched_sha256")!=c.get("sha256"):
         return "not_checked"
+    if str(c.get("key","")).startswith("multi:"):
+        # Root launchers and sibling/nested XBEs each have their own identity.
+        # This remains an optional, point-in-time backing-file check only.
+        from .running_xbe import inspect
+        return inspect(folder,s,host,progress=progress,stopped=stopped,
+                       monitor_factory=monitor_factory)["status"]
     p,m=A.current_manifest(folder,s)
     expected=d.get("remote_path","").rstrip("\\")+"\\"+d.get("launch_filename","default.xbe")
     if stopped():return "not_checked"

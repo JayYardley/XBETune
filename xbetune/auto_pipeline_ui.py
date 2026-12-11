@@ -131,6 +131,10 @@ class PipelineWorker(C.QThread):
             if self.action=="verify_launch":
                 from .launch_identity import check
                 self.done.emit(check(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
+            if self.action=="inspect_multi_xbe":
+                from .running_xbe import inspect
+                self.done.emit(inspect(*args,progress=self.progress.emit,
+                                       stopped=self.isInterruptionRequested));return
             if self.action=="launch":
                 self.done.emit(self.tool("xemu"));return
             if self.action=="create":
@@ -1222,6 +1226,51 @@ class AutomaticWindow(W.QMainWindow):
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(location)))
         except Exception as exc:self.error(str(exc))
 
+    def inspect_running_xbe(self):
+        """Observe a multi-XBE transition point only on an approved debug setup."""
+        if self.busy() or not self.session or not self.folder:
+            return
+        s=self.session
+        c=s.get("current") or {}
+        d=c.get("deployment") or {}
+        if (s.get("phase")!="test"
+            or s.get("hardware",{}).get("environment")!="original_xbox"
+            or s.get("hardware",{}).get("bios")!="Cerbios debug"
+            or not str(c.get("key","")).startswith("multi:")
+            or not d.get("verification_host")):
+            self.status.setText(tr(
+                "This optional read-only check requires an existing "
+                "debug-enabled Xbox deployment. Manual tests are still available."))
+            return
+        expected=c["sha256"]
+        self.start_worker(
+            "inspect_multi_xbe",
+            (self.folder,copy.deepcopy(s),d["verification_host"]),
+            lambda result:self.running_xbe_inspected(expected,result))
+
+    def running_xbe_inspected(self,expected,result):
+        from .running_xbe import append_timeline,describe
+        if not self.session or not isinstance(self.session.get("current"),dict):
+            return
+        c=self.session["current"]
+        if c.get("sha256")!=expected:
+            self.status.setText(tr(
+                "The test copy changed while the running-XBE check completed. "
+                "The old result was not attached to this test."))
+            return
+        try:
+            observation=append_timeline(c,result)
+            P.save(self.folder,self.session)
+            self.render()
+            self.status.setText(tr(describe(observation)) + (
+                tr("\nDifferent XBE since the previous check; "
+                   "the intervening launch was not continuously observed.")
+                if observation["changed_since_previous_check"] else ""))
+        except (OSError,ValueError,TypeError,KeyError) as exc:
+            self.status.setText(tr(
+                "The running-XBE observation could not be saved. "
+                "No game result was altered.") + " (" + type(exc).__name__ + ")")
+
     def test_instructions(self):
         from .test_guidance import automatic_test
         c=self.session["current"]
@@ -1242,6 +1291,14 @@ class AutomaticWindow(W.QMainWindow):
             menu.addAction(tr("Open optional FMV memory comparison files"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(p/"fmv-memory-pair"))))
         if c.get("deployment",{}).get("backup_local"):
             menu.addAction(tr("Open PC backup folder"),lambda:G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(c["deployment"]["backup_local"])))
+        # An explicit, read-only check for *which* sibling/nested XBE the
+        # debug-enabled console currently reports. No retail/XBDM dependency.
+        if (s.get("hardware",{}).get("environment")=="original_xbox"
+            and s.get("hardware",{}).get("bios")=="Cerbios debug"
+            and str(c.get("key","")).startswith("multi:")
+            and (c.get("deployment") or {}).get("verification_host")):
+            menu.addAction(tr("Check active game XBE (optional, read-only)…"),
+                           self.inspect_running_xbe)
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)
         menu.addAction(tr("Advanced diagnostic experiments…"),lambda:self.show_overlay_dialog(multi))
         button.setMenu(menu);button.setMinimumWidth(260);button.setMaximumWidth(420);self.actions.addWidget(button,0,C.Qt.AlignHCenter)
@@ -1573,7 +1630,9 @@ class AutomaticWindow(W.QMainWindow):
         kwargs=dict(audio=audio,environment=environment,when=when,signal=signal,symptom=symptom,overlay_visibility=overlay_visibility)
         s=self.session;c=s.get("current") or {};d=c.get("deployment") or {}
         host=d.get("verification_host")
-        if s.get("phase")=="test" and s["hardware"].get("bios")=="Cerbios debug" and host and not str(c.get("key","")).startswith("multi:"):
+        if s.get("phase")=="test" and s["hardware"].get("bios")=="Cerbios debug" and host:
+            # For a multi-XBE game this checks the actual sibling/child
+            # reported at the time of user feedback, never assumes default.
             self.start_worker("verify_launch",(self.folder,copy.deepcopy(s),host),lambda state:self.record_observation(outcome,kwargs,state))
             return
         self.record_observation(outcome,kwargs,"not_checked")
