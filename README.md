@@ -43,14 +43,16 @@ See [the network selection and limits](docs/BEGINNER-EXPERIENCE.md#post-217-loca
 ### Companion XBC1 development interoperability
 
 Suite now includes an **advanced-only, explicitly approved local XBC1
-telemetry receiver** and a byte-for-byte compatible XBD1 discovery *codec*
+telemetry receiver** and an XBD1 discovery codec with a separate,
+opt-in **guest-announcement UDP research listener**
 for [XBETune Companion](https://github.com/JayYardley/XBETune-Companion).
 The test receiver has strict HMAC/ACK and bounded source-IP, session, title,
 timeout and frame policies. Use **Settings → Advanced tools → Companion live
 telemetry (research)…** with credentials from an already prepared authored
 Companion network experiment. It is not automatic pairing, encrypted transport,
-a retail-game hook or a verified running XBE. Discovery currently has no live
-Xbox-side UDP service. No new FTP dependency or XBDM requirement was added.
+a retail-game hook or a verified running XBE. Research-only authored Xbox UDP discovery has been implemented independently
+in Companion; ordinary retail games do not announce, and automatic pairing
+is not available. No new FTP dependency or XBDM requirement was added.
 See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
 
 ## Revision 216 — preceding FMV memory-first development preview

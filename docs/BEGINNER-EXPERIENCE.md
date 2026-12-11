@@ -220,3 +220,10 @@ content. Existing visual/interaction tests still require every visible
 control in the main workflow to remain reachable and correctly sized, with
 screenshot pixels and saved diagnostic facts unchanged. Hosted Windows/Linux
 tests are the qualification gate for these layout changes.
+
+The advanced Companion research viewer also contains an optional
+Find authored Companion sender action for research-only XBD1 UDP
+announcements. It is not in the novice workflow, and no UDP/TCP listener
+opens automatically. Untrusted address hints cannot establish a verified
+Companion session, FTP permission or game-compatibility result.
+See docs/COMPANION-XBC1-INTEGRATION.md for limits.

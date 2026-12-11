@@ -160,3 +160,43 @@ common ICS subnet taking priority over the normal Wi-Fi default route.
 It never hardcodes an available address or treats a proposed PC adapter as
 proof of the Xbox's identity. The Xbox peer address and pre-provisioned
 session key remain explicit, and listening starts only on user approval.
+
+## Authored guest-to-PC XBD1 UDP announcement research
+
+Companion's independently authored xbox/research/discovery_socket.cpp now
+contains an nxdk UDP responder used only in its dedicated network experiments.
+The latest test sends an initial XBD1 REQUEST from the guest's network stack
+to a chosen PC listener through xemu NAT mapping. The PC returns a new,
+cryptographically random XBD1 REQUEST challenge, and the guest replies with
+a CANDIDATE echoing that nonce. Correlation is **not authentication**.
+The dedicated research guest is not a retail-game service or general LAN
+broadcast responder; check the private xemu qualification separately.
+
+Suite's xbetune/companion_xbd1_network.py implements the matching bounded
+PC host role, disabled until the operator explicitly starts discovery.
+It accepts only a selected numerical local private interface and directly
+attached subnet, or explicit 127.0.0.1 loopback for an authored xemu test.
+Wildcard binding, public routing, automatic broadcast, transmitted secrets,
+remote commands, game writes and a default UDP listener are prohibited.
+Limits are 64 received datagrams, 16 issued challenges, eight untrusted
+candidate hints, fixed 32-byte packets and a 20-second discovery window.
+Unsolicited/malformed/replayed/expired/wrong-nonce/foreign-peer packets
+cannot turn into candidates.
+
+In Settings > Advanced tools > Companion live telemetry (research),
+choose Find authored Companion sender to open the separate XBD1 viewer.
+Choose the PC's actual Xbox-facing network interface (ICS is preferred
+when detected) or the isolated xemu loopback route. The guest test must
+target the same UDP port (the research UI suggests 18743, while Companion's
+private harness may use a different ephemeral port). Start listening
+explicitly. Any result is labelled UNTRUSTED. Only after checking the
+device should an operator elect to prefill the TCP research peer address.
+That selection never opens TCP, pairs a console, saves a secret, launches
+a game or authorizes FTP. XBC1 HMAC remains a separate explicitly started
+session with separately provisioned research credentials.
+
+Automated tests exercise a real loopback UDP sender, host nonce correlation,
+malformed and unsolicited frames, absence of automatic starts, ICS-first
+adapter ordering, stale interface rejection and lack of implicit TCP.
+No physical Xbox ICS route, retail driver coexistence or encrypted channel
+is inferred from host-only tests.

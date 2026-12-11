@@ -80,6 +80,7 @@ class CompanionResearchDialog(W.QDialog):
         self.resize(650, 620)
         self.setMinimumWidth(480)
         self.worker = None
+        self.discovery_dialog = None
         self.samples = 0
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -138,6 +139,9 @@ class CompanionResearchDialog(W.QDialog):
             "identity, a game boot, memory savings or successful HD rendering.")
         self.security.setWordWrap(True)
         layout.addWidget(self.security)
+        self.find_sender = W.QPushButton("Find authored Companion sender…")
+        self.find_sender.clicked.connect(self.open_discovery)
+        layout.addWidget(self.find_sender)
         self.status = W.QLabel("Stopped. Normal FTP transfer works independently.")
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
@@ -167,6 +171,28 @@ class CompanionResearchDialog(W.QDialog):
             self.bind_ip.setPlaceholderText("Actual Xbox-facing PC IPv4, e.g. 192.168.137.1")
             self.peer_ip.setText("")
             self.peer_ip.setPlaceholderText("Xbox IPv4 on this link, e.g. 192.168.137.42")
+
+    def open_discovery(self):
+        """Optional XBD1 candidate search; never auto-connects the TCP stream."""
+        if self.discovery_dialog is None:
+            from .companion_xbd1_ui import CompanionDiscoveryDialog
+            self.discovery_dialog = CompanionDiscoveryDialog(self)
+            self.discovery_dialog.selected.connect(self.use_untrusted_candidate)
+        self.discovery_dialog.show()
+        self.discovery_dialog.raise_()
+        self.discovery_dialog.activateWindow()
+
+    @C.Slot(str, str)
+    def use_untrusted_candidate(self, local_ip, peer_ip):
+        if self.worker is not None:
+            return
+        self.mode.setCurrentIndex(0 if local_ip == "127.0.0.1" else 1)
+        self.bind_ip.setText(local_ip)
+        self.peer_ip.setText(peer_ip)
+        self.status.setText(
+            "Untrusted discovery address selected. Confirm the console and "
+            "provide pre-provisioned XBC1 credentials. No authenticated "
+            "session or FTP transfer has started.")
 
     def choose_key(self):
         chosen, _ = W.QFileDialog.getOpenFileName(
@@ -252,6 +278,14 @@ class CompanionResearchDialog(W.QDialog):
         self.start_button.setText("Start approved local receiver")
 
     def closeEvent(self, event):
+        if self.discovery_dialog is not None:
+            discovery_worker = self.discovery_dialog.worker
+            if discovery_worker is not None:
+                discovery_worker.requestInterruption()
+                self.status.setText("Stopping research discovery before closing…")
+                event.ignore()
+                return
+            self.discovery_dialog.close()
         if self.worker is not None:
             self.worker.requestInterruption()
             self.status.setText("Stopping receiver before closing…")

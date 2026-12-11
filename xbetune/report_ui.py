@@ -236,7 +236,7 @@ def choose_hardware(parent,initial=None,required=False):
     d.resize(560,600);d.setMinimumSize(340,320)
     outer=W.QVBoxLayout(d);scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
     content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
-        configure_vertical_scroller(scroll,content)
+    configure_vertical_scroller(scroll,content)
     note=plain("Choose where you will test. Leave any unfamiliar hardware detail as I don't know; it stays unknown in the result.","mutedText");v.addWidget(note)
     fields=FailureFields(d)
     for widget in (fields.outcome,fields.when,fields.baseline,fields.audio,fields.signal):
