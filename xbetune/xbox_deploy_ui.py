@@ -1,13 +1,14 @@
 """Simple one-action FTP deployment; backups and verification remain mandatory."""
 from PySide6 import QtWidgets as W,QtCore,QtNetwork
 from .xbox_deploy import local_address,destination
-from .xbox_discovery import local_adapters,discover_all
+from .xbox_discovery import local_adapters
+from .xbox_connection_scan import find_local,summary
 
 class DiscoveryWorker(QtCore.QThread):
     found=QtCore.Signal(object);failed=QtCore.Signal(str)
     def __init__(self,adapters,parent=None):super().__init__(parent);self.adapters=tuple(adapters)
     def run(self):
-        try:self.found.emit(discover_all(self.adapters,stopped=self.isInterruptionRequested))
+        try:self.found.emit(find_local(self.adapters,stopped=self.isInterruptionRequested))
         except Exception as e:self.failed.emit(str(e))
 
 class DeployDialog(W.QDialog):
@@ -40,7 +41,7 @@ class DeployDialog(W.QDialog):
         tools=W.QHBoxLayout()
         self.browse=W.QPushButton("Browse Xbox folders…");self.browse.clicked.connect(self.browse_folders);tools.addWidget(self.browse)
         self.scan=W.QPushButton("Find Xbox…");self.scan.clicked.connect(self.find_xbox);tools.addWidget(self.scan);v.addLayout(tools)
-        self.discovery_note=W.QLabel("Find Xbox searches local dashboard FTP services, not Companion sessions.")
+        self.discovery_note=W.QLabel("Find Xbox checks local dashboard FTP and Companion hints. Neither search signs in.")
         self.discovery_note.setWordWrap(True);v.addWidget(self.discovery_note)
         # Clicking Transfer is the explicit approval; no repetitive opt-ins.
         # Replacement is the normal changed-file path, never a full-game overwrite.
@@ -81,30 +82,38 @@ class DeployDialog(W.QDialog):
         self.worker.found.connect(self.discovered)
         self.worker.failed.connect(self.discovery_error)
         self.worker.finished.connect(self.discovery_ready)
-        self.discovery_note.setText(f"Checking {len(adapters)} local network(s) for dashboard FTP greetings. No passwords or login commands are sent.")
+        self.discovery_note.setText(f"Checking {len(adapters)} local network(s) for dashboard FTP and Companion. No passwords or logins are sent.")
         self.scan.setText("Finding Xbox on local networks…")
         self.worker.start()
     @QtCore.Slot(object)
     def discovered(self,results):
-        if not results:
-            self.discovery_note.setText(
-                "No dashboard FTP service found. A running game may not offer FTP. "
-                "You can enter the Xbox IP manually; Companion live discovery is not active yet.")
-            return
-        if len(results)==1:
-            lead=results[0]
+        # A Companion hint never populates FTP credentials or authorizes a
+        # transfer. Do not silently merge two services by coincident IP.
+        self.discovery_note.setText(summary(results))
+        self.discovery_note.setToolTip("\n".join(results.failed_checks))
+        ftps=results.ftp
+        if not ftps:return
+        if len(ftps)==1:
+            lead=ftps[0]
         else:
-            choices=[f"{x.host} via {x.interface} ({x.source_address})" for x in results]
+            choices=[f"{x.host} via {x.interface} ({x.source_address})" for x in ftps]
             selected,ok=W.QInputDialog.getItem(
-                self,"Possible Xbox consoles",
-                "Choose the console to transfer to and verify its IP on the Xbox dashboard:",
+                self,"Possible Xbox dashboards",
+                "Choose the Xbox to transfer to and verify its IP on the dashboard:",
                 choices,0,False)
             if not ok:return
-            lead=results[choices.index(selected)]
+            lead=ftps[choices.index(selected)]
         self.host.setText(lead.host)
-        self.discovery_note.setText(
-            f"Possible Xbox dashboard FTP at {lead.host} via {lead.interface} "
-            f"({lead.source_address}). Confirm the IP on your Xbox; a greeting is not authenticated identity.")
+        # Same-address overlap remains a *hint*, not a single trusted identity.
+        overlap=any(x.host==lead.host and x.source_address==lead.source_address
+                    for x in results.companion)
+        note=(f"Possible dashboard FTP at {lead.host} via {lead.interface} "
+              f"({lead.source_address}). Confirm the IP on the Xbox.")
+        if overlap:
+            note+=" Companion also replied on this route, but pairing and identity are not verified."
+        else:
+            note+=" FTP banners are not authenticated identity."
+        self.discovery_note.setText(note)
     @QtCore.Slot(str)
     def discovery_error(self,message):W.QMessageBox.warning(self,"Discovery unavailable",message)
     @QtCore.Slot()
