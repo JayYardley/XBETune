@@ -125,7 +125,10 @@ def panel(folder,s,parent,*,compact=False):
     if len(groups)>2:v.addWidget(plain("Additional executables in details."))
     if (s["current"].get("overlay_status") or {}).get("storage_backend")=="shared_workspace":
         v.addWidget(plain("Added diagnostic workspace: 32 KiB (RX/RW)."))
-    more=W.QPushButton("View recorded patch details…");v.addWidget(more)
+    more=W.QPushButton("Patch details…")
+    more.setAccessibleName("View recorded patch details")
+    more.setToolTip("View recorded patch details for the current test copy")
+    v.addWidget(more)
     def details():
         PatchDetailsDialog(groups,parent).exec()
     more.clicked.connect(details)

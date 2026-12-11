@@ -1111,7 +1111,10 @@ class AutomaticWindow(W.QMainWindow):
         movie_required=c.get("fmv_playback_required") is True
         panel=W.QGroupBox(tr("Gameplay and cinematic checks required" if movie_required else "What did you test?"));layout=W.QVBoxLayout(panel)
         panel.setObjectName("testingChecklist")
-        layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetNoConstraint)
+        # A minimum-size vertical constraint is essential for keeping the
+        # wrapped instructions above the first checkbox on Qt/Windows.
+        # Its horizontal minimum is now bounded by the short labels below.
+        layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetMinimumSize)
         selected=set((s.get("ui_checklists") or {}).get(key,[]))
         toggle=W.QToolButton();toggle.setObjectName("checklistToggle");toggle.setCheckable(True);toggle.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
         toggle.setMinimumWidth(0)
