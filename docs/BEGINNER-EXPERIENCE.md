@@ -227,3 +227,16 @@ announcements. It is not in the novice workflow, and no UDP/TCP listener
 opens automatically. Untrusted address hints cannot establish a verified
 Companion session, FTP permission or game-compatibility result.
 See docs/COMPANION-XBC1-INTEGRATION.md for limits.
+
+## Optional research diagnostics across scenes
+
+An already configured XBC1 Companion experimental sender can now be
+observed through one *advanced-only* receiver run. Expand **Scene labels
+and local research capture (optional)** if you want to mark the current
+menu, gameplay, busy effects, loading or FMV as you test. The labels are
+manual notes, not game-side detections, and the capture is never filed
+as a verified patch result. After stopping, the researcher can save a
+bounded, privacy-minimised JSON record locally. Suite does not perform
+the transfer or repeat the test automatically from these research data.
+The default Xbox XBE + INI copy, FTP readback and manual-test options
+remain available regardless of Companion status.

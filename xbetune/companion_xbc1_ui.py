@@ -9,6 +9,7 @@ import re
 from PySide6 import QtCore as C, QtWidgets as W
 
 from .companion_xbc1_network import Listener, run_listener
+from .companion_xbc1_capture import ResearchCapture, STAGES, save_new
 from .overlay_companion import CompanionError
 
 
@@ -82,6 +83,7 @@ class CompanionResearchDialog(W.QDialog):
         self.worker = None
         self.discovery_dialog = None
         self.samples = 0
+        self.capture = None
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
@@ -150,6 +152,42 @@ class CompanionResearchDialog(W.QDialog):
         self.metrics.setWordWrap(True)
         self.metrics.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
         layout.addWidget(self.metrics)
+        self.research_toggle = W.QPushButton(
+            "Scene labels and local research capture (optional)")
+        self.research_toggle.setCheckable(True)
+        layout.addWidget(self.research_toggle)
+        self.research_options = W.QWidget()
+        capture_layout = W.QVBoxLayout(self.research_options)
+        capture_layout.setContentsMargins(0, 0, 0, 0)
+        stage_note = W.QLabel(
+            "Choose the scene you are testing. These are your own labels, "
+            "NOT detected Xbox game stages. Live samples cannot be attributed "
+            "to a patched XBE until its identity is independently verified.")
+        stage_note.setWordWrap(True)
+        capture_layout.addWidget(stage_note)
+        self.stage_selector = W.QComboBox()
+        for name, stage in (
+            ("Unlabelled / other", "other"),
+            ("Boot and intro", "startup"),
+            ("Menu navigation", "menu"),
+            ("Loading", "loading"),
+            ("Gameplay", "gameplay"),
+            ("Cinematic / FMV", "fmv"),
+            ("Busy effects", "heavy_effects"),
+            ("Paused", "pause"),
+            ("Mission end / transition", "mission_end")):
+            self.stage_selector.addItem(name, stage)
+        self.stage_selector.setMinimumWidth(0)
+        self.stage_selector.setEnabled(False)
+        self.stage_selector.currentIndexChanged.connect(self.mark_stage)
+        capture_layout.addWidget(self.stage_selector)
+        self.export_button = W.QPushButton("Save unattributed research locally…")
+        self.export_button.setEnabled(False)
+        self.export_button.clicked.connect(self.export_capture)
+        capture_layout.addWidget(self.export_button)
+        self.research_options.setVisible(False)
+        self.research_toggle.toggled.connect(self.research_options.setVisible)
+        layout.addWidget(self.research_options)
         layout.addStretch(1)
 
         footer = W.QHBoxLayout()
@@ -227,6 +265,12 @@ class CompanionResearchDialog(W.QDialog):
             return
         self.samples = 0
         self.metrics.setText("No authenticated telemetry received.")
+        self.capture = ResearchCapture(title)
+        self.stage_selector.blockSignals(True)
+        self.stage_selector.setCurrentIndex(0)
+        self.stage_selector.blockSignals(False)
+        self.stage_selector.setEnabled(True)
+        self.export_button.setEnabled(False)
         self.worker = ResearchWorker(config, path, session, title, self)
         self.worker.listening.connect(self.on_listening)
         self.worker.observed.connect(self.on_observed)
@@ -243,8 +287,48 @@ class CompanionResearchDialog(W.QDialog):
             "Listening on the approved PC address, TCP port "
             + str(port) + ". Waiting for one preauthorized Companion client…")
 
+    def mark_stage(self, *_):
+        if self.capture is None or self.worker is None:
+            return
+        try:
+            self.capture.mark(self.stage_selector.currentData())
+        except CompanionError:
+            self.status.setText(
+                "Research stage annotations are unavailable. Live reception "
+                "is independent; no candidate identity is verified.")
+
+    def export_capture(self):
+        if self.worker is not None or self.capture is None or not self.capture.rows:
+            return
+        path, _ = W.QFileDialog.getSaveFileName(
+            self, "Save unattributed Companion research", "",
+            "JSON research capture (*.json)")
+        if not path:
+            return
+        try:
+            save_new(path, self.capture.document())
+            self.status.setText(
+                "Unattributed research saved locally. No running XBE, "
+                "configuration, gameplay or patch improvement was certified.")
+        except (OSError, CompanionError):
+            self.status.setText(
+                "Could not save the research capture. Choose a new filename; "
+                "existing files are never overwritten.")
+
     @C.Slot(object)
     def on_observed(self, report):
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
+        if self.capture is not None:
+            try:
+                self.capture.observe(report)
+            except CompanionError:
+                self.capture.finish("failed")
+                self.stage_selector.setEnabled(False)
+                self.status.setText(
+                    "Research sample was rejected; its timeline is closed "
+                    "without granting patch or gameplay verification.")
+                return
         self.samples = report["samples"]
         mib = report["current_free_bytes"]
         free = "Unavailable" if mib is None else f"{mib / 1048576:.2f} MiB"
@@ -258,12 +342,22 @@ class CompanionResearchDialog(W.QDialog):
 
     @C.Slot(object)
     def on_completed(self, report):
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
+        if self.capture is not None:
+            self.capture.finish("finished")
+        self.stage_selector.setEnabled(False)
         self.status.setText(
             f"Receiver ended. {report['samples']} authenticated samples. "
             "No verified running XBE or permission to transfer.")
 
     @C.Slot(str)
     def on_failed(self, reason):
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
+        if self.capture is not None:
+            self.capture.finish("failed")
+        self.stage_selector.setEnabled(False)
         self.status.setText(
             "Receiver stopped: " + reason
             + ". Nothing was changed on the Xbox; FTP remains independent.")
@@ -276,6 +370,9 @@ class CompanionResearchDialog(W.QDialog):
             worker.deleteLater()
         self.start_button.setEnabled(True)
         self.start_button.setText("Start approved local receiver")
+        self.stage_selector.setEnabled(False)
+        self.export_button.setEnabled(
+            self.capture is not None and bool(self.capture.rows))
 
     def closeEvent(self, event):
         if self.discovery_dialog is not None:

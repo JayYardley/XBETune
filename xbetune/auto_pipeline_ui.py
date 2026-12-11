@@ -249,6 +249,8 @@ class AutomaticWindow(W.QMainWindow):
         def icon(kind):return self.style().standardIcon(kind)
         self.settings_btn.setIcon(icon(std.SP_FileDialogDetailedView))
         self.settings_btn.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
+        self.settings_btn.setToolTip(tr("Settings"))
+        self.settings_btn.setAccessibleName(tr("Settings"))
         menu.addAction(icon(std.SP_ComputerIcon),tr("Your Xbox or emulator…"),self.configure_hardware)
         menu.addAction(tr("How to test…"),self.choose_diagnostic_route)
         menu.addAction(tr("XBETune Companion status…"),self.companion_status)
@@ -340,6 +342,12 @@ class AutomaticWindow(W.QMainWindow):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,"revision_badge"):self.revision_badge.setVisible(self.width()>=760)
+        if hasattr(self,"settings_btn"):
+            # At narrow widths preserve Settings and its menu but replace the
+            # wide translated label with an accessible icon.
+            self.settings_btn.setToolButtonStyle(
+                C.Qt.ToolButtonIconOnly if self.width()<760
+                else C.Qt.ToolButtonTextBesideIcon)
     def companion_status(self):
         self.show_text_details("Testing with XBETune Companion",tr(
             "Suite prepares and compares patches on your PC. Companion provides supported diagnostics on your Xbox.\n\n"
@@ -1105,7 +1113,10 @@ class AutomaticWindow(W.QMainWindow):
         panel.setObjectName("testingChecklist")
         layout.setSpacing(7);layout.setSizeConstraint(W.QLayout.SetMinimumSize)
         selected=set((s.get("ui_checklists") or {}).get(key,[]))
-        toggle=W.QToolButton();toggle.setObjectName("checklistToggle");toggle.setCheckable(True);toggle.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon);layout.addWidget(toggle)
+        toggle=W.QToolButton();toggle.setObjectName("checklistToggle");toggle.setCheckable(True);toggle.setToolButtonStyle(C.Qt.ToolButtonTextBesideIcon)
+        toggle.setMinimumWidth(0)
+        toggle.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        layout.addWidget(toggle)
         contents=W.QWidget();checks=W.QVBoxLayout(contents);checks.setContentsMargins(0,0,0,0);checks.setSpacing(3);layout.addWidget(contents)
         note=WrappingNote(tr("Tick only what you tried. Untested checks stay unknown; stop at the first problem."))
         if movie_required:note.setText(tr("Play the same in-game cinematic to the end. Check picture, colour, audio and return to gameplay. Tick Gameplay and Cinematic playback only if tested. Without both, a working result remains unqualified."))
@@ -1127,7 +1138,10 @@ class AutomaticWindow(W.QMainWindow):
             self.refresh_activity()
         for check,label,detail in CHECKS:
             box=W.QCheckBox(tr(label));box.setChecked(check in selected);box.setToolTip(tr(GUIDANCE[detail]));box.toggled.connect(lambda on,check=check:change(check,on));checks.addWidget(box)
-        panel.setMaximumWidth(560);panel.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
+        # Leave room for stylesheet borders and the scroll viewport;
+        # the old 560px group box overhung by four pixels.
+        panel.setMinimumWidth(0);panel.setMaximumWidth(500)
+        panel.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Minimum)
         self.actions.addWidget(panel,0,C.Qt.AlignHCenter)
         # Recalculate after polish/layout has assigned the actual available width.
         note.schedule_height()

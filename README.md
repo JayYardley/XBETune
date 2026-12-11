@@ -53,6 +53,10 @@ Companion network experiment. It is not automatic pairing, encrypted transport,
 a retail-game hook or a verified running XBE. Research-only authored Xbox UDP discovery has been implemented independently
 in Companion; ordinary retail games do not announce, and automatic pairing
 is not available. No new FTP dependency or XBDM requirement was added.
+Research users can also annotate scenes during a validated XBC1 receive run and
+explicitly export a bounded, local, **unattributed** memory/frame-time timeline.
+These annotations are not automatic gameplay detection and cannot authorize
+an optimisation, source-to-candidate comparison or Xbox transfer.
 See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
 
 ## Revision 216 — preceding FMV memory-first development preview

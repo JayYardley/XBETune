@@ -200,3 +200,60 @@ malformed and unsolicited frames, absence of automatic starts, ICS-first
 adapter ordering, stale interface rejection and lack of implicit TCP.
 No physical Xbox ICS route, retail driver coexistence or encrypted channel
 is inferred from host-only tests.
+
+## Actual XBC1 research capture — bounded and intentionally unattributed
+
+Suite now captures the **actual XBC1 HMAC-authenticated frames** through
+the existing advanced research receiver. Unlike the historical XBS1 capture
+prototype, the XBC1 packet supplies no executing-XBE digest, INI file
+identity or guaranteed game-side stage marker. Never equate a matching
+title ID, HMAC session, IP address, FTP readback or host-selected label
+with a verified running patched executable.
+
+An optional collapsed **Scene labels and local research capture** area
+lets a researcher manually select Startup, Menu, Loading, Gameplay, FMV,
+Heavy effects, Pause, Mission end or Other while the selected guest test
+is running. These are host annotations only; no stage transition is
+automatically inferred. Each accepted, fresh, authenticated sample enters
+one volatile timeline with local monotonic elapsed time, sequence gap
+count, the producer's reported overwritten count, observed free physical
+memory, reported kernel build and reported frame interval. No configuration
+patches, runtime writes, network commands or automatic patch decisions
+are involved. The original game and FTP workflow are untouched.
+
+The journal has a hard limit of 4,096 samples and one-hour elapsed span.
+It rejects wrong-title, stale, replayed, time-regressing, malformed,
+privileged or inconsistent-memory observations. A rejected timeline is
+terminal. An explicit **Save unattributed research locally** action is
+available after the receiver finishes. The export is maximum 2 MiB,
+exclusive-create (never overwrites), allowlisted local JSON only and
+contains no IP, session ID, pairing key, MAC, network addresses, launch
+path, XBE bytes or assumed candidate SHA-256. Import refuses duplicate
+JSON keys and any injected claims of verification or patch authorisation.
+
+Local descriptive statistics can show the lowest *sampled* free-memory
+value per manually labelled scene and median *reported* frame-rate estimate
+(from positive frame intervals). They are descriptive, not memory
+reclamation, performance improvement, actual frame pacing, gameplay
+integrity or HD render verification. Each exported document records
+candidate identity, loaded INI consumption, gameplay verification, memory
+improvement, frame-rate improvement and automatic patch authorisation
+as **false**. Source/candidate baseline comparisons must remain blocked
+until the loaded executable and configuration are independently attested
+and equivalent stage coverage and network quality are verified.
+
+Existing offline XBS1 capture research remains intact, but no XBS1
+authenticity or XBE-scoping claims can migrate silently onto real XBC1
+samples. The `ResearchCapture` class and Qt viewer enforce that boundary.
+
+### CI fixes included with this checkpoint
+
+The Suite Python version of Companion's REQUEST vector accidentally
+omitted one zero byte from the six-byte reserved tail. This made a valid
+32-byte C fixture appear as 31 bytes and broke two tests. The vector is
+now exact. Windows also found compact-header Settings text too wide
+at enlarged font sizes and a centered checklist group box extending
+four pixels beyond its scroll viewport. At compact widths Settings
+uses its accessible icon/menu, while the checklist is constrained to
+a smaller centered, resizable panel. Both the small-window tests and
+all original per-XBE source/patch data are retained.

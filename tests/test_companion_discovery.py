@@ -5,11 +5,12 @@ import pytest
 from xbetune import companion_discovery as D
 from xbetune.overlay_companion import CompanionError
 
-# Exact public vectors from XBETune-Companion tests/test_discovery.c.
+# Exact public 32-byte vectors from XBETune-Companion tests/test_discovery.c.
+# The C request contains six zero reserved bytes after the port (not five).
 REQUEST = bytes([
     88, 66, 68, 49, 1, 0, 1, 0, 32, 0, 0, 0,
     0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
-    0, 0, 0, 0, 0x36, 0x49, 0, 0, 0, 0, 0])
+    0, 0, 0, 0, 0x36, 0x49, 0, 0, 0, 0, 0, 0])
 CANDIDATE = bytes([
     88, 66, 68, 49, 1, 0, 2, 0, 32, 0, 0, 0,
     0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
