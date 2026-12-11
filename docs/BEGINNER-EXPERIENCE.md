@@ -149,3 +149,36 @@ needed. The script writes the three PNG files shown above.
 Current user testing instructions are in [TESTING.md](TESTING.md). The revision
 number is a development build identity, not a new release tag or hardware
 qualification.
+
+
+## Post-217 local discovery checkpoint — desktop network selection
+
+**Find Xbox automatically…** now checks the connected private IPv4
+networks without asking a novice to identify Wi-Fi, Ethernet, a USB dongle,
+or the adapter used by Windows Internet Connection Sharing (ICS). The
+common ICS network `192.168.137.0/24` is checked first; a router on
+`192.168.8.0/24` is checked separately if the PC has an interface on both.
+Duplicate adapter entries do not cause repeated scans. The same bounded
+search works with another private address range or a direct link-local
+connection. A broad subnet is capped at /24 per adapter, and the total
+network count is bounded.
+
+The user's click is explicit permission for this read-only discovery.
+It reads short FTP greetings without logging in, writing, launching, or
+altering the console. A matching banner is a **possible console**, not
+verified identity. The user still approves transfer, and the existing
+checksum/backup/readback rules remain unchanged.
+
+When no service is recognizable, the address field remains editable. For
+example, a PC connected to a Wi-Fi router at `192.168.8.x` may also expose
+`192.168.137.1` on its shared Ethernet adapter; a console on that link may
+use `192.168.137.x`. An Xbox must already be showing an FTP service in
+its dashboard for this discovery method to find it.
+
+This is **not** discovery, pairing, encrypted transport, or a working
+network session for XBETune Companion. The intended Suite+Companion
+integration must keep authenticated telemetry and verified deployment
+as separate capabilities attached to the same selected console identity.
+Future pairing, routes, TLS/proxy/tunnel support and retail game identity
+attestation still need implementation and independent guest testing.
+No official SDK, debug kernel or XBDM is needed by this discovery.

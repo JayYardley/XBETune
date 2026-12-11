@@ -32,6 +32,14 @@ and [the testing checklist](docs/TESTING.md).
 
 ![Revision 217 home screen, rendered from the actual application](docs/previews/workflow-home-dark.png)
 
+**Connected-console discovery (post-217 development):** **Find Xbox
+automatically…** checks the PC's eligible private networks, including the
+usual `192.168.137.x` Internet Connection Sharing link, without asking the
+user to select a network adapter. Discovery is read-only and still requires
+an Xbox dashboard FTP service; manual address entry remains supported.
+It does not establish Companion telemetry or verify that a game ran.
+See [the network selection and limits](docs/BEGINNER-EXPERIENCE.md#post-217-local-discovery-checkpoint--desktop-network-selection).
+
 ## Revision 216 — preceding FMV memory-first development preview
 
 The preceding Windows debug prerelease introduced optional automatic movie texture

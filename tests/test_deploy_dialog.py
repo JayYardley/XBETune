@@ -34,3 +34,60 @@ def test_dialog_minimum_geometry_and_single_transfer(tmp_path,monkeypatch,dark,i
         assert not dlg.password.text()
     finally:
         dlg.close();dlg.deleteLater();app.processEvents()
+
+
+def test_find_xbox_one_click_scans_ics_and_router_without_adapter_prompt(monkeypatch):
+    from xbetune import xbox_deploy_ui as UI
+    class StubWorker(QtCore.QObject):
+        found=QtCore.Signal(object)
+        failed=QtCore.Signal(str)
+        finished=QtCore.Signal()
+        def __init__(self, adapters, parent=None):
+            super().__init__(parent)
+            self.adapters=adapters
+            self.started=False
+        def start(self):self.started=True
+        def requestInterruption(self):pass
+
+    def no_prompt(*args,**kwargs):
+        pytest.fail("Automatic local discovery must not ask for an adapter or extra opt-in")
+
+    app=W.QApplication.instance() or W.QApplication([])
+    monkeypatch.setattr(UI,"connected_adapters",lambda: (
+        ("192.168.8.25",24),("192.168.137.1",24)))
+    monkeypatch.setattr(UI,"DiscoveryWorker",StubWorker)
+    monkeypatch.setattr(W.QInputDialog,"getItem",no_prompt)
+    monkeypatch.setattr(W.QMessageBox,"question",no_prompt)
+    dlg=UI.DeployDialog()
+    try:
+        dlg.find_xbox()
+        assert dlg.worker.started
+        assert len(dlg.worker.adapters)==2
+        assert "192.168.137.0/24" in dlg.scan_status.text()
+        assert "192.168.8.0/24" in dlg.scan_status.text()
+        dlg.discovered(["192.168.137.25"])
+        assert dlg.host.text()=="192.168.137.25"
+        assert "Companion is not connected" in dlg.scan_status.text()
+        dlg.discovery_ready()
+        assert dlg.worker is None and dlg.scan.isEnabled()
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        app.processEvents()
+
+
+def test_find_xbox_no_adapter_keeps_manual_entry(monkeypatch):
+    from xbetune import xbox_deploy_ui as UI
+    app=W.QApplication.instance() or W.QApplication([])
+    monkeypatch.setattr(UI,"connected_adapters",lambda: ())
+    dlg=UI.DeployDialog()
+    try:
+        dlg.host.setText("192.168.137.55")
+        dlg.find_xbox()
+        assert dlg.worker is None
+        assert dlg.host.text()=="192.168.137.55"
+        assert "manually" in dlg.scan_status.text()
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        app.processEvents()
