@@ -28,23 +28,8 @@ MONO = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
 
 # ------------------------------------------------------------------ theme
 def apply_theme(app, dark: bool):
-    from .style import stylesheet
-    app.setStyle("Fusion")
-    app.setStyleSheet(stylesheet(dark))
-    if not dark:
-        app.setPalette(app.style().standardPalette())
-        return
-    p = QtGui.QPalette()
-    c = QtGui.QColor
-    for role, col in ((QtGui.QPalette.Window, "#2b2d30"), (QtGui.QPalette.WindowText, "#dfe1e5"), (QtGui.QPalette.Base, "#1e1f22"),
-                      (QtGui.QPalette.AlternateBase, "#2b2d30"), (QtGui.QPalette.ToolTipBase, "#2b2d30"), (QtGui.QPalette.ToolTipText, "#dfe1e5"),
-                      (QtGui.QPalette.Text, "#dfe1e5"), (QtGui.QPalette.Button, "#393b40"), (QtGui.QPalette.ButtonText, "#dfe1e5"),
-                      (QtGui.QPalette.BrightText, "#ff6b6b"), (QtGui.QPalette.Link, "#6ea8ff"), (QtGui.QPalette.Highlight, "#3a6ea5"),
-                      (QtGui.QPalette.HighlightedText, "#ffffff"), (QtGui.QPalette.PlaceholderText, "#7d8085")):
-        p.setColor(role, c(col))
-    for role in (QtGui.QPalette.Text, QtGui.QPalette.ButtonText, QtGui.QPalette.WindowText):
-        p.setColor(QtGui.QPalette.Disabled, role, c("#7d8085"))
-    app.setPalette(p)
+    from .style import apply_style
+    apply_style(app, dark)
 
 
 # ------------------------------------------------------------------ sorting

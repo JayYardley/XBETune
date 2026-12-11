@@ -1,0 +1,151 @@
+# Revision 217 — guided desktop experience
+
+XBETune Suite should help someone prepare and test an original Xbox game without
+asking them to understand executable patching, memory layouts or reverse
+engineering. This revision changes the default `AutomaticWindow`, the shared
+application theme and the supporting test/result dialogs. It preserves the
+existing patch planner, evidence requirements and per-executable identity.
+
+## The main journey
+
+| Step | What the user sees and does | What the application records |
+| --- | --- | --- |
+| Choose game | **Choose game folder…** is the main action. A second action accepts a disc image or XBE, with a short explanation of complete game media. | The selected source and existing session scope. Selecting or analysing files is not a boot observation. |
+| Prepare | Confirm the actual Xbox or emulator, then choose **Check my game**. Optional on-screen diagnostics and advanced controls are disclosed only when relevant. | Preparation and supported experiments. Memory/performance work remains before eligible HD experiments. |
+| Test | **Send to Xbox…** and **Open files to copy…** appear before the test-result controls. The page asks the user to play and record what happened. | Copy/read-back evidence stays separate from runtime observations. The checklist records only the activities the user selected. |
+| Results | **The checks I tried worked**, **I found a problem**, or **Finish testing later**. Saved results and next steps use plain language. | An observed result stays scoped to the current test. Finishing later creates neither a success nor a failure. |
+
+The four-step strip shows the user's location in this process. It does not mark
+earlier steps as verified game compatibility. A completed session says **Your
+results are saved**; this is not a statement that every experiment succeeded.
+
+### Home — dark theme
+
+![Dark home screen](previews/workflow-home-dark.png)
+
+### Home — light theme
+
+![Light home screen](previews/workflow-home-light.png)
+
+### A prepared test
+
+![Prepared test with separate transfer and observation actions](previews/workflow-test-dark.png)
+
+These are captures of the real Qt application. The prepared-test screen uses
+authored synthetic state labelled **Example game · interface preview**. No game
+was patched, launched or transferred to make these images.
+
+## Interaction decisions
+
+### Show one main action
+
+Only one action in a page's action area receives the primary visual treatment.
+Supporting actions have quieter styling. On a prepared hardware test, the first
+task is copying the files. After a matching transfer read-back, the repeat action
+becomes **Send to Xbox again…**; this does not turn any game test or Companion
+connection green.
+
+The main screen uses consistent cards, spacing, heading sizes and a restrained
+green accent. Dark and light modes apply a shared Qt palette as well as the
+stylesheet, so menus, forms and scroll content follow the selected appearance.
+Outcome buttons include text and a distinct icon; colour is not the only cue.
+
+### Ask for observations the user can actually provide
+
+The positive action describes **the checks I tried**, rather than implying that
+one boot proves the whole game works. The checklist makes partial coverage
+visible. Cinematic playback requirements remain expanded when an experiment
+requires that evidence. Unknown measurements remain unknown.
+
+**I haven't finished testing yet** is separate from an observed failure in the
+hardware observation dialog. Cancelling that dialog creates no outcome.
+**Finish testing later** saves the same pending candidate and the resume location;
+it does not advance the experiment, alter the test history or manufacture a report.
+
+The result counter uses saved reports. The pipeline's assumed-working original
+baseline is not counted as a user test result. File preparation and static
+analysis continue to be distinct from a confirmed boot.
+
+### Keep optional detail available without filling the page
+
+The test checklist and technical activity are collapsible. **More test options…**
+contains secondary test actions. **Session options** groups starting another game,
+sharing results and exporting the session log. **Settings → Advanced tools**
+retains the research workbench, separate overlay preparation and legacy debugger.
+
+The patch summary preserves exact before/after values. Technical addresses and
+raw diagnostic JSON are available on demand. Existing outcome, memory,
+performance and blocking notes remain in the current test's details; explicitly
+mismatched source records are excluded and older unbound records are labelled.
+
+Test Lab saving no longer opens an unsolicited sharing dialog. **Share saved
+result…** is a deliberate action tied to the report just saved, and resets when
+the source or test changes. The result dashboard gives the outcome and next
+action before its technical details. Screenshot comparison reflows vertically
+in a narrow window while preserving each source image's aspect ratio.
+
+### Fit real desktop windows
+
+The default window is 960 × 820. Compact testing used 640 × 560 with normal and
+enlarged text in both themes. Buttons wrap using the original accessible label;
+a temporary narrow layout cannot progressively shrink their preferred width.
+The stage strip reflows to two rows when needed. The revision badge yields space
+in a compact header, while Settings and About remain available.
+
+Long diagnostics use wrapping labels and values. The page scrolls vertically
+instead of forcing a wide window. The current step's main action receives focus
+after navigation. Re-rendering a checklist does not repeatedly reset the scroll
+position; a change of phase or test does reset the page to its beginning.
+
+The main front-page credits and About retain **mulzoffh / Xbox HD Patcher** and
+**Grimdoomer / XboxImageXploder**, with the other upstream project links preserved.
+
+## XBETune Companion stays part of the design
+
+Suite prepares and compares patches on the PC. Companion is the separate Xbox
+diagnostic component, with a network transport developed alongside Suite.
+
+The current desktop screen does **not** establish a live Companion session. Its
+visible Companion card says so plainly and explains the available manual testing
+route. Optional xemu testing remains available. No debug kernel, XBDM or official
+XDK is introduced as a prerequisite for the ordinary workflow.
+
+FTP transfer, an IP address, an overlay or a legacy debugger connection cannot
+stand in for a verified Companion session. This revision adds no new wire
+protocol, pairing or retail networking claim. The existing native Companion
+receiver and its limits are documented separately in
+[the native Companion integration notes](../native/README.md#native-retail-companion-receiver-and-local-experiment-archive).
+
+## Verification and its limits
+
+Focused regression coverage exercises the default window and the supporting
+dialogs, including incomplete preparation, partial hardware tests, session
+preservation, source-scoped details, single-primary-action behavior, report
+sharing, checklist layout, large text, diagnostic labels and permanent credits.
+
+The visual review sampled seven synthetic states across both themes and two text
+sizes: 28 combinations at 640 × 560. Diagnostic labels were rechecked after the
+final wrapping fix. The sampled layouts have no horizontal overflow or clipped
+action labels; enlarged text remains reachable through vertical scrolling.
+
+These checks establish presentation and state-handling behavior. They do not
+establish retail-game compatibility, measured RAM recovery, live Companion
+collection or physical Xbox operation. The exact commit's hosted Linux/Windows
+results and portable build are recorded in its GitHub Actions run and
+`BUILD-IDENTITY.json`.
+
+### Recreate the screenshots
+
+With the normal desktop requirements installed, run from the repository root:
+
+```bash
+python tools/render_workflow_previews.py --output docs/previews
+```
+
+The renderer uses offscreen Qt, isolated temporary preferences and synthetic
+session state. It refuses worker execution. No game, emulator or network input is
+needed. The script writes the three PNG files shown above.
+
+Current user testing instructions are in [TESTING.md](TESTING.md). The revision
+number is a development build identity, not a new release tag or hardware
+qualification.

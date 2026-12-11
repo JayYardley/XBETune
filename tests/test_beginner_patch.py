@@ -42,6 +42,11 @@ def test_no_automatic_patch_shows_reason(tmp_path,monkeypatch):
     dialog=BeginnerPatchDialog(w)
     assert not dialog.save.isEnabled()
     assert "No matching backbuffer" in dialog.details.toPlainText()
+    assert "eligible experimental patch" in dialog.info.text()
+    assert "validated" not in dialog.info.text().lower()
+    assert "Report no usable patch" in dialog.next_step.text()
+    assert dialog.saved is None and dialog.next_page is None
+    assert dialog.variants.isHidden()
     dialog.close();w.close()
 
 
@@ -60,6 +65,9 @@ def test_generated_patch_saves_real_byte_changes(tmp_path,monkeypatch):
     monkeypatch.setattr(W.QFileDialog,"getSaveFileName",lambda *a:(str(output),""))
     def execute(dialog):
         assert dialog.save.isEnabled()
+        assert "gameplay test is still needed" in dialog.info.text()
+        assert "record what happened" in dialog.next_step.text()
+        assert not dialog.variants.isHidden()
         dialog.save.click()
         return dialog.result()
     monkeypatch.setattr(BeginnerPatchDialog,"exec",execute)

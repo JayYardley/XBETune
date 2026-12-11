@@ -38,16 +38,16 @@ def test_compact_step_controls_and_checklist(tmp_path,monkeypatch):
         s["current"]={"directory":"test-fixture"}
         w.clear_actions();w.transfer_controls(True,False);w.result_controls()
         buttons={b.text():b for b in w.action_host.findChildren(W.QPushButton)}
-        assert {"Auto-transfer patch","Manually transfer patch","Something worked","Something didn’t work"}<=set(buttons)
-        assert buttons["Auto-transfer patch"].maximumWidth()<=420
-        for name in ("Auto-transfer patch","Manually transfer patch","Something worked","Something didn’t work"):
+        assert {"Send to Xbox…","Open files to copy…","The checks I tried worked","I found a problem","Finish testing later"}<=set(buttons)
+        assert buttons["Send to Xbox…"].maximumWidth()<=420
+        for name in ("Send to Xbox…","Open files to copy…","The checks I tried worked","I found a problem"):
             item=w.actions.itemAt(w.actions.indexOf(buttons[name]))
             assert item.alignment() & C.Qt.AlignHCenter
         checklist=w.action_host.findChildren(W.QGroupBox)[0]
         assert checklist.maximumWidth()==560
         assert w.actions.itemAt(w.actions.indexOf(checklist)).alignment() & C.Qt.AlignHCenter
         labels=[b.text() for b in w.action_host.findChildren(W.QLabel)]
-        assert "Step 1: Send files for testing" in labels and "Step 2: Report findings" in labels and "or" in labels
+        assert "1. Copy the test to your Xbox" in labels and "2. Play, then record what happened" in labels
         check=w.action_host.findChildren(W.QCheckBox)[0];check.setChecked(True)
         assert P.load(folder)["ui_checklists"]["test-fixture"]==["startup"]
         assert P.load(folder)["reports"]==[]
@@ -84,6 +84,7 @@ def test_wrapped_checklist_never_clips_at_supported_window_sizes(tmp_path):
         w.folder=tmp_path
         w.session={"current":{"directory":"test-fixture"}}
         w.clear_actions();w.transfer_controls(True,False);w.result_controls()
+        w.action_host.findChild(W.QToolButton,"checklistToggle").setChecked(True)
         w.show()
         for width,height in ((630,500),(800,600),(850,760),(1660,900),(630,500)):
             w.resize(width,height)
@@ -93,7 +94,7 @@ def test_wrapped_checklist_never_clips_at_supported_window_sizes(tmp_path):
             first=panel.findChildren(W.QCheckBox)[0]
             assert note.width()>0 and note.height()>=note.heightForWidth(note.width())
             assert first.geometry().top()>note.geometry().bottom()
-            assert panel.rect().contains(first.geometry())
+            assert first.parentWidget().rect().contains(first.geometry())
         # Also exercise larger font metrics (DPI/accessibility).
         font=note.font();font.setPointSize(font.pointSize()+4);note.setFont(font)
         for _ in range(4):app.processEvents()

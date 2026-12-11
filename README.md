@@ -11,9 +11,30 @@ XBETune Suite gratefully acknowledges two important contributions to original Xb
 
 These acknowledgements are permanent and must remain visible in the application and README in every future revision. Original authorship remains with the respective creators.
 
-## Revision 216 — FMV memory-first development preview
+## Revision 217 — clearer guided testing
 
-The next Windows debug prerelease includes optional automatic movie texture
+The default desktop window now follows **Choose game → Prepare → Test → Results**.
+One main action leads each page, with consistent dark and light themes, readable
+small-window layouts, and optional technical details. Start with **Choose game
+folder…**, confirm your Xbox or emulator, then select **Check my game**.
+
+Prepared tests separate copying files from playing the game and recording what
+you observed. **Finish testing later** keeps the exact pending test without
+creating a success or failure. Results count actual saved reports, and sharing
+is an explicit optional action. Memory and performance preparation still precede
+eligible HD experiments; this interface update does not change patch eligibility.
+
+XBETune Companion remains part of the Suite workflow. This desktop screen does
+not yet establish its live network session; manual Xbox testing and optional xemu
+testing remain available. An FTP transfer is not a Companion connection or a
+successful game test. See [the current interface and interaction rules](docs/BEGINNER-EXPERIENCE.md)
+and [the testing checklist](docs/TESTING.md).
+
+![Revision 217 home screen, rendered from the actual application](docs/previews/workflow-home-dark.png)
+
+## Revision 216 — preceding FMV memory-first development preview
+
+The preceding Windows debug prerelease introduced optional automatic movie texture
 and lifecycle diagnostics, a narrowly gated original-resolution FMV format
 experiment, matched native memory captures and compatibility-gated native
 720p composition. These are experimental paths, not verified commercial-game
@@ -22,15 +43,15 @@ compatibility or measured physical RAM recovery. See
 The separate XBETune | Companion project is not required for the ordinary
 workflow and is not bundled by this change.
 
-## Automatic game testing (Beta 11)
+## Automatic game testing
 
-**Open original game → confirm it works → test the automatically produced output → select the result.** XBETune Suite automatically selects the next experiment, saves reports and remembers the session across restarts. The old workbench is only available through Settings → Advanced research tools. Select a complete extracted game folder for a ready-to-transfer copy, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune Suite cannot generate a defensible patch, it records a no-patch report and stops rather than guessing. Optional public report drafts open in the user's browser; actual posting requires confirmation.
+**Choose game → Prepare → Test → Results.** XBETune Suite selects the next eligible experiment, saves reports and remembers the session across restarts. **Check my game** starts preparation; it does not record a successful boot. Select a complete extracted game folder, or a supported disc image with the required tools installed; selecting only an XBE does not produce a complete game. Original files are never overwritten. If XBETune Suite cannot generate a defensible patch, it explains the next step and records the outcome. The research workbench is available through **Settings → Advanced tools → Expert mode**. Optional public report drafts open in the user's browser; actual posting requires confirmation.
 
 ---
 
-# XBETune Beta 11.2
+## Portable Windows builds
 
-**Windows users:** Download the portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), extract all files and run `XBETune-Debug/XBETune-Debug.exe`. The standalone overlay patcher and INI editor have separate ZIPs and independent in-app updates. Settings → Application updates can install either optional tool. No separate Python installation is required for the portable build. Open your original XBE and choose **Patch this game**. See [Beta 11.2 hotfix notes](docs/BETA-11.2.md) · [Beta 11.1 notes](docs/BETA-11.1.md) · [Beta 11 release notes](docs/BETA-11.md) and [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22).
+**Windows users:** Download a portable ZIP from [GitHub Releases](https://github.com/JayYardley/XBETune/releases), or the matching successful [development workflow](https://github.com/JayYardley/XBETune/actions/workflows/debug-build.yml), extract all files and run `XBETune-Debug/XBETune-Debug.exe`. Check `BUILD-IDENTITY.json` for the exact development revision and commit; a development change is not necessarily in the latest release. The standalone overlay patcher and INI editor have separate ZIPs and independent in-app updates. **Settings → Update now** opens application updates. No separate Python installation is required for the portable build. See the [reporting inbox](https://github.com/JayYardley/XBETune/issues?q=is%3Aissue+%22%5BTest+report%5D%22) or historical [Beta 11.2 hotfix notes](docs/BETA-11.2.md).
 
 ---
 
@@ -52,6 +73,13 @@ Automatic preparation now inventories every XBE in complete media and records a 
 ## Whole-game xemu coverage (new experimental capability)
 
 **Home → Whole game / ISO / CCI…** or **720p Lab → Game coverage & unattended checks…** now inventories **every** `.xbe` in complete game media, not just `default.xbe`. It maps embedded references to other XBEs (with confidence labels), reports missing targets, and optionally attempts each executable in an isolated temporary XISO and time-limited xemu instance. The source game is never modified. `xdvdfs` is required for ISO extraction and repacking; CCI additionally requires a user-provided `xverter` converter. `-display none` NV2A traces are experimental, and target-sized surfaces **do not prove** native 720p scene rendering. See [Game coverage and headless tracing](docs/GAME-COVERAGE-HEADLESS.md) for commands, safety, and limitations.
+
+## Historical development notes
+
+The sections below preserve earlier releases and research workflows. Use the
+revision 217 instructions above and [current testing checklist](docs/TESTING.md)
+for the default desktop experience. Old button labels, source-import directions
+and build status statements describe their original revision.
 
 # XBETune v0.6.2 — Guided usability preview
 

@@ -64,7 +64,31 @@ def extract(directory,s):
     return out
 
 def plain(label):
-    w=W.QLabel(label);w.setTextFormat(C.Qt.PlainText);w.setWordWrap(True);return w
+    w=W.QLabel(label);w.setTextFormat(C.Qt.PlainText);w.setWordWrap(True);w.setMinimumWidth(0);return w
+
+class PatchDetailsDialog(W.QDialog):
+    """Recorded file edits with technical addresses available on demand."""
+    def __init__(self,groups,parent=None):
+        super().__init__(parent);self.setWindowTitle("Recorded patch changes");self.resize(900,540);self.setMinimumSize(360,320)
+        layout=W.QVBoxLayout(self)
+        title=plain("What changed in this test");title.setObjectName("heading");layout.addWidget(title)
+        note=plain("These are recorded file changes. Requested output sizes are not measurements of the game's rendering. Test observations are recorded separately.")
+        note.setObjectName("mutedText");layout.addWidget(note)
+        self.tree=W.QTreeWidget();self.tree.setHeaderLabels(["Executable / change","Category","Before","After","Address"])
+        self.tree.setUniformRowHeights(True);self.tree.setColumnHidden(4,True)
+        self.tree.header().setSectionResizeMode(0,W.QHeaderView.Stretch)
+        for column,width in ((1,135),(2,105),(3,105),(4,100)):self.tree.setColumnWidth(column,width)
+        for name,target,rows,h in groups:
+            top=W.QTreeWidgetItem([name]);self.tree.addTopLevelItem(top)
+            if isinstance(target,(list,tuple)) and len(target)==2:top.setToolTip(0,f"Requested output: {target[0]} × {target[1]}")
+            for kind,label,before,after,va in rows:
+                item=W.QTreeWidgetItem([label,kind,before,after,va])
+                for column,text in enumerate((label,kind,before,after,va)):item.setToolTip(column,text)
+                top.addChild(item)
+            top.setExpanded(True)
+        layout.addWidget(self.tree,1)
+        self.addresses=W.QCheckBox("Show technical addresses");self.addresses.toggled.connect(lambda on:self.tree.setColumnHidden(4,not on));layout.addWidget(self.addresses)
+        close=W.QDialogButtonBox(W.QDialogButtonBox.Close);close.rejected.connect(self.reject);layout.addWidget(close)
 
 def panel(folder,s,parent,*,compact=False):
     directory=Path(folder)/s["current"]["directory"]
@@ -91,6 +115,7 @@ def panel(folder,s,parent,*,compact=False):
     summary=f"{len(groups)} executable(s) · {total-options} recorded binary edits"
     if options:summary+=f" · {options} options without byte details"
     v.addWidget(plain(summary))
+    note=plain("Prepared file changes · test results recorded separately");note.setObjectName("mutedText");v.addWidget(note)
     if key.startswith("overlay:"):
         from .qualification_summary import from_session
         lines=from_session(folder,s)
@@ -102,14 +127,7 @@ def panel(folder,s,parent,*,compact=False):
         v.addWidget(plain("Added diagnostic workspace: 32 KiB (RX/RW)."))
     more=W.QPushButton("View recorded patch details…");v.addWidget(more)
     def details():
-        d=W.QDialog(parent);d.setWindowTitle("Recorded patch changes — unverified hardware result");d.resize(900,500)
-        layout=W.QVBoxLayout(d);tree=W.QTreeWidget();tree.setHeaderLabels(["Executable / change","Category","Before","After","VA"]);tree.setUniformRowHeights(True)
-        for name,target,rows,h in groups:
-            top=W.QTreeWidgetItem([name]);tree.addTopLevelItem(top)
-            for kind,label,before,after,va in rows:top.addChild(W.QTreeWidgetItem([label,kind,before,after,va]))
-            top.setExpanded(True)
-        tree.header().setSectionResizeMode(0,W.QHeaderView.Stretch);layout.addWidget(tree)
-        b=W.QPushButton("Close");b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
+        PatchDetailsDialog(groups,parent).exec()
     more.clicked.connect(details)
     if compact:
         more.setParent(parent);box.deleteLater();return more
