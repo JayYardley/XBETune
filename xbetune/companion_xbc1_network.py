@@ -14,6 +14,7 @@ import time
 
 from .companion_xbc1 import ObservationSession, TELEMETRY_WIRE
 from .companion_boot_identity import BoundTelemetrySession, WIRE as BOOT_WIRE
+from .companion_video_link import WIRE_BYTES as VIDEO_WIRE
 from .overlay_companion import CompanionError
 
 
@@ -173,6 +174,7 @@ def run_identity_bound_listener(config, key, session_id, prepared_targets, *,
                                 on_listening=lambda port: None,
                                 on_identity=lambda claim: None,
                                 on_sample=lambda snapshot: None,
+                                on_video=lambda snapshot: None,
                                 stopped=lambda: False,
                                 socket_factory=socket.socket):
     """Explicit research mode: HMAC XBI1 must precede all XBC1 telemetry.
@@ -210,14 +212,35 @@ def run_identity_bound_listener(config, key, session_id, prepared_targets, *,
                 send_exact(client, ack, config.frame_seconds, stopped=stopped)
                 on_identity(identity)
                 for _ in range(config.limit):
-                    raw = read_exact(client, TELEMETRY_WIRE, config.frame_seconds,
-                                     stopped=stopped)
-                    if raw is None:
+                    # XBC1 and XVD1 share one authenticated, boot-bound
+                    # connection. Inspect only the 4-byte magic before
+                    # reading the bounded exact-format remainder. XVD1
+                    # video is best-effort/one-way with no ACK; XBC1 keeps
+                    # its original ACK and serial sequence rules.
+                    magic = read_exact(client, 4, config.frame_seconds,
+                                       stopped=stopped)
+                    if magic is None:
                         break
-                    ack, snap = session.accept_telemetry(raw)
-                    # A stale title or replay is rejected before callback/ACK.
-                    on_sample(snap)
-                    send_exact(client, ack, config.frame_seconds, stopped=stopped)
+                    if magic == b"XBC1":
+                        remaining = TELEMETRY_WIRE - 4
+                        payload = read_exact(client, remaining, config.frame_seconds,
+                                             stopped=stopped)
+                        if payload is None:
+                            raise CompanionError("Truncated XBC1 telemetry frame")
+                        ack, snap = session.accept_telemetry(magic + payload)
+                        # A stale title or replay is rejected before callback/ACK.
+                        on_sample(snap)
+                        send_exact(client, ack, config.frame_seconds, stopped=stopped)
+                    elif magic == b"XVD1":
+                        remaining = VIDEO_WIRE - 4
+                        payload = read_exact(client, remaining, config.frame_seconds,
+                                             stopped=stopped)
+                        if payload is None:
+                            raise CompanionError("Truncated XVD1 video frame")
+                        snap = session.accept_video(magic + payload)
+                        on_video(snap)
+                    else:
+                        raise CompanionError("Unrecognized identity-bound frame kind")
     except OSError as exc:
         session.close("failed")
         raise CompanionError("Could not bind or operate Companion listener") from exc

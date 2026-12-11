@@ -17,6 +17,7 @@ import re
 import struct
 
 from .companion_xbc1 import ObservationSession, seal_ack
+from .companion_video_link import VideoLatch, open_video
 from .overlay_companion import CompanionError
 
 DOMAIN = b"XBETune Companion XBI1 boot identity v1"
@@ -216,10 +217,12 @@ class BoundTelemetrySession:
         self._obs = None
         self.target = None
         self._boot_epoch = None
+        self._video = VideoLatch(clock=clock)
 
     def close(self, reason="closed"):
         if self._obs is not None:
             self._obs.close(reason)
+        self._video.close()
         self.state = ("failed" if reason == "failed" else "stale" if
                       reason == "stale" else "closed")
         self._key = b""
@@ -266,6 +269,25 @@ class BoundTelemetrySession:
             self.close("failed")
             raise
 
+    def accept_video(self, packet):
+        """XVD1 one-way video frame, only after authenticated XBI1.
+
+        It has no ACK. A wrong session/epoch, altered HMAC, forbidden
+        guest-monitor claim or repeated video sequence terminates
+        this producer-bound connection and clears stale video.
+        """
+        if self.state not in ("identity_claim_accepted", "telemetry_live"):
+            self.close("failed")
+            raise CompanionError("Authenticated boot identity required before video")
+        try:
+            record = open_video(
+                self._key, packet, session=self.session, epoch=self._boot_epoch)
+            self._video.accept(record)
+            return self.snapshot()
+        except CompanionError:
+            self.close("failed")
+            raise
+
     def snapshot(self):
         if self._obs is not None:
             metrics = self._obs.snapshot()
@@ -290,6 +312,8 @@ class BoundTelemetrySession:
             "missing_records": metrics.get("missing_records", 0),
             "current_free_bytes": metrics.get("current_free_bytes") if fresh else None,
             "current_frame_us": metrics.get("current_frame_us") if fresh else None,
+            "video": self._video.snapshot() if self.state in (
+                "identity_claim_accepted", "telemetry_live") else None,
             "loaded_executable_independently_verified": False,
             "ini_consumption_verified": False,
             "console_pairing_verified": False,

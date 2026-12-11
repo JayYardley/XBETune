@@ -54,6 +54,29 @@ def test_boot_view_does_not_open_socket_pair_or_export_inactive_capture(tmp_path
         assert "unverified" in d.status.text()
         assert "Samples: 3" in d.metrics.text()
         assert not d.export_button.isEnabled()
+        video={
+            "schema":"xbetune-companion-xvd1-video-v1",
+            "internal_backbuffer":{"width":640,"height":480},
+            "console_scanout":{"width":720,"height":480,
+                               "refresh_hz":59.94,"interlaced":False},
+            "anti_aliasing_samples":0,
+            "reported_game_frame_fps":None,
+            "reported_swap_calls_per_second":60.0,
+            "aspect":{"wide_requested":True,"anamorphic_requested":True},
+        }
+        d.on_video({"video":video})
+        shown=d.video_metrics.text()
+        assert "Internal render 640×480" in shown
+        assert "Console output 720×480" in shown
+        assert "AA off" in shown
+        assert "Game-frame FPS unknown" in shown
+        assert "Swap 60/s (NOT game FPS)" in shown
+        assert "External monitor unknown" in shown
+        assert not d.export_button.isEnabled()
+        d.show_video({"video":None})
+        assert "unknown or stale" in d.video_metrics.text()
+        d.on_failed("expired")
+        assert "unavailable" in d.video_metrics.text()
     finally:
         d.close();d.deleteLater();app.processEvents()
 

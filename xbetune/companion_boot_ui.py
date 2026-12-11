@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6 import QtCore as C
+from PySide6 import QtCore as C, QtWidgets as W
 
 from .companion_xbc1_ui import CompanionResearchDialog, ResearchWorker
 from .companion_xbc1_network import run_identity_bound_listener
@@ -19,6 +19,7 @@ from .overlay_companion import CompanionError
 
 class BootBoundWorker(ResearchWorker):
     identity = C.Signal(object)
+    video = C.Signal(object)
 
     def __init__(self, config, key_path, session, targets, ledger, parent=None):
         super().__init__(config, key_path, session, targets[0].title_id, parent)
@@ -37,6 +38,7 @@ class BootBoundWorker(ResearchWorker):
                 on_listening=self.listening.emit,
                 on_identity=self.identity.emit,
                 on_sample=self.observed.emit,
+                on_video=self.video.emit,
                 stopped=self.isInterruptionRequested)
             self.completed.emit(result)
         except (CompanionError, OSError, ValueError):
@@ -79,6 +81,18 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
         self.metrics.setText(
             f"{len(targets)} executable(s) checked against this prepared test. "
             "No boot declaration or telemetry has been received.")
+        self.video_metrics = W.QLabel(
+            "Video: unknown. Waiting for a separately authenticated XVD1 "
+            "sample. Swap calls are not confirmed game frames.")
+        self.video_metrics.setWordWrap(True)
+        self.video_metrics.setMinimumWidth(0)
+        self.video_metrics.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
+        self.video_metrics.setToolTip(
+            "Game backbuffer and console scanout are different. "
+            "Guest-reported AA and frame rates require validated producer "
+            "instrumentation; external monitor settings remain unknown.")
+        self.layout().insertWidget(self.layout().indexOf(self.metrics)+1,
+                                   self.video_metrics)
         self.status.setText(
             "Research only. Normal Xbox transfer and manual gameplay tests "
             "work independently. Select a fresh ephemeral key and session ID.")
@@ -102,11 +116,14 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
             config, path, session, self.bound_targets, self.epoch_ledger, self)
         self.worker.listening.connect(self.on_listening)
         self.worker.identity.connect(self.on_identity)
+        self.worker.video.connect(self.on_video)
         self.worker.observed.connect(self.on_observed)
         self.worker.completed.connect(self.on_completed)
         self.worker.failed.connect(self.on_failed)
         self.worker.finished.connect(self.ready)
         self.start_button.setText("Stop receiving")
+        self.video_metrics.setText(
+            "Video: unknown. Waiting for boot-bound XVD1.")
         self.status.setText(
             "Listening for XBI1. Telemetry is refused until the exact "
             "prepared executable's identity declaration is authenticated.")
@@ -126,6 +143,46 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
             "Identity claim accepted. Waiting for fresh telemetry. "
             "A new XBE requires a new key, nonce and session.")
 
+    def show_video(self, report):
+        """Never conflate render dimensions, scanout, Swap calls and FPS."""
+        video = report.get("video") if isinstance(report, dict) else None
+        if not isinstance(video,dict) or video.get("schema")!="xbetune-companion-xvd1-video-v1":
+            self.video_metrics.setText(
+                "Video: unknown or stale. No current XVD1 video evidence.")
+            return
+        surface = video.get("internal_backbuffer")
+        output = video.get("console_scanout")
+        aa = video.get("anti_aliasing_samples")
+        fps = video.get("reported_game_frame_fps")
+        swap = video.get("reported_swap_calls_per_second")
+        aspect = video.get("aspect")
+        parts = [
+            ("Internal render " + str(surface["width"]) + "×" +
+             str(surface["height"])) if surface else "Internal render unknown",
+            ("Console output " + str(output["width"]) + "×" +
+             str(output["height"]) + " @ " +
+             f'{output["refresh_hz"]:g} Hz ' +
+             ("interlaced" if output["interlaced"] else "progressive"))
+             if output else "Console scanout unknown",
+            ("AA off" if aa==0 else f"AA {aa}×") if aa is not None
+             else "AA unknown",
+            (f"Producer-claimed game frames {fps:g}/s (unverified)"
+             if fps is not None else "Game-frame FPS unknown"),
+            (f"Swap {swap:g}/s (NOT game FPS)"
+             if swap is not None else "Swap rate unknown"),
+            ("Aspect: " + ("16:9" if aspect["wide_requested"] else "4:3") +
+             (" anamorphic" if aspect["anamorphic_requested"] else ""))
+             if aspect else "Aspect unknown",
+            "External monitor unknown",
+        ]
+        self.video_metrics.setText(" · ".join(parts))
+
+    @C.Slot(object)
+    def on_video(self, report):
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
+        self.show_video(report)
+
     @C.Slot(object)
     def on_observed(self, report):
         if self.sender() is not None and self.sender() is not self.worker:
@@ -135,6 +192,7 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
             self.status.setText("Research sample rejected; identity is unverified.")
             return
         self.samples = report["samples"]
+        self.show_video(report)
         mib = report["current_free_bytes"]
         free = "Unavailable" if mib is None else f"{mib / 1048576:.2f} MiB"
         self.status.setText(
@@ -151,10 +209,16 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
         if self.sender() is not None and self.sender() is not self.worker:
             return
         self.stage_selector.setEnabled(False)
+        self.video_metrics.setText("Video unavailable. Research session ended.")
         self.status.setText(
             f"Identity-bound research session finished: {report.get('samples', 0)} "
             "samples. No automatic patch or gameplay approval. If the game "
             "switched executables, a new authenticated session is required.")
+
+    @C.Slot(str)
+    def on_failed(self, reason):
+        self.video_metrics.setText("Video unavailable. Research connection failed.")
+        super().on_failed(reason)
 
     @C.Slot()
     def ready(self):

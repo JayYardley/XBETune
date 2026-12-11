@@ -59,6 +59,16 @@ These annotations are not automatic gameplay detection and cannot authorize
 an optimisation, source-to-candidate comparison or Xbox transfer.
 See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
 
+**Boot-bound video research (XVD1):** After a successful XBI1
+handshake, the same advanced Suite receiver now accepts HMAC-signed
+XVD1 guest video snapshots alongside XBC1 telemetry. Game internal
+render resolution, console scanout, verified-source AA states,
+producer-reported game frames and Swap frequency are always separate;
+external monitor state remains unknown. The new message cannot
+auto-authorize 720p or memory optimisations and normal users never
+need networking. See [authenticated video formats and expiry
+rules](docs/COMPANION-XVD1-VIDEO-LINK.md).
+
 **Boot-bound Companion research (XBI1):** A separate HMAC-protected
 per-boot identity prelude now binds a producer declaration to the exact
 prepared sibling/nested XBE path, file SHA-256 and optional INI digest.

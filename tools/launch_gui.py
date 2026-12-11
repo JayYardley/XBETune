@@ -51,6 +51,13 @@ def _self_test() -> None:
             raise RuntimeError("Identity-bound research unexpectedly opened a connection")
         if bound.export_button.isEnabled() or bound.stage_selector.isEnabled():
             raise RuntimeError("Unauthenticated XBI1 export or scene labeling was enabled")
+        from xbetune.companion_video_link import (
+            SNAPSHOT, WIRE_BYTES as VIDEO_WIRE_BYTES)
+        if SNAPSHOT.size != 112 or VIDEO_WIRE_BYTES != 176:
+            raise RuntimeError("Packaged native-compatible XVD1 decoder differs")
+        if not hasattr(bound,"video_metrics") or (
+            "unknown" not in bound.video_metrics.text().lower()):
+            raise RuntimeError("XVD1 research view claimed unseen video data")
         if research.worker is not None or discovery.worker is not None:
             raise RuntimeError("Advanced Companion research unexpectedly started networking")
         if research.export_button.isEnabled():

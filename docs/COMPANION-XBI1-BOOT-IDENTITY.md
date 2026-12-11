@@ -84,6 +84,19 @@ attestation. This distinction prevents the patcher from automatically
 promoting a failed/unknown 720p or memory optimisation based on an
 unproven source label.
 
+## Video messages after XBI1
+
+Following a valid boot claim, Suite also accepts Companion's
+HMAC-authenticated XVD1 video application messages interleaved with
+ordinary XBC1 telemetry. Video frames are 176 bytes and receive **no
+ACK**; XBC1's legacy 128-byte telemetry and 64-byte ACK remain
+unchanged. XVD1 is independently tied to the same session and boot
+epoch, refuses external-monitor assertions from a guest, and
+never reports Swap calls as completed game FPS. Rate samples expire
+after 1.5 seconds, setup metadata after 5 seconds; invalid video
+clears the whole producer-bound session. See
+[COMPANION-XVD1-VIDEO-LINK.md](COMPANION-XVD1-VIDEO-LINK.md).
+
 ## Exact test coverage and completion gates
 
 Suite Python tests cover: portable C/Python XBI1 frame vector parity,
