@@ -202,3 +202,21 @@ connected, even if a legacy debugger or FTP transfer is available.
 
 For developer setup, protocol vectors, capability boundaries and CI
 verification see [Companion XBC1 integration](COMPANION-XBC1-INTEGRATION.md).
+
+
+## Cross-platform compact-scroll repair checkpoint
+
+Historical post-217 Windows/Linux CI logs identified an unrelated but real
+layout problem: scroll content was sometimes wider than its viewport at
+400-640 pixel windows despite responsive forms. The compact-scroller fix
+allows the containing widget to shrink horizontally, keeps labels and
+forms wrapping vertically, and prevents a wide result list or inactive
+Test Lab page from setting the minimum width of every other page.
+It is applied to the main four-stage workflow, Test Lab, result entry,
+screenshot comparison, report dashboard and hardware configuration.
+
+Do not replace this with merely hiding a scrollbar while leaving oversized
+content. Existing visual/interaction tests still require every visible
+control in the main workflow to remain reachable and correctly sized, with
+screenshot pixels and saved diagnostic facts unchanged. Hosted Windows/Linux
+tests are the qualification gate for these layout changes.

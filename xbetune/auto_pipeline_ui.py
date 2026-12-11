@@ -9,6 +9,7 @@ from .report_ui import report_root,preview
 from .tool_manager_ui import configured,ToolDialog
 from . import tool_manager as TM
 from .workflow_widgets import ActionButton,WorkflowStrip
+from .compact_scroll import configure_vertical_scroller
 
 class WrappingNote(W.QLabel):
     """Reserve wrapped height without resizing from inside a resize event."""
@@ -289,11 +290,12 @@ class AutomaticWindow(W.QMainWindow):
         self.game=WrappingNote();self.game.setObjectName("mutedText");outer.addWidget(self.game)
         self.scroll=W.QScrollArea();self.scroll.setObjectName("workflowScroll");self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(W.QFrame.NoFrame);outer.addWidget(self.scroll,1)
         content=W.QWidget();content.setObjectName("workflowContent");self.scroll.setWidget(content)
+        configure_vertical_scroller(self.scroll,content)
         content_layout=W.QVBoxLayout(content);content_layout.setContentsMargins(0,0,8,0);content_layout.setSpacing(16)
         body=W.QFrame();body.setObjectName("taskCard");body.setMaximumWidth(880)
         body.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Minimum)
         content_layout.addWidget(body)
-        self.body=W.QVBoxLayout(body);self.body.setContentsMargins(24,20,24,20);self.body.setSpacing(10);self.body.setSizeConstraint(W.QLayout.SetMinimumSize)
+        self.body=W.QVBoxLayout(body);self.body.setContentsMargins(24,20,24,20);self.body.setSpacing(10);self.body.setSizeConstraint(W.QLayout.SetNoConstraint)
         self.workflow_status=WrappingNote();self.workflow_status.setObjectName("workflowStatus");self.body.addWidget(self.workflow_status)
         self.step=WrappingNote();self.step.setObjectName("workflowStep");self.body.addWidget(self.step)
         self.title=WrappingNote();self.title.setObjectName("heroTitle");self.body.addWidget(self.title)

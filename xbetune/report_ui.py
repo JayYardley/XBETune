@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 from PySide6 import QtWidgets as W,QtCore,QtGui
 from . import reports as R
+from .compact_scroll import configure_vertical_scroller
 
 OUTCOME_LABELS={
     "works":"Worked in this test", "black_screen":"Black screen", "freeze":"Game froze",
@@ -121,11 +122,14 @@ class ReportDashboard(W.QWidget):
         outer=W.QVBoxLayout(self);outer.setContentsMargins(0,0,0,0)
         scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
         content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
+        configure_vertical_scroller(scroll,content)
         v.setSpacing(12)
         v.addWidget(plain("Test results","heroTitle"))
         v.addWidget(plain("Select a saved result to see what happened and what to try next. Each result belongs to one exact test copy.","mutedText"))
         self.summary=plain("");v.addWidget(self.summary)
         self.table=W.QTreeWidget();self.table.setObjectName("savedResults")
+        self.table.setMinimumWidth(0)
+        self.table.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Expanding)
         self.table.setHeaderLabels(["Reported result","Test","Test system","RAM"])
         self.table.setRootIsDecorated(False);self.table.setMinimumHeight(120)
         self.table.header().setSectionResizeMode(0,W.QHeaderView.Stretch)
@@ -232,6 +236,7 @@ def choose_hardware(parent,initial=None,required=False):
     d.resize(560,600);d.setMinimumSize(340,320)
     outer=W.QVBoxLayout(d);scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
     content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
+        configure_vertical_scroller(scroll,content)
     note=plain("Choose where you will test. Leave any unfamiliar hardware detail as I don't know; it stays unknown in the result.","mutedText");v.addWidget(note)
     fields=FailureFields(d)
     for widget in (fields.outcome,fields.when,fields.baseline,fields.audio,fields.signal):

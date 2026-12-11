@@ -5,6 +5,7 @@ import html
 from pathlib import Path
 import subprocess
 from .localization import tr
+from .compact_scroll import configure_vertical_scroller
 from PySide6 import QtCore, QtGui, QtWidgets as W
 
 from .test_lab import experiments, community_clues, preflight, save_experiment, record_test
@@ -46,6 +47,7 @@ class TestReportDialog(W.QDialog):
         outer=W.QVBoxLayout(self);scroll=W.QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll)
         scroll.setFrameShape(W.QFrame.NoFrame)
         content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);v=W.QVBoxLayout(content)
+        configure_vertical_scroller(scroll,content)
         v.setSpacing(12)
         title = W.QLabel(tr("Record your observations"))
         title.setObjectName("heading")
@@ -137,6 +139,7 @@ class ScreenshotDialog(W.QDialog):
         self.resize(980, 670);self.setMinimumSize(340,340)
         outer=W.QVBoxLayout(self);scroll=W.QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(W.QFrame.NoFrame)
         content=W.QWidget();content.setObjectName("mainContent");scroll.setWidget(content);outer.addWidget(scroll);v=W.QVBoxLayout(content)
+        configure_vertical_scroller(scroll,content)
         intro=W.QLabel("Compare framing, proportions and menus. Captured pixels do not establish the GPU's internal render size.")
         intro.setWordWrap(True);intro.setObjectName("mutedText");v.addWidget(intro)
         self.comparison_row = W.QBoxLayout(W.QBoxLayout.LeftToRight)
@@ -197,6 +200,7 @@ class TestLabTab(W.QWidget):
         layout.setContentsMargins(24, 20, 24, 14)
         layout.setSpacing(14)
         scroll.setWidget(content)
+        configure_vertical_scroller(scroll,content)
         outer.addWidget(scroll, 1)
         header = W.QLabel(tr("Graphics Test Lab"))
         header.setObjectName("heroTitle")
@@ -211,7 +215,10 @@ class TestLabTab(W.QWidget):
         for i,label in enumerate((tr("1  Setup"),tr("2  Choose patch"),tr("3  Play test"),tr("4  Results"))):
             b=W.QPushButton(label);b.setCheckable(True);self.steps.addButton(b,i);nav.addWidget(b,i//2,i%2)
         layout.addLayout(nav)
-        self.stack=W.QStackedWidget();layout.addWidget(self.stack,1)
+        self.stack=W.QStackedWidget()
+        self.stack.setMinimumWidth(0)
+        self.stack.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Expanding)
+        layout.addWidget(self.stack,1)
         self.steps.idClicked.connect(self.stack.setCurrentIndex)
         self.stack.currentChanged.connect(lambda i:self.steps.button(i).setChecked(True))
         pages=[]
