@@ -4,6 +4,7 @@ FTP banner and XBD1 replies cannot authenticate the console or authorize
 transfers/telemetry. Keep their reachability results and route identities
 separate until an actual paired device-identity protocol exists.
 """
+from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from . import xbox_discovery as ftp
