@@ -14,6 +14,7 @@ import time
 
 from .overlay_companion import decode as decode_sample,CompanionError,CLOCK,MEMORY,KERNEL
 from . import companion_video_snapshot as video
+from . import companion_thumbnail_wire as thumbnail
 
 BOOT=struct.Struct("<4sHHIQII16s32s32s32sI16s")
 HEADER=struct.Struct("<4sHHIQIII")
@@ -88,7 +89,7 @@ class ReplayLedger:
 
 class Session:
     """Single approved XBE boot; no old video survives replacement or failure."""
-    def __init__(self,session,key,members,ledger,*,clock=time.monotonic,timeout=3.0):
+    def __init__(self,session,key,members,ledger,*,clock=time.monotonic,timeout=3.0,loopback_thumbnail_research=False):
         require(type(session) is int and 0<session<1<<64 and
                 type(key) is bytes and len(key)==32 and any(key),"Invalid session credentials")
         members=tuple(members)
@@ -117,10 +118,42 @@ class Session:
         self._video=None
         self._video_sequence=0
         self._video_time=None
+        require(type(loopback_thumbnail_research) is bool,"Invalid thumbnail policy")
+        self._thumbnail_enabled=loopback_thumbnail_research
+        self._thumbnail=None
+        self._thumbnail_used=False
+        self._thumbnail_result=None
+        self._thumbnail_time=None
+
+    def authorize_thumbnail(self,request):
+        """Explicit local, one-use, research-only permission. No remote command."""
+        self._expire()
+        require(self.state=="connected" and self._thumbnail_enabled and not self._thumbnail_used,
+                "Thumbnail approval unavailable")
+        self._thumbnail=thumbnail.Thumbnail(self.session,self.epoch,request,self.clock())
+        self._thumbnail_used=True
+
+    def cancel_thumbnail(self):
+        if self._thumbnail is not None:self._thumbnail.clear()
+        self._thumbnail=None
+        self._thumbnail_result=None
+        self._thumbnail_time=None
+
+    def _accept_thumbnail(self,packet):
+        require(self.state=="connected" and self._thumbnail is not None,
+                "Unsolicited thumbnail")
+        result=self._thumbnail.accept(self._key,packet,self.clock())
+        if result is not None:
+            self._thumbnail=None
+            self._thumbnail_result=result
+            self._thumbnail_time=self.clock()
+        # Image chunks never extend heartbeat liveness or change video rates.
+        return None
 
     def _terminate(self,state):
         self.state=state
         self._key=b""
+        self.cancel_thumbnail()
         self.member=self.epoch=self.sample=self._video=None
         self._video_time=None
 
@@ -132,6 +165,11 @@ class Session:
             elapsed=self.clock()-self._last
             if not math.isfinite(elapsed) or not 0<=elapsed<self.timeout:
                 self._terminate("stale")
+        if self._thumbnail is not None and self._thumbnail.expired(self.clock()):
+            self.cancel_thumbnail()
+        if self._thumbnail_result is not None:
+            age=self.clock()-self._thumbnail_time
+            if not math.isfinite(age) or not 0<=age<5.0:self.cancel_thumbnail()
 
     def _tag(self,domain,packet):
         body=packet[:-32]
@@ -210,6 +248,7 @@ class Session:
             if self.state=="awaiting_boot":return self._boot(packet)
             if packet[:4]==b"XBC1":return self._telemetry(packet)
             if packet[:4]==b"XVD1":return self._accept_video(packet)
+            if packet[:4]==b"XTC1":return self._accept_thumbnail(packet)
             raise CompanionError("Unexpected application packet")
         except (ValueError,struct.error) as exc:
             self._terminate("failed")
@@ -231,6 +270,7 @@ class Session:
                 "producer_claim_matches":self.member is not None,
                 "title_epoch":self.epoch,"member":self.member,
                 "sample":self.sample if live else None,"video":v,
+                "thumbnail_metadata":dict(self._thumbnail_result) if live and self._thumbnail_result else None,
                 "loaded_xbe_attested":False,"gameplay_patch_verified":False,
                 "transfer_authorized":False}
 
@@ -272,8 +312,19 @@ def read_one(sock,session):
                 require(head==b"XBI1","Boot prelude required")
                 length=BOOT_BYTES
             else:
-                require(head in (b"XBC1",b"XVD1"),"Unexpected application packet")
-                length=TELEM_BYTES if head==b"XBC1" else VIDEO_BYTES
+                if head==b"XTC1":
+                    require(session._thumbnail_enabled and session._thumbnail is not None,
+                            "Unsolicited thumbnail")
+                    # Actual transport is IPv4 loopback ONLY. Direct
+                    # accept() is the offline codec for independent tests.
+                    local,peer=sock.getsockname(),sock.getpeername()
+                    require(isinstance(local,tuple) and isinstance(peer,tuple) and len(local)==len(peer)==2 and
+                            local[0]==peer[0]=="127.0.0.1",
+                            "Thumbnail research requires loopback")
+                    length=thumbnail.WIRE
+                else:
+                    require(head in (b"XBC1",b"XVD1"),"Unexpected application packet")
+                    length=TELEM_BYTES if head==b"XBC1" else VIDEO_BYTES
             ack=session.accept(head+exact(length-4))
             if ack is not None:
                 left=deadline-time.monotonic()

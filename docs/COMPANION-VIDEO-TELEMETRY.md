@@ -52,3 +52,17 @@ or retail attachment result. Suite clears a prior session on failed
 handover and reports no live observation after a socket I/O failure,
 including failure to restore its original timeout. Replay reservations
 are retained for the ledger lifetime even if authentication never completes.
+
+## Optional thumbnail research transport
+
+Suite's actual native-wire codec now independently accepts XTC1 in explicitly
+approved loopback-only research sessions, only after matching XBI1 and a
+valid heartbeat. One pre-authorized request per boot, 40 fixed 960-byte
+RGB565 chunks, 2.5s whole-capture deadline, exact epoch/session/request/time,
+HMAC domain independent of telemetry. Default disabled. Partial/failed,
+revoked or stale captures are cleared; image traffic cannot sustain liveness.
+The current output is digest/geometry metadata only, not a GUI screenshot,
+remote command, image export, or permission to send private game pixels.
+No confidential production transport yet. Python buffer clearing is best
+effort, not guaranteed process/kernel/allocator memory erasure.
+Companion contract: docs/thumbnail-link-v1.md, commit 43f8f9e plus fixes.
