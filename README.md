@@ -59,6 +59,16 @@ These annotations are not automatic gameplay detection and cannot authorize
 an optimisation, source-to-candidate comparison or Xbox transfer.
 See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
 
+**Boot-bound Companion research (XBI1):** A separate HMAC-protected
+per-boot identity prelude now binds a producer declaration to the exact
+prepared sibling/nested XBE path, file SHA-256 and optional INI digest.
+Suite has an advanced, explicitly started research receiver that
+refuses legacy telemetry without a fresh identity handshake. This is
+not secure Xbox pairing, retail attachment, independent loaded-code
+attestation or permission to automate patch choices. Ordinary
+manual/FTP/overlay testing never requires Companion. See
+[boot identity scope and test instructions](docs/COMPANION-XBI1-BOOT-IDENTITY.md).
+
 **Multi-XBE running-file checks:** Optional read-only debug-capable Xbox
 verification now distinguishes a matching launcher from the matching
 patched sibling or nested gameplay XBE, using exact paths and bounded

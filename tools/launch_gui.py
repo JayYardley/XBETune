@@ -41,6 +41,16 @@ def _self_test() -> None:
         from xbetune.companion_xbc1_capture import ResearchCapture, summarize
         research = CompanionResearchDialog(automatic)
         discovery = CompanionDiscoveryDialog(research)
+        from xbetune.companion_boot_identity import PreparedTarget
+        from xbetune.companion_boot_ui import CompanionBoundResearchDialog
+        bound = CompanionBoundResearchDialog((
+            PreparedTarget("default.xbe",0x12345678,"11"*32),
+            PreparedTarget("nested/game.xbe",0x12345678,"22"*32,"33"*32),
+        ),automatic)
+        if bound.worker is not None or bound.capture is not None:
+            raise RuntimeError("Identity-bound research unexpectedly opened a connection")
+        if bound.export_button.isEnabled() or bound.stage_selector.isEnabled():
+            raise RuntimeError("Unauthenticated XBI1 export or scene labeling was enabled")
         if research.worker is not None or discovery.worker is not None:
             raise RuntimeError("Advanced Companion research unexpectedly started networking")
         if research.export_button.isEnabled():
@@ -50,6 +60,7 @@ def _self_test() -> None:
             raise RuntimeError("Unverified Companion capture was promoted")
         discovery.show();app.processEvents();discovery.close();discovery.deleteLater()
         research.show();app.processEvents();research.close();research.deleteLater()
+        bound.show();app.processEvents();bound.close();bound.deleteLater()
         automatic.close();automatic.deleteLater();app.processEvents()
         window = MainWindow(os.path.join(tmp, "xbetune-kb.json"))
         app.processEvents()

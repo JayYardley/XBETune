@@ -1,0 +1,93 @@
+"""XBI1 Qt research view: no automatic pairing and exact test-scoped dispatch."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+
+import pytest
+pytest.importorskip("PySide6")
+
+from PySide6 import QtWidgets as W
+from xbetune.companion_boot_identity import PreparedTarget
+from xbetune import companion_boot_ui as UI
+
+TARGETS=(
+    PreparedTarget("default.xbe",0x4D530001,"11"*32,role="unchanged"),
+    PreparedTarget("levels/engine.xbe",0x4D530001,"22"*32,"33"*32,role="patched"),
+)
+
+
+def test_boot_view_does_not_open_socket_pair_or_export_inactive_capture(tmp_path):
+    app=W.QApplication.instance() or W.QApplication([])
+    d=UI.CompanionBoundResearchDialog(TARGETS)
+    try:
+        assert d.worker is None
+        assert d.capture is None
+        assert d.mode.currentIndex()==0
+        assert d.title_id.isReadOnly()
+        assert not d.research_toggle.isEnabled()
+        assert not d.export_button.isEnabled()
+        assert not d.stage_selector.isEnabled()
+        assert "not independent" in d.security.text() or "not" in d.security.text()
+        d.toggle()
+        assert d.worker is None
+        assert "key" in d.status.text().lower()
+        keyfile=tmp_path/"unique-session.key"
+        keyfile.write_bytes(bytes(range(1,33)))
+        d.key_path.setText(str(keyfile))
+        d.session_id.setText("1122334455667788")
+        cfg,path,sid,title=d.configuration()
+        assert cfg.bind_ip=="127.0.0.1"
+        assert cfg.allow_private_lan is False
+        assert path==str(keyfile)
+        assert sid==0x1122334455667788
+        assert title==TARGETS[0].title_id
+        d.on_identity({"schema":"xbetune-companion-xbi1-research-v1",
+                       "member_path":"levels/engine.xbe"})
+        assert "Loaded code" in d.status.text()
+        d.on_observed({
+            "schema":"xbetune-companion-xbi1-research-v1",
+            "identity_claim_matched_prepared_file":True,
+            "member_path":"levels/engine.xbe","samples":3,
+            "current_free_bytes":900*4096,
+            "missing_records":0,"current_frame_us":17000,
+        })
+        assert "levels/engine.xbe" in d.status.text()
+        assert "unverified" in d.status.text()
+        assert "Samples: 3" in d.metrics.text()
+        assert not d.export_button.isEnabled()
+    finally:
+        d.close();d.deleteLater();app.processEvents()
+
+
+def test_workflow_prepares_scope_on_worker_and_discards_wrong_test(
+        tmp_path, monkeypatch):
+    from xbetune.auto_pipeline_ui import AutomaticWindow
+    app=W.QApplication.instance() or W.QApplication([])
+    w=AutomaticWindow(resume=False,root=tmp_path/"sessions",
+                      report_dir=tmp_path/"reports")
+    try:
+        w.folder=tmp_path
+        w.session={"id":"a"*32,"phase":"test",
+                   "current":{"key":"multi:"+"b"*64,"sha256":"b"*64}}
+        launched=[]
+        monkeypatch.setattr(w,"start_worker",
+            lambda action,args,callback:launched.append((action,args,callback)))
+        w.open_companion_boot_research()
+        assert len(launched)==1
+        assert launched[0][0]=="prepare_bound_scope"
+        assert launched[0][1][0]==tmp_path
+        assert launched[0][1][1]["id"]==w.session["id"]
+        windows=[]
+        monkeypatch.setattr(UI.CompanionBoundResearchDialog,"exec",
+                            lambda dialog: windows.append(dialog.bound_targets))
+        launched[0][2](TARGETS)
+        assert windows==[TARGETS]
+        w.session["id"]="z"*32
+        launched[0][2](TARGETS)
+        assert len(windows)==1
+        assert "changed" in w.status.text()
+        w.session["phase"]="prepare"
+        w.open_companion_boot_research()
+        assert len(launched)==1
+    finally:
+        w.session=None
+        w.close();w.deleteLater();app.processEvents()

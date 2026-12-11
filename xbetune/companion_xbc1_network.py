@@ -13,6 +13,7 @@ import socket
 import time
 
 from .companion_xbc1 import ObservationSession, TELEMETRY_WIRE
+from .companion_boot_identity import BoundTelemetrySession, WIRE as BOOT_WIRE
 from .overlay_companion import CompanionError
 
 
@@ -82,7 +83,7 @@ def _wait(sock, read, deadline, stopped):
 
 
 def read_exact(sock, length, seconds, *, stopped=lambda: False):
-    if type(length) is not int or not 0 < length <= TELEMETRY_WIRE:
+    if type(length) is not int or not 0 < length <= BOOT_WIRE:
         raise CompanionError("Invalid bounded receive length")
     deadline = time.monotonic() + seconds
     data = bytearray()
@@ -162,5 +163,69 @@ def run_listener(config, key, session_id, title_id, *,
     finally:
         observation.close()
     result = observation.snapshot()
+    result["end_state"] = "closed"
+    return result
+
+
+
+def run_identity_bound_listener(config, key, session_id, prepared_targets, *,
+                                ledger=None,
+                                on_listening=lambda port: None,
+                                on_identity=lambda claim: None,
+                                on_sample=lambda snapshot: None,
+                                stopped=lambda: False,
+                                socket_factory=socket.socket):
+    """Explicit research mode: HMAC XBI1 must precede all XBC1 telemetry.
+
+    No listener opens without an approved interface, peer and preprovisioned
+    key/session. No fallback to unbound legacy telemetry on a failed prelude.
+    A new XBE requires a fresh caller-provisioned session/key and new socket.
+    """
+    if not isinstance(config, Listener):
+        raise CompanionError("Expected explicit receiver configuration")
+    session = BoundTelemetrySession(key, session_id, prepared_targets, ledger=ledger)
+    try:
+        if stopped():
+            raise CompanionError("Companion receiver cancelled")
+        with socket_factory(socket.AF_INET, socket.SOCK_STREAM) as server:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind((config.bind_ip, config.port))
+            server.listen(1)
+            server.setblocking(False)
+            on_listening(server.getsockname()[1])
+            _wait(server, True, time.monotonic() + config.accept_seconds, stopped)
+            try:
+                client, remote = server.accept()
+            except OSError as exc:
+                raise CompanionError("Could not accept Companion peer") from exc
+            with client:
+                if remote[0] != config.peer_ip:
+                    raise CompanionError("Unapproved network peer")
+                client.setblocking(False)
+                prelude = read_exact(client, BOOT_WIRE, config.frame_seconds,
+                                     stopped=stopped)
+                if prelude is None:
+                    raise CompanionError("Companion boot identity prelude missing")
+                ack, identity = session.accept_identity(prelude)
+                send_exact(client, ack, config.frame_seconds, stopped=stopped)
+                on_identity(identity)
+                for _ in range(config.limit):
+                    raw = read_exact(client, TELEMETRY_WIRE, config.frame_seconds,
+                                     stopped=stopped)
+                    if raw is None:
+                        break
+                    ack, snap = session.accept_telemetry(raw)
+                    # A stale title or replay is rejected before callback/ACK.
+                    on_sample(snap)
+                    send_exact(client, ack, config.frame_seconds, stopped=stopped)
+    except OSError as exc:
+        session.close("failed")
+        raise CompanionError("Could not bind or operate Companion listener") from exc
+    except CompanionError:
+        session.close("failed")
+        raise
+    finally:
+        session.close()
+    result = session.snapshot()
     result["end_state"] = "closed"
     return result

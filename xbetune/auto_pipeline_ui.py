@@ -131,6 +131,10 @@ class PipelineWorker(C.QThread):
             if self.action=="verify_launch":
                 from .launch_identity import check
                 self.done.emit(check(*args,progress=self.progress.emit,stopped=self.isInterruptionRequested));return
+            if self.action=="prepare_bound_scope":
+                from .companion_boot_scope import current_prepared_targets
+                if self.isInterruptionRequested():raise ValueError("Identity research cancelled")
+                self.done.emit(current_prepared_targets(*args));return
             if self.action=="inspect_multi_xbe":
                 from .running_xbe import inspect
                 self.done.emit(inspect(*args,progress=self.progress.emit,
@@ -1226,6 +1230,30 @@ class AutomaticWindow(W.QMainWindow):
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(location)))
         except Exception as exc:self.error(str(exc))
 
+    def open_companion_boot_research(self):
+        """Advanced authored-client experiment; never part of ordinary pairing."""
+        if self.busy() or not self.session or not self.folder:
+            return
+        s=self.session
+        c=s.get("current") or {}
+        if s.get("phase")!="test" or not c:
+            return
+        identity=(s.get("id"),c.get("sha256"))
+        self.start_worker(
+            "prepare_bound_scope",(self.folder,copy.deepcopy(s)),
+            lambda targets:self.bound_scope_ready(identity,targets))
+
+    def bound_scope_ready(self,identity,targets):
+        if (not self.session or self.session.get("phase")!="test"
+            or (self.session.get("id"),
+                (self.session.get("current") or {}).get("sha256"))!=identity):
+            self.status.setText(tr(
+                "The selected test changed. Research scope was discarded."))
+            return
+        from .companion_boot_ui import CompanionBoundResearchDialog
+        dialog=CompanionBoundResearchDialog(targets,self)
+        dialog.exec()
+
     def inspect_running_xbe(self):
         """Observe a multi-XBE transition point only on an approved debug setup."""
         if self.busy() or not self.session or not self.folder:
@@ -1303,6 +1331,8 @@ class AutomaticWindow(W.QMainWindow):
             menu.addAction(tr("Check active game XBE (optional, read-only)…"),
                            self.inspect_running_xbe)
         if s.get("overlay_parent"):menu.addAction(tr("Return to no-overlay test"),self.restore_no_overlay)
+        menu.addAction(tr("Research: identify a prepared XBE with Companion…"),
+                       self.open_companion_boot_research)
         menu.addAction(tr("Advanced diagnostic experiments…"),lambda:self.show_overlay_dialog(multi))
         button.setMenu(menu);button.setMinimumWidth(260);button.setMaximumWidth(420);self.actions.addWidget(button,0,C.Qt.AlignHCenter)
 
