@@ -59,7 +59,7 @@ class Member:
 class ReplayLedger:
     """Finite per-paired-console, single-owner, process-lifetime ledger.
 
-    No eviction that would permit an old session/nonce. At exhaustion require
+    No eviction that would permit an old session/key/nonce. At exhaustion require
     a new independently established trust epoch; this is not durable storage.
     """
     def __init__(self,capacity=4096):
@@ -67,10 +67,19 @@ class ReplayLedger:
         self.capacity=capacity
         self._sessions=set()
         self._nonces=set()
-    def reserve(self,session):
+        self._key_fingerprints=set()
+    def reserve(self,session,key):
+        # Retain only a fingerprint of the independently provisioned random
+        # key, not the key itself. No claim of entropy quality or persistence.
+        require(type(session) is int and 0<session<1<<64 and
+                type(key) is bytes and len(key)==32 and any(key),"Invalid session credentials")
+        fingerprint=hashlib.sha256(b"XBETune Companion replay ledger key v1\0"+key).digest()
         require(session not in self._sessions and len(self._sessions)<self.capacity,
                 "Reused session or replay ledger full")
+        require(fingerprint not in self._key_fingerprints and len(self._key_fingerprints)<self.capacity,
+                "Reused session key or replay ledger full")
         self._sessions.add(session)
+        self._key_fingerprints.add(fingerprint)
     def claim_nonce(self,nonce):
         require(nonce not in self._nonces and len(self._nonces)<self.capacity,
                 "Reused boot nonce or replay ledger full")
@@ -88,7 +97,7 @@ class Session:
         require(isinstance(ledger,ReplayLedger) and
                 isinstance(timeout,(int,float)) and math.isfinite(timeout) and 1<=timeout<=60,
                 "Invalid session lifetime")
-        ledger.reserve(session)
+        ledger.reserve(session,key)
         self.session=session
         self._key=key
         self._members=frozenset(members)
@@ -244,7 +253,6 @@ def read_one(sock,session):
     """Bounded already-open socket I/O; no arbitrary wire lengths or listener."""
     session._expire()
     require(session.state in ("awaiting_boot","awaiting_telemetry","connected"),"Session is not active")
-    previous=sock.gettimeout()
     deadline=time.monotonic()+min(session.timeout,session.timeout-(session.clock()-session._last))
     def exact(size):
         result=bytearray()
@@ -257,24 +265,25 @@ def read_one(sock,session):
             result.extend(chunk)
         return bytes(result)
     try:
-        head=exact(4)
-        if session.state=="awaiting_boot":
-            require(head==b"XBI1","Boot prelude required")
-            length=BOOT_BYTES
-        else:
-            require(head in (b"XBC1",b"XVD1"),"Unexpected application packet")
-            length=TELEM_BYTES if head==b"XBC1" else VIDEO_BYTES
-        ack=session.accept(head+exact(length-4))
-        if ack is not None:
-            left=deadline-time.monotonic()
-            require(left>0,"Companion ACK deadline expired")
-            sock.settimeout(left)
-            sock.sendall(ack)
+        previous=sock.gettimeout()
+        try:
+            head=exact(4)
+            if session.state=="awaiting_boot":
+                require(head==b"XBI1","Boot prelude required")
+                length=BOOT_BYTES
+            else:
+                require(head in (b"XBC1",b"XVD1"),"Unexpected application packet")
+                length=TELEM_BYTES if head==b"XBC1" else VIDEO_BYTES
+            ack=session.accept(head+exact(length-4))
+            if ack is not None:
+                left=deadline-time.monotonic()
+                require(left>0,"Companion ACK deadline expired")
+                sock.settimeout(left)
+                sock.sendall(ack)
+        finally:
+            sock.settimeout(previous)
         return session.snapshot()
     except (OSError,ValueError) as exc:
         session.close()
         if isinstance(exc,CompanionError):raise
         raise CompanionError("Companion transport failed") from exc
-    finally:
-        try:sock.settimeout(previous)
-        except OSError:session.close()

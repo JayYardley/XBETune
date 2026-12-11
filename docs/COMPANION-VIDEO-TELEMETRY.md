@@ -33,8 +33,8 @@ on request only, after separate GPU ownership/CPU/memory qualification.
 wire, without changing the older proposed XBS1 challenge protocol. An already
 approved fresh session must authenticate XBI1 and match its exact title, XBE,
 relative-path and optional INI digests against a caller-supplied prepared-member
-allowlist. The process-lifetime replay ledger refuses reused session IDs and
-boot nonces; the new session clears old telemetry and video. The host receives
+allowlist. The process-lifetime replay ledger refuses reused session IDs,
+key fingerprints and boot nonces; the new session clears old telemetry and video. The host receives
 bounded XBC1 telemetry/ACK and XVD1 video with independent HMAC domains. Guest
 monitor claims and old epochs are rejected; video cannot prolong heartbeat
 liveness. Rates expire after 1.5 seconds and setup after 5 seconds (or earlier
@@ -42,3 +42,13 @@ when heartbeat is stale). The socket adapter is deliberately opt-in and only
 operates on an existing approved connection. No automatic pairing, network
 listener, GUI activation, deployment permission or loaded-instruction proof.
 Native contract: Companion commit 05cd626 and docs/video-link-v1.md.
+
+The previous native three-XBE experiment passed in Companion run 48767429295:
+three fresh authenticated connections from distinct authored root, sibling
+and nested executables sharing the same title ID, two heartbeats per boot
+and different verified authored render sizes (160x120, 320x240, 320x180).
+This is not a physical-console, secure guest RNG, production pairing,
+or retail attachment result. Suite clears a prior session on failed
+handover and reports no live observation after a socket I/O failure,
+including failure to restore its original timeout. Replay reservations
+are retained for the ledger lifetime even if authentication never completes.
