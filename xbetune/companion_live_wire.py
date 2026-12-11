@@ -109,6 +109,8 @@ class Session:
         self.state="awaiting_boot"
         self.member=None
         self.epoch=None
+        self._boot_nonce=None
+        self._restart_used=False
         self.sample=None
         self._sample_sequence=None
         self._sample_clock=None
@@ -153,6 +155,7 @@ class Session:
     def _terminate(self,state):
         self.state=state
         self._key=b""
+        self._boot_nonce=None
         self.cancel_thumbnail()
         self.member=self.epoch=self.sample=self._video=None
         self._video_time=None
@@ -193,6 +196,7 @@ class Session:
         self._ledger.claim_nonce(nonce)
         self.member=member
         self.epoch=epoch
+        self._boot_nonce=nonce
         self.state="awaiting_telemetry"
         self._last=self.clock()
         return self._ack(0)
