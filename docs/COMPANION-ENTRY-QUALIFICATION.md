@@ -108,6 +108,35 @@ Output layout:
   prepared INI SHA-256 or 32 zeros. This has no key, session ID or nonce,
   is not an XBI1 message, and **must not** be treated as pairing.
 
+## Connecting the exact candidate to Companion research
+
+An entry-qualified XBE has a new complete file SHA-256, which means
+Suite **must not** listen for the original prepared XBE's digest.
+After successfully preparing the entry-only research folder, using
+**Research: identify a prepared XBE with Companion…** in the same
+test automatically selects the *entry candidate* identity scope:
+the generated candidate's complete SHA-256, its original exact
+relative XBE path, original certificate title ID and prepared INI
+digest. Only generated, independently reversible entry candidates
+are allowlisted; blocked members are **not** accepted simply because
+they share a title ID.
+
+Before opening the research dialog Suite independently verifies
+the complete qualification package again, checks its selected test
+ID, plan, SHA-256, candidate hashes, exact rollback journals, copied
+game assets and optional XISO digest. A stale or modified package
+is rejected without opening a listener. Changing games or revisions
+reverts to the ordinary prepared test scope rather than borrowing
+the old candidate's identity.
+
+The research dialog explicitly states that these are *entry-only*
+XBEs with **no Companion sender**. A matching authenticated XBI1
+declaration would remain a *producer claim*, not proof of execution,
+INI use or gameplay; a plain entry marker cannot send any live
+telemetry or video. The required secure guest-side sender, fresh
+session key and nonce after every XBE title transition are separate
+future qualifications.
+
 The native expectation files close the host/guest identity-format gap
 without shipping hardcoded credentials inside retail game executables.
 An authored sender with independently provisioned secure credentials

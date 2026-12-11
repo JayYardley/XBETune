@@ -97,6 +97,22 @@ after 1.5 seconds, setup metadata after 5 seconds; invalid video
 clears the whole producer-bound session. See
 [COMPANION-XVD1-VIDEO-LINK.md](COMPANION-XVD1-VIDEO-LINK.md).
 
+## Research scope for generated entry-only XBE candidates
+
+When the current prepared game has been explicitly passed through
+the separate entry-only attachment qualification, the Suite research
+listener must use **candidate XBE SHA-256**, not the original
+prepared executable's SHA-256. It independently rechecks the exact
+saved game session and candidate rollback journal before establishing
+the XBI1 research allowlist. Only generated entry candidates are
+allowed; an unsupported sibling with the same title ID is excluded.
+
+This **does not** install a sender or confer executable attestations.
+A valid XBI1 on this channel is still only a producer claim. An entry
+marker that immediately jumps back to the game entry cannot itself
+open a network connection or send XVD1/XBC1 telemetry. Normal users
+without Companion can still use FTP/INI/manual overlay testing.
+
 ## Exact test coverage and completion gates
 
 Suite Python tests cover: portable C/Python XBI1 frame vector parity,

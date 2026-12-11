@@ -58,10 +58,14 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
             raise CompanionError("Choose a verified prepared XBETune test")
         super().__init__(parent)
         self.bound_targets = tuple(targets)
+        self.entry_candidate_mode = all(t.role=="entry_only" for t in targets)
         # Retain replay history throughout this dialog's approved restarts.
         # Deliberately not a durable pairing/anti-replay database.
         self.epoch_ledger = EpochLedger()
-        self.setWindowTitle("Companion — test the prepared XBE identity (research)")
+        self.setWindowTitle(
+            "Companion — entry-candidate boot identity (research)"
+            if self.entry_candidate_mode else
+            "Companion — test the prepared XBE identity (research)")
         self.title_id.setText(f"{targets[0].title_id:08X}")
         self.title_id.setReadOnly(True)
         self.title_id.setToolTip(
@@ -77,10 +81,17 @@ class CompanionBoundResearchDialog(CompanionResearchDialog):
             "exact prepared executable and optional INI before accepting XBC1 "
             "telemetry. HMAC is NOT encryption or physical-Xbox pairing. "
             "A matching declaration is a producer claim—not independent "
-            "proof that code runs in RAM or the game read its INI.")
+            "proof that code runs in RAM or the game read its INI."
+            +(" These entry-only candidates do not contain a Companion "
+              "sender; native telemetry must come from a separately "
+              "qualified and independently started executable."
+              if self.entry_candidate_mode else ""))
         self.metrics.setText(
-            f"{len(targets)} executable(s) checked against this prepared test. "
-            "No boot declaration or telemetry has been received.")
+            f"{len(targets)} "
+            +("entry-qualified XBE(s) have exact candidate SHA-256 scope."
+              if self.entry_candidate_mode else
+              "executable(s) checked against this prepared test.")
+            +" No boot declaration or telemetry has been received.")
         self.video_metrics = W.QLabel(
             "Video: unknown. Waiting for a separately authenticated XVD1 "
             "sample. Swap calls are not confirmed game frames.")

@@ -53,6 +53,13 @@ def _self_test() -> None:
             raise RuntimeError("Unauthenticated XBI1 export or scene labeling was enabled")
         from xbetune.companion_entry_qualification import (
             MINIMAL_WORKSPACE, COMPONENTS, SCHEMA as ENTRY_SCHEMA)
+        from xbetune.companion_entry_scope import qualified_entry_targets
+        from xbetune.companion_boot_identity import PreparedTarget as ENTRY_TARGET
+        if not callable(qualified_entry_targets):
+            raise RuntimeError("Exact candidate XBI1 scope is missing")
+        if ENTRY_TARGET("default.xbe",0x12345678,"11"*32,
+                        role="entry_only").role!="entry_only":
+            raise RuntimeError("Entry candidate role was not preserved")
         from xbetune import xploder_adapter as ENTRY_ALLOCATOR
         from xbetune.companion_entry_media import (
             RESERVE_BYTES as ENTRY_MEDIA_RESERVE, CHUNK as ENTRY_MEDIA_CHUNK)

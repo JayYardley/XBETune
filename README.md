@@ -75,7 +75,12 @@ or unverified disc is deleted. No emulator/gameplay validation is
 inferred from the disc. Incremental output never pretends to be
 a complete game or creates an XBE-only disc. The same package emits native 100-byte per-XBE boot
 identity expectations for later **separately qualified** XBI1 sender
-tests. Static preparation does not prove boot, INI use, measured RAM
+tests. If entry-only copies were prepared, the Companion research
+listener now checks the *entry candidate* SHA-256 and complete relative
+path—not the previous unmodified XBE hash. It excludes blocked
+executables and still cannot receive live telemetry from a dormant
+entry marker without a separately qualified guest sender.
+Static preparation does not prove boot, INI use, measured RAM
 cost, retail attachment or 720p. See
 [entry qualification and rollback](docs/COMPANION-ENTRY-QUALIFICATION.md).
 

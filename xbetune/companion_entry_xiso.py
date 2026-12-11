@@ -110,6 +110,8 @@ def pack_verified(directory,packer,*,progress=lambda text:None,
                  label="Building complete research XISO from all game assets")
             if iso.is_symlink() or not iso.is_file() or not 2048<=iso.stat().st_size<=MAX_ISO_BYTES:
                 raise ValueError("Complete research XISO was not created correctly")
+            packed_size=iso.stat().st_size
+            packed_digest=_digest(iso)
             _run([str(tool),"unpack",str(iso),str(extracted)],
                  stopped=stopped,runner=runner,progress=progress,
                  label="Reading the entire XISO back to verify game assets")
@@ -120,12 +122,17 @@ def pack_verified(directory,packer,*,progress=lambda text:None,
                 if stopped():raise CompanionError("Entry research XISO cancelled")
                 if _hash(p)!=initial[name] or _hash(copied[name])!=initial[name]:
                     raise ValueError("Packed XISO asset or source file differs")
+            # The archive read back must be byte-identical to the archive
+            # first produced, not merely to a later concurrent overwrite.
+            if (iso.is_symlink() or iso.stat().st_size!=packed_size
+                or _digest(iso)!=packed_digest):
+                raise ValueError("Research XISO changed during independent readback")
         # Reading back the ISO proves its bytes/files, NOT xemu boot.
         return {
             "status":"complete_iso_full_readback_verified",
             "relative_file":"entry-research.iso",
-            "sha256":_digest(iso),
-            "size_bytes":iso.stat().st_size,
+            "sha256":packed_digest,
+            "size_bytes":packed_size,
             "file_count":len(originals),
             "readback_assets_verified":True,
             "boot_verified":False,

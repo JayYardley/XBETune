@@ -231,7 +231,7 @@ def _source_location(primary, multi, relative):
 def _fingerprint(session, targets, allocator_available, packer_digest):
     current=session["current"]
     record={
-        "qualification_revision":4,
+        "qualification_revision":5,
         "allocator_available":bool(allocator_available),
         "xiso_packer_sha256":packer_digest,
         "session":session.get("id"),
@@ -256,8 +256,12 @@ def _check_existing(location, fingerprint, targets, source_folder, session):
              and manifest_path.stat().st_size<=1024*1024,
              "Existing qualification report is missing or oversized")
     manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected_current=session.get("current") or {}
     _require(manifest.get("schema")==SCHEMA
              and manifest.get("fingerprint")==fingerprint
+             and manifest.get("selected_test_id")==session.get("id")
+             and manifest.get("selected_plan_identifier")==expected_current.get("key")
+             and manifest.get("selected_test_sha256")==expected_current.get("sha256")
              and len(manifest.get("members",[]))==len(targets),
              "Existing qualification belongs to another prepared test")
     for i,(row,t) in enumerate(zip(manifest["members"],targets)):
@@ -434,6 +438,9 @@ def prepare(folder,session,*,helper=None,runner=None,
                   "boot_verified":False}
         report={
             "schema":SCHEMA,
+            "selected_test_id":s.get("id"),
+            "selected_plan_identifier":s["current"].get("key"),
+            "selected_test_sha256":s["current"].get("sha256"),
             "full_game_copy":full_game_copy,
             "xiso":xiso,
             "fingerprint":fingerprint,
@@ -462,6 +469,15 @@ def prepare(folder,session,*,helper=None,runner=None,
                 "Suite XBE+INI/overlay/manual testing remains available."),
         }
         _json_new(temp/"entry-qualification.json",report)
+        _require(not stopped(),"Entry qualification cancelled")
+        # Recheck the complete source, private copied media and optional
+        # XISO *again* immediately before the atomic publication. The
+        # post-copy integrity window must not become a route to a
+        # success-labelled changed or partially packed game.
+        from .companion_entry_media import verify_existing as verify_game
+        from .companion_entry_xiso import verify_existing as verify_disc
+        verify_game(folder,s,temp,targets,members,full_game_copy)
+        verify_disc(temp,xiso,full_game_copy)
         _require(not stopped(),"Entry qualification cancelled")
         if location.exists() or location.is_symlink():
             raise CompanionError("Entry qualification destination was created concurrently")

@@ -146,7 +146,7 @@ class PreparedTarget:
         _hexsha(self.executable_sha256)
         if self.ini_sha256 is not None:
             _hexsha(self.ini_sha256)
-        _require(self.role in ("patched", "unchanged"), "Unknown XBE role")
+        _require(self.role in ("patched", "unchanged", "entry_only"), "Unknown XBE role")
 
     @property
     def path_sha256(self):

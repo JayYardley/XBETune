@@ -155,9 +155,12 @@ class PipelineWorker(C.QThread):
                     stopped=self.isInterruptionRequested)
                 self.done.emit(result);return
             if self.action=="prepare_bound_scope":
-                from .companion_boot_scope import current_prepared_targets
                 if self.isInterruptionRequested():raise ValueError("Identity research cancelled")
-                self.done.emit(current_prepared_targets(*args));return
+                if len(args)==3 and args[2]:
+                    from .companion_entry_scope import qualified_entry_targets
+                    self.done.emit(qualified_entry_targets(*args));return
+                from .companion_boot_scope import current_prepared_targets
+                self.done.emit(current_prepared_targets(*args[:2]));return
             if self.action=="inspect_multi_xbe":
                 from .running_xbe import inspect
                 self.done.emit(inspect(*args,progress=self.progress.emit,
@@ -1296,6 +1299,8 @@ class AutomaticWindow(W.QMainWindow):
             "No networked Companion or automatic Xbox transfer was enabled."
             +media_note+iso_note))
         folder=Path(result["folder"])
+        self._companion_entry_bundle=(
+            (identity,str(folder)) if folder.is_dir() and generated else None)
         if folder.is_dir() and generated:
             G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(folder)))
 
@@ -1307,14 +1312,19 @@ class AutomaticWindow(W.QMainWindow):
         c=s.get("current") or {}
         if s.get("phase")!="test" or not c:
             return
-        identity=(s.get("id"),c.get("sha256"))
+        identity=(s.get("id"),c.get("key"),c.get("sha256"))
+        bundle=getattr(self,"_companion_entry_bundle",None)
+        if bundle and bundle[0]!=identity:
+            bundle=None
         self.start_worker(
-            "prepare_bound_scope",(self.folder,copy.deepcopy(s)),
+            "prepare_bound_scope",(self.folder,copy.deepcopy(s),
+                                   bundle[1] if bundle else None),
             lambda targets:self.bound_scope_ready(identity,targets))
 
     def bound_scope_ready(self,identity,targets):
         if (not self.session or self.session.get("phase")!="test"
             or (self.session.get("id"),
+                (self.session.get("current") or {}).get("key"),
                 (self.session.get("current") or {}).get("sha256"))!=identity):
             self.status.setText(tr(
                 "The selected test changed. Research scope was discarded."))

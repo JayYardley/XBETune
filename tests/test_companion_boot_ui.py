@@ -114,3 +114,52 @@ def test_workflow_prepares_scope_on_worker_and_discards_wrong_test(
     finally:
         w.session=None
         w.close();w.deleteLater();app.processEvents()
+
+
+
+def test_entry_candidate_research_view_never_implies_live_sender(tmp_path):
+    app=W.QApplication.instance() or W.QApplication([])
+    candidate=PreparedTarget("nested/game.xbe",0x4D530001,"aa"*32,
+                             role="entry_only")
+    dialog=UI.CompanionBoundResearchDialog((candidate,))
+    try:
+        assert dialog.entry_candidate_mode
+        assert "entry-candidate" in dialog.windowTitle()
+        assert "do not contain a Companion sender" in dialog.security.text()
+        assert "entry-qualified XBE" in dialog.metrics.text()
+        assert not dialog.export_button.isEnabled()
+        assert dialog.worker is None
+    finally:
+        dialog.close();dialog.deleteLater();app.processEvents()
+
+
+def test_suite_research_listener_uses_entry_candidate_bundle_after_preparation(
+        tmp_path,monkeypatch):
+    from xbetune.auto_pipeline_ui import AutomaticWindow
+    app=W.QApplication.instance() or W.QApplication([])
+    w=AutomaticWindow(resume=False,root=tmp_path/"sessions",
+                      report_dir=tmp_path/"reports")
+    try:
+        w.folder=tmp_path
+        w.session={"id":"a"*32,"phase":"test",
+                   "current":{"key":"multi:"+"b"*64,"sha256":"b"*64}}
+        identity=("a"*32,"multi:"+"b"*64,"b"*64)
+        location=tmp_path/"companion-entry-scope"
+        location.mkdir()
+        w._companion_entry_bundle=(identity,str(location))
+        launched=[]
+        monkeypatch.setattr(w,"start_worker",
+            lambda action,args,callback:launched.append((action,args,callback)))
+        w.open_companion_boot_research()
+        assert launched[-1][0]=="prepare_bound_scope"
+        assert launched[-1][1][2]==str(location)
+        assert launched[-1][1][1] is not w.session
+        # Returning to the unqualified source after a plan change must
+        # not accidentally trust a stale marked game as the live XBE.
+        w.session["current"]["key"]="plan:"+"b"*64
+        w.open_companion_boot_research()
+        assert launched[-1][1][2] is None
+        assert len(launched)==2
+    finally:
+        w.session=None
+        w.close();w.deleteLater();app.processEvents()

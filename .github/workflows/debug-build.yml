@@ -273,6 +273,23 @@ jobs:
           if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "Packaged download verification timed out" }
           if (Test-Path "$root/verification.json") { Get-Content "$root/verification.json" }
           if ($p.ExitCode -ne 0 -or !(Test-Path "$root/verification.json")) { throw "Packaged download verification failed" }
+      - name: Read back actual entry research game ISO with pinned xdvdfs
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'xbetune-tool-verification'
+          $manifest = Join-Path $root 'verification.json'
+          if (!(Test-Path $manifest)) { throw 'Pinned tool verification manifest missing' }
+          $tool = (Get-Content $manifest -Raw | ConvertFrom-Json).xdvdfs
+          if ([string]::IsNullOrWhiteSpace($tool) -or !(Test-Path $tool)) {
+            throw 'Pinned xdvdfs helper missing after packaged download validation'
+          }
+          $env:XBETUNE_TEST_XDVDFS = $tool
+          python -m pytest -q tests/test_companion_entry_xiso.py
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Real xdvdfs full-asset pack/unpack verification failed'
+          }
       - name: Build and smoke-test standalone diagnostic overlay patcher
         shell: pwsh
         env:
