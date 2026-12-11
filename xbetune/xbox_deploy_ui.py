@@ -1,13 +1,13 @@
 """Simple one-action FTP deployment; backups and verification remain mandatory."""
 from PySide6 import QtWidgets as W,QtCore,QtNetwork
 from .xbox_deploy import local_address,destination
-from .xbox_discovery import scan_network,discover
+from .xbox_discovery import local_adapters,discover_all
 
 class DiscoveryWorker(QtCore.QThread):
     found=QtCore.Signal(object);failed=QtCore.Signal(str)
-    def __init__(self,ip,prefix,parent=None):super().__init__(parent);self.ip=ip;self.prefix=prefix
+    def __init__(self,adapters,parent=None):super().__init__(parent);self.adapters=tuple(adapters)
     def run(self):
-        try:self.found.emit(discover(self.ip,self.prefix,stopped=self.isInterruptionRequested))
+        try:self.found.emit(discover_all(self.adapters,stopped=self.isInterruptionRequested))
         except Exception as e:self.failed.emit(str(e))
 
 class DeployDialog(W.QDialog):
@@ -40,6 +40,8 @@ class DeployDialog(W.QDialog):
         tools=W.QHBoxLayout()
         self.browse=W.QPushButton("Browse Xbox folders…");self.browse.clicked.connect(self.browse_folders);tools.addWidget(self.browse)
         self.scan=W.QPushButton("Find Xbox…");self.scan.clicked.connect(self.find_xbox);tools.addWidget(self.scan);v.addLayout(tools)
+        self.discovery_note=W.QLabel("Find Xbox searches local dashboard FTP services, not Companion sessions.")
+        self.discovery_note.setWordWrap(True);v.addWidget(self.discovery_note)
         # Clicking Transfer is the explicit approval; no repetitive opt-ins.
         # Replacement is the normal changed-file path, never a full-game overwrite.
         message=("Close the game first. XBETune backs up and replaces the matching XBEs and INI, verifies the transfer and attempts rollback if it fails." if incremental else "XBETune creates a separate test folder and verifies the transferred files.")
@@ -62,28 +64,47 @@ class DeployDialog(W.QDialog):
         if d.exec() and d.selected:self.drive.setText(d.selected)
     def find_xbox(self):
         if self.worker:return
-        adapters={}
+        entries=[]
         for iface in QtNetwork.QNetworkInterface.allInterfaces():
-            if not iface.flags() & QtNetwork.QNetworkInterface.InterfaceFlag.IsUp:continue
+            flags=iface.flags()
+            if not flags & QtNetwork.QNetworkInterface.InterfaceFlag.IsUp:continue
             for entry in iface.addressEntries():
-                ip=entry.ip().toString();prefix=entry.prefixLength()
-                try:network=scan_network(ip,prefix)
-                except ValueError:continue
-                adapters[f"{iface.humanReadableName()} — {network}"]=(ip,prefix)
-        if not adapters:W.QMessageBox.information(self,"Discovery","No supported local IPv4 adapter. Enter Xbox IP manually.");return
-        choice,ok=W.QInputDialog.getItem(self,"Local network","Choose your own network to check for Xbox FTP greetings:",list(adapters),0,False)
-        if not ok:return
-        ip,prefix=adapters[choice]
-        if W.QMessageBox.question(self,"Confirm discovery","Check FTP greetings on "+str(scan_network(ip,prefix))+"? No logins or commands will be attempted.")!=W.QMessageBox.Yes:return
+                entries.append((iface.humanReadableName(),entry.ip().toString(),entry.prefixLength()))
+        try:adapters=local_adapters(entries)
+        except ValueError as exc:W.QMessageBox.warning(self,"Discovery unavailable",str(exc));return
+        if not adapters:
+            W.QMessageBox.information(self,"Find Xbox",
+                "No usable local IPv4 interface. Check the Xbox cable or enter its IP manually.")
+            return
         self.scan.setEnabled(False);self.buttons.setEnabled(False)
-        self.worker=DiscoveryWorker(ip,prefix,self)
-        self.worker.found.connect(self.discovered);self.worker.failed.connect(self.discovery_error);self.worker.finished.connect(self.discovery_ready);self.worker.start()
-        self.scan.setText("Looking for Xbox FTP greetings…")
+        self.worker=DiscoveryWorker(adapters,self)
+        self.worker.found.connect(self.discovered)
+        self.worker.failed.connect(self.discovery_error)
+        self.worker.finished.connect(self.discovery_ready)
+        self.discovery_note.setText(f"Checking {len(adapters)} local network(s) for dashboard FTP greetings. No passwords or login commands are sent.")
+        self.scan.setText("Finding Xbox on local networks…")
+        self.worker.start()
     @QtCore.Slot(object)
     def discovered(self,results):
-        if not results:W.QMessageBox.information(self,"Discovery","No recognizable Xbox greeting. Enter the IP shown by your dashboard manually.");return
-        chosen,ok=W.QInputDialog.getItem(self,"Possible Xbox consoles","Confirm the correct address against your Xbox dashboard:",results,0,False)
-        if ok:self.host.setText(chosen)
+        if not results:
+            self.discovery_note.setText(
+                "No dashboard FTP service found. A running game may not offer FTP. "
+                "You can enter the Xbox IP manually; Companion live discovery is not active yet.")
+            return
+        if len(results)==1:
+            lead=results[0]
+        else:
+            choices=[f"{x.host} via {x.interface} ({x.source_address})" for x in results]
+            selected,ok=W.QInputDialog.getItem(
+                self,"Possible Xbox consoles",
+                "Choose the console to transfer to and verify its IP on the Xbox dashboard:",
+                choices,0,False)
+            if not ok:return
+            lead=results[choices.index(selected)]
+        self.host.setText(lead.host)
+        self.discovery_note.setText(
+            f"Possible Xbox dashboard FTP at {lead.host} via {lead.interface} "
+            f"({lead.source_address}). Confirm the IP on your Xbox; a greeting is not authenticated identity.")
     @QtCore.Slot(str)
     def discovery_error(self,message):W.QMessageBox.warning(self,"Discovery unavailable",message)
     @QtCore.Slot()
