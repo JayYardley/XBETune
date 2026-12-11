@@ -946,11 +946,13 @@ void secondary_resize_pair(){
     auto call=[&](std::uint32_t target){auto va=0x11000u+static_cast<std::uint32_t>(code.size());code.push_back(0xe8);word(target-va-5);return va;};
     push(0x13300);push(6);push(720);push(1280);auto creation=call(0x11800);
     push(0x13304);push(0x2a);push(720);push(1280);auto depth=call(0x11800);
+    // This independent small surface is never part of the resize group.
+    push(0x13308);push(6);push(256);push(256);auto unselected=call(0x11800);
     slot(0x13304);slot(0x13300);auto binding=call(0x11810);
     const std::array<std::uint32_t,6> fields{0,0,1280,720,0,0x3f800000};
     for(unsigned i=0;i<6;++i){code.insert(code.end(),{0xc7,0x05});word(0x13340+4*i);word(fields[i]);}
     push(0x13340);auto viewport=call(0x11860);
-    slot(0x13300);call(0x11820);slot(0x13304);call(0x11820);
+    slot(0x13300);call(0x11820);slot(0x13304);call(0x11820);slot(0x13308);call(0x11820);
     auto tick=call(0x11830),metrics=call(0x11840),driver_site=call(0x11850);code.push_back(0xc3);
     std::copy(code.begin(),code.end(),b.begin()+0x1000);
     for(auto [o,n]:std::array<std::pair<unsigned,unsigned>,3>{{{0x1800,16},{0x1810,8},{0x1820,4}}}){b[o]=0xc2;b[o+1]=static_cast<std::uint8_t>(n);b[o+2]=0;}
@@ -983,11 +985,16 @@ void secondary_resize_pair(){
     require(pair.baseline.candidate==baseline.candidate&&pair.baseline.locations==pair.trial.locations&&pair.baseline.driver==pair.trial.driver&&
         pair.trial_request.surface->sites[0].width==640&&pair.trial_request.surface->sites[1].height==360&&pair.trial_request.surface->sites[0].nominal_bytes==921600&&pair.trial_request.surface->sites[1].nominal_bytes==921600&&
         pair.trial_request.driver->experiment!=d.experiment,"matched secondary instrumentation");
+    auto unselected_site=std::find_if(pair.trial_request.surface->sites.begin(),pair.trial_request.surface->sites.end(),
+        [&](const auto& s){return s.call_va==unselected;});
+    require(unselected_site!=pair.trial_request.surface->sites.end()&&unselected_site->width==256&&
+        unselected_site->height==256&&unselected_site->nominal_bytes==262144,"unselected recorder extent preserved");
     require(verify_secondary_resize_pair(base,trial,req,review).pair_id==pair.pair_id,"secondary pair reconstruction");
     auto raw=generate_secondary_resize(x,review);Xbe modified(raw.transaction.image);
     auto archive=t.path/"archive",partition=t.path/"partition";fs::create_directory(archive);fs::create_directory(partition);
     std::vector<ProbePhaseRun> runs;std::array<MemoryPhase,1> phases{MemoryPhase::gameplay};
-    auto capture=[&](bool is_trial,unsigned count,bool omit_depth=false){
+    auto capture=[&](bool is_trial,unsigned count,bool omit_depth=false,unsigned other_count=1,
+            std::uint32_t other_nominal=262144){
         auto& package=is_trial?trial:base;auto& request=is_trial?pair.trial_request:req;auto& source=is_trial?modified:x;
         auto s=create_probe_session(archive,package,request,source,config,hw);auto& contract=s.prepared.contract;
         Bytes wire(88+24+200+24+1024+4);
@@ -1000,11 +1007,15 @@ void secondary_resize_pair(){
         constexpr std::size_t row=312,body=336;
         put(wire,row,5);put(wire,row+8,1024);put(wire,row+16,1);put(wire,row+20,1);
         auto nominal=is_trial?921600u:3686400u;
-        auto total=count+(omit_depth?0u:1u);
+        auto selected_count=count+(omit_depth?0u:1u);
+        auto total=selected_count+other_count;
+        auto known_bytes=selected_count*nominal+other_count*other_nominal;
         // Completed creates, distinct pointers and creation identities.
-        put(wire,body+8,total);put(wire,body+28,total);put(wire,body+44,total);put(wire,body+48,total*nominal);put(wire,body+52,total*nominal);
+        put(wire,body+8,total);put(wire,body+28,total);put(wire,body+44,total);put(wire,body+48,known_bytes);put(wire,body+52,known_bytes);
         for(unsigned i=0;i<count;++i){auto off=body+64+20*i;put(wire,off,0x200000+i*4096);put(wire,off+4,nominal);put(wire,off+8,creation);put(wire,off+12,i+1);}
         if(!omit_depth){auto off=body+64+20*count;put(wire,off,0x300000);put(wire,off+4,nominal);put(wire,off+8,depth);put(wire,off+12,count+1);}
+        for(unsigned i=0;i<other_count;++i){auto index=selected_count+i;auto off=body+64+20*index;
+            put(wire,off,0x400000+i*4096);put(wire,off+4,other_nominal);put(wire,off+8,unselected);put(wire,off+12,index+1);}
         std::uint32_t crc=0xffffffffu;for(std::size_t i=0;i<wire.size()-4;++i){crc^=wire[i];for(unsigned k=0;k<8;++k)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);}
         put(wire,wire.size()-4,~crc);write(partition/s.prepared.report_filename,wire);
         collect_probe_session(archive,partition,package,request,source,config,hw,contract.run_id);
@@ -1017,6 +1028,17 @@ void secondary_resize_pair(){
     require(!compare(false).retain_for_experiment,"secondary local review required");
     runs.back()=capture(true,2);require(!compare(true).matching_live_inventory&&!compare(true).retain_for_experiment,"changed live inventory refused");
     runs.back()=capture(true,1,true);require(!compare(true).retain_for_experiment,"missing paired depth refused");
+    // Apparent free-page gains cannot qualify when a different surface's
+    // outstanding inventory changed between matched runs of the same phase.
+    runs.back()=capture(true,1,false,0);auto missing_other=compare(true);
+    require(!missing_other.matching_live_inventory&&!missing_other.retain_for_experiment,"missing unselected resource refused");
+    runs.back()=capture(true,1,false,2);auto extra_other=compare(true);
+    require(!extra_other.matching_live_inventory&&!extra_other.retain_for_experiment,"changed unselected count refused");
+    runs.back()=capture(true,1,false,1,131072);auto smaller_other=compare(true);
+    require(!smaller_other.matching_live_inventory&&!smaller_other.retain_for_experiment,"changed unselected bytes refused");
+    runs.back()=capture(true,1);auto restored_inventory=compare(true);
+    require(restored_inventory.matching_live_inventory&&restored_inventory.retain_for_experiment&&restored_inventory.sites.size()==2,
+        "matching unselected inventory qualifies without added savings");
     fs::remove(trial/"pair-complete.sha256");rejects([&]{verify_secondary_resize_pair(base,trial,req,review);});
     require(load(input)==b,"secondary original unchanged");
 }

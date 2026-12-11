@@ -6,6 +6,38 @@ C++20, CMake, Windows BCrypt / Linux OpenSSL. No Python interpreter,
 Qt or web runtime needed for this core and read-only CLI. Introduce
 Qt 6 Widgets after native engine contracts stabilize.
 
+## Latest integration checkpoint — Batch 66
+
+The geometry/tile and typed coordinate models from Batches 61–65 now
+build inside `xbt_core`, together with the coordinate and absolute,
+ESP-relative and EBP-relative quad transaction adapters. Their tests
+use the real XBE parser, pinned Capstone analysis, section digests,
+transaction journal and rollback implementation. The saved Batch 60
+matched secondary resize work is included in this checkpoint.
+
+`XBETune-Suite-native quads <original.xbe> <xbsym.exe>` automatically
+resolves one conventional shader/draw target pair from the completed
+source-bound symbol scan and emits a read-only construction inventory.
+The existing trusted native symbol helper is used; the command does not
+ask users for addresses or modify an executable. Missing, ambiguous,
+unsupported and unrecognized paths remain explicit. A complete scan of
+the selected recognized calls is not complete rendering coverage or
+automatic patch permission. The helper launcher currently uses the
+existing Windows implementation; the research API and tests run on
+both native build platforms.
+
+Local Linux Release and ASan/UBSan runs pass all 41 CTest targets. Leak
+checking is unavailable in the traced execution environment and was
+disabled for the sanitizer pass; address and undefined-behavior checks
+remain enabled. The repository's 31 i386 payload records also passed
+independent relocation comparisons at two additional link addresses.
+Windows CI and guest/hardware qualification are separate gates. This
+is a native source development checkpoint, not a new application release.
+See [the Batch 66 integration record](../docs/NATIVE-BATCH66-INTEGRATION.md)
+for scope, safeguards, reproduction and remaining work.
+
+## Build and foundation scope
+
 Build: cmake -S native -B build/native
 Then cmake --build build/native --config Release --parallel
 and ctest --test-dir build/native -C Release --output-on-failure.
