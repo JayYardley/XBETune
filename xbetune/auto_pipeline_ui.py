@@ -352,6 +352,9 @@ class AutomaticWindow(W.QMainWindow):
             presented={**presented,"hardware_confirmed":False}
         view=workflow_overview(presented)
         self.journey.set_stage(view["stage"])
+        from .console_services import snapshot as console_snapshot
+        self.companion_note.setText(tr(console_snapshot(self.session)["detail"]))
+        self.companion_note.schedule_height()
         self.workflow_status.setText(view["status"]);self.workflow_status.setProperty("tone",view["tone"])
         self.workflow_status.style().unpolish(self.workflow_status);self.workflow_status.style().polish(self.workflow_status)
         self.next_step.setText(tr("Next: ")+view["next_step"]);self.next_step.setToolTip(view["detail"])

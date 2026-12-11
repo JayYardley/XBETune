@@ -19,7 +19,7 @@ RECORD = struct.Struct("<4s15I")
 
 def sample(sequence):
     return RECORD.pack(b"XBT1", 0x00400001, sequence, TITLE, 11,
-                       sequence * 500, 16384, 1000, 900, 0, 0, 0, 0, 0, 5838, 0)
+                       (sequence * 500) & 0xFFFFFFFF, 16384, 1000, 900, 0, 0, 0, 0, 0, 5838, 0)
 
 
 def test_ics_and_loopback_restrictions():

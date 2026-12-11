@@ -138,3 +138,17 @@ compatibility. A valid packet is one piece of evidence, not a full Xbox test.
 5. Add optional encrypted PC-side proxy/VPN/relay only after local pairing,
    Xbox-to-relay transport security, and real topology tests. Never require
    remote networking for local FTP or physical testing.
+
+
+## Default home-card service separation
+
+The ordinary Companion card now derives its explanatory status from
+xbetune/console_services.py. It displays the existing session's file-transfer
+receipt separately from unavailable automatic Companion live collection.
+A read-back-verified transfer can say that copied bytes were checked, but
+never that the game executed or that Companion authenticated the active
+candidate. A receipt for a different candidate is shown as previous/different.
+A mere configured IP, matching FTP address, overlay flag or arbitrary
+companion_connected boolean never creates a paired device or turns the live
+status positive. Research reception remains in its advanced window only.
+The original manual test and FTP deployment controls are unaffected.
