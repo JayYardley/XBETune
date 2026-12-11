@@ -65,3 +65,30 @@ def test_paths_collisions_traversal_oversized_are_rejected():
         plan(entry("default.xbe",[ref("x.xbe","x.xbe")]))
     with pytest.raises(ValueError):
         plan(*[entry(f"x/{i:04}.xbe") for i in range(MAX_EXECUTABLES+1)])
+
+
+def test_existing_recursive_game_inventory_feeds_plan_read_only(tmp_path):
+    from xbetune.game_coverage import scan_game_folder
+    from tests.synth import build as synthetic_xbe
+    root=tmp_path/"game"
+    root.mkdir()
+    raw=bytearray(synthetic_xbe())
+    for at,path in ((0x2140,b"D:\\BOND.xbe\x00"),
+                    (0x2170,b"D:\\DRIVING.xbe\x00"),
+                    (0x21a0,b"levels\\episode.xbe\x00")):
+        raw[at:at+len(path)]=path
+    (root/"default.xbe").write_bytes(raw)
+    (root/"BOND.xbe").write_bytes(synthetic_xbe())
+    (root/"DRIVING.xbe").write_bytes(synthetic_xbe())
+    (root/"levels").mkdir()
+    (root/"levels"/"episode.xbe").write_bytes(synthetic_xbe())
+    before={p.relative_to(root):p.read_bytes() for p in root.rglob("*.xbe")}
+    coverage=scan_game_folder(root)
+    result=build(coverage)
+    assert len(result.candidates)==4 and result.entry=="default.xbe"
+    assert {e.target for e in result.links if e.resolution=="exact_path_hint"}>={
+        "BOND.xbe","DRIVING.xbe","levels/episode.xbe"}
+    assert all(c.readiness=="individual_preflight_required" for c in result.candidates)
+    assert all(not edge.runtime_confirmed for edge in result.links)
+    assert not result.live_hop_supported
+    assert before=={p.relative_to(root):p.read_bytes() for p in root.rglob("*.xbe")}

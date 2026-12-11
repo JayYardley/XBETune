@@ -9,6 +9,12 @@ XBETune gratefully acknowledges two important contributions to original Xbox res
 
 These acknowledgements are permanent and must remain visible in the application and README in every future revision. Original authorship remains with the respective creators.
 
+## Revision 218 — Multi-XBE Companion planning and video evidence decoding
+
+Suite now has a read-only [whole-game Companion attachment matrix](docs/COMPANION-MULTI-XBE-ATTACHMENT.md) using the existing recursive XBE inventory, including nested game executables, ambiguous launch references and unlinked entries. No files are patched, no title switch is intercepted, and the beta Companion launcher does **not** automatically attach to secondary XBEs. Actual launch edges require xemu and physical-console qualification.
+
+The matching [XBV1 video snapshot decoder](docs/COMPANION-VIDEO-TELEMETRY.md) distinguishes the game's backbuffer, console scanout, requested aspect/AA/interval, independently sourced FPS and Swap/s, and externally observed monitor properties. Unknown measurements remain unavailable; the preview does not include a retail GPU sensor or live screenshot stream. See the Companion [video provenance contract](https://github.com/JayYardley/XBETune-Companion/blob/main/docs/video-telemetry-contract.md). New cross-platform tests cover source validity and the read-only nested-game scan.
+
 ## Revision 217 — ICS-aware Xbox discovery and transfer coexistence preview
 
 **Find Xbox** now checks both dashboard FTP banners and unpaired Companion UDP discovery hints on each eligible trusted local IPv4 adapter, including a laptop with Wi-Fi `192.168.8.x` and Xbox-facing Windows ICS Ethernet `192.168.137.x`. Results remain separate; Companion hints **cannot** authorize FTP, and FTP banners **cannot** authenticate Companion. The normal transfer system still requires explicit approval, source hashing, staged verification, backups and rollback. A side-effect-free console state model now refuses to offer an update while a title is running or its stop state is unknown; successful deployment does not imply a verified next launch.
