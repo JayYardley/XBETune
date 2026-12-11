@@ -1,0 +1,140 @@
+# Suite and Companion XBC1 interoperability (post-Revision 217)
+
+**Status:** PC research-only receive path, not production Companion pairing or
+retail-game telemetry. Companion reference: main branch, 11 December 2026;
+the independently authored protocol contracts are in its public headers and
+implementation include/xbt_transport.h, include/xbt_auth.h, src/auth.c,
+include/xbt_discovery.h and include/xbt_telemetry.h. Its standalone nxdk
+network experiment and native PC receiver have authenticated telemetry/ACK
+evidence in xemu. Its retail-game socket ownership and automatic network
+discovery are still unqualified.
+
+## What is implemented in Suite
+
+- xbetune/companion_xbc1.py implements Companion's actual **XBC1** fixed
+  frames and HMAC-SHA256 domain. It receives a **128-byte telemetry packet**
+  (96-byte XBC1 frame + 32-byte HMAC), independently validates the contained
+  64-byte XBT1 record, then generates a **64-byte authenticated ACK**.
+  Sequence wrap, gaps, overwritten counts, monotonic counters, expected title,
+  kernel and page-total consistency, session ID, stale data and replay are
+  accounted for.
+- xbetune/companion_xbc1_network.py implements a **single-client bounded**
+  Python TCP research listener with cancellation-aware total deadlines, exact
+  source IPv4 allowlist, 4,096-record upper bound, loopback default and
+  explicitly approved private-LAN mode. It never sends arbitrary commands or
+  uploads binaries.
+- xbetune/companion_discovery.py matches Companion's **XBD1** 32-byte
+  REQUEST/CANDIDATE vectors. The echoed challenge is an *untrusted hint*.
+  This is a pure codec, not an enabled Xbox UDP discovery service.
+- xbetune/companion_xbc1_ui.py exposes the experimental receiver under
+  **Settings > Advanced tools > Companion live telemetry (research)**.
+  The operator supplies an existing raw ephemeral session key, session ID,
+  expected title, bound PC interface and preapproved peer. The GUI does not
+  automatically open the LAN or persist the secret.
+- Existing dashboard FTP discovery, readback verification, transactional
+  deployment and fallback XBE + INI copying are unchanged. No XBDM or official
+  Xbox development kit is a dependency of this research path.
+
+The older Suite desktop **XBS1** proposed challenge session is historical
+research. It is NOT wire-compatible with the actual Companion **XBC1** frame
+format. The old challenge also used the XBC1 magic in a different layout;
+do not send those challenge bytes to this listener. No silent downgrade or
+protocol guessing is permitted.
+
+## Running an already-provisioned authored experiment
+
+1. Supply a private **raw 32-byte ephemeral session key** and its matching
+   nonzero **64-bit hexadecimal session ID** from your authored Companion
+   network test. The guest sender must already hold the same values.
+   Never use a short human code or hardcoded fixture key on a real network.
+2. Open **Settings > Advanced tools > Companion live telemetry (research)**.
+   Choose **This PC only** for a local authored sender, or explicitly select
+   **Trusted local Xbox / ICS** for an isolated console test.
+3. In LAN mode, enter the laptop's *Xbox-facing* IPv4 and the authorized
+   console's IPv4. Example: Wi-Fi 192.168.8.20 may be the laptop's normal
+   route, while the Xbox Ethernet/ICS adapter is 192.168.137.1 and the Xbox
+   peer is 192.168.137.42. Do not choose the Wi-Fi IP just because it is the
+   default route. A scoped Windows Firewall rule may be needed; do not
+   disable the firewall wholesale.
+4. Enter the expected hexadecimal title ID, select the existing key file,
+   enter the session ID, and choose **Start approved local receiver**.
+   A producer must connect from the allowed address and send valid HMAC
+   telemetry; each fully validated frame produces a matching authenticated
+   ACK. Stopping/closing discards this research session; no automatic pairing.
+5. Watch sample count, sampled free physical pages, reported frame interval,
+   missing sequence records and reception status. These observations are
+   *exploratory*, not an accepted patch result or memory-saving claim.
+
+An authenticated source IP and a matching title ID do **not** establish the
+loaded game's original/candidate SHA-256, relative file path, or actual INI
+consumption, and do not prove the game reached gameplay. XBC1 v1 does not
+carry those identities. Suite must not attach these observations to an XBE
+candidate automatically or promote them to the verified patch knowledge base.
+The normal four-step Companion card remains unconnected even when the
+separate advanced research window sees telemetry.
+
+## Security, lifecycle and graceful failure
+
+- **Trusted local networks only.** By default bind 127.0.0.1 for peer
+  127.0.0.1. LAN mode requires an explicitly selected RFC1918 or link-local
+  local IPv4, a *different* approved private peer and an explicit user
+  selection. Wildcard 0.0.0.0, public/WAN/CGNAT addresses and unknown peers
+  are not accepted. TCP bind fails if the chosen local address is unavailable.
+- **Not encryption:** XBC1 HMAC-SHA256 provides integrity and authentication
+  to the pre-provisioned key, NOT TLS or confidentiality. Do not use the
+  receiver over a public network, untrusted tunnel, proxy or Internet.
+  Source-IP allowlisting is a restriction, not cryptographic console identity.
+- **Single owner and bounded:** only a user click opens a socket. Receive
+  work and network polling run on a Qt worker, not the desktop render thread.
+  Each frame and ACK uses a bounded total timeout rather than per-byte
+  unlimited waits; cancellation checks occur between short select polls.
+  There is no unbounded reconnect loop or default LAN listener.
+- **No data-plane privilege:** XBC1 exchanges telemetry and authenticated
+  ACKs only. It does not alter memory, launch a game, patch XBE files or
+  manage a console. Authentication never authorizes file transfer.
+- **Fail closed:** invalid key, tag, frame, session, expected title, replay,
+  clock, kernel, memory counters, lost socket, stale heartbeat or stopped
+  worker retires the research receiver. Nothing touches the game files or
+  FTP transaction state; manual hardware observations remain available.
+- **No persistent secrets:** The UI references a selected key file during
+  the explicitly started session. Keys, MACs, frame contents, session IDs
+  and IPs are not saved as a diagnostic report or app preference by this
+  feature. Never commit, upload or distribute private keys, firmware, game
+  executables or diagnostic captures to CI.
+
+## Verification contract
+
+The Suite tests cover independent stdlib HMAC packet construction and exact
+XBC1 header/ACK bytes, XBT1 validity, C-published XBD1 vectors, malformed
+headers and challenges, wrong key/session/title, replay, sequence wrap and
+regressing counters. A loopback TCP test uses fragments of 11 bytes and
+validates the matching authenticated ACK, bad-MAC refusal, clean disconnect
+and cancellation. Listener policy tests include ICS private subnets and
+blocked WAN/wildcard addresses; Qt tests check no default live connection
+and explicit credentials.
+
+These tests do **not** establish a real Xbox UDP responder, pair-once
+provisioning, automatic identity discovery, a true Xbox-to-PC ICS route,
+game networking-stack coexistence, TCP confidentiality, gameplay hook,
+running-XBE/hash attestation, memory recovery, actual frame pacing, or HD
+compatibility. A valid packet is one piece of evidence, not a full Xbox test.
+
+## Next cross-repository milestones
+
+1. Build **one scoped console record** in Suite that tracks device pairing,
+   live Companion telemetry, available FTP transfer, deployed candidate and
+   next-boot evidence as *separate* capabilities. Matching IP alone cannot
+   merge identities or assert tested gameplay.
+2. Implement XBD1 UDP discovery on reviewed guest and PC adapters, after
+   guest thread ownership and teardown are qualified. Pair using an explicit
+   short *confirmation code*, not a short cryptographic HMAC key. Keep fresh
+   authenticated sessions and scoped firewall approval.
+3. Obtain an independent loaded-image XBE hash/path and loaded INI readback
+   in the guest before source-scoped telemetry can drive refinement.
+4. Qualify network-driver coexistence, stock 64 MiB memory, startup/exit,
+   menus, loading, effects, FMV, gameplay and multi-XBE transitions on real
+   hardware. If not provably safe, disable live telemetry while retaining
+   ordinary launch and bounded offline local diagnostics.
+5. Add optional encrypted PC-side proxy/VPN/relay only after local pairing,
+   Xbox-to-relay transport security, and real topology tests. Never require
+   remote networking for local FTP or physical testing.

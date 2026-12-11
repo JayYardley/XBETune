@@ -182,3 +182,23 @@ as separate capabilities attached to the same selected console identity.
 Future pairing, routes, TLS/proxy/tunnel support and retail game identity
 attestation still need implementation and independent guest testing.
 No official SDK, debug kernel or XBDM is needed by this discovery.
+
+## Companion receiver checkpoint — source-accurate protocols
+
+The default four-step user workflow does **not** require a network session.
+The advanced Settings menu now offers a separate **Companion live telemetry
+(research)…** screen. This is for an already provisioned authored nxdk
+experiment with a 32-byte raw ephemeral key, 64-bit session ID and known
+title ID. It cannot pair, provision a runtime, attach to an arbitrary retail
+game, certify a running XBE, or replace dashboard FTP. Successful HMAC and
+ACK only establish the tested session's message integrity/liveness, not
+encryption or original/candidate/INI identity.
+
+The receiver supports loopback by default and an explicitly selected trusted
+private Xbox-facing IPv4 interface plus exact peer allowlist for an ICS or
+direct-LAN experiment. Nothing automatically opens the LAN socket. The
+normal Companion card continues to say automatic live collection is not
+connected, even if a legacy debugger or FTP transfer is available.
+
+For developer setup, protocol vectors, capability boundaries and CI
+verification see [Companion XBC1 integration](COMPANION-XBC1-INTEGRATION.md).

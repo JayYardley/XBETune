@@ -227,7 +227,7 @@ class AutomaticWindow(W.QMainWindow):
     def __init__(self,kb_path=None,*,resume=True,root=None,report_dir=None):
         super().__init__();initialize()
         self.kb_path=kb_path or default_kb_path();self.root=Path(root) if root else storage();self.report_dir=Path(report_dir) if report_dir else report_root()
-        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.hardware_debugger=None;self.investigation=None;self.lock=None;self.profile=default_profile()
+        self.folder=None;self.session=None;self.analysis=None;self.worker=None;self.advanced=None;self.hardware_debugger=None;self.companion_receiver=None;self.investigation=None;self.lock=None;self.profile=default_profile()
         raw=settings().value("auto_hardware","")
         if raw:
             try:self.profile.update(json.loads(raw))
@@ -262,6 +262,7 @@ class AutomaticWindow(W.QMainWindow):
         advanced_menu.addAction(icon(std.SP_DriveHDIcon),tr("Emulator environment…"),lambda:configure_firmware(self))
         advanced_menu.addAction(tr("Open emulator screenshots and logs…"),self.open_emulator_evidence)
         advanced_menu.addAction(icon(std.SP_FileDialogContentsView),tr("Extra tools | Xemu and ISO support"),lambda:ToolDialog(self).exec())
+        advanced_menu.addAction(tr("Companion live telemetry (research)…"),self.open_companion_receiver)
         advanced_menu.addAction(icon(std.SP_MessageBoxInformation),tr("Legacy Xbox debugger…"),self.open_hardware_debugger)
         advanced_menu.addAction(icon(std.SP_FileIcon),tr("Overlay-only patcher…"),self.open_overlay_only)
         menu.addSeparator()
@@ -313,7 +314,7 @@ class AutomaticWindow(W.QMainWindow):
         companion_layout=W.QVBoxLayout(self.companion_card);companion_layout.setContentsMargins(18,14,18,14);companion_layout.setSpacing(6)
         companion_head=W.QHBoxLayout();companion_title=W.QLabel("XBETune Companion");companion_title.setObjectName("heading");companion_head.addWidget(companion_title);companion_head.addStretch()
         help_button=W.QToolButton();help_button.setText(tr("About testing"));help_button.clicked.connect(self.companion_status);companion_head.addWidget(help_button);companion_layout.addLayout(companion_head)
-        self.companion_note=WrappingNote(tr("Manual Xbox testing is available. Live Companion collection is not connected to this desktop screen yet."));self.companion_note.setObjectName("mutedText");companion_layout.addWidget(self.companion_note)
+        self.companion_note=WrappingNote(tr("Manual Xbox testing is available. Automatic Companion pairing and live game collection are not connected to this workflow yet. Research reception is under Settings → Advanced tools."));self.companion_note.setObjectName("mutedText");companion_layout.addWidget(self.companion_note)
         content_layout.addWidget(self.companion_card)
         self.credits=credits_panel(content,compact=True);self.credits.setMaximumWidth(880);content_layout.addWidget(self.credits);content_layout.addStretch()
         self.retry_btn=ActionButton(tr("Retry preparing complete game"));self.retry_btn.setObjectName("primaryButton");self.retry_btn.clicked.connect(self.retry_media);outer.addWidget(self.retry_btn)
@@ -340,7 +341,7 @@ class AutomaticWindow(W.QMainWindow):
     def companion_status(self):
         self.show_text_details("Testing with XBETune Companion",tr(
             "Suite prepares and compares patches on your PC. Companion provides supported diagnostics on your Xbox.\n\n"
-            "This desktop screen does not yet establish a live Companion network session. Copying files by FTP, displaying an overlay or connecting a legacy debugger does not establish that connection.\n\n"
+            "Automatic pairing and live game collection are not yet supported here. Settings → Advanced tools → Companion live telemetry opens an explicitly approved XBC1 receiver for prepared authored experiments only. HMAC is not encryption or verified running-game identity. FTP, an overlay and legacy debugging remain independent.\n\n"
             "You can test now: copy the prepared files to your Xbox, launch the indicated game and record what you observed here. You can also choose optional xemu testing in Settings.\n\n"
             "Your reports stay with the exact test and settings that produced them. Untested checks remain unknown."
         ))
@@ -1652,6 +1653,14 @@ class AutomaticWindow(W.QMainWindow):
         from .gui import MainWindow
         self.advanced=MainWindow(self.kb_path);self.advanced.setAttribute(C.Qt.WA_DeleteOnClose)
         self.advanced.destroyed.connect(self.return_from_advanced);self.advanced.show();self.hide()
+    def open_companion_receiver(self):
+        """Advanced research receiver; never infer default-workflow connectivity."""
+        if self.companion_receiver is None:
+            from .companion_xbc1_ui import CompanionResearchDialog
+            self.companion_receiver=CompanionResearchDialog(self)
+        self.companion_receiver.show()
+        self.companion_receiver.raise_()
+        self.companion_receiver.activateWindow()
     def open_hardware_debugger(self):
         if self.hardware_debugger is None:
             from .debugger_ui import DebuggerTab
@@ -1674,6 +1683,13 @@ class AutomaticWindow(W.QMainWindow):
         if len(urls)==1 and urls[0].isLocalFile():self.choose_source(urls[0].toLocalFile());event.acceptProposedAction()
     def closeEvent(self,event):
         if self.busy():self.stop();event.ignore();return
+        if self.companion_receiver is not None and self.companion_receiver.worker is not None:
+            self.companion_receiver.worker.requestInterruption()
+            event.ignore()
+            self.status.setText(tr("Stopping Companion research listener before closing…"))
+            return
+        if self.companion_receiver is not None:
+            self.companion_receiver.close()
         if self.hardware_debugger is not None and self.hardware_debugger.busy():
             self.hardware_debugger.worker.requestInterruption();event.ignore();self.status.setText(tr("Stopping active debugger; close again after the current read."));return
         if self.hardware_debugger is not None:self.hardware_debugger.close()

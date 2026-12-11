@@ -1,3 +1,12 @@
+> **Historical proposal only (December 2026):** this XBS1 design is
+> **not wire-compatible** with the currently implemented XBETune Companion
+> XBC1 authenticated 128-byte telemetry / 64-byte ACK exchange. The
+> proposal's host challenge magic XBC1 is a different, obsolete packet
+> layout. Do not send these challenge bytes to the current Companion receiver.
+> Suite's compatible PC-only experimental implementation is now documented in
+> [COMPANION-XBC1-INTEGRATION.md](COMPANION-XBC1-INTEGRATION.md).
+> Existing XBS1 synthetic tests remain historical research, not live support.
+
 # XBS1 companion session proposal (desktop-owned, NOT a Companion release)
 
 Pinned historical reference: XBETune | Companion (formerly XBETune-Overlay) main 9a4828702165a7f6eed0b1476eccac948dfa88dc,

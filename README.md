@@ -40,6 +40,19 @@ an Xbox dashboard FTP service; manual address entry remains supported.
 It does not establish Companion telemetry or verify that a game ran.
 See [the network selection and limits](docs/BEGINNER-EXPERIENCE.md#post-217-local-discovery-checkpoint--desktop-network-selection).
 
+### Companion XBC1 development interoperability
+
+Suite now includes an **advanced-only, explicitly approved local XBC1
+telemetry receiver** and a byte-for-byte compatible XBD1 discovery *codec*
+for [XBETune Companion](https://github.com/JayYardley/XBETune-Companion).
+The test receiver has strict HMAC/ACK and bounded source-IP, session, title,
+timeout and frame policies. Use **Settings → Advanced tools → Companion live
+telemetry (research)…** with credentials from an already prepared authored
+Companion network experiment. It is not automatic pairing, encrypted transport,
+a retail-game hook or a verified running XBE. Discovery currently has no live
+Xbox-side UDP service. No new FTP dependency or XBDM requirement was added.
+See [protocol, tests, status and limits](docs/COMPANION-XBC1-INTEGRATION.md).
+
 ## Revision 216 — preceding FMV memory-first development preview
 
 The preceding Windows debug prerelease introduced optional automatic movie texture
