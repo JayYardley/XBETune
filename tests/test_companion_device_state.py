@@ -51,11 +51,12 @@ def test_deployment_needs_next_authenticated_matching_launch():
     assert not d.next_boot_verified
     assert d.action=="Verify on next launch"
     assert decide(replace(s,live_xbe_sha256=NEW)).next_boot_verified
+    matched=replace(s,live_xbe_sha256=NEW)
     for kw in (dict(live_title_id=0),dict(live_epoch=0),
                dict(live_fresh=False),dict(live_authenticated_ack=False),
                dict(live_fingerprint="spoofed"),
                dict(live_xbe_sha256=WRONG)):
-        assert not decide(replace(s,live_xbe_sha256=NEW,**kw)).next_boot_verified
+        assert not decide(replace(matched,**kw)).next_boot_verified
 
 def test_deployment_hash_mismatch_does_not_offer_apply_or_verify():
     d=decide(both(deployed_sha256=WRONG,live_xbe_sha256=NEW))

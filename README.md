@@ -9,6 +9,12 @@ XBETune gratefully acknowledges two important contributions to original Xbox res
 
 These acknowledgements are permanent and must remain visible in the application and README in every future revision. Original authorship remains with the respective creators.
 
+## Revision 217 — ICS-aware Xbox discovery and transfer coexistence preview
+
+**Find Xbox** now checks both dashboard FTP banners and unpaired Companion UDP discovery hints on each eligible trusted local IPv4 adapter, including a laptop with Wi-Fi `192.168.8.x` and Xbox-facing Windows ICS Ethernet `192.168.137.x`. Results remain separate; Companion hints **cannot** authorize FTP, and FTP banners **cannot** authenticate Companion. The normal transfer system still requires explicit approval, source hashing, staged verification, backups and rollback. A side-effect-free console state model now refuses to offer an update while a title is running or its stop state is unknown; successful deployment does not imply a verified next launch.
+
+This release is an incremental Windows application preview: physical Xbox networking, secure first-time pairing, PC-to-Xbox UDP discovery, automatic telemetry connections, in-game network-stack coexistence, and encrypted remote tunnelling are **not yet qualified**. Do not assume the original Xbox can communicate live from every game. See [Suite/Companion workflow contract](docs/COMPANION-TRANSFER-INTEGRATION.md).
+
 ## Revision 216 — FMV memory-first development preview
 
 The next Windows debug prerelease includes optional automatic movie texture

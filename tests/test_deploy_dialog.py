@@ -34,3 +34,29 @@ def test_dialog_minimum_geometry_and_single_transfer(tmp_path,monkeypatch,dark,i
         assert not dlg.password.text()
     finally:
         dlg.close();dlg.deleteLater();app.processEvents()
+
+
+def test_companion_hint_does_not_grant_ftp_or_populate_transfer(tmp_path):
+    from xbetune.xbox_connection_scan import LocalScan
+    from xbetune.companion_discovery import CompanionLead
+    from xbetune.xbox_discovery import FtpLead
+    app=W.QApplication.instance() or W.QApplication([])
+    dlg=DeployDialog(incremental=True)
+    dlg.settings=QtCore.QSettings(str(tmp_path/"settings.ini"),QtCore.QSettings.IniFormat)
+    try:
+        dlg.host.clear()
+        hint=CompanionLead("192.168.137.42","192.168.137.1","Ethernet",
+                           "192.168.137.0/24")
+        dlg.discovered(LocalScan(companion=(hint,)))
+        assert not dlg.host.text()   # no silent FTP destination selection
+        assert "pairing is not yet available" in dlg.discovery_note.text().lower()
+        assert dlg.values is None
+        ftp=FtpLead("192.168.137.42","192.168.137.1","Ethernet",
+                    "192.168.137.0/24")
+        dlg.discovered(LocalScan(ftp=(ftp,),companion=(hint,)))
+        assert dlg.host.text()=="192.168.137.42"
+        assert "not verified" in dlg.discovery_note.text()
+        assert dlg.values is None   # listing is not an approved transfer
+        assert dlg.transfer_btn.text()=="Transfer"
+    finally:
+        dlg.close();dlg.deleteLater();app.processEvents()
